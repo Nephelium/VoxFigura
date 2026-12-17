@@ -1,5 +1,6 @@
 import { defaultVtlTransport, type M27TrajectoryAnim, type VtlBatchContourItem, type VtlBatchContoursResponse } from '@vocalcut/model-adapters';
 import { M27_TRACT_INDICES } from '@/data/browser-m27';
+import { t } from '@/i18n';
 
 interface ContoursWithTongueRibs extends VtlBatchContoursResponse {
   items: (VtlBatchContourItem & { srib: number; brib: number; frib: number })[];
@@ -43,7 +44,7 @@ export async function browserM27Animation(
     );
     if (!result.ok) throw new Error(result.error.hint);
     const { items, part_sizes, parts } = result.value;
-    if (items.length !== batchIndices.length) throw new Error('浏览器 VTL 返回的声道轮廓帧数不一致');
+    if (items.length !== batchIndices.length) throw new Error(t('research.recon.web.errVtlFrameCount'));
     shapes ??= { parts, part_sizes };
     for (let i = 0; i < items.length; i++) {
       const { pts, nasal, lm, srib, brib, frib } = items[i];
@@ -60,7 +61,7 @@ export async function browserM27Animation(
       });
     }
   }
-  if (!shapes) throw new Error('声道轨迹没有可显示的帧');
+  if (!shapes) throw new Error(t('research.recon.web.errNoFrames'));
   return {
     schema: 'm27_anim_v3', fps: 25, duration_sec: rows.length * 0.02,
     frame_count: frames.length, bounds: { xmin: -4.6, xmax: 8.2, ymin: -8.4, ymax: 2.4 },

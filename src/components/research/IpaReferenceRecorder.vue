@@ -2,6 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue';
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   setId: string;
@@ -59,7 +60,7 @@ async function toggleRecording() {
       mic.onstop = null;
       releaseMic(mic);
       busy.value = false;
-      message.value = '录音中断，请检查麦克风后重试。';
+      message.value = t('research.ipa.rec.interrupted');
     };
     mic.onstop = async () => {
       releaseMic(mic);
@@ -73,7 +74,7 @@ async function toggleRecording() {
           previewUrl.value = URL.createObjectURL(draft);
         }
       } catch {
-        if (!disposed) message.value = '未能读取这段录音，请重新录制。';
+        if (!disposed) message.value = t('research.ipa.rec.readFailed');
       } finally {
         busy.value = false;
       }
@@ -86,7 +87,7 @@ async function toggleRecording() {
     stream?.getTracks().forEach(track => track.stop());
     recorder = undefined;
     busy.value = false;
-    if (!disposed) message.value = '无法使用麦克风，请检查浏览器的录音权限。';
+    if (!disposed) message.value = t('research.ipa.rec.micDenied');
   }
 }
 
@@ -98,10 +99,10 @@ async function commit(file?: Blob) {
     await props.save(props.setId, props.referenceId, file);
     if (!disposed) {
       discardDraft();
-      message.value = file ? '已保存到当前构型方案。' : '已恢复默认音频。';
+      message.value = file ? t('research.ipa.rec.saved') : t('research.ipa.rec.restored');
     }
   } catch {
-    if (!disposed) message.value = '未能写入浏览器存储，请重试。';
+    if (!disposed) message.value = t('research.ipa.rec.storageErr');
   } finally {
     busy.value = false;
   }
@@ -121,19 +122,19 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="personal-reference" aria-label="构型方案录音">
+  <section class="personal-reference" :aria-label="t('research.ipa.rec.sectionAria')">
     <button v-if="!previewUrl" type="button" class="btn xs" :class="{ active: recording }"
       :disabled="busy || !ready" @click="toggleRecording">
-      {{ recording ? '停止录音' : hasReplacement ? '重新录制' : '录制替换音频' }}
+      {{ recording ? t('research.ipa.rec.stop') : hasReplacement ? t('research.ipa.rec.rerecord') : t('research.ipa.rec.recordReplace') }}
     </button>
     <template v-else>
-      <audio :src="previewUrl" controls preload="metadata" aria-label="试听新录音" />
-      <button type="button" class="btn xs primary" :disabled="busy" @click="commit(draft)">使用此录音</button>
-      <button type="button" class="btn xs" :disabled="busy" @click="discardDraft">取消</button>
+      <audio :src="previewUrl" controls preload="metadata" :aria-label="t('research.ipa.rec.previewAria')" />
+      <button type="button" class="btn xs primary" :disabled="busy" @click="commit(draft)">{{ t('research.ipa.rec.useThis') }}</button>
+      <button type="button" class="btn xs" :disabled="busy" @click="discardDraft">{{ t('common.cancel') }}</button>
     </template>
     <button v-if="hasReplacement && !recording && !previewUrl" type="button" class="btn xs"
-      :disabled="busy || !ready" @click="commit()">恢复默认音频</button>
-    <small v-if="recording || message" role="status">{{ recording ? '正在录音…' : message }}</small>
+      :disabled="busy || !ready" @click="commit()">{{ t('research.ipa.rec.restoreDefault') }}</button>
+    <small v-if="recording || message" role="status">{{ recording ? t('research.ipa.rec.recording') : message }}</small>
   </section>
 </template>
 

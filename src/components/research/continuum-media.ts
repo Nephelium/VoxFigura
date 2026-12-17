@@ -13,6 +13,7 @@ import { applyPeakAudioGain } from '@/data/voice-renderer';
 import { waveSampleRate } from './annotation-edit';
 import { strToU8, zipSync } from 'fflate';
 import type { TractViewBox } from '@/vendor/m27-tract-studio/tract-renderer.js';
+import { t } from '@/i18n';
 
 export const received = shallowReactive<Record<'A' | 'B', WorkspaceAudio | null>>({ A: null, B: null });
 export const presetAudioCache = shallowReactive<Record<string, WorkspaceAudio | null>>({ suan: null, swan: null });
@@ -151,14 +152,14 @@ export function alignEndpointTimings(
   const same = first && second && first.syllables.length === second.syllables.length &&
     first.syllables.every(({ phones }, i) => phones.length === second.syllables[i].phones.length) &&
     first.pattern.length === second.pattern.length && first.pattern.every((v, i) => v === second.pattern[i]);
-  const durationNote = equalizeDuration ? '输出时长按较长端点等时长对齐' : '输出时长随插值比例变化';
+  const durationNote = equalizeDuration ? t('research.cont.media.durEqual') : t('research.cont.media.durInterp');
   const message = same
-    ? `音节和音素边界逐段对齐，${durationNote}，标签沿用较近端点。`
+    ? t('research.cont.media.alignPaired', { note: durationNote })
     : first && second
-      ? `两端标注结构或间隔位置不兼容。中间格按总时长比例混合，${durationNote}，交接时携带音频和构型轨迹。`
+      ? t('research.cont.media.alignIncompat', { note: durationNote })
       : first || second
-        ? `目前只有一端有有效标注。中间格按总时长比例混合，${durationNote}，交接时携带音频和构型轨迹。`
-        : '当前端点无可对齐的标注。交接时携带音频和构型轨迹。';
+        ? t('research.cont.media.alignOneSide', { note: durationNote })
+        : t('research.cont.media.alignNone');
   return { a: first, b: second, compatible: !!same, message };
 }
 
@@ -264,9 +265,9 @@ export function needsContinuumAnalysis(source: WorkspaceAudio): boolean {
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(new DOMException('已取消端点分析', 'AbortError'));
+  if (signal.aborted) return Promise.reject(new DOMException(t('research.cont.media.errAborted'), 'AbortError'));
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DOMException('已取消端点分析', 'AbortError'));
+    const onAbort = () => reject(new DOMException(t('research.cont.media.errAborted'), 'AbortError'));
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (val) => {
@@ -287,7 +288,7 @@ export function resolveContinuumSource(
   signal?: AbortSignal,
 ): Promise<WorkspaceAudio> {
   if (!needsContinuumAnalysis(source)) return Promise.resolve(source);
-  if (signal?.aborted) return Promise.reject(new DOMException('已取消端点分析', 'AbortError'));
+  if (signal?.aborted) return Promise.reject(new DOMException(t('research.cont.media.errAborted'), 'AbortError'));
   let result = analyses.get(source.file);
   if (!result) {
     // Decouple the shared in-flight analysis from any single caller's AbortSignal so aborting one caller
@@ -333,7 +334,7 @@ export function resolveContinuumSource(
       if (!response.ok) throw new Error(response.error.hint);
       const { alignment, m27_50hz_pa: rows, m33_50hz_phys, m33_f0_hz, m33_voiced } = response.value;
       if (hasLegacyContinuumTrack({ ...source, m27RowsPa: rows, frames: undefined })) {
-        throw new Error('端点重建仍返回越界的 TS1/TS2。请重启本项目的本地语音引擎后重试。');
+        throw new Error(t('research.cont.media.errTsOob'));
       }
       m33AnalysisAttempted.add(source.file);
       const hasValidM33 =
@@ -476,7 +477,7 @@ export function endpointDuration(source: WorkspaceAudio | null): Promise<number>
       .then(decoded => decoded.duration)
       .catch(() => {
         sourceDurationCache.delete(source.file);
-        throw new Error('无法读取端点音频时长。');
+        throw new Error(t('research.cont.media.errNoDur'));
       });
     sourceDurationCache.set(source.file, result);
   }
@@ -498,19 +499,19 @@ export function resolveContinuumFramePitch(params: {
   axisOverrideHz: number | null;
   frameIndex?: number;
 }): Result<number> {
-  const frameTag = params.frameIndex !== undefined ? `第 ${params.frameIndex + 1} 帧` : '控制轨';
+  const frameTag = params.frameIndex !== undefined ? t('research.cont.media.frameIdx', { n: params.frameIndex + 1 }) : t('research.cont.media.controlTrack');
   if (params.axisOverrideHz !== null) {
     return assertValidF0Hz(
       'continuum.axis.f0_hz',
       params.axisOverrideHz,
-      `连续统 F0 轴目标值 (${params.axisOverrideHz} Hz) 须为正有限值 (> 0 Hz)`,
+      t('research.cont.media.errAxisF0', { val: params.axisOverrideHz }),
     );
   }
   const pitchAVal = params.leftF0Hz !== undefined ? params.leftF0Hz : params.leftEndpointF0Hz;
   const pitchAChk = assertValidF0Hz(
     'continuum.sourceA.f0_hz',
     pitchAVal,
-    `端点 A ${frameTag}基频 (${pitchAVal} Hz) 须为正有限值 (> 0 Hz)；请修正源控制轨或通过 F0 轴显式指定基频`,
+    t('research.cont.media.errEpF0', { side: 'A', tag: frameTag, val: pitchAVal }),
   );
   if (!pitchAChk.ok) return pitchAChk;
 
@@ -518,7 +519,7 @@ export function resolveContinuumFramePitch(params: {
   const pitchBChk = assertValidF0Hz(
     'continuum.sourceB.f0_hz',
     pitchBVal,
-    `端点 B ${frameTag}基频 (${pitchBVal} Hz) 须为正有限值 (> 0 Hz)；请修正源控制轨或通过 F0 轴显式指定基频`,
+    t('research.cont.media.errEpF0', { side: 'B', tag: frameTag, val: pitchBVal }),
   );
   if (!pitchBChk.ok) return pitchBChk;
 
@@ -649,7 +650,7 @@ export async function cellMovie(
   const ctx = canvas.getContext('2d');
   const mime = typeof MediaRecorder === 'undefined' ? undefined
     : ['video/webm;codecs=vp8,opus', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
-  if (!ctx || !canvas.captureStream || !mime) throw new Error('当前浏览器无法编码带音频的 WebM 声道视频。');
+  if (!ctx || !canvas.captureStream || !mime) throw new Error(t('research.cont.media.errNoWebm'));
   const resolvedPanelBg = options?.background
     || (typeof document !== 'undefined' ? getComputedStyle(document.documentElement).getPropertyValue('--panel').trim() : '')
     || 'Canvas';
@@ -679,7 +680,7 @@ export async function cellMovie(
         URL.revokeObjectURL(url);
       }
     }
-    if (!images.length) throw new Error('没有用于导出的声道帧。');
+    if (!images.length) throw new Error(t('research.cont.media.errNoFrames'));
     const labels = cell.clip?.syllable_order.map(id => cell.clip!.syllables[id]) ?? [];
     const draw = (t: number) => {
       const next = cell.frames.findIndex(frame => frame.t_s > t);
@@ -707,8 +708,8 @@ export async function cellMovie(
     const chunks: Blob[] = [];
     const done = new Promise<Blob>((resolve, reject) => {
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-      recorder.onstop = () => chunks.length ? resolve(new Blob(chunks, { type: recorder.mimeType })) : reject(new Error('没有可下载的视频帧。'));
-      recorder.onerror = () => reject(new Error('视频编码失败。'));
+      recorder.onstop = () => chunks.length ? resolve(new Blob(chunks, { type: recorder.mimeType })) : reject(new Error(t('research.cont.media.errNoVideoFrames')));
+      recorder.onerror = () => reject(new Error(t('research.cont.media.errEncodeFail')));
     });
     source.onended = () => {
       stopped = true;

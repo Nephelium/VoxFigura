@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { APP_BRAND_NAME, APP_BRAND_TAGLINE } from '@/data/app-branding';
+import { APP_BRAND_NAME, getAppBrandTagline } from '@/data/app-branding';
 import { closeStartupSplashPreview, markStartupBootCompleted, startupSplashPreviewOpen } from '@/data/startup-splash';
 import { workspaceIconUrl } from '@/data/workspace-images';
+import { t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const props = defineProps<{
@@ -19,41 +20,44 @@ interface SplashStage {
   percent: number;
 }
 
-const STAGES: readonly SplashStage[] = [
+const stages = computed<readonly SplashStage[]>(() => [
   {
     step: 1,
     totalSteps: 3,
-    label: '正在检查声学与声道界面组件',
-    body: '正在初始化工作台布局、主题皮肤与用户外观偏好，请耐心等待。',
+    label: t('splash.stage1Label'),
+    body: t('splash.stage1Body'),
     percent: 28,
   },
   {
     step: 2,
     totalSteps: 3,
-    label: '正在加载语音学字体与资源',
-    body: '正在载入国际音标字库、等宽刻度字体与预渲染声道资源。',
+    label: t('splash.stage2Label'),
+    body: t('splash.stage2Body'),
     percent: 66,
   },
   {
     step: 3,
     totalSteps: 3,
-    label: '正在探测物理声道引擎',
-    body: '正在核验 VTL 2.4 本地物理引擎与端侧推理服务状态。',
+    label: t('splash.stage3Label'),
+    body: t('splash.stage3Body'),
     percent: 94,
   },
-];
+]);
 
-const DONE_STAGE: SplashStage = {
+const doneStage = computed<SplashStage>(() => ({
   step: 3,
   totalSteps: 3,
-  label: '主界面已准备就绪',
-  body: '正在进入 VoxFigura 工作台。',
+  label: t('splash.doneLabel'),
+  body: t('splash.doneBody'),
   percent: 100,
-};
+}));
 
 const isPreviewMode = computed(() => startupSplashPreviewOpen.value);
 const bootVisible = ref(true);
-const currentStage = ref<SplashStage>(STAGES[0]);
+const currentStageIndex = ref<0 | 1 | 2 | 3>(0);
+const currentStage = computed<SplashStage>(() =>
+  currentStageIndex.value === 3 ? doneStage.value : stages.value[currentStageIndex.value],
+);
 const visible = computed(() => bootVisible.value || isPreviewMode.value);
 const isDark = computed(() => store.resolvedColorMode.value === 'dark');
 
@@ -87,11 +91,11 @@ async function runBootSequence(): Promise<void> {
   }
 
   removeStaticBootOverlay();
-  currentStage.value = STAGES[0];
+  currentStageIndex.value = 0;
   await delay(140);
   if (disposed) return;
 
-  currentStage.value = STAGES[1];
+  currentStageIndex.value = 1;
   const fontsPromise =
     typeof document !== 'undefined' && document.fonts?.ready
       ? Promise.race([document.fonts.ready, delay(600)])
@@ -99,14 +103,14 @@ async function runBootSequence(): Promise<void> {
   await Promise.all([fontsPromise, delay(200)]);
   if (disposed) return;
 
-  currentStage.value = STAGES[2];
+  currentStageIndex.value = 2;
   const tasksPromise = props.readyTasks
     ? Promise.race([props.readyTasks.catch(() => {}), delay(420)])
     : delay(180);
   await Promise.all([tasksPromise, delay(220)]);
   if (disposed) return;
 
-  currentStage.value = DONE_STAGE;
+  currentStageIndex.value = 3;
   await delay(240);
   if (disposed) return;
 
@@ -116,19 +120,19 @@ async function runBootSequence(): Promise<void> {
 
 async function runPreviewSequence(): Promise<void> {
   clearTimers();
-  currentStage.value = STAGES[0];
+  currentStageIndex.value = 0;
   await delay(720);
   if (disposed || !startupSplashPreviewOpen.value) return;
 
-  currentStage.value = STAGES[1];
+  currentStageIndex.value = 1;
   await delay(780);
   if (disposed || !startupSplashPreviewOpen.value) return;
 
-  currentStage.value = STAGES[2];
+  currentStageIndex.value = 2;
   await delay(860);
   if (disposed || !startupSplashPreviewOpen.value) return;
 
-  currentStage.value = DONE_STAGE;
+  currentStageIndex.value = 3;
   await delay(900);
   if (disposed || !startupSplashPreviewOpen.value) return;
 
@@ -177,7 +181,7 @@ onBeforeUnmount(() => {
         :class="{ 'is-dark': isDark, 'is-preview': isPreviewMode }"
         role="status"
         aria-live="polite"
-        aria-label="正在启动 VoxFigura"
+        :aria-label="t('app.bootStage')"
         @click.self="dismissPreview"
       >
         <section class="vc-splash-card">
@@ -185,18 +189,18 @@ onBeforeUnmount(() => {
             v-if="isPreviewMode"
             type="button"
             class="vc-splash-close"
-            title="关闭预览 (Esc)"
-            aria-label="关闭启动界面预览"
+            :title="t('splash.closePreviewTitle')"
+            :aria-label="t('splash.closePreviewAria')"
             @click="dismissPreview"
           >
-            关闭预览
+            {{ t('splash.closePreview') }}
           </button>
 
           <header class="vc-splash-header">
             <img class="vc-splash-icon" :src="workspaceIconUrl" width="72" height="72" alt="" />
             <div class="vc-splash-brand">
               <h1 class="vc-splash-title">{{ APP_BRAND_NAME }}</h1>
-              <p class="vc-splash-subtitle">{{ APP_BRAND_TAGLINE }}</p>
+              <p class="vc-splash-subtitle">{{ getAppBrandTagline() }}</p>
             </div>
           </header>
 
@@ -220,7 +224,7 @@ onBeforeUnmount(() => {
           </div>
 
           <footer class="vc-splash-footer">
-            <span>{{ isPreviewMode ? '启动等待界面预览 · 点击空白处或按 Esc 关闭' : '主界面就绪后自动关闭此提示' }}</span>
+            <span>{{ isPreviewMode ? t('splash.previewFooter') : t('splash.bootFooter') }}</span>
             <span class="vc-splash-steps">{{ currentStage.step }} / {{ currentStage.totalSteps }}</span>
           </footer>
         </section>

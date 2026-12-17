@@ -29,6 +29,7 @@ import { parseShortcutTokens } from '@/data/shortcut-format';
 import { selectWorkbenchNav, WORKBENCH_NAV_ITEMS } from '@/data/workbench-nav';
 import { pendingSynthesisText } from '@/data/workspace-transfer';
 import type { GuideModuleDoc, GuideTryAction } from '@/data/guide-types';
+import { ensureNamespace, useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const props = withDefaults(
@@ -42,17 +43,30 @@ const props = withDefaults(
 );
 
 const store = useWorkbenchStore();
+const { t, locale } = useI18n();
+const proseRevision = ref(0);
 const articleRef = ref<HTMLElement | null>(null);
 const activeGoalId = ref<string>(props.module.goals[0]?.id ?? '');
 const showAllGoals = ref(false);
 const advancedOpen = ref(false);
 
+async function syncNamespaces(loc = locale.value): Promise<void> {
+  await ensureNamespace('prose', loc);
+  if (props.module.hasEasingPlayground || props.module.advanced?.chartKey === 'stageCinemaCurves') {
+    await ensureNamespace('studio', loc);
+  }
+  proseRevision.value += 1;
+}
+
 watch(
-  () => props.module.id,
-  () => {
-    activeGoalId.value = props.module.goals[0]?.id ?? '';
-    showAllGoals.value = false;
-    advancedOpen.value = false;
+  [() => props.module.id, locale],
+  ([, loc], [prevId]) => {
+    if (props.module.id !== prevId) {
+      activeGoalId.value = props.module.goals[0]?.id ?? '';
+      showAllGoals.value = false;
+      advancedOpen.value = false;
+    }
+    void syncNamespaces(loc);
   },
 );
 
@@ -93,7 +107,7 @@ function openThisWorkspace(): void {
 async function runTryAction(act: GuideTryAction): Promise<void> {
   if (act.kind === 'copy-text' && act.text) {
     await copyTextToClipboard(act.text);
-    store.pushToast('示例已复制到剪贴板', 'success', 1800);
+    store.pushToast(t('gui.art.toastCopyEx'), 'success', 1800);
     return;
   }
   if (act.kind === 'jump-demo') {
@@ -117,7 +131,7 @@ async function runTryAction(act: GuideTryAction): Promise<void> {
     const nav = WORKBENCH_NAV_ITEMS.find((item) => item.id === 'main');
     if (nav) selectWorkbenchNav(store, nav);
     pendingSynthesisText.value = { text: act.text, autoCompile: true };
-    store.pushToast('已填入示例到语音合成页并开始编译', 'info', 2200);
+    store.pushToast(t('gui.art.toastFillEx'), 'info', 2200);
     return;
   }
   if (act.kind === 'open-module') {
@@ -135,26 +149,46 @@ async function runTryAction(act: GuideTryAction): Promise<void> {
 
 async function copyExampleText(text: string): Promise<void> {
   await copyTextToClipboard(text);
-  store.pushToast('已复制示例内容', 'success', 1600);
+  store.pushToast(t('gui.art.toastCopyContent'), 'success', 1600);
 }
 
 // --- Arranger: Interactive 5-Notation Comparator with Web Audio Note Audition ---
 const previewNotation = ref<ScoreNotationId>('je');
 const previewTonic = ref<SongTonic>('B2');
 const previewTonics: readonly SongTonic[] = ['B2', 'C3', 'G3'];
-const activeNotationDoc = computed(() => SCORE_NOTATIONS.find((n) => n.id === previewNotation.value) ?? SCORE_NOTATIONS[0]);
+const localizedNotations = computed(() => {
+  void proseRevision.value;
+  return SCORE_NOTATIONS.map((n) => ({
+    ...n,
+    shortLabel: t(`gui.not.${n.id}.short`, undefined, n.shortLabel),
+    summary: t(`gui.not.${n.id}.sum`, undefined, n.summary),
+    cheatsheet: n.cheatsheet.map((row, idx) => {
+      const synKey = n.id === 'je' && idx === 1 ? 'example.gui.not.je.cs1s' : `gui.not.${n.id}.cs${idx}s`;
+      const noteKey =
+        (n.id === 'sparks-nmn' || n.id === 'jianpu-ly' || n.id === 'fanqie') && idx === 0
+          ? `example.gui.not.${n.id}.cs0n`
+          : `gui.not.${n.id}.cs${idx}n`;
+      return {
+        item: t(`gui.not.${n.id}.cs${idx}i`, undefined, row.item),
+        syntax: t(synKey, undefined, row.syntax),
+        note: t(noteKey, undefined, row.note),
+      };
+    }),
+  }));
+});
+const activeNotationDoc = computed(() => localizedNotations.value.find((n) => n.id === previewNotation.value) ?? localizedNotations.value[0]);
 const sampleScaleComparison = computed(() => {
   const n = previewNotation.value;
-  const t = previewTonic.value;
+  const tonic = previewTonic.value;
   return [
-    { label: '低音 5（1拍）', midi: t === 'G3' ? 50 : t === 'B2' ? 42 : 43, beats: 1, dyn: 0 },
-    { label: '中音 ♯4（附点）', midi: t === 'G3' ? 61 : t === 'B2' ? 53 : 54, beats: 1.5, dyn: 0 },
-    { label: '高音 1（半拍 · 弱 p）', midi: t === 'G3' ? 67 : t === 'B2' ? 59 : 60, beats: 0.5, dyn: -1 },
-    { label: '高音 3（2拍 · 强 ff）', midi: t === 'G3' ? 71 : t === 'B2' ? 63 : 64, beats: 2, dyn: 2 },
+    { label: t('gui.art.sc0'), midi: tonic === 'G3' ? 50 : tonic === 'B2' ? 42 : 43, beats: 1, dyn: 0 },
+    { label: t('gui.art.sc1'), midi: tonic === 'G3' ? 61 : tonic === 'B2' ? 53 : 54, beats: 1.5, dyn: 0 },
+    { label: t('gui.art.sc2'), midi: tonic === 'G3' ? 67 : tonic === 'B2' ? 59 : 60, beats: 0.5, dyn: -1 },
+    { label: t('gui.art.sc3'), midi: tonic === 'G3' ? 71 : tonic === 'B2' ? 63 : 64, beats: 2, dyn: 2 },
   ].map((item) => ({
     ...item,
-    pitch: formatPitchInNotation(item.midi, t, n),
-    token: formatSingleNoteInNotation(item.midi, t, item.beats, n, item.dyn),
+    pitch: formatPitchInNotation(item.midi, tonic, n),
+    token: formatSingleNoteInNotation(item.midi, tonic, item.beats, n, item.dyn),
   }));
 });
 
@@ -230,8 +264,10 @@ function playEasingMotion(onlyOne?: EasingName): void {
 const coartSeries = ref<CoarticulationBellSeries>(computeCoarticulationBellBaseline());
 const coartRevision = ref(0);
 const mainPhysicsRevision = ref(0);
+const chartRevision = computed(() => `${locale.value}:${proseRevision.value}:${mainPhysicsRevision.value}:${coartRevision.value}`);
 
 onMounted(() => {
+  void syncNamespaces(locale.value);
   const chartKey = props.module.advanced?.chartKey;
   if (chartKey === 'mainSynthesisPhysics') {
     void preloadPtbIpaPresets('JD2')
@@ -248,7 +284,7 @@ onMounted(() => {
         if (!data?.geometry_frames || data.geometry_frames.length < 6) return;
         coartSeries.value = computeCoarticulationBellFromFrames(
           data.geometry_frames,
-          '普通话「算」实算轨迹平滑微调对比',
+          t('example.gui.art.coartTitle'),
           1.15,
         );
         coartRevision.value += 1;
@@ -265,44 +301,47 @@ onBeforeUnmount(() => {
   }
 });
 
-function buildMainPhysicsChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildMainPhysicsChart(ct: ChartThemeTokens): EChartsCoreOption {
   void mainPhysicsRevision.value;
+  void proseRevision.value;
   const data = computeMainSynthesisPhysicsData();
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 12.5 } },
-    legend: { top: 6, left: 'center', textStyle: { color: t.text, fontSize: 12 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 12.5 } },
+    legend: { top: 6, left: 'center', textStyle: { color: ct.text, fontSize: 12 } },
     grid: { left: 56, right: 56, top: 62, bottom: 40 },
-    xAxis: { type: 'category', name: '时间 (ms)', nameLocation: 'middle', nameGap: 24, data: data.msSteps, axisLabel: { color: t.muted, fontSize: 11.5 } },
+    xAxis: { type: 'category', name: t('gui.art.ch.timeMs'), nameLocation: 'middle', nameGap: 24, data: data.msSteps, axisLabel: { color: ct.muted, fontSize: 11.5 } },
     yAxis: [
-      { type: 'value', name: '嘴唇张开 (cm)', min: -0.4, max: 1.8, axisLabel: { color: t.muted, fontSize: 11.5 }, splitLine: { lineStyle: { color: t.gridLine } } },
-      { type: 'value', name: '气压 (Pa) / 音高 (Hz)', min: 0, max: 1150, axisLabel: { color: t.muted, fontSize: 11.5 }, splitLine: { show: false } },
+      { type: 'value', name: t('gui.art.ch.lipCm'), min: -0.4, max: 1.8, axisLabel: { color: ct.muted, fontSize: 11.5 }, splitLine: { lineStyle: { color: ct.gridLine } } },
+      { type: 'value', name: t('gui.art.ch.prF0'), min: 0, max: 1150, axisLabel: { color: ct.muted, fontSize: 11.5 }, splitLine: { show: false } },
     ],
     series: [
-      { name: '嘴唇张开距离', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: data.ldCm },
-      { name: '肺部气压', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { width: 2.2, type: 'dashed', color: t.series[3] }, itemStyle: { color: t.series[3] }, data: data.prPa },
-      { name: '声带振动基频', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', connectNulls: false, lineStyle: { width: 2.4, color: t.series[2] }, itemStyle: { color: t.series[2] }, data: data.f0Hz },
+      { name: t('gui.art.ch.sLip'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: ct.series[0] }, itemStyle: { color: ct.series[0] }, data: data.ldCm },
+      { name: t('gui.art.ch.sPr'), type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { width: 2.2, type: 'dashed', color: ct.series[3] }, itemStyle: { color: ct.series[3] }, data: data.prPa },
+      { name: t('gui.art.ch.sF0'), type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', connectNulls: false, lineStyle: { width: 2.4, color: ct.series[2] }, itemStyle: { color: ct.series[2] }, data: data.f0Hz },
     ],
   };
 }
 
-function buildCoarticulationChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildCoarticulationChart(ct: ChartThemeTokens): EChartsCoreOption {
   void coartRevision.value;
+  void proseRevision.value;
   const data = coartSeries.value;
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 12.5 } },
-    legend: { top: 6, left: 'center', textStyle: { color: t.text, fontSize: 12 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 12.5 } },
+    legend: { top: 6, left: 'center', textStyle: { color: ct.text, fontSize: 12 } },
     grid: { left: 58, right: 24, top: 62, bottom: 40 },
-    xAxis: { type: 'category', name: '时间 (ms)', nameLocation: 'middle', nameGap: 24, data: data.msSteps, axisLabel: { color: t.muted, fontSize: 11.5 } },
-    yAxis: { type: 'value', name: '舌头前后 (cm)', axisLabel: { color: t.muted, fontSize: 11.5 }, splitLine: { lineStyle: { color: t.gridLine } } },
+    xAxis: { type: 'category', name: t('gui.art.ch.timeMs'), nameLocation: 'middle', nameGap: 24, data: data.msSteps, axisLabel: { color: ct.muted, fontSize: 11.5 } },
+    yAxis: { type: 'value', name: t('gui.art.ch.tongueCm'), axisLabel: { color: ct.muted, fontSize: 11.5 }, splitLine: { lineStyle: { color: ct.gridLine } } },
     series: [
-      { name: '修改前原轨迹', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2, type: 'dashed', color: t.series[7] }, data: data.origTcx },
-      { name: '平滑微调（自然衔接）', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: t.series[0] }, data: data.bellEditedTcx },
-      { name: '硬改一格（易突兀爆音）', type: 'line', step: 'middle', symbol: 'none', lineStyle: { width: 1.8, type: 'dotted', color: t.series[6] }, data: data.flatBlockTcx },
+      { name: t('gui.art.ch.sOrig'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2, type: 'dashed', color: ct.series[7] }, data: data.origTcx },
+      { name: t('gui.art.ch.sBell'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: ct.series[0] }, data: data.bellEditedTcx },
+      { name: t('gui.art.ch.sFlat'), type: 'line', step: 'middle', symbol: 'none', lineStyle: { width: 1.8, type: 'dotted', color: ct.series[6] }, data: data.flatBlockTcx },
     ],
   };
 }
 
-function buildArrangerGlideChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildArrangerGlideChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const msSteps = Array.from({ length: 41 }, (_, i) => i * 10);
   const evalCurve = (lambda: number) =>
     msSteps.map((ms) => {
@@ -311,33 +350,34 @@ function buildArrangerGlideChart(t: ChartThemeTokens): EChartsCoreOption {
       return Number((261.63 * 2 ** (st / 12)).toFixed(1));
     });
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 12.5 } },
-    legend: { top: 6, left: 'center', textStyle: { color: t.text, fontSize: 12 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 12.5 } },
+    legend: { top: 6, left: 'center', textStyle: { color: ct.text, fontSize: 12 } },
     grid: { left: 58, right: 22, top: 62, bottom: 40 },
-    xAxis: { type: 'category', name: '时间 (ms)', nameLocation: 'middle', nameGap: 24, data: msSteps, axisLabel: { color: t.muted, fontSize: 11.5 } },
-    yAxis: { type: 'value', name: '音高 (Hz)', min: 240, max: 420, axisLabel: { color: t.muted, fontSize: 11.5 }, splitLine: { lineStyle: { color: t.gridLine } } },
+    xAxis: { type: 'category', name: t('gui.art.ch.timeMs'), nameLocation: 'middle', nameGap: 24, data: msSteps, axisLabel: { color: ct.muted, fontSize: 11.5 } },
+    yAxis: { type: 'value', name: t('gui.art.ch.pitchHz'), min: 240, max: 420, axisLabel: { color: ct.muted, fontSize: 11.5 }, splitLine: { lineStyle: { color: ct.gridLine } } },
     series: [
-      { name: '柔和滑音 (λ=18)', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.2, type: 'dashed', color: t.series[2] }, data: evalCurve(18) },
-      { name: '默认滑音 (λ=32)', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: t.series[0] }, data: evalCurve(32) },
-      { name: '干脆跳进 (λ=65)', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.1, type: 'dotted', color: t.series[1] }, data: evalCurve(65) },
+      { name: t('gui.art.ch.sGlide18'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.2, type: 'dashed', color: ct.series[2] }, data: evalCurve(18) },
+      { name: t('gui.art.ch.sGlide32'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: ct.series[0] }, data: evalCurve(32) },
+      { name: t('gui.art.ch.sGlide65'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.1, type: 'dotted', color: ct.series[1] }, data: evalCurve(65) },
     ],
   };
 }
 
-function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildStageEasingChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const steps = Array.from({ length: 41 }, (_, i) => i * 2.5);
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 12.5 } },
-    legend: { top: 4, left: 'center', type: 'scroll', textStyle: { color: t.text, fontSize: 11.5 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 12.5 } },
+    legend: { top: 4, left: 'center', type: 'scroll', textStyle: { color: ct.text, fontSize: 11.5 } },
     grid: { left: 52, right: 20, top: 54, bottom: 38 },
-    xAxis: { type: 'category', name: '动画进度 (%)', nameLocation: 'middle', nameGap: 22, data: steps.map((p) => `${p}%`), axisLabel: { color: t.muted, fontSize: 11 } },
-    yAxis: { type: 'value', name: '位置', min: -0.2, max: 1.2, axisLabel: { color: t.muted, fontSize: 11 }, splitLine: { lineStyle: { color: t.gridLine } } },
+    xAxis: { type: 'category', name: t('gui.art.ch.animPct'), nameLocation: 'middle', nameGap: 22, data: steps.map((p) => `${p}%`), axisLabel: { color: ct.muted, fontSize: 11 } },
+    yAxis: { type: 'value', name: t('gui.art.ch.pos'), min: -0.2, max: 1.2, axisLabel: { color: ct.muted, fontSize: 11 }, splitLine: { lineStyle: { color: ct.gridLine } } },
     series: EASING_OPTIONS.map((opt, idx) => ({
       name: opt.label,
       type: 'line' as const,
       smooth: true,
       symbol: 'none',
-      lineStyle: { width: 2, color: t.series[idx % t.series.length] },
+      lineStyle: { width: 2, color: ct.series[idx % ct.series.length] },
       data: steps.map((p) => Number(EASE[opt.value as EasingName](p / 100).toFixed(3))),
     })),
   };
@@ -362,7 +402,7 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
       <div class="mod-head-right">
         <button type="button" class="btn sm primary" @click="openThisWorkspace">
           <IconSvg name="arrow-right" :size="12" />
-          <span>打开此页面</span>
+          <span>{{ t('gui.art.openPage') }}</span>
         </button>
       </div>
     </header>
@@ -374,19 +414,19 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="mod-jump-bar">
           <button type="button" class="btn xs" @click="jumpLocal('blueprint')">
             <IconSvg name="layout" :size="12" />
-            <span>按钮图解</span>
+            <span>{{ t('gui.art.jBp') }}</span>
           </button>
           <button type="button" class="btn xs" @click="jumpLocal('goals')">
             <IconSvg name="compass" :size="12" />
-            <span>怎么操作 ({{ module.goals.length }})</span>
+            <span>{{ t('gui.art.jGoals', { count: module.goals.length }) }}</span>
           </button>
           <button v-if="hasInteractiveSection" type="button" class="btn xs" @click="jumpLocal('playground')">
             <IconSvg name="volume" :size="12" />
-            <span>声音与互动试玩</span>
+            <span>{{ t('gui.art.jPlay') }}</span>
           </button>
           <button type="button" class="btn xs" @click="jumpLocal('tips')">
             <IconSvg name="key" :size="12" />
-            <span>贴士与快捷键</span>
+            <span>{{ t('gui.art.jTips') }}</span>
           </button>
         </div>
       </section>
@@ -405,7 +445,7 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="mod-sec-head">
           <div class="mod-sec-left">
             <IconSvg name="compass" :size="15" />
-            <strong>想做什么？按这几步点就行</strong>
+            <strong>{{ t('gui.art.goalsH') }}</strong>
           </div>
           <button
             type="button"
@@ -413,11 +453,11 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
             :class="{ active: showAllGoals }"
             @click="showAllGoals = !showAllGoals"
           >
-            <span>{{ showAllGoals ? '只看当前场景' : `展开全部 ${module.goals.length} 个场景` }}</span>
+            <span>{{ showAllGoals ? t('gui.art.goalsOne') : t('gui.art.goalsAll', { count: module.goals.length }) }}</span>
           </button>
         </div>
 
-        <div v-if="!showAllGoals" class="mod-goal-tabs" role="tablist" aria-label="常见操作场景">
+        <div v-if="!showAllGoals" class="mod-goal-tabs" role="tablist" :aria-label="t('gui.art.goalsAria')">
           <button
             v-for="(g, idx) in module.goals"
             :key="g.id"
@@ -461,7 +501,7 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
                 <div class="mod-step-body">
                   <p>{{ st.action }}</p>
                   <div v-if="st.buttons?.length" class="mod-action-chips">
-                    <span class="muted">涉及按钮：</span>
+                    <span class="muted">{{ t('gui.art.btnsLbl') }}</span>
                     <span v-for="b in st.buttons" :key="b" class="mod-ui-chip">{{ b }}</span>
                   </div>
                   <div v-if="st.inputExample" class="mod-input-sample">
@@ -469,11 +509,11 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
                     <button
                       type="button"
                       class="btn xs"
-                      title="复制这个例子"
+                      :title="t('gui.art.copyExTitle')"
                       @click="copyExampleText(st.inputExample)"
                     >
                       <IconSvg name="copy" :size="11" />
-                      <span>复制例子</span>
+                      <span>{{ t('gui.art.copyEx') }}</span>
                     </button>
                   </div>
                 </div>
@@ -500,23 +540,23 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
           <div class="mod-sec-head">
             <div class="mod-sec-left">
               <IconSvg name="piano" :size="15" />
-              <strong>动手试试：五种简谱写法切换与单音试听</strong>
-              <span class="tree-tag">点音符卡片直接发声</span>
+              <strong>{{ t('gui.art.notH') }}</strong>
+              <span class="tree-tag">{{ t('gui.art.notTag') }}</span>
             </div>
             <span class="mono muted">{{ activeNotationDoc.shortLabel }}</span>
           </div>
 
           <div class="arr-controls">
-            <div class="seg control-seg" role="group" aria-label="选择预览记谱法">
+            <div class="seg control-seg" role="group" :aria-label="t('gui.art.notSelAria')">
               <button
-                v-for="item in SCORE_NOTATIONS"
+                v-for="item in localizedNotations"
                 :key="item.id"
                 type="button"
                 :class="{ active: previewNotation === item.id }"
                 @click="previewNotation = item.id"
               >{{ item.shortLabel }}</button>
             </div>
-            <div class="seg control-seg" role="group" aria-label="选择预览主音">
+            <div class="seg control-seg" role="group" :aria-label="t('gui.art.tonSelAria')">
               <button
                 v-for="tKey in previewTonics"
                 :key="tKey"
@@ -535,32 +575,32 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
               :key="sample.label"
               type="button"
               class="btn arr-note-tile"
-              title="点击听这个音高"
+              :title="t('gui.art.noteTitle')"
               @click="playPreviewNote(sample.midi, sample.dyn)"
             >
               <span class="muted">{{ sample.label }}</span>
               <code class="mono arr-tile-code">{{ sample.token }}</code>
-              <span class="mono muted arr-tile-sub">点击试听 · {{ sample.pitch }}</span>
+              <span class="mono muted arr-tile-sub">{{ t('gui.art.notePlay', { pitch: sample.pitch }) }}</span>
             </button>
           </div>
 
           <div class="arr-examples">
             <div class="arr-ex-box">
               <div class="arr-ex-head">
-                <span class="muted">分开写法（配歌词「汉皇重色思倾国」）</span>
+                <span class="muted">{{ t('example.gui.art.notSep') }}</span>
                 <button type="button" class="btn xs" @click="copyExampleText(activeNotationDoc.example)">
                   <IconSvg name="copy" :size="11" />
-                  <span>复制</span>
+                  <span>{{ t('gui.vw.copy') }}</span>
                 </button>
               </div>
               <pre class="mono arr-pre">{{ activeNotationDoc.example }}</pre>
             </div>
             <div class="arr-ex-box">
               <div class="arr-ex-head">
-                <span class="muted">带字内联写法（直接带歌词写一起）</span>
+                <span class="muted">{{ t('gui.art.notInl') }}</span>
                 <button type="button" class="btn xs" @click="copyExampleText(activeNotationDoc.inlineExample)">
                   <IconSvg name="copy" :size="11" />
-                  <span>复制</span>
+                  <span>{{ t('gui.vw.copy') }}</span>
                 </button>
               </div>
               <pre class="mono arr-pre">{{ activeNotationDoc.inlineExample }}</pre>
@@ -571,9 +611,9 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
             <table class="mini-tbl mod-tbl">
               <thead>
                 <tr>
-                  <th>常用写法</th>
-                  <th>示例</th>
-                  <th>说明</th>
+                  <th>{{ t('gui.art.csCol1') }}</th>
+                  <th>{{ t('gui.art.csCol2') }}</th>
+                  <th>{{ t('gui.art.csCol3') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -592,14 +632,14 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
           <div class="mod-sec-head">
             <div class="mod-sec-left">
               <IconSvg name="sparkles" :size="15" />
-              <strong>动手试试：8 种关键帧缓动节奏长啥样？</strong>
+              <strong>{{ t('gui.art.easeH') }}</strong>
             </div>
             <button type="button" class="btn xs primary" :disabled="easingPlaying" @click="playEasingMotion()">
               <IconSvg name="play" :size="12" />
-              <span>{{ easingPlaying ? '演示中…' : '8 档同时跑一遍' }}</span>
+              <span>{{ easingPlaying ? t('gui.art.easeRun') : t('gui.art.easeAll') }}</span>
             </button>
           </div>
-          <p class="muted arr-summary">点「8 档同时跑一遍」或点任意一行，看小滑块如何加速、急停、蓄力回拉或弹跳。</p>
+          <p class="muted arr-summary">{{ t('gui.art.easeSub') }}</p>
           <div class="ease-grid">
             <button
               v-for="opt in EASING_OPTIONS"
@@ -651,8 +691,8 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
       <section data-guide-part="tips" class="mod-bottom-grid selectable">
         <div v-if="module.tips.length" class="mod-tips-box">
           <div class="param-sec-title">
-            <span>实用小贴士</span>
-            <span class="mono muted">少踩坑</span>
+            <span>{{ t('gui.art.tipsH') }}</span>
+            <span class="mono muted">{{ t('gui.art.tipsTag') }}</span>
           </div>
           <div v-for="(tip, i) in module.tips" :key="i" class="mod-tip-item">
             <IconSvg name="info" :size="14" />
@@ -665,8 +705,8 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
 
         <div v-if="module.shortcuts.length" class="editorial-card mod-sc-card">
           <div class="param-sec-title">
-            <span>常用快捷键</span>
-            <span class="mono muted">顺手按键</span>
+            <span>{{ t('gui.art.scH') }}</span>
+            <span class="mono muted">{{ t('gui.art.scTag') }}</span>
           </div>
           <div v-for="row in module.shortcuts" :key="row[0]" class="mod-sc-row">
             <span class="mod-sc-desc">{{ row[0] }}</span>
@@ -703,7 +743,7 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
       >
         <summary>
           <IconSvg name="sliders" :size="13" />
-          <span>{{ module.advanced.title }}（进阶参考 · 可选展开）</span>
+          <span>{{ t('gui.art.advSum', { title: module.advanced.title }) }}</span>
         </summary>
         <div class="mod-adv-body">
           <ul v-if="module.advanced.items.length" class="mod-adv-ul">
@@ -712,34 +752,38 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
           <template v-if="advancedOpen && module.advanced.chartKey">
             <TechChart
               v-if="module.advanced.chartKey === 'mainSynthesisPhysics'"
-              title="塞音 [pʰa] 闭塞、爆发与发声过程曲线"
-              subtitle="直观查看嘴唇先闭紧、气压升高、除阻放气再振动声带的先后顺序"
-              badge="物理过程"
+              :title="t('gui.art.tc.mainT')"
+              :subtitle="t('gui.art.tc.mainSub')"
+              :badge="t('gui.art.tc.mainBadge')"
               :height="270"
+              :revision="chartRevision"
               :option-builder="buildMainPhysicsChart"
             />
             <TechChart
               v-else-if="module.advanced.chartKey === 'coarticulation'"
-              title="为什么「目标帧微调」不会产生爆音？"
-              subtitle="平滑过渡会在修改点左右柔和衔接，避免像硬改一格那样出现生硬跳变"
-              badge="平滑过渡"
+              :title="t('gui.art.tc.coartT')"
+              :subtitle="t('gui.art.tc.coartSub')"
+              :badge="t('gui.art.tc.coartBadge')"
               :height="265"
+              :revision="chartRevision"
               :option-builder="buildCoarticulationChart"
             />
             <TechChart
               v-else-if="module.advanced.chartKey === 'arrangerOverview'"
-              title="滑音 λ 数值对相邻音高过渡快慢的影响"
-              subtitle="数值越小滑音越柔和连绵（适合抒情慢歌），数值越大跳进越干脆利落"
-              badge="滑音 λ"
+              :title="t('gui.art.tc.arrT')"
+              :subtitle="t('gui.art.tc.arrSub')"
+              :badge="t('gui.art.tc.arrBadge')"
               :height="265"
+              :revision="chartRevision"
               :option-builder="buildArrangerGlideChart"
             />
             <TechChart
               v-else-if="module.advanced.chartKey === 'stageCinemaCurves'"
-              title="8 档关键帧缓动曲线对照"
-              subtitle="横轴是时间进度，纵轴是画面移动距离"
-              badge="缓动曲线"
+              :title="t('gui.art.tc.stageT')"
+              :subtitle="t('gui.art.tc.stageSub')"
+              :badge="t('gui.art.tc.stageBadge')"
               :height="265"
+              :revision="chartRevision"
               :option-builder="buildStageEasingChart"
             />
           </template>

@@ -7,6 +7,8 @@
  *   so real human recordings can be dropped in without touching source code.
  */
 
+import { currentLocale, ensureNamespace, t } from '@/i18n';
+
 export type OnboardingSampleSlotId = 'zh_spk_a' | 'zh_spk_b' | 'en_demo';
 
 export interface OnboardingAudioSlot {
@@ -19,10 +21,19 @@ export interface OnboardingAudioSlot {
   lang: 'zh' | 'en';
 }
 
+function proseText(key: string, fallback: string): string {
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
+  return t(key, undefined, fallback);
+}
+
 export const ONBOARDING_AUDIO_SLOTS: Record<OnboardingSampleSlotId, OnboardingAudioSlot> = {
   zh_spk_a: {
     id: 'zh_spk_a',
-    label: '春江花月夜 · 原声 A',
+    get label() {
+      return proseText('specimen.onboarding.zhSpkA', '春江花月夜 · 原声 A');
+    },
     filename: 'demo_zh_spkA.mp3',
     relativeUrl: 'onboarding/demo_zh_spkA.mp3',
     textGridUrl: 'onboarding/demo_zh_spkA.TextGrid',
@@ -31,7 +42,9 @@ export const ONBOARDING_AUDIO_SLOTS: Record<OnboardingSampleSlotId, OnboardingAu
   },
   zh_spk_b: {
     id: 'zh_spk_b',
-    label: '春江花月夜 · 女声 B',
+    get label() {
+      return proseText('specimen.onboarding.zhSpkB', '春江花月夜 · 女声 B');
+    },
     filename: 'demo_zh_spkB.mp3',
     relativeUrl: 'onboarding/demo_zh_spkB.mp3',
     textGridUrl: 'onboarding/demo_zh_spkB.TextGrid',
@@ -40,7 +53,9 @@ export const ONBOARDING_AUDIO_SLOTS: Record<OnboardingSampleSlotId, OnboardingAu
   },
   en_demo: {
     id: 'en_demo',
-    label: '英语对照 · Spring River',
+    get label() {
+      return proseText('onboarding.sample.enDemo', '英语对照 · Spring River');
+    },
     filename: 'demo_en.mp3',
     relativeUrl: 'onboarding/demo_en.mp3',
     transcript: 'The spring river meets the sea, and the bright moon rises with the tide.',
@@ -48,14 +63,23 @@ export const ONBOARDING_AUDIO_SLOTS: Record<OnboardingSampleSlotId, OnboardingAu
   },
 };
 
+export function getLocalizedOnboardingAudioSlot(id: OnboardingSampleSlotId): OnboardingAudioSlot {
+  const slot = ONBOARDING_AUDIO_SLOTS[id];
+  return { ...slot, label: slot.label };
+}
+
 export const CONTINUUM_REAL_PAIR_SAMPLES = {
   sideA: {
-    label: '汉语「算」[swan⁵¹]',
+    get label() {
+      return proseText('specimen.onboarding.continuumSideA', '汉语「算」[swan⁵¹]');
+    },
     filename: 'suan_mandarin.mp3',
     relativeUrl: 'prewarm/suan_mandarin.mp3',
   },
   sideB: {
-    label: '英语「swan」[swɒn]',
+    get label() {
+      return proseText('onboarding.sample.continuumSideB', '英语「swan」[swɒn]');
+    },
     filename: 'swan_english.mp3',
     relativeUrl: 'prewarm/swan_english.mp3',
   },

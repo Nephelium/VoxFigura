@@ -1,5 +1,8 @@
 # VoxFigura 全栈技术与开源复现指南
 
+> **English:** Full-stack technical report and open-source reproducibility guide documenting the VoxFigura Core model lineage (`Vox2Tract`, `Tract2Vox`, `IPA2Tract`, `Vox2Spk`, `Tract2Area-Proxy`), dataset pipelines, and training lessons (canonical text below in Simplified Chinese). Root README: [English](../README.md) · [简体中文](../README.zh-CN.md) · [日本語](../README.ja.md) · Glossary: [i18n-glossary.md](./i18n-glossary.md).
+> **日本語:** VoxFigura Core モデル系譜（`Vox2Tract`・`Tract2Vox`・`IPA2Tract`・`Vox2Spk`・`Tract2Area-Proxy`）、データ構築パイプラインおよび学習知見をまとめたフルスタック技術・再現ガイドです（正本は下記の簡体字中国語本文）。ルート README：[日本語](../README.ja.md) · [English](../README.md) · [简体中文](../README.zh-CN.md) · 用語集：[i18n-glossary.md](./i18n-glossary.md)。
+
 > 覆盖 **VoxFigura · IPA · Glottis · Vocal Tract** 整库开源架构与 **VoxFigura Core** 全系自研模型：**Vox2Tract**（声道反演 `-Large/-Lite/-PR`）、**Tract2Vox**（真人声道声码器 `-Large/-Lite`）、**IPA2Tract**（协同构音轨迹规划 `-Lite`）、**Vox2Spk**（轻量音色编码器 `-Lite`）、训练代理 **Tract2Feat-Proxy / Tract2Area-Proxy** 与一代 22 维历史基线，以及完整数据工程、可打包应用模块和研发全程踩坑实录。官方命名规范总览参阅 [CODING_STANDARDS.md §1](./CODING_STANDARDS.md)。
 
 ---

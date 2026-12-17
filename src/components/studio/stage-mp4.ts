@@ -6,6 +6,7 @@ import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { measureAudioBufferPeak } from '@/data/voice-renderer';
 import { publicAssetUrl } from '@/utils/asset-url';
+import { t } from '@/i18n';
 
 export interface StageExportRange {
   startSmp: number;
@@ -57,7 +58,7 @@ export async function mixTimeline(sound: readonly StageAudioPart[], length: numb
 }
 async function checked(url: string,signal:AbortSignal,body?:Blob) {
   const r = await fetch(url,{method:'POST',body,signal});
-  if (!r.ok) throw new Error((await r.json().catch(()=>({}))).hint || '本地视频编码服务未完成请求');
+  if (!r.ok) throw new Error((await r.json().catch(()=>({}))).hint || t('studio.mp4.errEncodeService'));
   return r;
 }
 
@@ -81,7 +82,7 @@ async function retryUpload<T>(
       const response = await fetch(url, { method: 'POST', body, signal: deadline });
       if (!response.ok) {
         const issue = await response.json().catch(() => ({}));
-        throw new ExportResponseError(issue.hint || '本地视频编码服务未完成请求', issue.retryable === true ||
+        throw new ExportResponseError(issue.hint || t('studio.mp4.errEncodeService'), issue.retryable === true ||
           (response.status === 500 && !issue.hint) || [408, 425, 429, 502, 503, 504].includes(response.status));
       }
       return await read(response);
@@ -92,11 +93,11 @@ async function retryUpload<T>(
       if (attempt < 5) await new Promise(resolve => setTimeout(resolve, 200 * 2 ** attempt));
     }
   }
-  throw new Error('本地视频编码连接连续中断，请重试导出', { cause: failure });
+  throw new Error(t('studio.mp4.errConnectionLost'), { cause: failure });
 }
 
 function jpeg(canvas:HTMLCanvasElement):Promise<Blob> {
-  return new Promise((resolve,reject)=>canvas.toBlob(b=>b ? resolve(b) : reject(new Error('画面无法编码')),'image/jpeg',.93));
+  return new Promise((resolve,reject)=>canvas.toBlob(b=>b ? resolve(b) : reject(new Error(t('studio.mp4.errFrameEncode'))),'image/jpeg',.93));
 }
 export async function renderStageBrowserMp4(
   project: VcProject,
@@ -112,11 +113,11 @@ export async function renderStageBrowserMp4(
   const issue = visualLimit(project, clips);
   if (issue) throw new Error(issue);
   const fullEnd = Math.max(0, ...clips.map(c => c.endSmp));
-  if (!fullEnd) throw new Error('时间线没有片段');
+  if (!fullEnd) throw new Error(t('studio.movie.errEmptyTimeline'));
   const rangeStart = Math.max(0, Math.min(fullEnd, Math.round(range?.startSmp ?? 0)));
   const rangeEnd = Math.max(rangeStart, Math.min(fullEnd, Math.round(range?.endSmp ?? fullEnd)));
   const spanSmp = rangeEnd - rangeStart;
-  if (spanSmp <= 0) throw new Error('所选导出区间时长无效');
+  if (spanSmp <= 0) throw new Error(t('studio.movie.errInvalidRange'));
 
   await prepareScene(project, clips);
   const audioBuffer = await mixTimelineBuffer(sound, spanSmp, rangeStart);
@@ -184,11 +185,11 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
   const issue = visualLimit(project,clips);
   if (issue) throw new Error(issue);
   const fullEnd = Math.max(0,...clips.map(c=>c.endSmp));
-  if (!fullEnd) throw new Error('时间线没有片段');
+  if (!fullEnd) throw new Error(t('studio.movie.errEmptyTimeline'));
   const rangeStart = Math.max(0, Math.min(fullEnd, Math.round(range?.startSmp ?? 0)));
   const rangeEnd = Math.max(rangeStart, Math.min(fullEnd, Math.round(range?.endSmp ?? fullEnd)));
   const spanSmp = rangeEnd - rangeStart;
-  if (spanSmp <= 0) throw new Error('所选导出区间时长无效');
+  if (spanSmp <= 0) throw new Error(t('studio.movie.errInvalidRange'));
   await prepareScene(project,clips);
   const mix = await mixTimeline(sound, spanSmp, rangeStart);
   signal.throwIfAborted();
@@ -244,7 +245,7 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
         30000,
         async response => {
           const ack = await response.json();
-          if (ack.next !== expected) throw new ExportResponseError('视频编码器返回了错误的帧位置', false);
+          if (ack.next !== expected) throw new ExportResponseError(t('studio.mp4.errWrongFrameIndex'), false);
           return ack.next as number;
         },
       );
@@ -259,7 +260,7 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
     const digest = mix ? '&sha256=' + await sha256(mix) : '';
     const result=await retryUpload(base+'/finish?frames='+frames+'&sound='+(mix?'1':'0')+digest,signal,mix,180000,async response => {
       const blob = await response.blob();
-      if (!blob.size || !blob.type.startsWith('video/mp4')) throw new ExportResponseError('本地编码没有返回 MP4 成片', false);
+      if (!blob.size || !blob.type.startsWith('video/mp4')) throw new ExportResponseError(t('studio.mp4.errNoMp4Returned'), false);
       return blob;
     });
     progress(1);

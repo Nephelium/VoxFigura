@@ -24,6 +24,7 @@ import {
   tractRecordToArray19,
 } from '@/stores/workbench';
 import type { RasterCardImage } from './blocks/acoustic-blocks';
+import { t } from '@/i18n';
 
 export const DEFAULT_CONTINUUM_VIEWBOX = '-5.85 -3.05 15.15 12.35';
 
@@ -333,7 +334,7 @@ export async function resolveIpaRichAsset(
   return {
     symbol: snap?.symbol || entry?.display || targetSym || 'χ',
     system,
-    nameZh: snap?.nameZh || entry?.nameZh || '标准国际音标构型',
+    nameZh: snap?.nameZh || entry?.nameZh || t('card.canvas.ipaDefaultName'),
     nameEn: snap?.nameEn || entry?.nameEn || 'International Phonetic Alphabet',
     section: snap?.section || entry?.section || 'ipa',
     codePoints: snap?.codePoints?.length ? snap.codePoints : (entry?.codePoints ?? []),
@@ -482,9 +483,9 @@ export async function resolveContinuumCardAsset(opts: {
   let dualAxis = false;
   let columns = 5;
   let rows = 1;
-  let labelA = opts.labelA || '端点 A';
+  let labelA = opts.labelA || t('card.canvas.continuumEndpointA');
   let ipaA = cleanSymbol(opts.ipaA) || 'i';
-  let labelB = opts.labelB || '端点 B';
+  let labelB = opts.labelB || t('card.canvas.continuumEndpointB');
   let ipaB = cleanSymbol(opts.ipaB) || 'u';
 
   if (snap?.cells?.length) {
@@ -508,9 +509,9 @@ export async function resolveContinuumCardAsset(opts: {
     const startEx = sameAB ? ptbI.extras : opts.extrasA;
     const endEx = sameAB ? ptbU.extras : opts.extrasB;
     if (sameAB) {
-      labelA = '前高元音 [i]';
+      labelA = t('card.canvas.continuumFrontHighI');
       ipaA = 'i';
-      labelB = '后高圆唇 [u]';
+      labelB = t('card.canvas.continuumBackHighU');
       ipaB = 'u';
     }
     const va = tractRecordToArray19(startParams);

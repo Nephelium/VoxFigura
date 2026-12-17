@@ -3,6 +3,7 @@ import { computed, onMounted, ref, useId } from 'vue';
 import { DEEPSEEK_API_BASE, isDeepSeekApiBase } from '@/data/deepseek';
 import { hostedAiStatus, refreshHostedAiStatus } from '@/data/hosted-ai';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   externalMode?: boolean;
@@ -16,12 +17,13 @@ const deepSeekAsr = ref(store.deepSeekAsrEnabled.value);
 const isDeepSeek = computed(() => isDeepSeekApiBase(base.value));
 const asrHelpId = useId();
 const deepSeekChatModel = 'deepseek-flash';
-const error = ref('');
-const presets = [
-  { name: 'DeepSeek', url: DEEPSEEK_API_BASE },
-  { name: 'OpenAI', url: 'https://api.openai.com/v1' },
-  { name: '自定义', url: '' },
-];
+const errorKey = ref('');
+const error = computed(() => (errorKey.value ? t(errorKey.value) : ''));
+const presets = computed(() => [
+  { id: 'deepseek', name: 'DeepSeek', url: DEEPSEEK_API_BASE },
+  { id: 'openai', name: 'OpenAI', url: 'https://api.openai.com/v1' },
+  { id: 'custom', name: t('common.custom'), url: '' },
+]);
 
 const hostedFreeReady = computed(() =>
   !store.aiToolsApiKey.value.trim() && hostedAiStatus.value.available && hostedAiStatus.value.remaining > 0,
@@ -40,7 +42,7 @@ function choose(baseUrl: string) {
   base.value = baseUrl;
   key.value = '';
   model.value = baseUrl === DEEPSEEK_API_BASE ? deepSeekChatModel : '';
-  error.value = '';
+  errorKey.value = '';
 }
 
 function save() {
@@ -50,34 +52,34 @@ function save() {
     if (!(endpoint.protocol === 'https:' || local && endpoint.protocol === 'http:') ||
       endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error();
   } catch {
-    error.value = '请输入 HTTPS 服务地址。本机服务也可使用 HTTP。';
+    errorKey.value = 'ai.connection.errInvalidUrl';
     return;
   }
   const modelId = model.value.trim() || (isDeepSeek.value ? deepSeekChatModel : '');
   if (!modelId || !key.value.trim()) {
-    error.value = '请填写模型 ID 和 API Key。';
+    errorKey.value = 'ai.connection.errMissingFields';
     return;
   }
   model.value = modelId;
   store.setAiToolsCredentials(base.value, key.value, modelId, deepSeekAsr.value);
-  error.value = '';
-  store.pushToast('模型连接配置已保存', 'success');
+  errorKey.value = '';
+  store.pushToast(t('ai.connection.savedToast'), 'success');
   emit('saved');
 }
 
 function forget() {
   key.value = '';
   store.setAiToolsCredentials(store.aiToolsBaseUrl.value, '', store.aiToolsModel.value);
-  store.pushToast('已清除本页密钥', 'info');
+  store.pushToast(t('ai.connection.clearedToast'), 'info');
 }
 </script>
 
 <template>
   <div class="model-config-wrap">
-    <div class="config-presets seg" aria-label="模型服务商">
+    <div class="config-presets seg" :aria-label="t('ai.connection.providersLabel')">
       <button
         v-for="item in presets.slice(0, 2)"
-        :key="item.name"
+        :key="item.id"
         type="button"
         :class="{ active: !props.externalMode && base === item.url }"
         @click="choose(item.url)"
@@ -96,27 +98,29 @@ function forget() {
     <slot v-if="props.externalMode" name="external-panel" />
     <form v-else class="model-config" @submit.prevent="save">
       <p v-if="hostedFreeReady" class="hosted-free-banner" role="status">
-        当前默认已连接 {{ hostedAiStatus.providerName }}（<code>{{ hostedAiStatus.model }}</code>）免登录免费体验，今日剩余
-        <strong>{{ hostedAiStatus.remaining }} / {{ hostedAiStatus.limit }}</strong> 次。如需更高额度或自选其他模型，可填写下方个人 API Key。
+        {{ t('ai.connection.hostedReady', {
+          provider: hostedAiStatus.providerName,
+          model: hostedAiStatus.model,
+          remaining: hostedAiStatus.remaining,
+          limit: hostedAiStatus.limit,
+        }) }}
       </p>
       <p v-else-if="hostedFreeExhausted" class="hosted-free-banner is-exhausted" role="status">
-        今日免登录免费 AI 对话额度（{{ hostedAiStatus.limit }} 次/日）已用完，请填写您自己的 API Key 继续使用。
+        {{ t('ai.connection.hostedExhausted', { limit: hostedAiStatus.limit }) }}
       </p>
-      <label>服务地址 <input v-model="base" class="inp mono" type="url" autocomplete="off" required placeholder="https://…/v1" @input="key = ''" /></label>
-      <label>模型 ID <input v-model="model" class="inp mono" autocomplete="off" :required="!isDeepSeek" :placeholder="isDeepSeek ? deepSeekChatModel : '填写平台提供的模型 ID'" /></label>
-      <label>API Key <input v-model="key" class="inp mono" type="password" autocomplete="off" spellcheck="false" required placeholder="输入此服务的 API Key" /></label>
+      <label>{{ t('ai.connection.baseUrl') }} <input v-model="base" class="inp mono" type="url" autocomplete="off" required placeholder="https://…/v1" @input="key = ''" /></label>
+      <label>{{ t('ai.connection.modelId') }} <input v-model="model" class="inp mono" autocomplete="off" :required="!isDeepSeek" :placeholder="isDeepSeek ? deepSeekChatModel : t('ai.connection.modelPlaceholder')" /></label>
+      <label>{{ t('ai.connection.apiKey') }} <input v-model="key" class="inp mono" type="password" autocomplete="off" spellcheck="false" required :placeholder="t('ai.connection.apiKeyPlaceholder')" /></label>
       <label class="asr-option">
         <input v-model="deepSeekAsr" type="checkbox" :disabled="!isDeepSeek" :aria-describedby="asrHelpId" />
-        用 DeepSeek 自动识别声道重建的参考文本
+        {{ t('ai.connection.deepseekAsr') }}
       </label>
-      <p :id="asrHelpId">{{ isDeepSeek
-        ? '启用后，点击「自动识别文本」会将当前录音发送给 DeepSeek，按音频时长计费。'
-        : '选择 DeepSeek 并填写 API Key 即可启用云端语音识别。' }}</p>
-      <p>支持 Chat Completions 兼容接口。密钥仅保留在当前页面内存中，刷新后需要重新输入。</p>
+      <p :id="asrHelpId">{{ isDeepSeek ? t('ai.connection.deepseekAsrHint') : t('ai.connection.deepseekAsrDisabledHint') }}</p>
+      <p>{{ t('ai.connection.compatNote') }}</p>
       <p v-if="error" class="config-error" role="alert">{{ error }}</p>
       <div class="config-actions">
-        <button class="btn primary sm" type="submit">保存配置</button>
-        <button v-if="store.aiToolsApiKey.value" class="btn sm" type="button" @click="forget">清除密钥</button>
+        <button class="btn primary sm" type="submit">{{ t('ai.connection.save') }}</button>
+        <button v-if="store.aiToolsApiKey.value" class="btn sm" type="button" @click="forget">{{ t('ai.connection.clearKey') }}</button>
       </div>
     </form>
   </div>

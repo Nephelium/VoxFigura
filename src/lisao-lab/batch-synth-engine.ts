@@ -33,6 +33,7 @@ import {
 } from './speech-plan';
 import type { CustomVarietyMatch, ParsedCustomSentence } from './lexicon-hub';
 import type { PackedStageFrame } from './tract-frame-packer';
+import { getActiveLabLang, labT } from './lab-i18n';
 import type {
   LabPlannerVtlRequest,
   LabPlannerVtlResponse,
@@ -178,7 +179,7 @@ export interface CustomBatchSynthEngineDeps {
 }
 
 class BatchCancelledError extends Error {
-  constructor(message = '批量合成已取消') {
+  constructor(message = labT('errBatchCancelled')) {
     super(message);
     this.name = 'BatchCancelledError';
   }
@@ -261,12 +262,12 @@ class WorkerRpcClient<TReq extends { readonly id: number }, TRes extends { reado
       } else {
         const errMsg = 'error' in msg && typeof (msg as { error?: unknown }).error === 'string'
           ? (msg as { error: string }).error
-          : 'Worker 执行失败';
+          : labT('errWorkerFailed');
         entry.reject(new Error(errMsg));
       }
     };
     this.worker.onerror = (event: ErrorEvent) => {
-      const message = event?.message || 'Worker 运行时异常';
+      const message = event?.message || labT('errWorkerRuntime');
       this.failAll(new Error(message));
     };
   }
@@ -277,7 +278,7 @@ class WorkerRpcClient<TReq extends { readonly id: number }, TRes extends { reado
 
   call<TBody extends Omit<TReq, 'id'>>(body: TBody, transfer?: Transferable[]): Promise<TRes> {
     if (this.terminated) {
-      return Promise.reject(new BatchCancelledError('Worker 已终止'));
+      return Promise.reject(new BatchCancelledError(labT('errWorkerTerminated')));
     }
     const id = this.nextId++;
     return new Promise<TRes>((resolve, reject) => {
@@ -296,7 +297,7 @@ class WorkerRpcClient<TReq extends { readonly id: number }, TRes extends { reado
     });
   }
 
-  terminate(reason = 'Worker 已终止'): void {
+  terminate(reason = labT('errWorkerTerminated')): void {
     if (this.terminated) return;
     this.terminated = true;
     try {
@@ -445,7 +446,7 @@ export class CustomBatchSynthEngine {
       this.phase = 'cancelled';
       run.notify();
     }
-    this.terminateAllWorkers('批量合成已取消');
+    this.terminateAllWorkers(labT('errBatchCancelled'));
   }
 
   dispose(): void {
@@ -464,10 +465,10 @@ export class CustomBatchSynthEngine {
     opts: BatchSynthOptions,
   ): Promise<BatchSynthResult> {
     if (this.disposed) {
-      throw new Error('CustomBatchSynthEngine 已释放，无法启动新批次。');
+      throw new Error(labT('errEngineDisposed'));
     }
     if (this.activeRun && !this.activeRun.cancelled) {
-      throw new Error('当前已有正在运行的批量合成任务，请先取消或等待完成。');
+      throw new Error(labT('errBatchBusy'));
     }
 
     const appBase = resolveAppAssetsBase(opts.appBase);
@@ -595,7 +596,7 @@ export class CustomBatchSynthEngine {
         emitProgress();
       };
 
-      emitProgress('正在预加载并校验模型资源…');
+      emitProgress(labT('progEnginePreload'));
       const [, embedding] = await Promise.all([
         this.deps.preloadAssets(LAB_REQUIRED_PRELOAD_ASSETS, {
           appBase,
@@ -614,7 +615,7 @@ export class CustomBatchSynthEngine {
 
       // ── Phase 2: Concurrent warmup of 1 PlannerVtlWorker + W VocoderWorkers ──
       this.phase = 'warmup';
-      emitProgress(`正在并行预热 1 个声道规划线程与 ${workerPlan.vocoderWorkers} 个声码器线程…`);
+      emitProgress(labT('progEngineWarmup', { workers: workerPlan.vocoderWorkers }));
 
       const plannerClient = await this.ensurePlannerClient(appBase);
       if (run.cancelled) {
@@ -637,13 +638,15 @@ export class CustomBatchSynthEngine {
       );
       this.vocoderClients = vocoderClients;
 
+      const activeLang = getActiveLabLang();
       await Promise.all([
-        plannerClient.call({ op: 'init', appBase }),
+        plannerClient.call({ op: 'init', appBase, lang: activeLang }),
         ...vocoderClients.map((client) =>
           client.call({
             op: 'init',
             appBase,
             numThreads: workerPlan.threadsPerWorker,
+            lang: activeLang,
           }),
         ),
       ]);
@@ -688,7 +691,7 @@ export class CustomBatchSynthEngine {
             });
             if (run.cancelled) break;
             if (!reply.ok || reply.op !== 'plan') {
-              throw new Error('声道规划 Worker 返回了异常响应。');
+              throw new Error(labT('errPlannerReply'));
             }
             plannedCount++;
             plannedQueue.push({
@@ -777,7 +780,7 @@ export class CustomBatchSynthEngine {
 
               if (run.cancelled) break;
               if (!reply.ok || reply.op !== 'render') {
-                throw new Error('声码器 Worker 返回了异常响应。');
+                throw new Error(labT('errVocoderReply'));
               }
 
               const geom: CustomSynthesizedGeom = {
@@ -867,7 +870,7 @@ export class CustomBatchSynthEngine {
     emitProgress: (msg?: string) => void,
   ): BatchSynthResult {
     this.phase = 'cancelled';
-    emitProgress('已取消批量合成');
+    emitProgress(labT('errBatchCancelled'));
     return {
       status: 'cancelled',
       completed,

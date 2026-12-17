@@ -5,6 +5,7 @@ import {
   selectSpeakerReference, speakerReferenceBusy, speakerReferenceId, speakerReferenceLabelById,
   speakerReferenceMedianF0Hz, speakerReferenceName, speakerReferenceOptions,
 } from '@/data/synthesis-speaker';
+import { t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const props = withDefaults(defineProps<{
@@ -27,13 +28,14 @@ const activeName = computed(() => (isControlled.value ? speakerReferenceLabelByI
 
 const selectTitle = computed(() => {
   if (isControlled.value) {
-    const prefix = props.scopeLabel ? `${props.scopeLabel}的说话人音色` : '当前轨道说话人音色';
-    return `${prefix}：「${activeName.value}」（仅作用于本轨神经合成）`;
+    return props.scopeLabel
+      ? t('speakerRef.scopedTrackTooltip', { scope: props.scopeLabel, name: activeName.value })
+      : t('speakerRef.trackTooltip', { name: activeName.value });
   }
   const f0 = speakerReferenceMedianF0Hz.value;
   return f0 !== null
-    ? `当前参考声纹为「${speakerReferenceName.value}」（自动匹配参考基频约 ${Math.round(f0)} Hz），用于神经合成`
-    : `当前参考声纹为「${speakerReferenceName.value}」，用于神经合成`;
+    ? t('speakerRef.globalTooltipWithF0', { name: speakerReferenceName.value, f0: Math.round(f0) })
+    : t('speakerRef.globalTooltip', { name: speakerReferenceName.value });
 });
 
 async function choose(value: string | number) {
@@ -46,14 +48,17 @@ async function choose(value: string | number) {
     await selectSpeakerReference(nextId);
     if (speakerReferenceId.value !== 'default' && speakerReferenceMedianF0Hz.value !== null) {
       store.pushToast(
-        `已切换参考声纹「${speakerReferenceName.value}」，自动匹配基频约 ${Math.round(speakerReferenceMedianF0Hz.value)} Hz`,
+        t('speakerRef.switchedWithF0', {
+          name: speakerReferenceName.value,
+          f0: Math.round(speakerReferenceMedianF0Hz.value),
+        }),
         'info',
         2600,
       );
     }
   }
   catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '无法读取所选声纹', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('speakerRef.readFailed'), 'warning');
   }
 }
 </script>
@@ -64,7 +69,7 @@ async function choose(value: string | number) {
     :options="speakerReferenceOptions"
     :size="size"
     :disabled="disabled || speakerReferenceBusy"
-    aria-label="参考声纹"
+    :aria-label="t('speakerRef.aria')"
     :title="selectTitle"
     @update:model-value="choose"
   />

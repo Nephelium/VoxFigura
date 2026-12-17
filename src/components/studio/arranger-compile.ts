@@ -20,6 +20,7 @@ import { countPreBeatOnsetSegments, resolveArrangerSegmentTiming } from './arran
 import { resolveUserPhoneTimingInput, type ResolvedUserPhoneTiming } from './arranger-phone-timing';
 import { isConsonantFloorActive, type ConsonantFloorConfig } from '@/data/consonant-timing';
 import { speechStopTiming } from '@/data/speech-timing';
+import { t } from '@/i18n';
 
 export interface ReconstructedSyllableSpan {
   text: string;
@@ -100,9 +101,9 @@ function matchingUserLexicon(row: ArrangementRoll['voice']['rows'][number], phon
 
 export function compileArrangement(roll: ArrangementRoll, options: ArrangementOptions): { clip: Clip; issue?: never } | { clip?: never; issue: string } {
   const first = roll.notes[0];
-  if (!roll.ok || !first) return { issue: roll.issueMsg || '请输入与歌词对应的简谱' };
-  if (roll.notes.some(note => !isValidF0Hz(note.hz))) return { issue: '简谱音高须为有限正数 (> 0 Hz)' };
-  if (roll.notes.some(note => note.pressurePa < PRESSURE_LIMIT_PA.min || note.pressurePa > PRESSURE_LIMIT_PA.max)) return { issue: '简谱力度超出 0–1600 Pa' };
+  if (!roll.ok || !first) return { issue: roll.issueMsg || t('studio.compile.needScore') };
+  if (roll.notes.some(note => !isValidF0Hz(note.hz))) return { issue: t('studio.compile.invalidPitch') };
+  if (roll.notes.some(note => note.pressurePa < PRESSURE_LIMIT_PA.min || note.pressurePa > PRESSURE_LIMIT_PA.max)) return { issue: t('studio.compile.pressureRange') };
   const damping = assertInRange('damping_per_s', options.dampingRate, PORTAMENTO_RATE.min, PORTAMENTO_RATE.max, '1/s');
   if (!damping.ok) return { issue: damping.error.hint };
   const renderBreath = options.renderBreath !== false;
@@ -122,11 +123,11 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       return mapped === undefined ? null : { ...note, rowIdx: mapped };
     })
     .filter((note): note is ArrangementRoll['notes'][number] => note !== null);
-  if (!activeRows.length || !activeNotes.length) return { issue: '没有可合成的音节' };
+  if (!activeRows.length || !activeNotes.length) return { issue: t('studio.compile.noSyllables') };
 
   const groups: ArrangementRoll['notes'][] = activeRows.map(() => []);
   for (const note of activeNotes) groups[note.rowIdx]?.push(note);
-  if (groups.some(group => !group.length)) return { issue: '简谱与歌词未逐音节对齐' };
+  if (groups.some(group => !group.length)) return { issue: t('studio.compile.notAligned') };
   const isBreathRow = activeRows.map((row) => Boolean(row.breath || /^br$/iu.test(row.char.trim())));
   const isMutedRow = activeRows.map((row, idx) => !isBreathRow[idx] && Boolean(row.mutedSilence));
   const isMissingRow = activeRows.map((row, idx) => !isBreathRow[idx] && !isMutedRow[idx] && !row.ipa.trim());
@@ -141,7 +142,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
   });
   if (!options.allowMissingIpaPlaceholder) {
     const unread = phonesByRow.findIndex(phones => !phones.length);
-    if (unread >= 0) return { issue: '请填写「' + activeRows[unread].char + '」的 IPA' };
+    if (unread >= 0) return { issue: t('studio.compile.fillIpa', { char: activeRows[unread].char }) };
   }
   const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] || isMutedRow[idx] || isMissingRow[idx] ? undefined : matchingUserLexicon(row, phonesByRow[idx], options.readingStandard)));
   const { clipId, speakerId, speaker, bpm, tonic, language = 'cmn', referenceHz, leadEnabled, leadMs, biasMs, dampingRate, vibrato } = options;

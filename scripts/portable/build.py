@@ -578,6 +578,7 @@ def build(edition: str, offline: bool, stage_only: bool) -> None:
     subprocess.run([node, str(ROOT / "node_modules/vite/bin/vite.js"), "build", "--mode", edition,
                     "--outDir", str(web)], cwd=ROOT, env={**os.environ, "VOCALCUT_PORTABLE": "1"}, check=True)
     subprocess.run([node, "scripts/check-edition.mjs", edition, str(web)], cwd=ROOT, check=True)
+    subprocess.run([node, "scripts/check-i18n.mjs", "--build", str(web)], cwd=ROOT, check=True)
     stage_application(stage, web, lock, edition)
     runtimes = stage_runtime(stage, lock, offline)
     subprocess.run([str(stage / "runtime/python/python.exe"), "-B", "-X", "utf8",

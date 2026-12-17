@@ -10,7 +10,8 @@ import {
   unreadAnnouncementCount,
 } from '@/data/app-announcements';
 import { activeWorkspaceBackground, workspaceIconUrl } from '@/data/workspace-images';
-import { EditionCardHeaderAction, exploreLabel, initialWorkspace } from '@vocalcut/edition';
+import { EditionCardHeaderAction, getExploreLabel, initialWorkspace } from '@vocalcut/edition';
+import { currentLocale, setLocale, SUPPORTED_LOCALES, t, type AppLocale } from '@/i18n';
 import {
   WORKBENCH_NAV_ITEMS,
   isWorkbenchNavActive,
@@ -37,7 +38,15 @@ import SkinPreviewThumb from './SkinPreviewThumb.vue';
 
 const store = useWorkbenchStore();
 const onboarding = useOnboardingStore();
-const menu = ref<'appearance' | 'help' | null>(null);
+const menu = ref<'appearance' | 'lang' | 'help' | null>(null);
+const shortLocaleCode = computed(() => t('lang.short'));
+
+async function onSelectLocale(code: AppLocale): Promise<void> {
+  menu.value = null;
+  if (currentLocale.value === code) return;
+  await setLocale(code);
+  store.pushToast(t('lang.switched'), 'info', 2000);
+}
 
 const currentGuideModuleId = computed(() => {
   if (cardStudioOpen.value || store.exportModalWorkspace.value === 'explore') return 'card' as const;
@@ -48,15 +57,15 @@ const currentGuideModuleId = computed(() => {
 
 const helpButtonTitle = computed(() => {
   if (hasUpdate.value && latestRelease.value && hasUnreadAnnouncements.value) {
-    return `帮助与关于（发现新版本 v${latestRelease.value.version}，${unreadAnnouncementCount.value} 条未读公告）`;
+    return t('topbar.helpTitleBoth', { version: latestRelease.value.version, count: unreadAnnouncementCount.value });
   }
   if (hasUpdate.value && latestRelease.value) {
-    return `帮助与关于（发现新版本 v${latestRelease.value.version}）`;
+    return t('topbar.helpTitleUpdate', { version: latestRelease.value.version });
   }
   if (hasUnreadAnnouncements.value) {
-    return `帮助与关于（${unreadAnnouncementCount.value} 条未读公告）`;
+    return t('topbar.helpTitleUnread', { count: unreadAnnouncementCount.value });
   }
-  return '帮助与关于';
+  return t('topbar.helpTitlePlain');
 });
 
 function openCurrentPageGuide(): void {
@@ -125,7 +134,7 @@ async function toggleFullscreen() {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await document.documentElement.requestFullscreen();
   } catch {
-    store.pushToast('浏览器未允许全屏，可使用 F11。', 'info');
+    store.pushToast(t('topbar.fullscreenBlocked'), 'info');
   }
 }
 
@@ -155,14 +164,14 @@ async function onCloseWindow(): Promise<void> {
 
 const isTopNav = computed(() => store.navPlacement.value === 'top');
 const isDarkMode = computed(() => store.resolvedColorMode.value === 'dark');
-const colorModeActionLabel = computed(() => isDarkMode.value ? '切换为浅色模式' : '切换为深色模式');
-const brandHomeTitle = computed(() =>
-  store.activeOverlay.value !== 'none'
-    ? '返回工作台'
-    : initialWorkspace === 'explore' && exploreLabel
-      ? `返回${exploreLabel}`
-      : '返回首页',
-);
+const colorModeActionLabel = computed(() => (isDarkMode.value ? t('topbar.switchToLight') : t('topbar.switchToDark')));
+const brandHomeTitle = computed(() => {
+  if (store.activeOverlay.value !== 'none') return t('topbar.backToWorkbench');
+  if (initialWorkspace === 'explore') {
+    return t('topbar.backToExplore', { label: getExploreLabel() });
+  }
+  return t('topbar.backToHome');
+});
 
 function onBrandHomeClick(): void {
   menu.value = null;
@@ -197,12 +206,12 @@ const chineseFontOptions: SelectOption[] = CHINESE_FONTS.map((f) => ({
   label: f.label,
 }));
 
-const FONT_SIZE_PRESETS = [
-  { label: '紧凑 11', value: 11 },
-  { label: '标准 12', value: 12 },
-  { label: '舒适 13.5', value: 13.5 },
-  { label: '大字 15', value: 15 },
-] as const;
+const fontSizePresets = computed(() => [
+  { label: t('topbar.fontSizePresetCompact'), value: 11 },
+  { label: t('topbar.fontSizePresetStandard'), value: 12 },
+  { label: t('topbar.fontSizePresetComfort'), value: 13.5 },
+  { label: t('topbar.fontSizePresetLarge'), value: 15 },
+] as const);
 
 const fontSizeFill = computed(() => {
   const pct = ((store.interfaceFonts.value.fontSizePx - 11) / 5) * 100;
@@ -275,7 +284,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Center Unified Workspace Navigation (visible when docked to top) -->
-    <nav v-if="isTopNav" class="workspace-tabs" data-tour="nav-top" aria-label="工作台导航">
+    <nav v-if="isTopNav" class="workspace-tabs" data-tour="nav-top" :aria-label="t('nav.ariaLabel')">
       <div class="workspace-tabs-scroll">
         <button
           v-for="item in WORKBENCH_NAV_ITEMS"
@@ -294,8 +303,8 @@ onBeforeUnmount(() => {
         :href="APP_REPO_URL"
         target="_blank"
         rel="noopener noreferrer"
-        :title="`GitHub 开源仓库 · ${APP_REPO_URL}`"
-        :aria-label="`GitHub 开源仓库 ${APP_REPO_SLUG}`"
+        :title="t('app.githubRepoTitle', { url: APP_REPO_URL })"
+        :aria-label="t('app.githubRepoAria', { slug: APP_REPO_SLUG })"
       >
         <NavArtwork item="github" toolbar theme-tint />
         <span class="nav-github-label">GitHub</span>
@@ -303,8 +312,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="nav-dock-toggle"
-        title="将导航按钮移回左侧"
-        aria-label="将导航按钮移回左侧"
+        :title="t('nav.dockLeft')"
+        :aria-label="t('nav.dockLeft')"
         @click="store.setLayoutPrefs({ navPlacement: 'left' })"
       >
         <NavArtwork item="dock-toggle" toolbar />
@@ -316,8 +325,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="hdr-icon-btn"
-        title="撤销 Ctrl+Z"
-        aria-label="撤销"
+        :title="t('topbar.undoTitle')"
+        :aria-label="t('topbar.undoAria')"
         :disabled="!store.canUndo.value"
         @click="store.undo()"
       >
@@ -326,8 +335,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="hdr-icon-btn"
-        title="重做 Ctrl+Shift+Z"
-        aria-label="重做"
+        :title="t('topbar.redoTitle')"
+        :aria-label="t('topbar.redoAria')"
         :disabled="!store.canRedo.value"
         @click="store.redo()"
       >
@@ -350,8 +359,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="hdr-icon-btn"
-          aria-label="外观与字号快捷面板"
-          title="外观与字号快捷面板"
+          :aria-label="t('topbar.appearanceTitle')"
+          :title="t('topbar.appearanceTitle')"
           :aria-expanded="menu === 'appearance'"
           @click="menu = menu === 'appearance' ? null : 'appearance'"
         >
@@ -364,12 +373,12 @@ onBeforeUnmount(() => {
             v-if="menu === 'appearance'"
             class="look-menu"
             role="dialog"
-            aria-label="快速外观设置"
+            :aria-label="t('topbar.appearanceDialogAria')"
             data-tauri-drag-region="false"
           >
             <div class="menu-heading">
               <div class="menu-title-group">
-                <strong>外观与排版</strong>
+                <strong>{{ t('topbar.appearanceHeading') }}</strong>
                 <span class="mono look-palette-pill">{{ paletteShortName(store.paletteId.value) }}</span>
               </div>
               <div class="seg mode-seg">
@@ -378,21 +387,21 @@ onBeforeUnmount(() => {
                   :class="{ active: store.themeMode.value === 'light' }"
                   @click="store.setThemeMode('light', $event)"
                 >
-                  浅色
+                  {{ t('topbar.modeLight') }}
                 </button>
                 <button
                   type="button"
                   :class="{ active: store.themeMode.value === 'dark' }"
                   @click="store.setThemeMode('dark', $event)"
                 >
-                  深色
+                  {{ t('topbar.modeDark') }}
                 </button>
                 <button
                   type="button"
                   :class="{ active: store.themeMode.value === 'system' }"
                   @click="store.setThemeMode('system', $event)"
                 >
-                  跟随系统
+                  {{ t('topbar.modeSystem') }}
                 </button>
               </div>
             </div>
@@ -400,7 +409,7 @@ onBeforeUnmount(() => {
             <!-- Saved Day / Night Personal Default Looks (up to 5 each) -->
             <div class="look-saved-box">
               <div class="look-saved-head">
-                <div class="seg look-color-seg" role="tablist" aria-label="日间与夜间个人搭配">
+                <div class="seg look-color-seg" role="tablist" :aria-label="t('topbar.savedLooksTabAria')">
                   <button
                     type="button"
                     role="tab"
@@ -408,7 +417,7 @@ onBeforeUnmount(() => {
                     :class="{ active: savedLookTab === 'light' }"
                     @click="savedLookTab = 'light'"
                   >
-                    日间 {{ store.savedLooks.value.light.length }}/{{ MAX_SAVED_LOOKS_PER_MODE }}
+                    {{ t('topbar.savedLooksDayTab', { count: store.savedLooks.value.light.length, max: MAX_SAVED_LOOKS_PER_MODE }) }}
                   </button>
                   <button
                     type="button"
@@ -417,18 +426,18 @@ onBeforeUnmount(() => {
                     :class="{ active: savedLookTab === 'dark' }"
                     @click="savedLookTab = 'dark'"
                   >
-                    夜间 {{ store.savedLooks.value.dark.length }}/{{ MAX_SAVED_LOOKS_PER_MODE }}
+                    {{ t('topbar.savedLooksNightTab', { count: store.savedLooks.value.dark.length, max: MAX_SAVED_LOOKS_PER_MODE }) }}
                   </button>
                 </div>
                 <button
                   type="button"
                   class="btn xs look-save-now"
                   :disabled="activeSavedLookList.length >= MAX_SAVED_LOOKS_PER_MODE"
-                  :title="`保存当前布局、字号、配色与背景为${savedLookTab === 'dark' ? '夜间' : '日间'}搭配（最多 ${MAX_SAVED_LOOKS_PER_MODE} 份）`"
+                  :title="savedLookTab === 'dark' ? t('topbar.saveCurrentLookNightTitle', { max: MAX_SAVED_LOOKS_PER_MODE }) : t('topbar.saveCurrentLookDayTitle', { max: MAX_SAVED_LOOKS_PER_MODE })"
                   @click="store.saveCurrentLook(savedLookTab)"
                 >
                   <IconSvg name="plus" :size="11" />
-                  <span>保存当前</span>
+                  <span>{{ t('topbar.saveCurrentLook') }}</span>
                 </button>
               </div>
               <div v-if="activeSavedLookList.length" class="look-saved-list">
@@ -444,7 +453,7 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="look-saved-apply"
-                    :title="`切换至「${look.name}」（含布局、字号、配色与背景）`"
+                    :title="t('topbar.applyLookTitle', { name: look.name })"
                     @click="store.applySavedLook(savedLookTab, look.id, $event)"
                   >
                     <span class="look-saved-name">{{ look.name }}</span>
@@ -453,7 +462,11 @@ onBeforeUnmount(() => {
                     type="button"
                     class="look-saved-icon"
                     :class="{ active: activeSavedDefaultId === look.id }"
-                    :title="activeSavedDefaultId === look.id ? `当前为${savedLookTab === 'dark' ? '夜间' : '日间'}默认（点击取消）` : `设为${savedLookTab === 'dark' ? '夜间' : '日间'}默认，切换明暗时自动生效`"
+                    :title="
+                      activeSavedDefaultId === look.id
+                        ? (savedLookTab === 'dark' ? t('topbar.defaultLookNightActiveTitle') : t('topbar.defaultLookDayActiveTitle'))
+                        : (savedLookTab === 'dark' ? t('topbar.setDefaultLookNightTitle') : t('topbar.setDefaultLookDayTitle'))
+                    "
                     @click.stop="store.toggleDefaultSavedLook(savedLookTab, look.id)"
                   >
                     <IconSvg name="sparkles" :size="11" />
@@ -461,7 +474,7 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="look-saved-icon look-saved-del"
-                    title="删除该搭配"
+                    :title="t('topbar.deleteLookTitle')"
                     @click.stop="store.deleteSavedLook(savedLookTab, look.id)"
                   >
                     <IconSvg name="close" :size="10" />
@@ -469,31 +482,35 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <p v-else class="look-saved-empty">
-                暂无{{ savedLookTab === 'dark' ? '夜间' : '日间' }}个人搭配，点击「保存当前」可存最多 {{ MAX_SAVED_LOOKS_PER_MODE }} 份并设为明暗切换默认
+                {{
+                  savedLookTab === 'dark'
+                    ? t('topbar.savedLooksNightEmpty', { max: MAX_SAVED_LOOKS_PER_MODE })
+                    : t('topbar.savedLooksDayEmpty', { max: MAX_SAVED_LOOKS_PER_MODE })
+                }}
               </p>
             </div>
 
             <!-- Surface Skins (Flagships Highlighted) -->
             <div class="look-sec-lbl">
-              <span>表面风格</span>
-              <div class="seg look-color-seg" role="group" aria-label="切换风格时的配色策略">
+              <span>{{ t('topbar.surfaceStyle') }}</span>
+              <div class="seg look-color-seg" role="group" :aria-label="t('topbar.styleColorStrategyAria')">
                 <button
                   type="button"
                   :class="{ active: store.styleColorMode.value === 'current' }"
                   :aria-pressed="store.styleColorMode.value === 'current'"
-                  title="切换风格时保留当前色板、背景与材质"
+                  :title="t('topbar.styleColorCurrentTitle')"
                   @click="store.setStyleColorMode('current')"
                 >
-                  当前配色
+                  {{ t('topbar.styleColorCurrent') }}
                 </button>
                 <button
                   type="button"
                   :class="{ active: store.styleColorMode.value === 'original' }"
                   :aria-pressed="store.styleColorMode.value === 'original'"
-                  title="切换风格时恢复该风格的原始配色"
+                  :title="t('topbar.styleColorOriginalTitle')"
                   @click="store.setStyleColorMode('original')"
                 >
-                  原始配色
+                  {{ t('topbar.styleColorOriginal') }}
                 </button>
               </div>
             </div>
@@ -508,7 +525,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="store.surfaceStyle.value === skin.id"
                 @click="store.setSurfaceStyle(skin.id)"
               >
-                <span v-if="skin.id === 'neumorphism'" class="skin-flag">默认</span>
+                <span v-if="skin.id === 'neumorphism'" class="skin-flag">{{ t('common.default') }}</span>
                 <SkinPreviewThumb
                   :skin-id="skin.id"
                   :color-mode="store.styleColorMode.value"
@@ -523,9 +540,9 @@ onBeforeUnmount(() => {
 
             <!-- Full 30 Palettes Quick Picker -->
             <div class="look-sec-lbl">
-              <span>主题色板（{{ palettes.length }} 套）</span>
-              <label class="custom-dot-lbl" title="自定义强调色">
-                <span>自定义主色</span>
+              <span>{{ t('topbar.paletteHeading', { count: palettes.length }) }}</span>
+              <label class="custom-dot-lbl" :title="t('topbar.customAccentTitle')">
+                <span>{{ t('topbar.customAccent') }}</span>
                 <input
                   type="color"
                   :value="store.accentPickerColor.value"
@@ -533,7 +550,7 @@ onBeforeUnmount(() => {
                 />
               </label>
             </div>
-            <div class="quick-palette-grid" role="group" aria-label="主题色板">
+            <div class="quick-palette-grid" role="group" :aria-label="t('topbar.paletteGroupAria')">
               <button
                 v-for="pal in palettes"
                 :key="pal.id"
@@ -555,12 +572,12 @@ onBeforeUnmount(() => {
 
             <!-- Backdrop Presets -->
             <div class="look-sec-lbl">
-              <span>工作区背景</span>
-              <span v-if="isMinimalSkin" class="muted">极简仪器采用纯网格底面</span>
-              <span v-else class="muted">静谧底纹与柔雾壁纸</span>
+              <span>{{ t('topbar.backdropHeading') }}</span>
+              <span v-if="isMinimalSkin" class="muted">{{ t('topbar.backdropMinimalNote') }}</span>
+              <span v-else class="muted">{{ t('topbar.backdropNormalNote') }}</span>
             </div>
             <div class="look-bg-group">
-              <span class="look-bg-sub">静谧底纹</span>
+              <span class="look-bg-sub">{{ t('topbar.backdropAmbient') }}</span>
               <div class="quick-backdrop-pills">
                 <button
                   v-for="b in ambientBackdrops"
@@ -574,7 +591,7 @@ onBeforeUnmount(() => {
                   {{ b.label }}
                 </button>
               </div>
-              <span class="look-bg-sub">柔雾壁纸</span>
+              <span class="look-bg-sub">{{ t('topbar.backdropPhoto') }}</span>
               <div class="quick-backdrop-pills">
                 <button
                   v-for="b in photoBackdrops"
@@ -593,7 +610,7 @@ onBeforeUnmount(() => {
             <!-- Quick Font & Font Size Controls -->
             <div class="look-font-box">
               <div class="look-font-row">
-                <span class="look-k">中文字体</span>
+                <span class="look-k">{{ t('topbar.cjkFont') }}</span>
                 <CustomSelect
                   size="xs"
                   style="flex: 1"
@@ -604,7 +621,7 @@ onBeforeUnmount(() => {
                 />
               </div>
               <div class="look-font-row">
-                <span class="look-k">界面字号</span>
+                <span class="look-k">{{ t('topbar.uiFontSize') }}</span>
                 <input
                   type="range"
                   min="11"
@@ -612,14 +629,14 @@ onBeforeUnmount(() => {
                   step="0.5"
                   :value="store.interfaceFonts.value.fontSizePx"
                   :style="{ flex: '1', '--fill': fontSizeFill }"
-                  aria-label="界面字号"
+                  :aria-label="t('topbar.uiFontSize')"
                   @input="store.setInterfaceFonts({ fontSizePx: Number(($event.target as HTMLInputElement).value) })"
                 />
                 <span class="mono look-size-val">{{ store.interfaceFonts.value.fontSizePx }}px</span>
               </div>
               <div class="look-size-presets">
                 <button
-                  v-for="preset in FONT_SIZE_PRESETS"
+                  v-for="preset in fontSizePresets"
                   :key="preset.value"
                   type="button"
                   class="btn xs"
@@ -637,19 +654,58 @@ onBeforeUnmount(() => {
                 class="more-looks"
                 @click="store.openOverlay('settings', 'appearance'); menu = null"
               >
-                <span>全部外观与色彩设置</span>
+                <span>{{ t('topbar.allAppearanceSettings') }}</span>
                 <IconSvg name="chevron-right" :size="13" />
               </button>
               <button
                 type="button"
                 class="btn sm look-lab-trigger"
-                title="打开风格实验室 (Alt+Shift+S)"
+                :title="t('topbar.styleLabTitle')"
                 @click="store.styleLabOpen.value = !store.styleLabOpen.value; menu = null"
               >
                 <IconSvg name="sliders" :size="12" />
-                <span>实验室</span>
+                <span>{{ t('topbar.styleLabShort') }}</span>
               </button>
             </div>
+          </div>
+        </Transition>
+      </div>
+
+      <div class="hdr-menu-anchor">
+        <button
+          type="button"
+          class="hdr-lang-trigger"
+          :title="t('lang.switchTitle')"
+          :aria-label="t('lang.switchTitle')"
+          :aria-expanded="menu === 'lang'"
+          aria-haspopup="menu"
+          @click="menu = menu === 'lang' ? null : 'lang'"
+        >
+          <IconSvg name="globe" :size="14" />
+          <span class="lang-code">{{ shortLocaleCode }}</span>
+          <IconSvg name="chevron-down" :size="11" />
+        </button>
+
+        <Transition name="pop-menu">
+          <div
+            v-if="menu === 'lang'"
+            class="lang-menu"
+            role="menu"
+            :aria-label="t('lang.switchTitle')"
+            data-tauri-drag-region="false"
+          >
+            <button
+              v-for="opt in SUPPORTED_LOCALES"
+              :key="opt.code"
+              type="button"
+              role="menuitemradio"
+              :aria-checked="currentLocale === opt.code"
+              :class="{ active: currentLocale === opt.code }"
+              @click="onSelectLocale(opt.code)"
+            >
+              <span>{{ opt.autonym }}</span>
+              <IconSvg v-if="currentLocale === opt.code" name="check" :size="12" class="lang-check" />
+            </button>
           </div>
         </Transition>
       </div>
@@ -657,8 +713,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="hdr-icon-btn"
-        :title="fullscreen ? '退出全屏' : '进入全屏'"
-        :aria-label="fullscreen ? '退出全屏' : '进入全屏'"
+        :title="fullscreen ? t('topbar.exitFullscreen') : t('topbar.enterFullscreen')"
+        :aria-label="fullscreen ? t('topbar.exitFullscreen') : t('topbar.enterFullscreen')"
         @click="toggleFullscreen"
       >
         <NavArtwork item="fullscreen" toolbar />
@@ -668,8 +724,8 @@ onBeforeUnmount(() => {
         type="button"
         class="hdr-icon-btn"
         :class="{ active: store.activeOverlay.value === 'settings' }"
-        title="设置 Alt+,"
-        aria-label="设置"
+        :title="t('topbar.settingsTitle')"
+        :aria-label="t('topbar.settingsAria')"
         @click="toggleSettingsOverlay"
       >
         <NavArtwork item="settings" toolbar />
@@ -679,7 +735,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="hdr-icon-btn hdr-help-btn"
-          aria-label="帮助与关于"
+          :aria-label="t('topbar.helpAria')"
           :title="helpButtonTitle"
           :aria-expanded="menu === 'help'"
           @click="menu = menu === 'help' ? null : 'help'"
@@ -698,33 +754,33 @@ onBeforeUnmount(() => {
           >
             <button type="button" @click="replayCurrentPageTour">
               <NavArtwork item="getting-started" toolbar />
-              <span>重播本页操作指引</span>
+              <span>{{ t('topbar.replayTour') }}</span>
             </button>
             <button v-if="currentGuideModuleId" type="button" @click="openCurrentPageGuide">
               <NavArtwork item="user-guide" toolbar />
-              <span>本页使用说明</span>
+              <span>{{ t('topbar.pageGuide') }}</span>
             </button>
             <button type="button" @click="store.openOverlay('guide'); menu = null">
               <NavArtwork item="user-guide" toolbar />
-              <span>完整使用说明与速查</span>
+              <span>{{ t('topbar.fullGuide') }}</span>
             </button>
             <button type="button" @click="store.openOverlay('model-report'); menu = null">
               <NavArtwork item="technical-report" toolbar />
-              <span>模型训练与技术报告</span>
+              <span>{{ t('topbar.modelReport') }}</span>
             </button>
             <button type="button" @click="menu = null; openAnnouncementModal(true)">
               <IconSvg name="bell" :size="15" />
-              <span>公告通知</span>
+              <span>{{ t('topbar.announcements') }}</span>
               <span v-if="unreadAnnouncementCount > 0" class="help-upd-pill mono">{{ unreadAnnouncementCount }}</span>
             </button>
             <button type="button" @click="menu = null; openUpdateModal(true)">
               <NavArtwork item="check-updates" toolbar />
-              <span>检查更新与说明</span>
+              <span>{{ t('topbar.checkUpdates') }}</span>
               <span v-if="hasUpdate && latestRelease" class="help-upd-pill mono">v{{ latestRelease.version }}</span>
             </button>
             <button type="button" @click="store.openOverlay('about'); menu = null">
               <NavArtwork item="about" toolbar />
-              <span>关于{{ APP_BRAND_NAME }}</span>
+              <span>{{ t('topbar.aboutApp', { brand: APP_BRAND_NAME }) }}</span>
             </button>
           </div>
         </Transition>
@@ -734,8 +790,8 @@ onBeforeUnmount(() => {
         v-if="hasUpdate && latestRelease"
         type="button"
         class="hdr-text-btn hdr-update-trigger"
-        :title="`查看新版本 v${latestRelease.version} 更新说明与下载`"
-        :aria-label="`发现新版本 v${latestRelease.version}，点击查看更新`"
+        :title="t('topbar.updateTriggerTitle', { version: latestRelease.version })"
+        :aria-label="t('topbar.updateTriggerAria', { version: latestRelease.version })"
         @click="menu = null; openUpdateModal(false)"
       >
         <IconSvg name="sparkles" :size="13" />
@@ -751,7 +807,7 @@ onBeforeUnmount(() => {
         @click="store.aiDrawerOpen.value = !store.aiDrawerOpen.value; menu = null"
       >
         <NavArtwork item="ai-assistant" toolbar />
-        <span>AI 助手</span>
+        <span>{{ t('topbar.aiAssistant') }}</span>
       </button>
 
       <template v-if="desktopShell">
@@ -759,8 +815,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="win-ctrl"
-          title="最小化"
-          aria-label="最小化窗口"
+          :title="t('topbar.winMinimize')"
+          :aria-label="t('topbar.winMinimizeAria')"
           @click="onMinimizeWindow"
         >
           <IconSvg name="window-minimize" :size="13" :stroke-width="1.65" />
@@ -768,8 +824,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="win-ctrl"
-          :title="fullscreen ? '退出全屏' : isMaximized ? '向下还原' : '最大化'"
-          :aria-label="fullscreen ? '退出全屏' : isMaximized ? '向下还原窗口' : '最大化窗口'"
+          :title="fullscreen ? t('topbar.exitFullscreen') : isMaximized ? t('topbar.winRestore') : t('topbar.winMaximize')"
+          :aria-label="fullscreen ? t('topbar.exitFullscreen') : isMaximized ? t('topbar.winRestoreAria') : t('topbar.winMaximizeAria')"
           @click="onToggleMaximizeWindow"
         >
           <IconSvg :name="isMaximized || fullscreen ? 'window-restore' : 'window-maximize'" :size="12" :stroke-width="1.6" />
@@ -777,8 +833,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="win-ctrl win-close"
-          title="关闭"
-          aria-label="关闭窗口"
+          :title="t('topbar.winClose')"
+          :aria-label="t('topbar.winCloseAria')"
           @click="onCloseWindow"
         >
           <IconSvg name="window-close" :size="13" :stroke-width="1.65" />
@@ -1336,6 +1392,10 @@ onBeforeUnmount(() => {
   min-width: 48px;
 }
 
+:global(:root:not([lang="zh-CN"])) .look-k {
+  min-width: 76px;
+}
+
 .look-size-val {
   font-size: 0.9rem;
   min-width: 36px;
@@ -1408,6 +1468,61 @@ onBeforeUnmount(() => {
   border: 1px solid var(--look-stroke);
   background: var(--look-surface);
   color: var(--text);
+}
+
+.hdr-menu-anchor > .hdr-lang-trigger {
+  padding: 0 7px;
+  gap: 4px;
+  font-size: var(--control-font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    color var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) var(--ease-out-expo),
+    border-color var(--dur-fast) var(--ease-out-expo);
+}
+
+.lang-code {
+  line-height: 1;
+}
+
+.lang-menu {
+  top: 40px;
+  min-width: 146px;
+  padding: 5px;
+  background: var(--popover-bg);
+  border: 1px solid var(--panel-border);
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lang-menu button {
+  width: 100%;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--r-ctrl);
+  font-size: 0.958333rem;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.lang-menu button:hover,
+.lang-menu button:focus-visible {
+  background: color-mix(in srgb, var(--selected) 78%, var(--panel));
+  color: var(--accent);
+}
+
+.lang-menu button.active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-weight: 600;
+}
+
+.lang-check {
+  color: var(--accent);
 }
 
 .help-menu {

@@ -1,0 +1,834 @@
+{
+  "version": "m17/1.2.0-20261003",
+  "locale": "en",
+  "voqsProvenance": {
+    "title": "VoQS: Voice Quality Symbols (2016 Bilingual Edition)",
+    "author": "Wang, Tianheng",
+    "citation": "Wang, Tianheng. VoQS: Voice Quality Symbols (2016 Chinese-English Bilingual Edition). Zenodo (2020-08-30). https://doi.org/10.5281/zenodo.10206204.",
+    "license": "CC BY 4.0"
+  },
+  "exampleNotes": {
+    "原表例示": "Chart example",
+    "本按钮输入的原表例示": "Chart example inserted by this button"
+  },
+  "charts": {
+    "ipa": {
+      "extended": {
+        "title": "Consonants",
+        "subtitle": "Arranged across 15 places and 13 manners of articulation: 12 oral columns and 3 laryngeal columns. Includes extended letters as well as untied affricates and ejective combinations; blank cells do not imply impossibility.",
+        "columnGroups": [
+          "Oral Articulations",
+          "Laryngeal Articulations"
+        ],
+        "columns": [
+          "Bilabial",
+          "Labiodental",
+          "Dentolabial",
+          "Linguolabial",
+          "Dental",
+          "Alveolar",
+          "Postalveolar",
+          "Retroflex",
+          "Alveolo-palatal",
+          "Palatal",
+          "Velar",
+          "Uvular",
+          "Glottal (open)",
+          "Glottal (closed)",
+          "Epilaryngeal (pharyngeal)"
+        ],
+        "rows": [
+          "Plosive",
+          "Nasal",
+          "Trill",
+          "Tap or Flap",
+          "Fricative",
+          "Lateral fricative",
+          "Approximant",
+          "Lateral approximant",
+          "Affricate",
+          "Lateral affricate",
+          "Implosive",
+          "Ejective",
+          "Click"
+        ]
+      },
+      "vowels": {
+        "title": "Vowels",
+        "subtitle": "Where symbols appear in pairs, the left is unrounded and the right is rounded. Positions represent auditory/articulatory space rather than a literal vocal-tract profile."
+      },
+      "extras": {
+        "title": "Other Symbols & Tie Bars",
+        "subtitle": "Standalone ejective marker and tie bars.",
+        "groups": [
+          {
+            "label": "Ejective marker",
+            "hint": "Laryngeal closure and raising compress oral air to produce a glottalic egressive airstream."
+          },
+          {
+            "label": "Upper tie bar",
+            "hint": "Links two symbols into a single articulatory unit such as an affricate or double articulation."
+          },
+          {
+            "label": "Lower tie bar",
+            "hint": "Links two symbols into a single articulatory unit such as an affricate or double articulation."
+          }
+        ]
+      },
+      "diacritics": {
+        "title": "Diacritics",
+        "subtitle": "Each group gives the standalone diacritic followed by clickable chart examples; the dotted circle marks placement only.",
+        "groups": [
+          {
+            "label": "Voiceless",
+            "hint": "A normally voiced segment has absent or reduced periodic vocal-fold vibration."
+          },
+          {
+            "label": "Voiced",
+            "hint": "Marks vocal-fold vibration on a segment that is normally voiceless."
+          },
+          {
+            "label": "Aspirated",
+            "hint": "Audible airflow turbulence or a prolonged open-glottis interval after consonant release."
+          },
+          {
+            "label": "More rounded",
+            "hint": "Greater lip rounding relative to the base symbol’s typical posture."
+          },
+          {
+            "label": "Less rounded",
+            "hint": "Reduced lip rounding relative to the base symbol."
+          },
+          {
+            "label": "Advanced",
+            "hint": "Primary lingual articulation shifted forward relative to the base symbol."
+          },
+          {
+            "label": "Retracted",
+            "hint": "Primary lingual articulation shifted backward relative to the base symbol."
+          },
+          {
+            "label": "Centralized",
+            "hint": "Vowel tongue position shifted toward the center from a front or back position."
+          },
+          {
+            "label": "Mid-centralized",
+            "hint": "Vowel shifted toward the central region of the vowel space in both height and backness."
+          },
+          {
+            "label": "Syllabic",
+            "hint": "Marks a segment as serving as a syllable nucleus."
+          },
+          {
+            "label": "Non-syllabic",
+            "hint": "Marks a vowel or sonorant as not forming an independent syllable nucleus."
+          },
+          {
+            "label": "Rhoticity",
+            "hint": "Marks r-coloring on a vowel without specifying a single tongue shape."
+          },
+          {
+            "label": "Breathy voiced",
+            "hint": "Vocal-fold vibration accompanied by noticeable glottal air leakage."
+          },
+          {
+            "label": "Creaky voiced",
+            "hint": "Low-frequency or irregular vocal-fold pulsing; distinct from general harshness."
+          },
+          {
+            "label": "Linguolabial",
+            "hint": "Tongue tip or blade contacts or approaches the upper lip."
+          },
+          {
+            "label": "Labialized",
+            "hint": "Primary articulation accompanied by secondary lip rounding or constriction."
+          },
+          {
+            "label": "Palatalized",
+            "hint": "Primary articulation accompanied by raising the tongue front toward the hard palate."
+          },
+          {
+            "label": "Velarized",
+            "hint": "Primary articulation accompanied by raising the tongue back toward the velum."
+          },
+          {
+            "label": "Pharyngealized",
+            "hint": "Primary articulation accompanied by pharyngeal constriction; note the specific mechanism for the language."
+          },
+          {
+            "label": "Velarized or pharyngealized",
+            "hint": "Through-letter tilde summarizing velarization or pharyngealization; use dedicated marks when specifying one."
+          },
+          {
+            "label": "Raised",
+            "hint": "Higher vowel tongue position or tighter consonant constriction."
+          },
+          {
+            "label": "Lowered",
+            "hint": "Lower vowel tongue position or wider consonant constriction."
+          },
+          {
+            "label": "Advanced tongue root",
+            "hint": "Forward tongue-root posture; not identical to fronting the entire tongue body."
+          },
+          {
+            "label": "Retracted tongue root",
+            "hint": "Retracted tongue-root posture; not synonymous with a general back vowel."
+          },
+          {
+            "label": "Dental",
+            "hint": "Articulatory contact shifted toward the upper teeth."
+          },
+          {
+            "label": "Apical",
+            "hint": "Specifies the tongue tip as the active articulator."
+          },
+          {
+            "label": "Laminal",
+            "hint": "Specifies the tongue blade as the active articulator, contrasting with apical."
+          },
+          {
+            "label": "Nasalized",
+            "hint": "Oral airflow escapes simultaneously through the nasal cavity via a lowered velum."
+          },
+          {
+            "label": "Nasal release",
+            "hint": "Oral stop closure is released by opening the velopharyngeal port."
+          },
+          {
+            "label": "Lateral release",
+            "hint": "Stop release directs airflow along the sides of the tongue."
+          },
+          {
+            "label": "No audible release",
+            "hint": "No separate release burst is heard at closure offset; does not imply closure never opens."
+          },
+          {
+            "label": "Voiceless (above)",
+            "hint": "Upper devoicing ring for base letters with descenders to avoid stroke overlap."
+          }
+        ]
+      },
+      "suprasegmentals": {
+        "title": "Suprasegmentals",
+        "groups": [
+          {
+            "label": "Primary stress",
+            "hint": "Placed before the syllable carrying primary stress."
+          },
+          {
+            "label": "Secondary stress",
+            "hint": "Placed before the syllable carrying secondary stress."
+          },
+          {
+            "label": "Long",
+            "hint": "Placed after a segment to mark relatively long duration."
+          },
+          {
+            "label": "Half-long",
+            "hint": "Placed after a segment to mark duration between short and long."
+          },
+          {
+            "label": "Extra-short",
+            "hint": "Placed above a base letter to mark very brief duration."
+          },
+          {
+            "label": "Minor (foot) group",
+            "hint": "Marks the boundary of a smaller prosodic unit; does not automatically imply silence."
+          },
+          {
+            "label": "Major (intonation) group",
+            "hint": "Marks the boundary of a larger intonation unit without fixing pause duration."
+          },
+          {
+            "label": "Syllable break",
+            "hint": "Indicates the boundary between adjacent syllables."
+          },
+          {
+            "label": "Linking (absence of a break)",
+            "hint": "Indicates continuous linking without an audible break."
+          }
+        ]
+      },
+      "tones": {
+        "title": "Tones & Word Accents",
+        "subtitle": "Tone levels are relative; both tone letters and combining tone diacritics are clickable.",
+        "groups": [
+          {
+            "label": "Extra high (tone letter)",
+            "hint": "Indicates extra-high pitch level."
+          },
+          {
+            "label": "Extra high (diacritic)",
+            "hint": "Indicates extra-high pitch level."
+          },
+          {
+            "label": "High (tone letter)",
+            "hint": "Indicates high pitch level."
+          },
+          {
+            "label": "High (diacritic)",
+            "hint": "Indicates high pitch level."
+          },
+          {
+            "label": "Mid (tone letter)",
+            "hint": "Indicates mid pitch level."
+          },
+          {
+            "label": "Mid (diacritic)",
+            "hint": "Indicates mid pitch level."
+          },
+          {
+            "label": "Low (tone letter)",
+            "hint": "Indicates low pitch level."
+          },
+          {
+            "label": "Low (diacritic)",
+            "hint": "Indicates low pitch level."
+          },
+          {
+            "label": "Extra low (tone letter)",
+            "hint": "Indicates extra-low pitch level."
+          },
+          {
+            "label": "Extra low (diacritic)",
+            "hint": "Indicates extra-low pitch level."
+          },
+          {
+            "label": "Rising (tone letter)",
+            "hint": "Indicates rising tone contour."
+          },
+          {
+            "label": "Rising (diacritic)",
+            "hint": "Indicates rising tone contour."
+          },
+          {
+            "label": "Falling (tone letter)",
+            "hint": "Indicates falling tone contour."
+          },
+          {
+            "label": "Falling (diacritic)",
+            "hint": "Indicates falling tone contour."
+          },
+          {
+            "label": "High rising (tone letter)",
+            "hint": "Indicates high-rising tone contour."
+          },
+          {
+            "label": "High rising (diacritic)",
+            "hint": "Indicates high-rising tone contour."
+          },
+          {
+            "label": "Low rising (tone letter)",
+            "hint": "Indicates low-rising tone contour."
+          },
+          {
+            "label": "Low rising (diacritic)",
+            "hint": "Indicates low-rising tone contour."
+          },
+          {
+            "label": "Rising-falling (tone letter)",
+            "hint": "Indicates rising-falling tone contour."
+          },
+          {
+            "label": "Rising-falling (diacritic)",
+            "hint": "Indicates rising-falling tone contour."
+          },
+          {
+            "label": "Downstep",
+            "hint": "Lowers subsequent pitch register relative to expectations; interpret within the tone system."
+          },
+          {
+            "label": "Upstep",
+            "hint": "Raises subsequent pitch register relative to expectations; interpret within the tone system."
+          },
+          {
+            "label": "Global rise",
+            "hint": "Marks an overall rising intonation trend across a longer span."
+          },
+          {
+            "label": "Global fall",
+            "hint": "Marks an overall falling intonation trend across a longer span."
+          }
+        ]
+      }
+    },
+    "extipa": {
+      "consonants": {
+        "title": "Additional Consonants",
+        "subtitle": "Consonants from the 2025 extIPA chart absent from the main IPA table; each voiceless/voiced member can be inserted individually.",
+        "columns": [
+          "Bilabial",
+          "Labiodental",
+          "Labio-alveolar",
+          "Dentolabial",
+          "Bidental",
+          "Linguolabial",
+          "Interdental",
+          "Alveolar",
+          "Retroflex",
+          "Palatal",
+          "Velar",
+          "Velopharyngeal",
+          "Upper pharyngeal"
+        ],
+        "rows": [
+          "Plosive",
+          "Nasal",
+          "Trill",
+          "Median fricative",
+          "Lateral fricative",
+          "Lateral + median fricative",
+          "Nasal fricative",
+          "Lateral approximant",
+          "Percussive"
+        ]
+      },
+      "diacritics": {
+        "title": "Diacritics",
+        "subtitle": "Placement, airstream, and articulatory strength; insert standalone diacritics or complete chart examples.",
+        "groups": [
+          {
+            "label": "Labial spreading",
+            "hint": "Horizontal lip spreading distinguishing lip posture on the same base."
+          },
+          {
+            "label": "Strong articulation",
+            "hint": "Stronger articulatory gesture relative to a reference realization."
+          },
+          {
+            "label": "Weak articulation",
+            "hint": "Weaker articulatory gesture relative to a reference; not synonymous with lower loudness."
+          },
+          {
+            "label": "Partially denasal",
+            "hint": "Reduced nasal resonance or nasal airflow relative to a typical nasal, retaining partial denasality."
+          },
+          {
+            "label": "Fricative nasal escape",
+            "hint": "Nasal airflow escape accompanied by audible friction."
+          },
+          {
+            "label": "Velopharyngeal friction",
+            "hint": "Turbulent friction generated at the velopharyngeal port alongside the base sound."
+          },
+          {
+            "label": "Main gesture offset right",
+            "hint": "Primary articulation shifted toward the speaker’s right of midline."
+          },
+          {
+            "label": "Main gesture offset left",
+            "hint": "Primary articulation shifted toward the speaker’s left of midline."
+          },
+          {
+            "label": "Whistled articulation",
+            "hint": "Narrowed jet producing a distinct whistling quality beyond ordinary frication."
+          },
+          {
+            "label": "Reiteration",
+            "hint": "Marks repeated articulation of the same closure or gesture between repeated symbols."
+          },
+          {
+            "label": "Ingressive airflow",
+            "hint": "Placed beside a segment to mark inward airflow."
+          },
+          {
+            "label": "Sliding articulation",
+            "hint": "Continuous articulatory glide from one place or sound to another, arrow between bases."
+          }
+        ]
+      },
+      "voicing": {
+        "title": "Voicing & Aspiration",
+        "subtitle": "Partial, initial partial, and final partial spans are kept distinct; superscript parentheses serve bases with descenders.",
+        "groups": [
+          {
+            "label": "Pre-voicing",
+            "hint": "Vocal-fold vibration occurs prior to the target segment."
+          },
+          {
+            "label": "Post-voicing",
+            "hint": "Vocal-fold vibration continues after the target segment."
+          },
+          {
+            "label": "Post-creak",
+            "hint": "Creaky phonation follows the segment."
+          },
+          {
+            "label": "Partial devoicing",
+            "hint": "Absence of voicing covers part of the segment; parentheses delimit partial scope."
+          },
+          {
+            "label": "Partial devoicing (above)",
+            "hint": "Upper partial devoicing mark for bases with descenders."
+          },
+          {
+            "label": "Partial voicing",
+            "hint": "Vocal-fold vibration occurs during part of a normally voiceless segment."
+          },
+          {
+            "label": "Initial partial devoicing",
+            "hint": "Devoicing affects the onset portion of the target segment."
+          },
+          {
+            "label": "Initial partial devoicing (above)",
+            "hint": "Upper initial partial devoicing mark for bases with descenders."
+          },
+          {
+            "label": "Initial partial voicing",
+            "hint": "Voicing appears during the onset portion of the target segment."
+          },
+          {
+            "label": "Final partial devoicing",
+            "hint": "Devoicing affects the offset portion of the target segment."
+          },
+          {
+            "label": "Final partial devoicing (above)",
+            "hint": "Upper final partial devoicing mark for bases with descenders."
+          },
+          {
+            "label": "Final partial voicing",
+            "hint": "Voicing appears during the offset portion of the target segment."
+          },
+          {
+            "label": "Pre-aspiration",
+            "hint": "Audible glottal turbulence occurs before the target consonant."
+          },
+          {
+            "label": "Unaspirated",
+            "hint": "Explicitly marks consonant release without audible aspiration."
+          },
+          {
+            "label": "Long aspiration (double h)",
+            "hint": "Prolonged aspiration written with doubled superscript h as on the chart."
+          },
+          {
+            "label": "Long aspiration (length)",
+            "hint": "Prolonged aspiration written with superscript h plus superscript length mark."
+          }
+        ]
+      },
+      "rhythm": {
+        "title": "Connected Speech, Loudness & Tempo",
+        "subtitle": "Span templates wrap the selected text; without a selection, the cursor stays inside the span.",
+        "groups": [
+          {
+            "label": "Short pause",
+            "hint": "Marks a brief silent interval in transcription."
+          },
+          {
+            "label": "Medium pause",
+            "hint": "Marks a moderate silent interval in transcription."
+          },
+          {
+            "label": "Long pause",
+            "hint": "Marks an extended silent interval in transcription."
+          },
+          {
+            "label": "Timed pause",
+            "hint": "Marks a measured silent interval in transcription."
+          },
+          {
+            "label": "Loud label",
+            "hint": "Marks a stretch of relatively loud speech."
+          },
+          {
+            "label": "Loud span",
+            "hint": "Delimits a stretch of relatively loud speech."
+          },
+          {
+            "label": "Louder label",
+            "hint": "Marks a stretch of louder speech."
+          },
+          {
+            "label": "Louder span",
+            "hint": "Delimits a stretch of louder speech."
+          },
+          {
+            "label": "Quiet label",
+            "hint": "Marks a stretch of relatively quiet speech."
+          },
+          {
+            "label": "Quiet span",
+            "hint": "Delimits a stretch of relatively quiet speech."
+          },
+          {
+            "label": "Quieter label",
+            "hint": "Marks a stretch of quieter speech."
+          },
+          {
+            "label": "Quieter span",
+            "hint": "Delimits a stretch of quieter speech."
+          },
+          {
+            "label": "Fast label",
+            "hint": "Marks a stretch of fast speech (allegro)."
+          },
+          {
+            "label": "Fast span",
+            "hint": "Delimits a stretch of fast speech (allegro)."
+          },
+          {
+            "label": "Slow label",
+            "hint": "Marks a stretch of slow speech (lento)."
+          },
+          {
+            "label": "Slow span",
+            "hint": "Delimits a stretch of slow speech (lento)."
+          },
+          {
+            "label": "Crescendo label",
+            "hint": "Marks a stretch of progressively louder speech."
+          },
+          {
+            "label": "Crescendo span",
+            "hint": "Delimits a stretch of progressively louder speech."
+          },
+          {
+            "label": "Rallentando label",
+            "hint": "Marks a stretch of progressively slower speech."
+          },
+          {
+            "label": "Rallentando span",
+            "hint": "Delimits a stretch of progressively slower speech."
+          }
+        ]
+      },
+      "uncertainty": {
+        "title": "Uncertainty, Silent Articulation & Extraneous Noise",
+        "subtitle": "Circles indicate uncertain identification; single parentheses mark silent articulation and double parentheses mark extraneous noise.",
+        "groups": [
+          {
+            "label": "Indeterminate sound",
+            "hint": "A sound was observed, but its phonetic identity cannot be reliably determined."
+          },
+          {
+            "label": "Indeterminate consonant",
+            "hint": "Reliably identified only as a consonant, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate obstruent",
+            "hint": "Reliably identified only as an obstruent, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate fricative",
+            "hint": "Reliably identified only as a fricative, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate liquid",
+            "hint": "Reliably identified only as a liquid, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate glide",
+            "hint": "Reliably identified only as a glide, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate nasal",
+            "hint": "Reliably identified only as a nasal, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate plosive",
+            "hint": "Reliably identified only as a plosive, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate rhotic / resonant",
+            "hint": "Reliably identified only as a rhotic or resonant, without finer detail."
+          },
+          {
+            "label": "Indeterminate sibilant",
+            "hint": "Reliably identified only as a sibilant, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate tone / accent",
+            "hint": "Reliably identified only as tone or accent, without finer detail."
+          },
+          {
+            "label": "Indeterminate nasal vowel",
+            "hint": "Reliably identified only as a nasalized vowel, without finer detail."
+          },
+          {
+            "label": "Indeterminate click",
+            "hint": "Reliably identified only as a click, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate syllable",
+            "hint": "Reliably identified only as a syllable, without finer phonetic detail."
+          },
+          {
+            "label": "Indeterminate span (text enclosure)",
+            "hint": "Retains uncertainty over a tentative stretch of transcription."
+          },
+          {
+            "label": "Silent articulation",
+            "hint": "Articulatory gesture observed without corresponding audible speech."
+          },
+          {
+            "label": "Extraneous noise",
+            "hint": "Encloses non-speech noise (e.g. coughing) or unintelligible comments in double parentheses."
+          }
+        ]
+      },
+      "other": {
+        "title": "Other Sounds",
+        "subtitle": "Preserves complete chart combinations; modern Unicode replaces legacy SIL PUA characters.",
+        "groups": [
+          {
+            "label": "Apical r",
+            "hint": "An r-like approximant articulated primarily with the tongue tip."
+          },
+          {
+            "label": "Bunched r (molar r)",
+            "hint": "Rhotic quality produced by bunching the tongue body; does not imply retroflexion."
+          },
+          {
+            "label": "Voiceless laminal sibilant",
+            "hint": "Tongue blade forms the primary constriction, optionally with lowered tongue tip."
+          },
+          {
+            "label": "Voiced laminal sibilant",
+            "hint": "Voiced laminal sibilant, optionally with lowered tongue tip."
+          },
+          {
+            "label": "Lateral fricated release of d",
+            "hint": "Release of d carries a voiced lateral fricative component."
+          },
+          {
+            "label": "Lateral fricated release of k",
+            "hint": "Release of k carries a voiceless velar lateral fricative component."
+          },
+          {
+            "label": "Lateral + median release of t",
+            "hint": "Release of t produces simultaneous central and lateral friction."
+          },
+          {
+            "label": "Lateral + median release of d",
+            "hint": "Release of d produces simultaneous voiced central and lateral friction."
+          },
+          {
+            "label": "Voiceless linguolabial affricate",
+            "hint": "Linguolabial plosive releasing continuously into a linguolabial fricative."
+          },
+          {
+            "label": "Voiced linguolabial affricate",
+            "hint": "Linguolabial plosive releasing continuously into a voiced linguolabial fricative."
+          },
+          {
+            "label": "Voiceless velodorsal plosive",
+            "hint": "Reversed velar closure of the soft palate against the tongue dorsum (clinical cleft-palate speech), distinct from k."
+          },
+          {
+            "label": "Voiced velodorsal plosive",
+            "hint": "Voiced counterpart of the velodorsal reversed closure in clinical transcription."
+          },
+          {
+            "label": "Velodorsal nasal",
+            "hint": "Velodorsal reversed closure accompanied by nasal airflow."
+          },
+          {
+            "label": "Sublaminal lower-alveolar percussive",
+            "hint": "Underside of the tongue strikes the lower alveolar ridge, distinct from an apical stop."
+          },
+          {
+            "label": "Alveolar click with sublaminal percussive release",
+            "hint": "Alveolar click release combined with a sublaminal percussive strike."
+          },
+          {
+            "label": "Buccal interdental trill (raspberry)",
+            "hint": "Cheek-compressed air drives an interdental trill (raspberry on the original chart)."
+          },
+          {
+            "label": "t with bidental aspiration",
+            "hint": "Aspiration of t passes through the upper and lower teeth."
+          },
+          {
+            "label": "Sound with no available symbol",
+            "hint": "Asterisk for an identified sound lacking an existing symbol; accompany with prose notes."
+          }
+        ]
+      },
+      "articulatory": {
+        "title": "Place of Articulation · Standalone Diacritics",
+        "subtitle": "Standalone place diacritics used in the consonant matrix (cf. Lü & Jiang 2013, Tables 5 & 8).",
+        "groups": [
+          {
+            "label": "Dentolabial",
+            "hint": "Upper lip contacting or approaching lower teeth, distinct from labiodental."
+          },
+          {
+            "label": "Interdental / bidental",
+            "hint": "Articulatory marker involving upper and lower teeth."
+          },
+          {
+            "label": "Alveolar",
+            "hint": "Marks primary articulation at the alveolar ridge."
+          },
+          {
+            "label": "Linguolabial",
+            "hint": "Tongue contacting or approaching the upper lip to refine a base symbol."
+          }
+        ]
+      },
+      "combinations": {
+        "title": "Supplementary Combinations",
+        "subtitle": "Complete combination examples; base letters and diacritics can also be entered separately.",
+        "groups": [
+          {
+            "label": "Voiceless dentolabial affricate",
+            "hint": "Voiceless dentolabial affricate."
+          },
+          {
+            "label": "Voiced dentolabial affricate",
+            "hint": "Voiced dentolabial affricate."
+          },
+          {
+            "label": "Voiceless linguolabial trill",
+            "hint": "Voiceless linguolabial trill."
+          },
+          {
+            "label": "Voiceless dentolabial nasal",
+            "hint": "Voiceless dentolabial nasal."
+          }
+        ]
+      },
+      "historical": {
+        "title": "Historical Symbols · 2002 Literature",
+        "subtitle": "Retained for reading older literature; not mixed into the current 2025 chart.",
+        "groups": [
+          {
+            "label": "Egressive airflow",
+            "hint": "Airflow directed outward from the mouth."
+          }
+        ]
+      }
+    },
+    "voqs": {
+      "airstream": {
+        "title": "Airstream Types",
+        "subtitle": "VoQS describes sustained voice-quality settings across a stretch; homographs differ from IPA segments/tones by system and scope."
+      },
+      "phonation": {
+        "title": "Phonation Types",
+        "subtitle": "Modal voice, falsetto, whisper, creak, and their combinations; harsh, breathy, and whispery qualities are distinguished."
+      },
+      "larynx": {
+        "title": "Larynx Height"
+      },
+      "labial": {
+        "title": "Supralaryngeal · Labial Settings"
+      },
+      "lingual": {
+        "title": "Supralaryngeal · Lingual Settings"
+      },
+      "velum": {
+        "title": "Supralaryngeal · Velopharyngeal Settings"
+      },
+      "jaw": {
+        "title": "Supralaryngeal · Jaw & Tongue Settings"
+      },
+      "scope": {
+        "title": "Labelled Braces & Degree Numerals",
+        "subtitle": "Braces delimit scope; numerals 1, 2, and 3 indicate weak, moderate, and strong degree respectively."
+      }
+    }
+  }
+}

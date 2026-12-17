@@ -31,6 +31,7 @@ import {
 import { drawFiguraOverview, drawFiguraPianoRoll, drawFiguraTitle, figuraKeyColumnWidth, figuraRollNotes, figuraTitleFor, FIGURA_2D_VIEWBOX, FIGURA_NOSE_X, type FiguraRollNote } from './stage-figura';
 import { drawFiguraSpeechStage, resolveFiguraStageMode } from './stage-figura-speech';
 import { resolveStageSpeechDisplay } from './stage-speech-label';
+import { t as tr } from '@/i18n';
 
 const figuraNotesCache = new WeakMap<object, FiguraRollNote[]>();
 function cachedFiguraNotes(phrase: VcProject['clips'][string] | undefined): FiguraRollNote[] {
@@ -206,7 +207,7 @@ function loadOffscreenVideo(url: string): Promise<HTMLVideoElement> {
   if (!pending) {
     pending = new Promise<HTMLVideoElement>((resolve, reject) => {
       if (typeof document === 'undefined') {
-        reject(new Error('当前环境不支持离线视频帧采样'));
+        reject(new Error(tr('studio.scene.errNoOfflineFrame')));
         return;
       }
       const el = document.createElement('video');
@@ -216,7 +217,7 @@ function loadOffscreenVideo(url: string): Promise<HTMLVideoElement> {
       const timer = window.setTimeout(() => {
         el.removeAttribute('src');
         el.load();
-        reject(new Error('背景视频加载超时'));
+        reject(new Error(tr('studio.scene.errVideoTimeout')));
       }, 15000);
       const finish = () => {
         window.clearTimeout(timer);
@@ -227,7 +228,7 @@ function loadOffscreenVideo(url: string): Promise<HTMLVideoElement> {
       el.onerror = () => {
         window.clearTimeout(timer);
         el.onloadeddata = el.onerror = null;
-        reject(new Error('浏览器无法解码背景视频'));
+        reject(new Error(tr('studio.scene.errVideoDecode')));
       };
       el.src = url;
     }).catch(err => {
@@ -311,23 +312,23 @@ function mergeBoundsByClip(list: readonly StageCaptionBounds[]): StageCaptionBou
 
 export function visualLimit(project: VcProject, clips: readonly NleClip[]) {
   const duet = duetScenes.get(project.id);
-  if (project.id.startsWith('duet_') && !duet) return '请先重新关联原始 .ptb-duet 文件。';
+  if (project.id.startsWith('duet_') && !duet) return tr('studio.scene.errRelinkDuet');
   const rendered = new Set((['v0', 'v1', 'v2', 'v3'] as const).map(track => stageLayer(project, track)?.id));
   const extra = Object.values(project.layers).find(layer => layer.visible && !rendered.has(layer.id));
-  if (extra) return '目前无法渲染图层「' + extra.id + '」。请先隐藏该图层。';
+  if (extra) return tr('studio.scene.errExtraLayer', { id: extra.id });
   const v0Hidden = readVisualLaneHidden(stageLayer(project, 'v0'));
   const v2Hidden = readVisualLaneHidden(stageLayer(project, 'v2'));
   for (const clip of clips) {
     if (clip.track === 'v0' && stageLayer(project, 'v0')?.visible && !v0Hidden.has(clip.visualLane ?? 0) && clip.assetId) {
       const asset = project.assets[clip.assetId];
-      if (!asset || !mediaUrl(asset)) return '请重新关联背景视频「' + clip.label + '」。';
+      if (!asset || !mediaUrl(asset)) return tr('studio.scene.errRelinkVideo', { label: clip.label });
     }
     if (clip.track === 'v2' && stageLayer(project, 'v2')?.visible && !v2Hidden.has(clip.visualLane ?? 0) && !(duet && clip.duetLayer)) {
       const asset = project.assets[clip.assetId || ''];
-      if (!asset || !mediaUrl(asset)) return '请重新关联图像素材「' + clip.label + '」。';
+      if (!asset || !mediaUrl(asset)) return tr('studio.scene.errRelinkImage', { label: clip.label });
       const builtinStill = /^\/(?:assets|prewarm)\/.*\.(?:png|jpe?g|webp)$/i.test(asset.path);
       if (!builtinStill && !/\.jpe?g$/i.test(asset.path) && !sessionMedia.get(asset.id)?.stillImage) {
-        return '成片支持静态 PNG / JPEG / WebP。请替换动态或未验证静态的图像「' + clip.label + '」。';
+        return tr('studio.scene.errStaticImageOnly', { label: clip.label });
       }
     }
   }
@@ -409,7 +410,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   ]);
   if (!isCurrent()) return;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('浏览器无法创建 2D 画布');
+  if (!ctx) throw new Error(tr('studio.scene.errCanvas2d'));
   const w = MOVIE_WIDTH, h = MOVIE_HEIGHT;
   ctx.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
   ctx.globalAlpha = 1;

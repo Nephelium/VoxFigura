@@ -13,6 +13,7 @@ import { useLocalAsrSetup } from './reconstruction-asr-setup';
 import { requestTranscription } from './reconstruction-transcription';
 import { cleanTextGridWordLabels } from './m27-session';
 import type { MixerAudio, MixerDevice } from './voice-mixer';
+import { t } from '@/i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -96,7 +97,7 @@ function parseGuidedAlignment(textgrid: string): TextGridDocument {
         tier.intervals.some((interval) => interval.text.trim()),
     )
   ) {
-    throw new Error('模型未返回有效音素区间');
+    throw new Error(t('research.mixer.align.errNoPhones'));
   }
   return cleanTextGridWordLabels(parsed.value);
 }
@@ -111,7 +112,7 @@ async function runTranscribe(mode: 'local' | 'cloud' = 'local') {
   transcribing.value = true;
   transcribingMode.value = mode;
   statusFailed.value = false;
-  statusMessage.value = mode === 'cloud' ? '正在通过 DeepSeek API 识别文本…' : '正在使用本地 SenseVoice-Small 识别文本…';
+  statusMessage.value = mode === 'cloud' ? t('research.mixer.align.asrCloud') : t('research.mixer.align.asrLocal');
   try {
     const result = await requestTranscription(file, toTranscriptionLang(lang.value), req.signal, {
       mode,
@@ -121,12 +122,12 @@ async function runTranscribe(mode: 'local' | 'cloud' = 'local') {
     if (asrAbort !== req || props.primaryAudio?.file !== file) return;
     emit('update:modelValue', result.text);
     statusMessage.value = mode === 'cloud'
-      ? 'DeepSeek API 已转写文本，可微调后点击「按原文对齐」'
-      : 'SenseVoice-Small 已转写文本，可校对后按原文对齐';
+      ? t('research.mixer.align.asrCloudDone')
+      : t('research.mixer.align.asrLocalDone');
   } catch (err) {
     if (asrAbort === req && props.primaryAudio?.file === file) {
       statusFailed.value = true;
-      statusMessage.value = '自动识别未完成：' + (err instanceof Error ? err.message : String(err));
+      statusMessage.value = t('research.mixer.align.asrFailed', { err: err instanceof Error ? err.message : String(err) });
       if (mode === 'local') void localAsr.refresh();
     }
   } finally {
@@ -146,7 +147,11 @@ async function runAlign() {
 
   try {
     if (props.mode === 'preset') {
-      statusMessage.value = purePhone ? '正在执行不限语种纯音素识别…' : text ? '正在按原文对齐…' : '正在自动识别音素并对齐…';
+      statusMessage.value = purePhone
+        ? t('research.mixer.align.runPure')
+        : text
+          ? t('research.mixer.align.runGuided')
+          : t('research.mixer.align.runBlind');
       const alignment = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
@@ -158,25 +163,25 @@ async function runAlign() {
       const grid = parseGuidedAlignment(alignment.textgrid);
       emit('aligned-single', grid);
       statusMessage.value = purePhone
-        ? `已使用 ${alignment.model} 完成不限语种纯音素识别，边界已同步到曲线画布`
+        ? t('research.mixer.align.donePure', { model: alignment.model })
         : text
-          ? `已使用 ${alignment.model} 按原文对齐，音素边界已同步到曲线画布`
-          : `已使用 ${alignment.model} 自动识别音素边界，已同步到曲线画布`;
+          ? t('research.mixer.align.doneGuided', { model: alignment.model })
+          : t('research.mixer.align.doneBlind', { model: alignment.model });
     } else {
       const fileB = props.secondaryAudio?.file;
       if (!fileB || !props.secondaryAudio) return;
       statusMessage.value = purePhone
-        ? '正在执行 A & B 不限语种纯音素识别…'
+        ? t('research.mixer.align.runDualPure')
         : text
-          ? '正在按原文对齐说话人 A 与 B…'
-          : '正在自动识别并对齐说话人 A 与 B 音素…';
+          ? t('research.mixer.align.runDualGuided')
+          : t('research.mixer.align.runDualBlind');
       const alignmentA = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
         lang: lang.value,
         alignment_mode: mode,
         compute_device: computeDevice,
-      }).catch((error: Error) => { throw new Error(`说话人 A 对齐失败：${error.message}`); });
+      }).catch((error: Error) => { throw new Error(t('research.mixer.align.errA', { err: error.message })); });
       if (gen !== alignGen) return;
       const alignmentB = await alignRecording(fileB, {
         filename: props.secondaryAudio.name,
@@ -184,16 +189,16 @@ async function runAlign() {
         lang: lang.value,
         alignment_mode: mode,
         compute_device: computeDevice,
-      }).catch((error: Error) => { throw new Error(`说话人 B 对齐失败：${error.message}`); });
+      }).catch((error: Error) => { throw new Error(t('research.mixer.align.errB', { err: error.message })); });
       if (gen !== alignGen) return;
       const gridA = parseGuidedAlignment(alignmentA.textgrid);
       const gridB = parseGuidedAlignment(alignmentB.textgrid);
       emit('aligned-dual', { a: gridA, b: gridB });
       statusMessage.value = purePhone
-        ? '已完成 A / B 双轨纯音素识别，可直接混合或进入弹窗微调'
+        ? t('research.mixer.align.doneDualPure')
         : text
-          ? '已完成 A / B 双轨原文对齐，可直接按精确音素边界混合'
-          : '已完成 A / B 双轨自动音素识别对齐，可直接混合或进入弹窗微调';
+          ? t('research.mixer.align.doneDualGuided')
+          : t('research.mixer.align.doneDualBlind');
     }
   } catch (err) {
     if (gen === alignGen) {
@@ -219,7 +224,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="mx-align-box" :class="{ compact }">
     <div class="mx-align-top">
-      <span class="mx-align-title">{{ mode === 'dual' ? '原文参考与小模型对齐' : '对齐参考文本（可选）' }}</span>
+      <span class="mx-align-title">{{ mode === 'dual' ? t('research.mixer.align.titleDual') : t('research.mixer.align.titlePreset') }}</span>
       <ReconstructionTranscriptionActions
         :cloud="!!deepSeekAsrKey"
         :blocked="actionBlocked"
@@ -243,8 +248,8 @@ onBeforeUnmount(() => {
       :disabled="disabled || aligning"
       :placeholder="
         mode === 'dual'
-          ? '手写两段录音对应的同一句原文，或按需点击自动识别（默认不识别）'
-          : '可直接手写录音文本，或按需点击自动识别（默认不识别，留空也可直接调制）'
+          ? t('research.mixer.align.phDual')
+          : t('research.mixer.align.phPreset')
       "
       @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
     />
@@ -254,7 +259,7 @@ onBeforeUnmount(() => {
         v-model="lang"
         size="xs"
         :min-menu-width="160"
-        aria-label="原文对齐语种"
+        :aria-label="t('research.mixer.align.langAria')"
         :options="langOptions"
         :disabled="disabled || aligning"
       />
@@ -263,12 +268,12 @@ onBeforeUnmount(() => {
         <span>
           {{
             aligning
-              ? '对齐中…'
+              ? t('research.mixer.align.aligning')
               : isPurePhoneMode
-                ? (mode === 'dual' ? '纯音素识别 A & B' : '纯音素识别')
+                ? (mode === 'dual' ? t('research.mixer.align.btnPureDual') : t('research.mixer.align.btnPure'))
                 : modelValue.trim()
-                  ? (mode === 'dual' ? '按原文对齐 A & B' : '按原文对齐')
-                  : (mode === 'dual' ? '自动音素识别对齐 A & B' : '自动音素识别对齐')
+                  ? (mode === 'dual' ? t('research.mixer.align.btnGuidedDual') : t('research.mixer.align.btnGuided'))
+                  : (mode === 'dual' ? t('research.mixer.align.btnBlindDual') : t('research.mixer.align.btnBlind'))
           }}
         </span>
       </button>
@@ -276,10 +281,10 @@ onBeforeUnmount(() => {
         v-if="!deepSeekAsrKey"
         type="button"
         class="btn xs mx-link-btn"
-        title="配置 DeepSeek API Key 后可在线识别文本"
+        :title="t('research.mixer.align.deepseekTitle')"
         @click="openDeepSeekSettings"
       >
-        配置 DeepSeek 转写
+        {{ t('research.mixer.align.deepseekBtn') }}
       </button>
       <span v-else class="tree-tag">DeepSeek ASR</span>
     </div>
@@ -288,7 +293,7 @@ onBeforeUnmount(() => {
       {{ statusMessage || localAsrMessage }}
     </p>
     <p v-else class="mx-align-note">
-      可手写文本、点击「本地自动转文字」（SenseVoice-Small）或配置 DeepSeek API 转写，再按原文生成音素边界。
+      {{ t('research.mixer.align.footerNote') }}
     </p>
   </div>
 </template>

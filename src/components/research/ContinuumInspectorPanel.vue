@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { t } from '@/i18n';
 import { renderM27TractSvg, type TractViewBox } from '@/vendor/m27-tract-studio/tract-renderer.js';
 import { paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-geometry';
 import { tractArray19ToRecord, VTL_PARAM_META } from '@/stores/workbench';
@@ -75,12 +76,12 @@ const emit = defineEmits<{
 
 const previewSvgRef = ref<SVGSVGElement | null>(null);
 
-const ghostOptions: ReadonlyArray<{ value: ContinuumGhostMode; label: string }> = [
-  { value: 'both', label: 'A+B 叠影' },
-  { value: 'A', label: '端点 A' },
-  { value: 'B', label: '端点 B' },
-  { value: 'off', label: '无叠影' },
-];
+const ghostOptions = computed<ReadonlyArray<{ value: ContinuumGhostMode; label: string }>>(() => [
+  { value: 'both', label: t('research.ci.ghostBoth') },
+  { value: 'A', label: t('research.ci.ghostA') },
+  { value: 'B', label: t('research.ci.ghostB') },
+  { value: 'off', label: t('research.ci.ghostOff') },
+]);
 
 // Always follow whichever cell is currently playing, falling back to the selected cell
 const activeCell = computed(() => {
@@ -501,12 +502,12 @@ const topChangedParams = computed(() => {
 </script>
 
 <template>
-  <section v-if="activeCell" class="ci-wrap" aria-label="声学与构音联合分析">
+  <section v-if="activeCell" class="ci-wrap" :aria-label="t('research.ci.wrapAria')">
     <div class="ci-card ci-preview">
       <div class="ci-head">
         <span class="ci-title">
-          <span v-if="isFollowingPlayback" class="ci-live-badge mono">播放中</span>
-          <strong>{{ dualAxis ? `格 A${activeCell.stepA}·B${activeCell.stepB}` : `第 ${activeCell.stepA} 格` }} 构型对比</strong>
+          <span v-if="isFollowingPlayback" class="ci-live-badge mono">{{ t('research.ci.playingBadge') }}</span>
+          <strong>{{ t('research.ci.poseCompareTitle', { cell: dualAxis ? t('research.ci.cellMatrix', { a: activeCell.stepA, b: activeCell.stepB }) : t('research.ci.cellSingle', { a: activeCell.stepA }) }) }}</strong>
           <span class="muted mono">{{ activeCell.axisBadge }}</span>
         </span>
         <div class="ci-head-tools">
@@ -514,13 +515,13 @@ const topChangedParams = computed(() => {
             type="button"
             class="btn xs"
             :disabled="controlsBusy"
-            title="依次连播「端点 A → 当前选中格 → 端点 B」直接对比听感"
+            :title="t('research.ci.cmpAbTitle')"
             @click="emit('auditionCompare')"
           >
             <IconSvg name="play" :size="10" />
-            <span>对比听 A·中·B</span>
+            <span>{{ t('research.ci.cmpAbBtn') }}</span>
           </button>
-          <div class="seg ci-ghost-seg" role="group" aria-label="端点叠影模式">
+          <div class="seg ci-ghost-seg" role="group" :aria-label="t('research.ci.ghostAria')">
             <button
               v-for="opt in ghostOptions"
               :key="opt.value"
@@ -534,7 +535,7 @@ const topChangedParams = computed(() => {
           </div>
         </div>
       </div>
-      <div class="ci-svg-box sci-plane" @dblclick="emit('auditionSelected')" title="双击试听当前格；播放任意格时实时同步动画与叠影">
+      <div class="ci-svg-box sci-plane" @dblclick="emit('auditionSelected')" :title="t('research.ci.svgTitle')">
         <svg
           v-if="contoursByKey[activeCell.key] || (activePlaybackFrame && activePlaybackKey === activeCell.key)"
           ref="previewSvgRef"
@@ -543,15 +544,15 @@ const topChangedParams = computed(() => {
           preserveAspectRatio="xMidYMid meet"
           aria-hidden="true"
         />
-        <span v-else class="muted">等待声道轮廓…</span>
+        <span v-else class="muted">{{ t('research.ci.waitContour') }}</span>
       </div>
       <div class="ci-legend muted">
-        <span class="ci-leg-item"><i class="ci-swatch solid" />当前格</span>
+        <span class="ci-leg-item"><i class="ci-swatch solid" />{{ t('research.ci.curCell') }}</span>
         <span v-if="ghostMode === 'both' || ghostMode === 'A'" class="ci-leg-item" :title="endpointALabel">
-          <i class="ci-swatch ghost-a" />端点 A
+          <i class="ci-swatch ghost-a" />{{ t('research.ci.ghostA') }}
         </span>
         <span v-if="ghostMode === 'both' || ghostMode === 'B'" class="ci-leg-item" :title="endpointBLabel">
-          <i class="ci-swatch ghost-b" />端点 B
+          <i class="ci-swatch ghost-b" />{{ t('research.ci.ghostB') }}
         </span>
       </div>
     </div>
@@ -559,20 +560,20 @@ const topChangedParams = computed(() => {
     <div class="ci-card ci-chart">
       <div class="ci-head">
         <span class="ci-title">
-          <strong>F1–F2 元音空间轨迹</strong>
+          <strong>{{ t('research.ci.f1f2Head') }}</strong>
           <span class="muted">
             {{
               dynamicPlot
-                ? `${dynamicPlot.tracks.length} 条动态轨迹（口腔峰）`
+                ? t('research.ci.dynTracks', { count: dynamicPlot.tracks.length })
                 : props.isDynamic
-                  ? '动态轨迹计算中'
+                  ? t('research.ci.dynComputing')
                   : dualAxis
-                    ? `第 ${activeCell.stepB} 行`
-                    : '静态步进'
+                    ? t('research.ci.rowNum', { row: activeCell.stepB })
+                    : t('research.ci.staticStep')
             }}
           </span>
         </span>
-        <span class="muted mono">{{ dynamicPlot ? '○ 起点 · ● 终点 · 点击轨迹切格' : props.isDynamic ? '正在加载轨迹…' : '点击节点切格' }}</span>
+        <span class="muted mono">{{ dynamicPlot ? t('research.ci.dynHint') : props.isDynamic ? t('research.ci.loadingTracks') : t('research.ci.clickNode') }}</span>
       </div>
 
       <!-- Mode 1: Dynamic Multi-Trajectory Plot (one curve per audio continuum cell) -->
@@ -581,7 +582,7 @@ const topChangedParams = computed(() => {
           :viewBox="`0 0 ${dynamicPlot.w} ${dynamicPlot.h}`"
           class="ci-plot-svg"
           role="img"
-          aria-label="多条动态音频 F1-F2 元音空间轨迹图"
+          :aria-label="t('research.ci.dynSvgAria')"
         >
           <rect
             :x="dynamicPlot.padL"
@@ -626,7 +627,7 @@ const topChangedParams = computed(() => {
             <circle :cx="tr.start.x" :cy="tr.start.y" :r="tr.isSelected || tr.isPlaying ? 3.2 : 2.3" class="ci-dyn-start" :style="{ stroke: tr.color }" />
             <circle :cx="tr.end.x" :cy="tr.end.y" :r="tr.isSelected || tr.isPlaying ? 3.8 : 2.6" :style="{ fill: tr.color }" />
             <text :x="tr.lx" :y="tr.ly" :text-anchor="tr.labelAnchor" class="ci-plot-step" :style="{ fill: tr.color }">{{ tr.stepA }}</text>
-            <title>第 {{ tr.stepA }} 格轨迹 · 起点 F1 {{ tr.start.f1 }}/F2 {{ tr.start.f2 }} → 终点 F1 {{ tr.end.f1 }}/F2 {{ tr.end.f2 }} Hz</title>
+            <title>{{ t('research.ci.dynTrackTitle', { step: tr.stepA, sf1: tr.start.f1, sf2: tr.start.f2, ef1: tr.end.f1, ef2: tr.end.f2 }) }}</title>
           </g>
 
           <!-- Live moving playback dot -->
@@ -639,7 +640,7 @@ const topChangedParams = computed(() => {
 
       <!-- Mode 2: Static Cell-to-Cell Vowel Path -->
       <div v-else-if="staticPlot" class="ci-plot-box sci-plane">
-        <svg :viewBox="`0 0 ${staticPlot.w} ${staticPlot.h}`" class="ci-plot-svg" role="img" aria-label="F1-F2 共振峰轨迹图">
+        <svg :viewBox="`0 0 ${staticPlot.w} ${staticPlot.h}`" class="ci-plot-svg" role="img" :aria-label="t('research.ci.staticSvgAria')">
           <rect
             :x="staticPlot.padL"
             :y="staticPlot.padT"
@@ -678,13 +679,13 @@ const topChangedParams = computed(() => {
           >
             <circle :cx="pt.x" :cy="pt.y" :r="pt.playing ? 6.2 : pt.selected ? 5.2 : 3.8" />
             <text :x="pt.x" :y="pt.y - 8" text-anchor="middle" class="ci-plot-step">{{ pt.stepA }}</text>
-            <title>第 {{ pt.stepA }} 格 · F1 {{ pt.f1 }} Hz / F2 {{ pt.f2 }} Hz</title>
+            <title>{{ t('research.ci.staticPtTitle', { step: pt.stepA, f1: pt.f1, f2: pt.f2 }) }}</title>
           </g>
         </svg>
       </div>
       <div v-else class="ci-plot-empty sci-plane muted">
         <IconSvg name="waveform" :size="15" />
-        <span>{{ isDynamic ? '正在采样各格动态共振峰轨迹…' : '当前轮廓共振峰数据未就绪' }}</span>
+        <span>{{ isDynamic ? t('research.ci.samplingDyn') : t('research.ci.noFormants') }}</span>
       </div>
 
       <div v-if="liveMetricsReadout" class="ci-metrics-row mono">
@@ -699,16 +700,16 @@ const topChangedParams = computed(() => {
     <div class="ci-card ci-params">
       <div class="ci-head">
         <span class="ci-title">
-          <strong>主要变化构音参数</strong>
-          <span class="muted">{{ isFollowingPlayback ? '实时帧' : '端点 A → 当前 → 端点 B' }}</span>
+          <strong>{{ t('research.ci.mainParams') }}</strong>
+          <span class="muted">{{ isFollowingPlayback ? t('research.ci.liveFrame') : t('research.ci.aCurB') }}</span>
         </span>
       </div>
       <table class="mini-tbl ci-tbl">
         <thead>
           <tr>
-            <th>参数</th>
+            <th>{{ t('research.ci.colParam') }}</th>
             <th>A</th>
-            <th>当前</th>
+            <th>{{ t('research.ci.colCur') }}</th>
             <th>B</th>
           </tr>
         </thead>

@@ -1,5 +1,8 @@
 # VoQS 实录声门库
 
+> **English:** Technical notes on the VoQS (Voice Quality Symbols) reference glottal recording library, 50 Hz glottal parameter extraction (`Pa`), steady-frame selection, and larynx-height controls (canonical notes below in Simplified Chinese). Root README: [English](../README.md) · [简体中文](../README.zh-CN.md) · [日本語](../README.ja.md) · Glossary: [i18n-glossary.md](./i18n-glossary.md).
+> **日本語:** VoQS（声質記号）実録音声門ライブラリ、50 Hz 声門パラメータ抽出（`Pa`）、定常フレーム選定および喉頭高制御に関する技術ノートです（正本は下記の簡体字中国語本文）。ルート README：[日本語](../README.ja.md) · [English](../README.md) · [简体中文](../README.zh-CN.md) · 用語集：[i18n-glossary.md](./i18n-glossary.md)。
+
 23 条可用录音覆盖 14 种发声态及参照。M27 在 CPU 上以 50 Hz 提取 10 维声门轨迹，气压使用 Pa。VoQS 仅登记发声标签和可用的声段起止时间。独立缓存 `voqs/` 保存声门参数，音素构型库保留 IPA 录音。程序保留此前生成的原缓存，当前 IPA 查询不会使用旧 VoQS 口腔轮廓。
 
 有声段标记时，在标记内部收窄采样范围。主录音工程的九条选中麦克风轨缺少配套标记，使用录音能量筛选有效区间。各维按模型支持范围归一化，在有效区间内选择距离中位数向量最近的一帧。`voqs-recordings.json` 保留录音编号和具体帧号，复制到锚点的是该帧的实际估计值。

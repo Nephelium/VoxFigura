@@ -1,4 +1,5 @@
 import { editionReferences } from '@vocalcut/edition';
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 import { additionalReferences } from './references-additional';
 
 export interface MethodReference {
@@ -14,7 +15,38 @@ export interface MethodReference {
   reference_note: string;
 }
 
-export const METHOD_REFERENCES: MethodReference[] = [
+function refProse(key: string, fallback: string): string {
+  if (!fallback) return '';
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
+  return t(key, undefined, fallback);
+}
+
+export function getLocalizedReferenceModule(moduleName: string): string {
+  return refProse(`ref.module.${moduleName}`, moduleName);
+}
+
+export function getLocalizedReferenceUrlLabel(label: string): string {
+  return refProse(`ref.url.${label}`, label);
+}
+
+export function getLocalizedReferenceNote(ref: Pick<MethodReference, 'id' | 'reference_note'>): string {
+  if (!ref.reference_note) return '';
+  return refProse(`ref.note.${ref.id}`, ref.reference_note);
+}
+
+function localizeReferenceEntry(raw: MethodReference): MethodReference {
+  const rawNote = raw.reference_note;
+  return {
+    ...raw,
+    get reference_note() {
+      return rawNote ? refProse(`ref.note.${raw.id}`, rawNote) : '';
+    },
+  };
+}
+
+const RAW_METHOD_REFERENCES: MethodReference[] = [
   {
     id: 'REF-DEFORMATION-TRANSFER',
     title: 'Deformation Transfer for Triangle Meshes',
@@ -1563,3 +1595,12 @@ export const METHOD_REFERENCES: MethodReference[] = [
   ...additionalReferences,
   ...editionReferences,
 ].sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0));
+
+export const METHOD_REFERENCES: MethodReference[] = RAW_METHOD_REFERENCES.map(localizeReferenceEntry);
+
+export function getLocalizedMethodReferences(): MethodReference[] {
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
+  return METHOD_REFERENCES;
+}

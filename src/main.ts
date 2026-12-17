@@ -7,6 +7,7 @@ import '@/styles/base.css';
 import '@/styles/workstation.css';
 import '@/styles/surface-art.css';
 import App from './App.vue';
+import { initI18n } from '@/i18n';
 import { installVitePreloadErrorGuard } from '@/utils/chunk-recovery';
 
 installVitePreloadErrorGuard({
@@ -22,6 +23,7 @@ async function startWorkbench() {
     const { reloadForBrowserSynthesis } = await import('./data/browser-page-isolation');
     if (await reloadForBrowserSynthesis()) return;
   }
+  await initI18n();
   createApp(App).mount('#app');
   if (typeof window !== 'undefined' && window.location?.hostname === 'nephelium.github.io') {
     void fetch('https://www.phonetictoolbox.com/voxfigura/stats/gh-view', {

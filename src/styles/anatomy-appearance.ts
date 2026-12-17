@@ -1,11 +1,12 @@
 import type { ColorMode } from './themes';
+import { t } from '@/i18n';
 
 export const ANATOMY_PALETTE_OPTIONS = [
-  { value: 'auto', label: '自动 · 跟随主题' },
-  { value: 'blue', label: '冰蓝' },
-  { value: 'teal', label: '青灰' },
-  { value: 'violet', label: '蓝紫' },
-  { value: 'natural', label: '自然组织 · 暖色' },
+  { value: 'auto' as const, get label() { return t('anatomy.auto'); } },
+  { value: 'blue' as const, get label() { return t('anatomy.blue'); } },
+  { value: 'teal' as const, get label() { return t('anatomy.teal'); } },
+  { value: 'violet' as const, get label() { return t('anatomy.violet'); } },
+  { value: 'natural' as const, get label() { return t('anatomy.natural'); } },
 ] as const;
 
 export type AnatomyPaletteId = typeof ANATOMY_PALETTE_OPTIONS[number]['value'];

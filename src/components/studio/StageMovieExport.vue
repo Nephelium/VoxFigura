@@ -11,7 +11,9 @@ import { triggerDownload } from '@/components/modals/download';
 import IconSvg from '@/components/common/IconSvg.vue';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import { mixTimeline, renderStageMp4, type StageExportRange } from './stage-mp4';
+import { useI18n } from '@/i18n';
 
+const { t } = useI18n();
 const VIDEO_FORMAT_OPTIONS: ReadonlyArray<SelectOption<'mp4' | 'webm'>> = [
   { value: 'mp4', label: 'MP4 · H.264' },
   { value: 'webm', label: 'WebM' },
@@ -20,12 +22,12 @@ const FPS_OPTIONS: ReadonlyArray<SelectOption<30 | 60>> = [
   { value: 30, label: '30 fps' },
   { value: 60, label: '60 fps' },
 ];
-const AUDIO_FORMAT_OPTIONS: ReadonlyArray<SelectOption<'wav' | 'flac' | 'mp3' | 'm4a'>> = [
-  { value: 'wav', label: 'WAV · 48 kHz 无损' },
-  { value: 'flac', label: 'FLAC · 无损压缩' },
-  { value: 'mp3', label: 'MP3 · 256 kbps' },
-  { value: 'm4a', label: 'M4A · AAC' },
-];
+const AUDIO_FORMAT_OPTIONS = computed<ReadonlyArray<SelectOption<'wav' | 'flac' | 'mp3' | 'm4a'>>>(() => [
+  { value: 'wav', label: t('studio.movieExport.audioWav') },
+  { value: 'flac', label: t('studio.movieExport.audioFlac') },
+  { value: 'mp3', label: t('studio.movieExport.audioMp3') },
+  { value: 'm4a', label: t('studio.movieExport.audioM4a') },
+]);
 
 const isStaticWeb = __APP_STATIC_WEB__;
 const format = ref<'mp4' | 'webm'>('mp4');
@@ -71,9 +73,9 @@ const activeRange = computed<StageExportRange | undefined>(() => {
 });
 const rangeInvalid = computed(() => {
   if (rangeMode.value !== 'custom') return '';
-  if (!Number.isFinite(rangeStartSec.value) || !Number.isFinite(rangeEndSec.value)) return '导出区间数值无效';
-  if (rangeStartSec.value < 0 || rangeEndSec.value > totalDurationSec.value + 0.01) return '导出区间超出时间线范围';
-  if (rangeEndSec.value - rangeStartSec.value < 0.05) return '自定义导出区间至少需要 0.05 秒';
+  if (!Number.isFinite(rangeStartSec.value) || !Number.isFinite(rangeEndSec.value)) return t('studio.movieExport.rangeInvalidNum');
+  if (rangeStartSec.value < 0 || rangeEndSec.value > totalDurationSec.value + 0.01) return t('studio.movieExport.rangeOutOfBounds');
+  if (rangeEndSec.value - rangeStartSec.value < 0.05) return t('studio.movieExport.rangeMinDur');
   return '';
 });
 const exportDurationSec = computed(() => {
@@ -95,16 +97,16 @@ const hasAudibleClips = computed(() => clips.value.some(c => isStageAudioTrack(c
 const browserMp4Limit = computed(() => {
   if (!isStaticWeb || format.value !== 'mp4' || !browserMp4Probe.value.checked) return '';
   if (!browserMp4Probe.value.supported) {
-    return browserMp4Probe.value.reason || '当前浏览器缺少 WebCodecs H.264 编码支持，请改选 WebM 导出';
+    return browserMp4Probe.value.reason || t('studio.movieExport.webNoH264');
   }
   if (hasAudibleClips.value && !browserMp4Probe.value.audioAacSupported) {
-    return '当前浏览器缺少 AAC 音频编码支持，含音轨成片请改选 WebM 或使用桌面版';
+    return t('studio.movieExport.webNoAac');
   }
   return '';
 });
-const limit = computed(() => browserMp4Limit.value || (format.value === 'webm' && !movieFormat() ? '浏览器缺少 WebM 编码支持' : !clips.value.length ? '时间线没有片段' :
+const limit = computed(() => browserMp4Limit.value || (format.value === 'webm' && !movieFormat() ? t('studio.movieExport.noWebm') : !clips.value.length ? t('studio.movieExport.noClips') :
   rangeInvalid.value || visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value)));
-const audioMixLimit = computed(() => !hasAudibleClips.value ? '时间线没有可导出的启用音轨' :
+const audioMixLimit = computed(() => !hasAudibleClips.value ? t('studio.movieExport.noAudioTracks') :
   rangeInvalid.value || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
 
 const busy = ref(false);
@@ -195,7 +197,7 @@ watch([
   synthesisGainMode,
   store.customSpeakerAudioBase64,
   store.customSpeakerName,
-], () => cancel('工程或渲染配置已变更，已中止当前导出'));
+], () => cancel(t('studio.movieExport.configChangedAbort')));
 defineExpose({ isBusy: () => busy.value || audioBusy.value });
 
 async function save() {
@@ -220,10 +222,10 @@ async function save() {
       : await recordStageMovie(project, phraseId, timeline, sound, controller.signal, advance, exportRange);
     const suffix = exportRange ? `-${rangeStartSec.value.toFixed(1)}s_${rangeEndSec.value.toFixed(1)}s` : '';
     triggerDownload(movie, (project.name || project.id) + suffix + '.' + format.value);
-    message.value = '已导出 ' + format.value.toUpperCase() + ' 成片';
+    message.value = t('studio.movieExport.exportedVideo', { fmt: format.value.toUpperCase() });
   } catch (e) {
     if (!message.value) {
-      message.value = controller?.signal.aborted ? '已取消导出' : (e instanceof Error ? e.message : '导出失败');
+      message.value = controller?.signal.aborted ? t('studio.movieExport.cancelled') : (e instanceof Error ? e.message : t('studio.movieExport.failed'));
     }
   } finally {
     controller = undefined;
@@ -249,12 +251,12 @@ async function saveSequenceAudioMix() {
     const endSmp = exportRange?.endSmp ?? Math.max(0, ...sound.map(p => p.startSmp + p.lengthSmp));
     const spanSmp = Math.max(0, endSmp - fromSmp);
     const wav = spanSmp > 0 ? await mixTimeline(sound, spanSmp, fromSmp) : undefined;
-    if (!wav) throw new Error('时间线没有可导出的有效音频内容');
+    if (!wav) throw new Error(t('studio.movieExport.noValidAudio'));
     controller.signal.throwIfAborted();
     let blob = wav;
     if (ext !== 'wav') {
       if (__APP_STATIC_WEB__) {
-        throw new Error('纯网页静态版仅支持浏览器原生 WAV 导出，FLAC / MP3 / M4A 需桌面版 FFmpeg');
+        throw new Error(t('studio.movieExport.webMixWavOnly'));
       }
       const resp = await fetch('/api/studio/audio?format=' + ext, {
         method: 'POST',
@@ -263,16 +265,16 @@ async function saveSequenceAudioMix() {
       });
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({})) as { hint?: string };
-        throw new Error(err.hint || '序列混音转码失败，请检查本地 FFmpeg');
+        throw new Error(err.hint || t('studio.movieExport.mixFfmpegFailed'));
       }
       blob = await resp.blob();
     }
     const suffix = exportRange ? `-${rangeStartSec.value.toFixed(1)}s_${rangeEndSec.value.toFixed(1)}s` : '';
-    triggerDownload(blob, `${project.name || project.id}-序列总混音${suffix}.${ext}`);
-    message.value = `已导出序列总混音 (${ext.toUpperCase()})`;
+    triggerDownload(blob, `${project.name || project.id}-${t('studio.movieExport.mixFileSuffix')}${suffix}.${ext}`);
+    message.value = t('studio.movieExport.exportedMix', { fmt: ext.toUpperCase() });
   } catch (e) {
     if (!message.value) {
-      message.value = controller?.signal.aborted ? '已取消导出' : (e instanceof Error ? e.message : '序列混音导出失败');
+      message.value = controller?.signal.aborted ? t('studio.movieExport.cancelled') : (e instanceof Error ? e.message : t('studio.movieExport.mixFailed'));
     }
   } finally {
     controller = undefined;
@@ -284,49 +286,49 @@ async function saveSequenceAudioMix() {
 <template>
   <section class="movie-export">
     <div v-if="totalDurationSmp > 0" class="movie-preflight mono">
-      <span>时长 {{ exportDurationSec.toFixed(2) }} s</span>
-      <span>约 {{ estimatedFrames }} 帧</span>
+      <span>{{ t('studio.movieExport.duration', { sec: exportDurationSec.toFixed(2) }) }}</span>
+      <span>{{ t('studio.movieExport.frames', { count: estimatedFrames }) }}</span>
       <span v-if="format === 'mp4' && detectedEncoderLabel">{{ detectedEncoderLabel }}</span>
-      <span>估算 ~{{ estimatedSizeMb }}</span>
+      <span>{{ t('studio.movieExport.estSize', { size: estimatedSizeMb }) }}</span>
     </div>
 
     <div class="movie-range-bar">
-      <div class="seg control-seg" role="group" aria-label="导出时间范围">
-        <button type="button" :class="{ active: rangeMode === 'full' }" :disabled="busy || audioBusy" @click="rangeMode = 'full'">全序列</button>
-        <button type="button" :class="{ active: rangeMode === 'custom' }" :disabled="busy || audioBusy" @click="rangeMode = 'custom'">自定义区间</button>
+      <div class="seg control-seg" role="group" :aria-label="t('studio.movieExport.rangeAria')">
+        <button type="button" :class="{ active: rangeMode === 'full' }" :disabled="busy || audioBusy" @click="rangeMode = 'full'">{{ t('studio.movieExport.rangeFull') }}</button>
+        <button type="button" :class="{ active: rangeMode === 'custom' }" :disabled="busy || audioBusy" @click="rangeMode = 'custom'">{{ t('studio.movieExport.rangeCustom') }}</button>
       </div>
       <div v-if="rangeMode === 'custom'" class="movie-range-inputs">
-        <label>入点 (s)
+        <label>{{ t('studio.movieExport.inSec') }}
           <input v-model.number="rangeStartSec" type="number" class="inp mono" min="0" :max="totalDurationSec" step="0.1" :disabled="busy || audioBusy" />
         </label>
-        <button type="button" class="btn xs" :disabled="busy || audioBusy" title="将入点设为当前播放头" @click="setRangeFromPlayhead('start')">取播放头</button>
-        <label>出点 (s)
+        <button type="button" class="btn xs" :disabled="busy || audioBusy" :title="t('studio.movieExport.setInPlayheadTitle')" @click="setRangeFromPlayhead('start')">{{ t('studio.movieExport.fromPlayhead') }}</button>
+        <label>{{ t('studio.movieExport.outSec') }}
           <input v-model.number="rangeEndSec" type="number" class="inp mono" min="0" :max="totalDurationSec" step="0.1" :disabled="busy || audioBusy" />
         </label>
-        <button type="button" class="btn xs" :disabled="busy || audioBusy" title="将出点设为当前播放头" @click="setRangeFromPlayhead('end')">取播放头</button>
+        <button type="button" class="btn xs" :disabled="busy || audioBusy" :title="t('studio.movieExport.setOutPlayheadTitle')" @click="setRangeFromPlayhead('end')">{{ t('studio.movieExport.fromPlayhead') }}</button>
       </div>
     </div>
 
     <div class="movie-options">
       <div class="movie-opt-field">
-        <span class="movie-opt-label">成片格式</span>
+        <span class="movie-opt-label">{{ t('studio.movieExport.videoFormat') }}</span>
         <CustomSelect
           :model-value="format"
           :options="VIDEO_FORMAT_OPTIONS"
           :disabled="busy || audioBusy"
           size="sm"
-          aria-label="成片格式"
+          :aria-label="t('studio.movieExport.videoFormat')"
           @update:model-value="selectFormat"
         />
       </div>
       <div v-if="format === 'mp4'" class="movie-opt-field">
-        <span class="movie-opt-label">帧率</span>
+        <span class="movie-opt-label">{{ t('studio.movieExport.fps') }}</span>
         <CustomSelect
           :model-value="fps"
           :options="FPS_OPTIONS"
           :disabled="busy || audioBusy"
           size="sm"
-          aria-label="成片帧率"
+          :aria-label="t('studio.movieExport.fpsAria')"
           @update:model-value="v => { fps = (Number(v) === 30 ? 30 : 60); }"
         />
       </div>
@@ -334,8 +336,8 @@ async function saveSequenceAudioMix() {
     <button type="button" :disabled="busy || audioBusy || !!limit" class="movie-action" @click="save">
       <span class="mono">{{ format.toUpperCase() }}</span>
       <span>
-        <strong>导出剪辑成片</strong>
-        <small>{{ limit || (format === 'mp4' ? (isStaticWeb ? '1920 × 1080 · 浏览器离屏逐帧编码 · 48 kHz 序列混音' : '1920 × 1080 · 双缓冲逐帧渲染 · 48 kHz 序列混音') : '1920 × 1080 · 实时录制，目标 30 fps · 序列混音') }}</small>
+        <strong>{{ t('studio.movieExport.exportVideoTitle') }}</strong>
+        <small>{{ limit || (format === 'mp4' ? (isStaticWeb ? t('studio.movieExport.descMp4Web') : t('studio.movieExport.descMp4Desktop')) : t('studio.movieExport.descWebm')) }}</small>
       </span>
       <IconSvg name="download" :size="14" />
     </button>
@@ -343,13 +345,13 @@ async function saveSequenceAudioMix() {
     <div class="movie-mix-section">
       <div class="movie-options">
         <div class="movie-opt-field">
-          <span class="movie-opt-label">总混音格式</span>
+          <span class="movie-opt-label">{{ t('studio.movieExport.mixFormat') }}</span>
           <CustomSelect
             :model-value="audioFormat"
             :options="AUDIO_FORMAT_OPTIONS"
             :disabled="busy || audioBusy"
             size="sm"
-            aria-label="序列总混音音频格式"
+            :aria-label="t('studio.movieExport.mixFormatAria')"
             @update:model-value="v => { audioFormat = v as 'wav' | 'flac' | 'mp3' | 'm4a'; }"
           />
         </div>
@@ -357,8 +359,8 @@ async function saveSequenceAudioMix() {
       <button type="button" :disabled="busy || audioBusy || !!audioMixLimit" class="movie-action" @click="saveSequenceAudioMix">
         <span class="mono">{{ audioFormat.toUpperCase() }}</span>
         <span>
-          <strong>导出序列总混音音频</strong>
-          <small>{{ audioMixLimit || '合并全部启用人声轨与伴奏轨（含轨道音量、独奏与音量包络）' }}</small>
+          <strong>{{ t('studio.movieExport.exportMixTitle') }}</strong>
+          <small>{{ audioMixLimit || t('studio.movieExport.exportMixDesc') }}</small>
         </span>
         <IconSvg name="volume" :size="14" />
       </button>
@@ -366,8 +368,8 @@ async function saveSequenceAudioMix() {
 
     <div v-if="busy || audioBusy" class="movie-progress">
       <progress v-if="busy" max="100" :value="percent" />
-      <span>{{ audioBusy ? '正在渲染并编码序列总混音…' : preparingAudio ? '准备序列音频…' : (encoderLabel ? encoderLabel + ' · ' : '') + percent + '%' }}</span>
-      <button type="button" class="btn xs" @click="cancel()">取消</button>
+      <span>{{ audioBusy ? t('studio.movieExport.renderingMix') : preparingAudio ? t('studio.movieExport.preparingAudio') : (encoderLabel ? encoderLabel + ' · ' : '') + percent + '%' }}</span>
+      <button type="button" class="btn xs" @click="cancel()">{{ t('studio.movieExport.cancel') }}</button>
     </div>
     <small v-if="message" role="status">{{ message }}</small>
   </section>

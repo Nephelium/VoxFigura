@@ -1,4 +1,23 @@
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 import type { GuideModuleDoc } from './guide-types';
+
+function gp(key: string, fallback: string): string {
+  const loc = currentLocale.value;
+  if (loc === 'zh-CN') return fallback;
+  void ensureNamespace('prose', loc);
+  return t(key, undefined, fallback);
+}
+
+function bindF(obj: object, prop: string, key: string): void {
+  const rec = obj as Record<string, unknown>;
+  const fb = rec[prop];
+  if (typeof fb !== 'string') return;
+  Object.defineProperty(obj, prop, {
+    enumerable: true,
+    configurable: true,
+    get: () => gp(key, fb),
+  });
+}
 
 /**
  * Creative production module manuals for the Vocal Arranger (`arranger`)
@@ -528,3 +547,219 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     },
   },
 ];
+
+const CREATIVE_BTN_KEYS: Record<string, string> = {
+  '解析歌词': 'gd.arr.g0.s0b0',
+  '载入示例': 'gd.arr.g0.s0b1',
+  '逐字画旋律': 'gd.arr.g0.s1b0',
+  '应用简谱': 'gd.arr.g0.s1b1',
+  '人声试听': 'gd.arr.g0.s2b0',
+  '合奏试听': 'gd.arr.g0.s2b1',
+  '导入乐谱': 'gd.arr.g1.s0b0',
+  '填入 MIDI 歌词': 'gd.arr.g1.s0b1',
+  '批量填词': 'gd.arr.g1.s1b0',
+  '配词助手': 'gd.arr.g1.s2b2',
+  '辅音抢拍': 'gd.arr.g2.s0b0',
+  '手绘 F0': 'gd.arr.g2.s1b0',
+  '单字颤音': 'gd.arr.g2.s1b1',
+  '单字渐弱': 'gd.arr.g2.s1b2',
+  '顶部字界条': 'gd.arr.g2.s2b0',
+  '滑音 λ': 'gd.arr.g2.s2b1',
+  '发送音频': 'gd.arr.g3.s1b0',
+  '发送全轨到剪辑': 'gd.arr.g3.s1b1',
+  '导出': 'gd.arr.g3.s2b0',
+  'A3 伴奏轨': 'gd.stg.g0.s0b1',
+  '外观与转场': 'gd.stg.g0.s1b0',
+  '矢状面声道': 'gd.stg.g0.s1b1',
+  '完整头模': 'gd.stg.g0.s1b2',
+  '背景与运镜': 'gd.stg.g0.s2b0',
+  '质感与收尾': 'gd.stg.g0.s2b1',
+  '识别节拍': 'gd.stg.g1.s0b0',
+  'BPM · 吸附': 'gd.stg.g1.s1b0',
+  '节拍脉冲缩放': 'gd.stg.g1.s2b1',
+  'DPDFNet 降噪': 'gd.stg.g2.s0b0',
+  '提取音轨并降噪': 'gd.stg.g2.s0b1',
+  '同源联动': 'gd.stg.g2.s1b0',
+  '按文字切分': 'gd.stg.g2.s2b0',
+  '字幕与配色': 'gd.stg.g3.s0b0',
+  '音素与发声': 'gd.stg.g3.s1b0',
+  '声音迁移': 'gd.stg.g3.s2b0',
+};
+
+function initCreativeGuideLocalization(): void {
+  const [arr, stg] = CREATIVE_GUIDE_MODULES;
+
+  // Arranger
+  bindF(arr, 'navTitle', 'gd.arr.navTitle');
+  bindF(arr, 'title', 'gd.arr.navTitle');
+  bindF(arr, 'tagline', 'gd.arr.tagline');
+  bindF(arr, 'categoryLabel', 'gd.arr.cat');
+  bindF(arr, 'summary', 'gd.arr.summary');
+  bindF(arr, 'blueprintCaption', 'gd.arr.bpCap');
+  arr.hotspots.forEach((h, i) => {
+    bindF(h, 'label', `gd.arr.h${i}.lbl`);
+    bindF(h, 'area', `gd.arr.h${i}.area`);
+    bindF(h, 'what', `gd.arr.h${i}.what`);
+    bindF(h, 'example', `gd.arr.h${i}.ex`);
+    if (i === 7 && h.shortcut) bindF(h, 'shortcut', 'gd.arr.s7k');
+  });
+  arr.goals.forEach((g, i) => {
+    bindF(g, 'goal', `gd.arr.g${i}.goal`);
+    if (g.badge) bindF(g, 'badge', `gd.arr.g${i}.badge`);
+    if (g.example) bindF(g, 'example', `gd.arr.g${i}.ex`);
+    g.steps.forEach((s, j) => {
+      bindF(s, 'action', `gd.arr.g${i}.s${j}`);
+      if (s.buttons?.length) {
+        const origBtns = [...s.buttons];
+        Object.defineProperty(s, 'buttons', {
+          enumerable: true,
+          configurable: true,
+          get: () => origBtns.map((b) => (CREATIVE_BTN_KEYS[b] ? gp(CREATIVE_BTN_KEYS[b], b) : b)),
+        });
+      }
+      if (s.inputExample && ((i === 0 && j === 0) || (i === 1 && j === 1))) {
+        bindF(s, 'inputExample', `gd.arr.g${i}.s${j}in`);
+      }
+    });
+    if (g.tryAction) bindF(g.tryAction, 'label', `gd.arr.g${i}.try`);
+  });
+  if (arr.demoSpec) {
+    bindF(arr.demoSpec, 'title', 'gd.arr.demo.t');
+    bindF(arr.demoSpec, 'subtitle', 'gd.arr.demo.sub');
+    bindF(arr.demoSpec, 'tip', 'gd.arr.demo.tip');
+    bindF(arr.demoSpec, 'buttonLabel', 'gd.arr.demo.btn');
+  }
+  arr.quickTables?.forEach((qt, ti) => {
+    bindF(qt, 'caption', `gd.arr.qt${ti}.cap`);
+    const origH = [...qt.headers];
+    Object.defineProperty(qt, 'headers', {
+      enumerable: true,
+      configurable: true,
+      get: () => origH.map((h, hi) => gp(`gd.arr.qt${ti}.h${hi}`, h)),
+    });
+    const origR = qt.rows.map((r) => [...r]);
+    Object.defineProperty(qt, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origR.map((row, ri) =>
+          row.map((cell, ci) => (ci === 1 ? cell : gp(`gd.arr.qt${ti}.r${ri}c${ci}`, cell))),
+        ),
+    });
+  });
+  arr.tips.forEach((tip, i) => {
+    bindF(tip, 'title', `gd.arr.t${i}.t`);
+    bindF(tip, 'detail', `gd.arr.t${i}.d`);
+  });
+  const origArrSc = [...arr.shortcuts];
+  const arrScK: Record<number, string> = { 3: 'gd.arr.s3k', 5: 'gd.arr.s5k', 7: 'gd.arr.s7k' };
+  Object.defineProperty(arr, 'shortcuts', {
+    enumerable: true,
+    configurable: true,
+    get: () =>
+      origArrSc.map(([a, k], i) => [gp(`gd.arr.s${i}a`, a), arrScK[i] ? gp(arrScK[i], k) : k] as [string, string]),
+  });
+  if (arr.advanced) {
+    bindF(arr.advanced, 'title', 'gd.arr.adv.t');
+    const origItems = [...arr.advanced.items];
+    Object.defineProperty(arr.advanced, 'items', {
+      enumerable: true,
+      configurable: true,
+      get: () => origItems.map((it, ii) => gp(`gd.arr.adv.${ii}`, it)),
+    });
+  }
+  if (arr.jumpAction) bindF(arr.jumpAction, 'label', 'gd.arr.jump');
+
+  // Stage
+  bindF(stg, 'navTitle', 'gd.stg.navTitle');
+  bindF(stg, 'title', 'gd.stg.navTitle');
+  bindF(stg, 'tagline', 'gd.stg.tagline');
+  bindF(stg, 'categoryLabel', 'gd.stg.cat');
+  bindF(stg, 'summary', 'gd.stg.summary');
+  bindF(stg, 'blueprintCaption', 'gd.stg.bpCap');
+  stg.hotspots.forEach((h, i) => {
+    bindF(h, 'label', `gd.stg.h${i}.lbl`);
+    bindF(h, 'area', `gd.stg.h${i}.area`);
+    bindF(h, 'what', `gd.stg.h${i}.what`);
+    bindF(h, 'example', `gd.stg.h${i}.ex`);
+  });
+  stg.goals.forEach((g, i) => {
+    bindF(g, 'goal', `gd.stg.g${i}.goal`);
+    if (g.badge) bindF(g, 'badge', `gd.stg.g${i}.badge`);
+    if (g.example) bindF(g, 'example', `gd.stg.g${i}.ex`);
+    g.steps.forEach((s, j) => {
+      bindF(s, 'action', `gd.stg.g${i}.s${j}`);
+      if (s.buttons?.length) {
+        const origBtns = [...s.buttons];
+        Object.defineProperty(s, 'buttons', {
+          enumerable: true,
+          configurable: true,
+          get: () => origBtns.map((b) => (CREATIVE_BTN_KEYS[b] ? gp(CREATIVE_BTN_KEYS[b], b) : b)),
+        });
+      }
+    });
+    if (g.tryAction) bindF(g.tryAction, 'label', `gd.stg.g${i}.try`);
+  });
+  if (stg.demoSpec) {
+    bindF(stg.demoSpec, 'title', 'gd.stg.demo.t');
+    bindF(stg.demoSpec, 'subtitle', 'gd.stg.demo.sub');
+    bindF(stg.demoSpec, 'tip', 'gd.stg.demo.tip');
+    bindF(stg.demoSpec, 'buttonLabel', 'gd.stg.demo.btn');
+  }
+  stg.quickTables?.forEach((qt) => {
+    bindF(qt, 'caption', 'gd.stg.qt0.cap');
+    const origH = [...qt.headers];
+    Object.defineProperty(qt, 'headers', {
+      enumerable: true,
+      configurable: true,
+      get: () => origH.map((h, hi) => gp(`gd.stg.qt0.h${hi}`, h)),
+    });
+    const origR = qt.rows.map((r) => [...r]);
+    Object.defineProperty(qt, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origR.map((row, ri) =>
+          row.map((cell, ci) => {
+            if (ri === 2 && ci === 1) return gp('gd.stg.qt0.r1c1', cell);
+            return gp(`gd.stg.qt0.r${ri}c${ci}`, cell);
+          }),
+        ),
+    });
+  });
+  stg.tips.forEach((tip, i) => {
+    bindF(tip, 'title', `gd.stg.t${i}.t`);
+    bindF(tip, 'detail', `gd.stg.t${i}.d`);
+  });
+  const origStgSc = [...stg.shortcuts];
+  const stgScA: Record<number, string> = {
+    0: 'gd.sc.g8.r0a',
+    1: 'gd.sc.g8.r1a',
+    2: 'gd.stg.s2a',
+    3: 'gd.sc.g8.r3a',
+    4: 'gd.stg.s4a',
+    5: 'gd.sc.g8.r5a',
+    6: 'gd.sc.g8.r6a',
+    7: 'gd.stg.s7a',
+    8: 'gd.sc.g8.r8a',
+    9: 'gd.sc.g8.r9a',
+    10: 'gd.stg.s10a',
+  };
+  Object.defineProperty(stg, 'shortcuts', {
+    enumerable: true,
+    configurable: true,
+    get: () => origStgSc.map(([a, k], i) => [gp(stgScA[i], a), k] as [string, string]),
+  });
+  if (stg.advanced) {
+    bindF(stg.advanced, 'title', 'gd.stg.adv.t');
+    const origItems = [...stg.advanced.items];
+    Object.defineProperty(stg.advanced, 'items', {
+      enumerable: true,
+      configurable: true,
+      get: () => origItems.map((it, ii) => gp(`gd.stg.adv.${ii}`, it)),
+    });
+  }
+  if (stg.jumpAction) bindF(stg.jumpAction, 'label', 'gd.stg.jump');
+}
+
+initCreativeGuideLocalization();

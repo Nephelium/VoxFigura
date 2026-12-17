@@ -37,6 +37,185 @@ import registeredHead from './registered-head.json';
   };
 
   let _svgUidCounter = 0;
+
+  const M27_LOCALE_TEXT = {
+    'zh-CN': {
+      emptyTract: '等待加载声道轮廓...',
+      emptyGlottis: '等待声门参数...',
+      emptyCurves: '等待参数轨迹...',
+      surface: '舌面',
+      blade: '舌叶',
+      tip: '舌尖',
+      belly: '舌底',
+      tongue: '舌背',
+      root: '舌根',
+      hyoid: '舌骨',
+      velum: '软腭',
+      upper_lip: '上唇',
+      lower_lip: '下唇',
+      larynx: '声门',
+      floorAttach: '口底附着',
+      hardPalate: '硬腭',
+      velumUvula: '软腭 / 小舌',
+      epiglottis: '会厌',
+      incisorSection: '门齿截面',
+      legArticulators: '发音器官',
+      legAirway: '气腔参考',
+      dirUp: '上',
+      dirBackFront: '后 ── 前',
+      dirDown: '下',
+      membranous60: '膜部 60%',
+      cartilaginous40: '软骨部 40%',
+      glottisLabel: '声门 Glottis',
+      vibRealtimeActive: (f0) => `实频高速 ${f0} Hz · 包络残影`,
+      vibStrobeActive: (hz) => `频闪慢放 ${hz} Hz · 单周清晰`,
+      vibRealtimeIdle: '实频模式（发浊音观察高速包络）',
+      vibStrobeIdle: '频闪模式（发浊音观察慢放黏膜波）',
+      supCaption: '俯视声带解剖 · 前联合↑ · 膜部 60% + 软骨部 40% (CA)↓',
+      ventricle: '室带 / 喉室',
+      coverMucosa: 'Cover 黏膜层',
+      bodyMuscle: 'Body 声带肌',
+      corCaption: '冠状面喉室 · Cover–Body 黏膜波与声门下气压',
+      laneLipJaw: '唇颌开合',
+      laneTongueBodyBlade: '舌体/舌叶',
+      laneTongueTipRoot: '舌尖/舌根',
+      laneSource: '声源激励',
+      laneGlottisGeo: '声门几何',
+      laneGlottisDyn: '声门动力',
+      lanePerturbNasal: '微扰/鼻音',
+    },
+    en: {
+      emptyTract: 'Waiting for vocal-tract profile...',
+      emptyGlottis: 'Waiting for glottis parameters...',
+      emptyCurves: 'Waiting for parameter trajectories...',
+      surface: 'Dorsum',
+      blade: 'Blade',
+      tip: 'Tip',
+      belly: 'Underside',
+      tongue: 'Body',
+      root: 'Root',
+      hyoid: 'Hyoid',
+      velum: 'Velum',
+      upper_lip: 'Upper lip',
+      lower_lip: 'Lower lip',
+      larynx: 'Glottis',
+      floorAttach: 'Mouth floor',
+      hardPalate: 'Hard palate',
+      velumUvula: 'Velum / Uvula',
+      epiglottis: 'Epiglottis',
+      incisorSection: 'Incisor',
+      legArticulators: 'Articulators',
+      legAirway: 'Airway Ref',
+      dirUp: 'Sup',
+      dirBackFront: 'Post ── Ant',
+      dirDown: 'Inf',
+      membranous60: 'Membr. 60%',
+      cartilaginous40: 'Cart. 40%',
+      glottisLabel: 'Glottis',
+      vibRealtimeActive: (f0) => `Real-time ${f0} Hz · Envelope`,
+      vibStrobeActive: (hz) => `Strobe ${hz} Hz · Slow-motion`,
+      vibRealtimeIdle: 'Real-time (voice to inspect envelope)',
+      vibStrobeIdle: 'Strobe (voice to inspect mucosal wave)',
+      supCaption: 'Superior Larynx · Ant. Commissure↑ · Membr. 60% + Cart. 40% (CA)↓',
+      ventricle: 'False folds / Ventr.',
+      coverMucosa: 'Cover (Mucosa)',
+      bodyMuscle: 'Body (Muscle)',
+      corCaption: 'Coronal Larynx · Cover–Body Mucosal Wave & Subglottal Pressure',
+      laneLipJaw: 'Lips / Jaw',
+      laneTongueBodyBlade: 'Body / Blade',
+      laneTongueTipRoot: 'Tip / Root',
+      laneSource: 'Source',
+      laneGlottisGeo: 'Glottis Geo',
+      laneGlottisDyn: 'Glottis Dyn',
+      lanePerturbNasal: 'Perturb / Nasal',
+    },
+    ja: {
+      emptyTract: '声道輪郭を読み込み待機中...',
+      emptyGlottis: '声門パラメーター待機中...',
+      emptyCurves: 'パラメーター軌跡待機中...',
+      surface: '舌面',
+      blade: '舌端',
+      tip: '舌尖',
+      belly: '舌下面',
+      tongue: '舌背',
+      root: '舌根',
+      hyoid: '舌骨',
+      velum: '軟口蓋',
+      upper_lip: '上唇',
+      lower_lip: '下唇',
+      larynx: '声門',
+      floorAttach: '口腔底付着',
+      hardPalate: '硬口蓋',
+      velumUvula: '軟口蓋 / 口蓋垂',
+      epiglottis: '喉頭蓋',
+      incisorSection: '切歯断面',
+      legArticulators: '調音器官',
+      legAirway: '気道参照',
+      dirUp: '上',
+      dirBackFront: '後 ── 前',
+      dirDown: '下',
+      membranous60: '膜様部 60%',
+      cartilaginous40: '軟骨部 40%',
+      glottisLabel: '声門 Glottis',
+      vibRealtimeActive: (f0) => `実周波数 ${f0} Hz · 包絡残像`,
+      vibStrobeActive: (hz) => `ストロボ ${hz} Hz · 単周期`,
+      vibRealtimeIdle: '実周波数（有声時に高速包絡を表示）',
+      vibStrobeIdle: 'ストロボ（有声時に粘膜波動を表示）',
+      supCaption: '喉頭俯瞰 · 前交連↑ · 膜様部 60% + 軟骨部 40% (CA)↓',
+      ventricle: '仮声帯 / 喉頭室',
+      coverMucosa: 'Cover 粘膜層',
+      bodyMuscle: 'Body 声帯筋',
+      corCaption: '冠状断面喉頭室 · Cover–Body 粘膜波動と声門下圧',
+      laneLipJaw: '唇・下顎',
+      laneTongueBodyBlade: '舌背/舌端',
+      laneTongueTipRoot: '舌尖/舌根',
+      laneSource: '音源励振',
+      laneGlottisGeo: '声門幾何',
+      laneGlottisDyn: '声門力学',
+      lanePerturbNasal: '揺らぎ/鼻音',
+    },
+  };
+
+  function resolveM27Locale() {
+    if (typeof document !== 'undefined') {
+      const lang = String(document.documentElement?.lang || '').trim().toLowerCase();
+      if (lang.startsWith('ja')) return 'ja';
+      if (lang.startsWith('en')) return 'en';
+    }
+    return 'zh-CN';
+  }
+
+  function m27Text() {
+    return M27_LOCALE_TEXT[resolveM27Locale()] || M27_LOCALE_TEXT['zh-CN'];
+  }
+
+  const _liveLocaleTargets = new Set();
+  const _liveLocaleRenderers = new WeakMap();
+  let _localeListenerBound = false;
+
+  function _trackLocaleRedraw(el, redraw) {
+    if (!el || typeof window === 'undefined') return;
+    if (!_liveLocaleRenderers.has(el)) {
+      _liveLocaleTargets.add(typeof WeakRef !== 'undefined' ? new WeakRef(el) : el);
+    }
+    _liveLocaleRenderers.set(el, redraw);
+    if (!_localeListenerBound) {
+      _localeListenerBound = true;
+      window.addEventListener('vocalcut:locale-change', () => {
+        for (const entry of [..._liveLocaleTargets]) {
+          const target = typeof WeakRef !== 'undefined' && entry instanceof WeakRef ? entry.deref() : entry;
+          if (!target || !target.isConnected) {
+            _liveLocaleTargets.delete(entry);
+            continue;
+          }
+          const fn = _liveLocaleRenderers.get(target);
+          if (typeof fn === 'function') {
+            try { fn(); } catch { /* ignore detached redraw */ }
+          }
+        }
+      });
+    }
+  }
   const HEAD_MARKS = profileLandmarks(registeredHead.outline);
   const NASAL_REFERENCE_CUT = registeredHead.nasal.map(path => m10Path(path, true)).join(' ');
   const rootAnatomy = () => getComputedStyle(document.documentElement);
@@ -576,8 +755,10 @@ import registeredHead from './registered-head.json';
 
   function renderM27TractSvg(svgEl, anim, st, opts = {}) {
     if (!svgEl) return;
+    _trackLocaleRedraw(svgEl, () => renderM27TractSvg(svgEl, anim, st, opts));
+    const L = m27Text();
     if (!st || !anim) {
-      drawVizEmpty(svgEl, "等待加载声道轮廓...", opts.theme);
+      drawVizEmpty(svgEl, L.emptyTract, opts.theme);
       return;
     }
     if (!svgEl.dataset.tsSvgUid) {
@@ -867,17 +1048,17 @@ import registeredHead from './registered-head.json';
       const ptLarynx = (uc.length && lc.length) ? [0.5 * (uc[0][0] + lc[0][0]), lc[0][1]] : [-1.69, -8.71];
 
       const handles = [
-        { name: "surface", label: "舌面", p: ptSurf, own: true, side: "up" },
-        { name: "blade", label: "舌叶", p: ptBlade, own: true, side: "up" },
-        { name: "tip", label: "舌尖", p: ptTip, own: true, side: "right" },
-        { name: "belly", label: "舌底", p: tongue.belly, own: true, side: "down" },
-        { name: "tongue", label: "舌背", p: ptBody, own: true, side: "down" },
-        { name: "root", label: "舌根", p: ptRoot, own: true, side: "left" },
-        { name: "hyoid", label: "舌骨", p: ptHyoid, own: true, side: "left" },
-        { name: "velum", label: "软腭", p: velum ? velum.tip : [-2.05, -0.79], own: false, side: "left" },
-        { name: "upper_lip", label: "上唇", p: lips.upperHandle || [6.5, -0.7], own: false, side: "up" },
-        { name: "lower_lip", label: "下唇", p: lips.lowerHandle || [6.2, -1.0], own: false, side: "right" },
-        { name: "larynx", label: "声门", p: ptLarynx, own: false, side: "down" },
+        { name: "surface", label: L.surface, p: ptSurf, own: true, side: "up" },
+        { name: "blade", label: L.blade, p: ptBlade, own: true, side: "up" },
+        { name: "tip", label: L.tip, p: ptTip, own: true, side: "right" },
+        { name: "belly", label: L.belly, p: tongue.belly, own: true, side: "down" },
+        { name: "tongue", label: L.tongue, p: ptBody, own: true, side: "down" },
+        { name: "root", label: L.root, p: ptRoot, own: true, side: "left" },
+        { name: "hyoid", label: L.hyoid, p: ptHyoid, own: true, side: "left" },
+        { name: "velum", label: L.velum, p: velum ? velum.tip : [-2.05, -0.79], own: false, side: "left" },
+        { name: "upper_lip", label: L.upper_lip, p: lips.upperHandle || [6.5, -0.7], own: false, side: "up" },
+        { name: "lower_lip", label: L.lower_lip, p: lips.lowerHandle || [6.2, -1.0], own: false, side: "right" },
+        { name: "larynx", label: L.larynx, p: ptLarynx, own: false, side: "down" },
       ];
 
       const size = px * 11.2;
@@ -917,11 +1098,11 @@ import registeredHead from './registered-head.json';
       }
 
       const callouts = [];
-      if (tongue.anchorPt) callouts.push(["口底附着", tongue.anchorPt, [0.65, -0.62]]);
-      if (uc.length > 17) callouts.push(["硬腭", uc[17], [0.22, 1.05]]);
-      if (velum) callouts.push(["软腭 / 小舌", velum.tip, [-1.25, 1.28]]);
-      if (c.epiglottis?.length) callouts.push(["会厌", c.epiglottis[c.epiglottis.length - 1], [-1.45, -0.38]]);
-      if (c.upper_teeth?.length > 2) callouts.push(["门齿截面", c.upper_teeth[2], [1.95, 1.15]]);
+      if (tongue.anchorPt) callouts.push([L.floorAttach, tongue.anchorPt, [0.65, -0.62]]);
+      if (uc.length > 17) callouts.push([L.hardPalate, uc[17], [0.22, 1.05]]);
+      if (velum) callouts.push([L.velumUvula, velum.tip, [-1.25, 1.28]]);
+      if (c.epiglottis?.length) callouts.push([L.epiglottis, c.epiglottis[c.epiglottis.length - 1], [-1.45, -0.38]]);
+      if (c.upper_teeth?.length > 2) callouts.push([L.incisorSection, c.upper_teeth[2], [1.95, 1.15]]);
 
       for (const [label, pt, off] of callouts) {
         const box = writeText(taken, label, [pt[0] + off[0], pt[1] + off[1]], off[0] < 0 ? "left" : "right", px * 2, {
@@ -966,22 +1147,26 @@ import registeredHead from './registered-head.json';
       const compassText = opts.theme?.anatomyMuted || P.muted;
 
       const legY = vbY + vbH - 0.52;
+      const legW1 = Math.max(1.24, m10TextWidth(L.legArticulators, 0.31) + 0.16);
+      const legW2 = Math.max(1.24, m10TextWidth(L.legAirway, 0.31) + 0.16);
+      const legC2X = vbX + 0.74 + legW1 + 0.32;
+      const legBoxW = Math.max(3.95, (legC2X + 0.22 + legW2) - (vbX + 0.25) + 0.14);
       layer.appendChild(m10SvgEl("rect", {
         x: (vbX + 0.25).toFixed(2), y: (legY - 0.28).toFixed(2),
-        width: "3.95", height: "0.56", rx: "0.18",
+        width: legBoxW.toFixed(2), height: "0.56", rx: "0.18",
         fill: legFill, stroke: legStroke, "stroke-width": "0.03",
       }));
       layer.appendChild(m10SvgEl("circle", { cx: (vbX + 0.52).toFixed(2), cy: legY.toFixed(2), r: "0.10", fill: P.tongue }));
       const legT1 = m10SvgEl("text", { x: (vbX + 0.74).toFixed(2), y: (legY + 0.11).toFixed(2), fill: legText, "font-size": "0.31" });
-      legT1.textContent = "发音器官";
+      legT1.textContent = L.legArticulators;
       layer.appendChild(legT1);
-      layer.appendChild(m10SvgEl("circle", { cx: (vbX + 2.34).toFixed(2), cy: legY.toFixed(2), r: "0.10", fill: P.handle }));
-      const legT2 = m10SvgEl("text", { x: (vbX + 2.56).toFixed(2), y: (legY + 0.11).toFixed(2), fill: legText, "font-size": "0.31" });
-      legT2.textContent = "气腔参考";
+      layer.appendChild(m10SvgEl("circle", { cx: legC2X.toFixed(2), cy: legY.toFixed(2), r: "0.10", fill: P.handle }));
+      const legT2 = m10SvgEl("text", { x: (legC2X + 0.22).toFixed(2), y: (legY + 0.11).toFixed(2), fill: legText, "font-size": "0.31" });
+      legT2.textContent = L.legAirway;
       layer.appendChild(legT2);
 
-      const cmpX = vbX + vbW - 1.15, cmpY = vbY + vbH - 0.92;
-      for (const [txt, dx, dy] of [["上", 0, -0.42], ["后 ── 前", 0, 0], ["下", 0, 0.42]]) {
+      const cmpX = vbX + vbW - 1.35, cmpY = vbY + vbH - 0.92;
+      for (const [txt, dx, dy] of [[L.dirUp, 0, -0.42], [L.dirBackFront, 0, 0], [L.dirDown, 0, 0.42]]) {
         const tn = m10SvgEl("text", {
           x: (cmpX + dx).toFixed(2), y: (cmpY + dy).toFixed(2),
           fill: compassText, "font-size": "0.32", "text-anchor": "middle", "dominant-baseline": "middle",
@@ -1034,10 +1219,12 @@ import registeredHead from './registered-head.json';
   }
 
   function drawM27GlottisCanvas(canvas, st, phase, opts = {}) {
+    _trackLocaleRedraw(canvas, () => drawM27GlottisCanvas(canvas, st, phase, opts));
+    const L = m27Text();
     const vibMode = typeof opts === "string" ? opts : (opts.vibMode || "strobe");
     const theme = typeof opts === "object" && opts.theme ? opts.theme : {};
     if (!st) {
-      drawVizEmpty(canvas, "等待声门参数...", theme);
+      drawVizEmpty(canvas, L.emptyGlottis, theme);
       return;
     }
     const { ctx, w, h } = setupVizCanvas(canvas);
@@ -1549,8 +1736,8 @@ import registeredHead from './registered-head.json';
         ctx.restore();
       };
 
-      drawAtlasBracket(xTickTop, yA, xTickMid, yV - 1.5, "膜部 60%");
-      drawAtlasBracket(xTickMid, yV + 1.5, xTickBot, yP, "软骨部 40%");
+      drawAtlasBracket(xTickTop, yA, xTickMid, yV - 1.5, L.membranous60);
+      drawAtlasBracket(xTickMid, yV + 1.5, xTickBot, yP, L.cartilaginous40);
 
       const spineNxRight = Math.max(0.52, nxVP + wBand + 0.06);
       const bxRight = Math.min(w - 74, X(spineNxRight));
@@ -1568,7 +1755,7 @@ import registeredHead from './registered-head.json';
       ctx.fillStyle = darkBg ? "#fda4af" : "#8c453a";
       ctx.fillText(`FL ${Math.round(st.fl)} · SHIM ${Math.round(st.shim)}`, 7, topSafe + 17.5);
 
-      const gpLbl = "声门 Glottis";
+      const gpLbl = L.glottisLabel;
       ctx.font = "600 9px Segoe UI, PingFang SC, sans-serif";
       const gpW = ctx.measureText(gpLbl).width + 10;
       const gpH = 15;
@@ -1606,8 +1793,8 @@ import registeredHead from './registered-head.json';
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     const badgeText = activeVib
-      ? (isRealtime ? `实频高速 ${Math.round(st.f0 || 0)} Hz · 包络残影` : `频闪慢放 ${hzVis.toFixed(1)} Hz · 单周清晰`)
-      : (isRealtime ? `实频模式（发浊音观察高速包络）` : `频闪模式（发浊音观察慢放黏膜波）`);
+      ? (isRealtime ? L.vibRealtimeActive(Math.round(st.f0 || 0)) : L.vibStrobeActive(hzVis.toFixed(1)))
+      : (isRealtime ? L.vibRealtimeIdle : L.vibStrobeIdle);
     const bw = ctx.measureText(badgeText).width + 12;
     ctx.fillStyle = isRealtime
       ? (darkBg ? "rgba(59, 130, 246, 0.18)" : "rgba(29, 78, 216, 0.10)")
@@ -1630,7 +1817,7 @@ import registeredHead from './registered-head.json';
     ctx.font = "10px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("俯视声带解剖 · 前联合↑ · 膜部 60% + 软骨部 40% (CA)↓", w * 0.5, supH - 3);
+    ctx.fillText(L.supCaption, w * 0.5, supH - 3);
 
     const divY = supH + 5;
     ctx.strokeStyle = dividerCol;
@@ -2017,11 +2204,11 @@ import registeredHead from './registered-head.json';
       ctx.textBaseline = "middle";
       ctx.textAlign = "left";
       ctx.fillStyle = captionCol;
-      ctx.fillText("室带 / 喉室", 7, yVentPocket - 2);
+      ctx.fillText(L.ventricle, 7, yVentPocket - 2);
       ctx.fillStyle = darkBg ? "#fda4af" : "#b91c4b";
-      ctx.fillText("Cover 黏膜层", 7, yUp + 2);
+      ctx.fillText(L.coverMucosa, 7, yUp + 2);
       ctx.fillStyle = darkBg ? "#f9a8d4" : "#7f303b";
-      ctx.fillText("Body 声带肌", 7, yUp + dyFold * 0.78);
+      ctx.fillText(L.bodyMuscle, 7, yUp + dyFold * 0.78);
       ctx.font = "600 9px Consolas, monospace";
       ctx.fillStyle = darkBg ? "#93c5fd" : `rgb(${rgbPrText[0]}, ${rgbPrText[1]}, ${rgbPrText[2]})`;
       ctx.fillText(`PR ${st.pr_pa.toFixed(0)} Pa`, 7, yTrachBot - 11);
@@ -2052,7 +2239,7 @@ import registeredHead from './registered-head.json';
     ctx.font = "10px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("冠状面喉室 · Cover–Body 黏膜波与声门下气压", cx, h - 7);
+    ctx.fillText(L.corCaption, cx, h - 7);
   }
 
   // --------------------------------------------------------------------------
@@ -2075,9 +2262,10 @@ import registeredHead from './registered-head.json';
     maxF0 = Math.ceil(maxF0 / 40) * 40;
     maxPR = Math.ceil(maxPR / 200) * 200;
 
+    const L = m27Text();
     const tractLanes = [
       {
-        title: "唇颌开合",
+        title: L.laneLipJaw,
         series: [
           { k: "ja", label: "JA", col: "#0f766e", min: -7.0, max: 0.0, unit: "", dec: 2 },
           { k: "ld", label: "LD", col: "#1d63b8", min: -0.5, max: 2.5, unit: "", dec: 2 },
@@ -2085,7 +2273,7 @@ import registeredHead from './registered-head.json';
         ],
       },
       {
-        title: "舌体/舌叶",
+        title: L.laneTongueBodyBlade,
         series: [
           { lmIdx: 0, label: "TCX", col: "#b45309", min: -2.5, max: 3.5, unit: "", dec: 2 },
           { lmIdx: 1, label: "TCY", col: "#c93b4b", min: -3.0, max: 0.8, unit: "", dec: 2 },
@@ -2094,7 +2282,7 @@ import registeredHead from './registered-head.json';
         ],
       },
       {
-        title: "舌尖/舌根",
+        title: L.laneTongueTipRoot,
         series: [
           { lmIdx: 2, label: "TTX", col: "#be185d", min: 1.5, max: 6.0, unit: "", dec: 2 },
           { lmIdx: 3, label: "TTY", col: "#6d4aff", min: -3.0, max: 2.5, unit: "", dec: 2 },
@@ -2105,14 +2293,14 @@ import registeredHead from './registered-head.json';
     ];
     const glottisLanes = [
       {
-        title: "声源激励",
+        title: L.laneSource,
         series: [
           { k: "f0", label: "F0", col: "#b45309", min: minF0, max: maxF0, unit: "Hz", dec: 0 },
           { k: "pr_pa", label: "PR", col: "#c93b4b", min: 0, max: maxPR, unit: "Pa", dec: 0, fill: "rgba(201,59,75,0.12)" },
         ],
       },
       {
-        title: "声门几何",
+        title: L.laneGlottisGeo,
         zeroLine: 0.0,
         zeroRange: [-0.05, 0.30],
         series: [
@@ -2122,7 +2310,7 @@ import registeredHead from './registered-head.json';
         ],
       },
       {
-        title: "声门动力",
+        title: L.laneGlottisDyn,
         zeroLine: 0.0,
         zeroRange: [-1.0, 1.0],
         series: [
@@ -2132,7 +2320,7 @@ import registeredHead from './registered-head.json';
         ],
       },
       {
-        title: "微扰/鼻音",
+        title: L.lanePerturbNasal,
         series: [
           { k: "fl", label: "FL", col: "#c2410c", min: 0, max: 100, unit: "", dec: 0 },
           { k: "shim", label: "SHIM", col: "#b91c1c", min: 0, max: 100, unit: "", dec: 0 },
@@ -2152,9 +2340,12 @@ import registeredHead from './registered-head.json';
   }
 
   function drawM27CurvesCanvas(canvas, anim, st, opts = {}) {
+    _trackLocaleRedraw(canvas, () => drawM27CurvesCanvas(canvas, anim, st, opts));
+    const L = m27Text();
+    const localeTag = resolveM27Locale();
     const pal = opts.theme || {};
     if (!anim || !anim.frames?.length || !st) {
-      drawVizEmpty(canvas, "等待参数轨迹...", pal);
+      drawVizEmpty(canvas, L.emptyCurves, pal);
       return;
     }
     const curveMode = opts.curveMode || "all";
@@ -2175,7 +2366,7 @@ import registeredHead from './registered-head.json';
     const playhead = pal.playhead || "rgba(35, 119, 104, 0.78)";
     const dotStroke = pal.dotStroke || "#fffef9";
 
-    const bgKey = `${curvesBg}:${laneBg}:${laneBorder}:${curveMode}:${jobId}:${w}x${h}:${dpr}:${frames.length}`;
+    const bgKey = `${localeTag}:${curvesBg}:${laneBg}:${laneBorder}:${curveMode}:${jobId}:${w}x${h}:${dpr}:${frames.length}`;
     if (cache.bgKey !== bgKey) {
       cache.bgKey = bgKey;
       const off = document.createElement("canvas");

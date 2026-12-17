@@ -1,4 +1,5 @@
 import { Box3, Triangle, Vector3 } from 'three';
+import { t } from '@/i18n';
 
 export const FACE_SURFACE_LANDMARKS = 468;
 const NEUTRAL_FRAMES = 8;
@@ -36,7 +37,7 @@ export function parseCanonicalFace(obj: string): Mesh {
   }
   if (positions.length !== FACE_SURFACE_LANDMARKS * 3 || !positions.every(Number.isFinite)
       || !triangles.length || triangles.length % 3 || triangles.some((i) => !Number.isInteger(i) || i < 0 || i >= FACE_SURFACE_LANDMARKS)) {
-    throw new Error('MediaPipe 标准面部网格格式无效');
+    throw new Error(t('research.recon.face.errMeshFormat'));
   }
   return { positions: Float32Array.from(positions), triangles };
 }
@@ -152,7 +153,7 @@ export class FaceSurfaceTransfer {
     this.sourceTriangles = makeTriangles({ positions: this.fittedFace, triangles: canonical.triangles }, FACE_SURFACE_LANDMARKS);
     this.liveNormals = new Float32Array(this.sourceTriangles.length * 3);
     const headTriangles = makeTriangles(head, head.neck).filter(({ bounds }) => bounds.max.x > 0.2);
-    if (!headTriangles.length) throw new Error('缺少可绑定的人头表面');
+    if (!headTriangles.length) throw new Error(t('research.recon.face.errNoHeadSurface'));
 
     const mouthHalfWidth = Math.abs(canonical.positions[291 * 3]);
     const addLip = (indices: number[], side: 0 | 1, inner: boolean) => {

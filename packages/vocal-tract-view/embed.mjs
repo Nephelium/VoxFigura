@@ -130,6 +130,14 @@ export async function mountVocalTract(host,{metadata,state,view='sagittal',pose=
     undo:()=>step(true),redo:()=>step(false),
     // Call after the host theme changed.
     setTheme(next){paint(next);viewer.invalidateTheme?.();viewer.draw2D();viewer.style3D();},
+    async setLocale(code){
+      await setFrameLocale(code);
+      if(closed)return;
+      viewer._orientationMode=null;
+      viewer.draw2D();
+      viewer.orientation();
+      if(!viewer.sagittal){viewer.style3D();viewer.needsRender=true;}
+    },
     destroy(){closed=true;if(captureUndo)frame.removeEventListener('keydown',keys);viewer.dispose();},
   };
 }

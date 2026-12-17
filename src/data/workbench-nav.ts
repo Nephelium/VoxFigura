@@ -1,5 +1,6 @@
 import { exploreLabel } from '@vocalcut/edition';
 import { recordRecentTool } from '@/data/recent-tools';
+import { t } from '@/i18n';
 import type { ResearchTabId, StudioTabId, WorkbenchStore, WorkspaceId } from '@/stores/workbench';
 
 export interface WorkbenchNavItem {
@@ -7,11 +8,11 @@ export interface WorkbenchNavItem {
   workspace: WorkspaceId;
   researchTab?: ResearchTabId;
   studioTab?: StudioTabId;
-  label: string;
-  shortLabel?: string;
-  sidebarLines?: readonly string[];
+  readonly label: string;
+  readonly shortLabel?: string;
+  readonly sidebarLines?: readonly string[];
   artwork: string;
-  title: string;
+  readonly title: string;
 }
 
 const BASE_WORKBENCH_NAV_TAIL: readonly WorkbenchNavItem[] = [
@@ -19,83 +20,89 @@ const BASE_WORKBENCH_NAV_TAIL: readonly WorkbenchNavItem[] = [
     id: 'main',
     workspace: 'research',
     researchTab: 'main',
-    label: '语音合成',
+    get label() { return t('nav.main.label'); },
     artwork: 'main',
-    title: '语音合成 · 多轨联动时间轴与瞬时物理三联图',
+    get title() { return t('nav.main.title'); },
   },
   {
     id: 'ipa',
     workspace: 'research',
     researchTab: 'ipa',
-    label: '国际音标表 Plus',
-    sidebarLines: ['国际音标表', 'Plus'],
+    get label() { return t('nav.ipa.label'); },
+    get sidebarLines() { return [t('nav.ipa.line1'), t('nav.ipa.line2')]; },
     artwork: 'ipa',
-    title: '国际音标表 Plus（IPA / extIPA / VoQS）',
+    get title() { return t('nav.ipa.title'); },
   },
   {
     id: 'm27',
     workspace: 'research',
     researchTab: 'm27',
-    label: '声道动态重建',
-    sidebarLines: ['声道动态', '重建'],
+    get label() { return t('nav.m27.label'); },
+    get sidebarLines() { return [t('nav.m27.line1'), t('nav.m27.line2')]; },
     artwork: 'm27',
-    title: 'VoxFigura 声道动态重建与三视图解剖',
+    get title() { return t('nav.m27.title'); },
   },
   {
     id: 'mixer',
     workspace: 'research',
     researchTab: 'mixer',
-    label: '发声调音台',
-    sidebarLines: ['发声', '调音台'],
+    get label() { return t('nav.mixer.label'); },
+    get sidebarLines() { return [t('nav.mixer.line1'), t('nav.mixer.line2')]; },
     artwork: 'mixer',
-    title: '发声调音台 · 发声态时变调制与双人声音属性混合',
+    get title() { return t('nav.mixer.title'); },
   },
   {
     id: 'continuum',
     workspace: 'research',
     researchTab: 'continuum',
-    label: '声道连续统',
+    get label() { return t('nav.continuum.label'); },
     artwork: 'continuum',
-    title: '20 格生理连续统实验刺激矩阵',
+    get title() { return t('nav.continuum.title'); },
   },
   {
     id: 'dialect',
     workspace: 'research',
     researchTab: 'dialect',
-    label: '发音词典管理',
-    sidebarLines: ['发音词典', '管理'],
+    get label() { return t('nav.dialect.label'); },
+    get sidebarLines() { return [t('nav.dialect.line1'), t('nav.dialect.line2')]; },
     artwork: 'dialect',
-    title: '方言调型手绘与三类非递归连读变调工作室',
+    get title() { return t('nav.dialect.title'); },
   },
   {
     id: 'arranger',
     workspace: 'studio',
     studioTab: 'arranger',
-    label: '编曲',
+    get label() { return t('nav.arranger.label'); },
     artwork: 'arranger',
-    title: '逐字简谱、钢琴卷帘与键盘预听',
+    get title() { return t('nav.arranger.title'); },
   },
   {
     id: 'stage',
     workspace: 'studio',
     studioTab: 'stage',
-    label: '剪辑',
+    get label() { return t('nav.stage.label'); },
     artwork: 'studio',
-    title: '多轨剪辑与节目监看',
+    get title() { return t('nav.stage.title'); },
   },
 ];
 
 export function buildWorkbenchNavItems(communityExploreLabel: string): readonly WorkbenchNavItem[] {
   return [
-    { id: 'home', workspace: 'home' as const, label: '首页', artwork: 'home', title: '首页' },
+    {
+      id: 'home',
+      workspace: 'home' as const,
+      get label() { return t('nav.home.label'); },
+      artwork: 'home',
+      get title() { return t('nav.home.title'); },
+    },
     ...(communityExploreLabel
       ? [
           {
             id: 'explore',
             workspace: 'explore' as const,
-            label: communityExploreLabel,
+            get label() { return t('nav.explore.label'); },
             artwork: 'assistant',
-            title: communityExploreLabel,
+            get title() { return t('nav.explore.title'); },
           },
         ]
       : []),

@@ -12,6 +12,7 @@ import { isValidSpeakerPitchRange } from './dialect-exchange';
 import { parseIpaSuprasegmentals, splitPhoneNotation, stripIpaToneDiacritics } from './ipa-segments';
 import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserLexiconEntry, type UserLexiconBook } from './user-lexicon';
 import { ensureCustomOcRuleLexicon } from './custom-oc-rules';
+import { t } from '@/i18n';
 
 export const DEFAULT_MANDARIN_STANDARD: MappingStandard = 'UntPhesoca宽';
 
@@ -22,14 +23,19 @@ export const visibleMandarinStandards: readonly MappingStandard[] = [
   'Standard Chinese (Beijing)严',
 ];
 
+const MANDARIN_STANDARD_LABEL_KEYS: Partial<Record<MappingStandard, string>> = {
+  'UntPhesoca宽': 'research.dict.mandarin.untBroad',
+  'Standard Chinese (Beijing)': 'research.dict.mandarin.bjBroad',
+  'Standard Chinese (Beijing)严': 'research.dict.mandarin.bjNarrow',
+  'UntPhesoca严': 'research.dict.mandarin.untNarrow',
+};
+
 export const mandarinDictionaryOptions = visibleMandarinStandards.map(value => ({
   value,
-  label: ({
-    'UntPhesoca宽': 'UntPhesoca · 宽式',
-    'Standard Chinese (Beijing)': '北京官话 · 宽式',
-    'Standard Chinese (Beijing)严': '北京官话 · 严式',
-    'UntPhesoca严': 'UntPhesoca · 严式',
-  } as Partial<Record<MappingStandard, string>>)[value] ?? value,
+  get label(): string {
+    const key = MANDARIN_STANDARD_LABEL_KEYS[value];
+    return key ? t(key) : value;
+  },
 }));
 
 export interface DictionaryRow {
@@ -121,9 +127,9 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
     for (const item of entries) {
       const notes = item.details.map((d) => {
         const metaPart = d.meta
-          ? `${d.meta.desc}${d.meta.fanqie ? ` · ${d.meta.fanqie}切` : ''}`
+          ? `${d.meta.desc}${d.meta.fanqie ? t('research.dict.fanqieSuffix', { fanqie: d.meta.fanqie }) : ''}`
           : d.posId;
-        const originPart = item.tradOrigin && item.tradOrigin !== item.word ? `（繁:${item.tradOrigin}）` : '';
+        const originPart = item.tradOrigin && item.tradOrigin !== item.word ? t('research.dict.tradOriginTag', { trad: item.tradOrigin }) : '';
         return `${d.ipa} ${metaPart}${originPart}${d.extraNote ? ` · ${d.extraNote}` : ''}`;
       });
       keys.push(item.word);
@@ -179,8 +185,8 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
 export function builtInDialectProfile(id: string): SavedDialect {
   const base = DIALECT_PACKS[id];
   return {
-    id, base: id, name: base?.name ?? '新建方言词典',
-    tones: base?.tones ?? [{ name: '中平', chao: '33', pts: [62, 62, 62], checked: false }],
+    id, base: id, name: base?.name ?? t('research.dict.newDialectName'),
+    tones: base?.tones ?? [{ name: t('dialect.tone.midLevel'), chao: '33', pts: [62, 62, 62], checked: false }],
     sandhi: base?.sandhi ?? [],
     lexicon: Object.entries(base?.phrases ?? {}).map(([text, [ipa, note]]) => ({ text, ipa, note })),
   };
@@ -364,7 +370,7 @@ export async function loadCustomOcRuleCatalog(book: UserLexiconBook): Promise<Di
 
   for (const item of items) {
     const notes = item.details.map((d) => {
-      const originPart = item.tradOrigin && item.tradOrigin !== item.word ? `（繁:${item.tradOrigin}）` : '';
+      const originPart = item.tradOrigin && item.tradOrigin !== item.word ? t('research.dict.tradOriginTag', { trad: item.tradOrigin }) : '';
       return `${d.ipa}${originPart}${d.extraNote ? ` · ${d.extraNote}` : ''}`;
     });
     keys.push(item.word);

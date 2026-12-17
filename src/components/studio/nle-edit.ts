@@ -1,6 +1,7 @@
 import type { Syllable } from '@vocalcut/core';
 import { isStageVocalTrack, type NleClip } from './nle-timeline';
 import { companionOf, companionPeersOf } from './stage-voice-clips';
+import { t } from '@/i18n';
 
 export function sameTimelineLane(a: NleClip, b: NleClip): boolean {
   if (a.track !== b.track || (a.visualLane ?? 0) !== (b.visualLane ?? 0)) return false;
@@ -158,7 +159,7 @@ export function splitTimelineClips(
       const suffixMatch = clip.label.match(/\s*\((\d+)\)$/);
       const baseLabel = suffixMatch ? clip.label.slice(0, suffixMatch.index) : clip.label;
       const startIndex = suffixMatch ? Number(suffixMatch[1]) : 1;
-      const label = names ? matches?.text ?? '间隔' : index ? `${baseLabel} (${startIndex + index})` : clip.label;
+      const label = names ? matches?.text ?? t('studio.nle.gapLabel') : index ? `${baseLabel} (${startIndex + index})` : clip.label;
       return { ...clip, id: index ? crypto.randomUUID() : clip.id, startSmp, endSmp, sourceStartSmp, label };
     }));
   }

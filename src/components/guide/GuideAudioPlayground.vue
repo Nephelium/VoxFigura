@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import type { GuideAudioSampleGroup, GuideQuickAudioClip } from '@/data/guide-types';
+import { useI18n } from '@/i18n';
 
 type ContourDict = Record<string, Array<[number, number]>>;
 
@@ -22,6 +23,7 @@ const props = defineProps<{
   group: GuideAudioSampleGroup;
 }>();
 
+const { t } = useI18n();
 const baseUrl = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
 
 const activeClipId = ref<string>(props.group.clips[0]?.id ?? '');
@@ -228,7 +230,7 @@ function playSingleClip(clip: GuideQuickAudioClip, fromAlternate = false): void 
 
   el.onended = handleClipFinished;
   el.onerror = () => {
-    loadErr.value = '音频资源加载失败，请确认静态资源可用。';
+    loadErr.value = t('gui.ap.errLoad');
     stopAudio(true);
   };
 
@@ -244,7 +246,7 @@ function playSingleClip(clip: GuideQuickAudioClip, fromAlternate = false): void 
     void el.play().then(() => {
       rafId = requestAnimationFrame(tick);
     }).catch(() => {
-      loadErr.value = '浏览器限制了自动播放，请再点一次播放按钮。';
+      loadErr.value = t('gui.ap.errAuto');
       stopAudio(true);
     });
   };
@@ -297,7 +299,7 @@ onBeforeUnmount(() => {
         <div class="gap-title-row">
           <IconSvg name="volume" :size="15" />
           <strong>{{ group.title }}</strong>
-          <span class="tree-tag">即点即听 · 无需等待</span>
+          <span class="tree-tag">{{ t('gui.ap.tag') }}</span>
         </div>
         <p class="muted gap-sub">{{ group.subtitle }}</p>
       </div>
@@ -310,7 +312,7 @@ onBeforeUnmount(() => {
           @click="slowMode = !slowMode"
         >
           <IconSvg name="clock" :size="12" />
-          <span>{{ slowMode ? '0.55× 慢放中' : '0.55× 慢放' }}</span>
+          <span>{{ slowMode ? t('gui.ap.slowOn') : t('gui.ap.slowOff') }}</span>
         </button>
         <button
           v-if="group.allowAlternate && group.clips.length >= 2"
@@ -320,7 +322,7 @@ onBeforeUnmount(() => {
           @click="toggleAlternatePlay"
         >
           <IconSvg :name="alternating ? 'stop' : 'play'" :size="12" />
-          <span>{{ alternating ? '停止连播' : '交替对比听' }}</span>
+          <span>{{ alternating ? t('gui.ap.altOn') : t('gui.ap.altOff') }}</span>
         </button>
       </div>
     </div>
@@ -348,12 +350,12 @@ onBeforeUnmount(() => {
         <div class="gap-tract-meta">
           <strong>{{ activeClip?.label }}</strong>
           <span v-if="activeClip?.compareLabel && currentCompareFrame" class="gap-legend">
-            <span class="gap-leg-item"><i class="gap-swatch primary" />当前实线</span>
-            <span class="gap-leg-item"><i class="gap-swatch compare" />虚线：{{ activeClip.compareLabel }}</span>
+            <span class="gap-leg-item"><i class="gap-swatch primary" />{{ t('gui.ap.legCur') }}</span>
+            <span class="gap-leg-item"><i class="gap-swatch compare" />{{ t('gui.ap.legCmp', { label: activeClip.compareLabel }) }}</span>
           </span>
         </div>
 
-        <svg class="gap-tract-svg" viewBox="-4.2 -2.4 12.0 10.6" role="img" :aria-label="`${activeClip?.label ?? ''} 声道动态轮廓`">
+        <svg class="gap-tract-svg" viewBox="-4.2 -2.4 12.0 10.6" role="img" :aria-label="t('gui.ap.svgAria', { label: activeClip?.label ?? '' })">
           <!-- Compare overlay contours (optional) -->
           <g v-if="currentCompareFrame?.contours" class="gap-compare-layer">
             <path :d="contourPath(currentCompareFrame.contours, 'tongue')" class="gap-cmp-tongue" />
@@ -375,7 +377,7 @@ onBeforeUnmount(() => {
         </svg>
 
         <div class="gap-scrub-row">
-          <span class="muted">拖动细看口型</span>
+          <span class="muted">{{ t('gui.ap.scrubLbl') }}</span>
           <input
             type="range"
             class="gap-range"
@@ -384,7 +386,7 @@ onBeforeUnmount(() => {
             step="0.01"
             :value="progress"
             :style="{ '--fill': `${Math.round(progress * 100)}%` }"
-            aria-label="发音进度"
+            :aria-label="t('gui.ap.scrubAria')"
             @input="onScrub"
           />
           <span class="mono muted">

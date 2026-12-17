@@ -52,6 +52,7 @@ import ReconstructionTranscriptionActions from './ReconstructionTranscriptionAct
 import { useLocalAsrSetup } from './reconstruction-asr-setup';
 import { requestTranscription } from './reconstruction-transcription';
 import { useReconstructionMicMonitor } from './reconstruction-mic-monitor';
+import { t } from '@/i18n';
 
 export interface AudioRecordPrepResult {
   file: File;
@@ -101,9 +102,10 @@ const props = withDefaults(
     showAlignment: true,
     recommendSingleSyllable: false,
     allowReRecord: true,
-    confirmLabel: '确认使用',
   },
 );
+
+const effectiveConfirmLabel = computed(() => props.confirmLabel ?? t('research.arp.confirmDefault'));
 
 const emit = defineEmits<{
   close: [];
@@ -439,7 +441,7 @@ async function undoLastEdit(): Promise<void> {
   selStart.value = null;
   selEnd.value = null;
   await decodeAndMeasure(prev.file);
-  setStatus('已撤销上一步编辑。');
+  setStatus(t('research.arp.stUndone'));
 }
 
 function readToken(name: string, fallback: string): string {
@@ -477,7 +479,7 @@ function drawWave(): void {
   const vStart = vp.startSec;
   const vEnd = vp.endSec;
   const vSpan = Math.max(0.001, vp.spanSec);
-  const timeToX = (t: number) => ((t - vStart) / vSpan) * cssW;
+  const timeToX = (sec: number) => ((sec - vStart) / vSpan) * cssW;
 
   // Spectrogram or publication-grade continuous oscillogram waveform
   const buf = decodedBuf.value;
@@ -495,7 +497,7 @@ function drawWave(): void {
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('正在生成语谱图…', cssW / 2, cssH / 2);
+      ctx.fillText(t('research.arp.stSpecBusy'), cssW / 2, cssH / 2);
     }
   } else if (buf && buf.length > 0) {
     drawPaperWaveform(ctx, buf.getChannelData(0), buf.sampleRate, {
@@ -515,7 +517,7 @@ function drawWave(): void {
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('正在解析波形…', cssW / 2, cssH / 2);
+    ctx.fillText(t('research.arp.stWaveBusy'), cssW / 2, cssH / 2);
   }
 
   // Selection highlight
@@ -701,7 +703,7 @@ async function keepSelectedRange(): Promise<void> {
     selStart.value = null;
     selEnd.value = null;
     await decodeAndMeasure(res.file);
-    setStatus(`已保留选区（新时长 ${res.duration.toFixed(2)} s）。`);
+    setStatus(t('research.arp.stKept', { sec: res.duration.toFixed(2) }));
   } catch (err) {
     setStatus(err instanceof Error ? err.message : String(err), 'warn');
   } finally {
@@ -730,7 +732,7 @@ async function exciseSelectedRange(): Promise<void> {
     selStart.value = null;
     selEnd.value = null;
     await decodeAndMeasure(res.file);
-    setStatus(`已删除选区（新时长 ${res.duration.toFixed(2)} s）。`);
+    setStatus(t('research.arp.stCut', { sec: res.duration.toFixed(2) }));
   } catch (err) {
     setStatus(err instanceof Error ? err.message : String(err), 'warn');
   } finally {
@@ -746,7 +748,7 @@ async function trimSilenceAuto(): Promise<void> {
     grid: currentGrid.value,
   });
   if (!bounds) {
-    setStatus('未检测到可裁剪的明显首尾静音。');
+    setStatus(t('research.arp.stNoSilence'));
     return;
   }
   busyAction.value = 'cut';
@@ -767,7 +769,11 @@ async function trimSilenceAuto(): Promise<void> {
     selStart.value = null;
     selEnd.value = null;
     await decodeAndMeasure(res.file);
-    setStatus(`已裁去首部 ${bounds.leadRemovedMs} ms、尾部 ${bounds.trailRemovedMs} ms 静音（剩余 ${res.duration.toFixed(2)} s）。`);
+    setStatus(t('research.arp.stTrimmed', {
+      lead: bounds.leadRemovedMs,
+      trail: bounds.trailRemovedMs,
+      sec: res.duration.toFixed(2),
+    }));
   } catch (err) {
     setStatus(err instanceof Error ? err.message : String(err), 'warn');
   } finally {
@@ -784,7 +790,7 @@ async function toggleDenoise(): Promise<void> {
     isDenoised.value = false;
     audioChanged.value = true;
     await decodeAndMeasure(originalFile.value);
-    setStatus('已恢复降噪前原音。');
+    setStatus(t('research.arp.stRestoredRaw'));
     return;
   }
   busyAction.value = 'denoise';
@@ -795,7 +801,7 @@ async function toggleDenoise(): Promise<void> {
     isDenoised.value = true;
     audioChanged.value = true;
     await decodeAndMeasure(cleaned);
-    setStatus('已完成音频降噪，可试听对比或随时恢复原音。');
+    setStatus(t('research.arp.stDenoised'));
   } catch (err) {
     setStatus(err instanceof Error ? err.message : String(err), 'warn');
   } finally {
@@ -812,7 +818,7 @@ async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local'): Promise<
   asrAbort = req;
   transcribing.value = true;
   transcribingMode.value = mode;
-  setStatus(mode === 'cloud' ? '正在通过 DeepSeek API 识别当前音频文本…' : '正在使用本地 SenseVoice-Small 识别当前音频文本…');
+  setStatus(mode === 'cloud' ? t('research.arp.stAsrCloud') : t('research.arp.stAsrLocal'));
   try {
     const result = await requestTranscription(file, toTranscriptionLang(alignLang.value), req.signal, {
       mode,
@@ -822,16 +828,16 @@ async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local'): Promise<
     if (asrAbort !== req) return;
     transcriptText.value = result.text;
     const suffix = isPurePhoneMode.value
-      ? '（当前为纯音素识别模式；如需按原文对齐请切换为自动识别语种或具体语种）'
-      : '，可校对后点击「按原文对齐」';
+      ? t('research.arp.stAsrPureSuffix')
+      : t('research.arp.stAsrEditSuffix');
     setStatus(
       mode === 'cloud'
-        ? `DeepSeek API 已转写文本${suffix}`
-        : `SenseVoice-Small 已转写文本${suffix}`,
+        ? t('research.arp.stAsrDoneCloud', { suffix })
+        : t('research.arp.stAsrDoneLocal', { suffix }),
     );
   } catch (err) {
     if (asrAbort === req) {
-      setStatus('自动识别未完成：' + (err instanceof Error ? err.message : String(err)), 'warn');
+      setStatus(t('research.arp.stAsrFail', { err: err instanceof Error ? err.message : String(err) }), 'warn');
       if (mode === 'local') void localAsr.refresh();
     }
   } finally {
@@ -859,10 +865,10 @@ async function runAutoAlign(): Promise<void> {
   busyAction.value = 'align';
   setStatus(
     purePhone
-      ? '正在执行不限语种纯音素识别…'
+      ? t('research.arp.stAlignPure')
       : text
-        ? '正在按原文对齐音素边界…'
-        : '正在自动识别音素并生成对齐边界…',
+        ? t('research.arp.stAlignText')
+        : t('research.arp.stAlignAuto'),
   );
   try {
     const alignment = await alignRecording(file, {
@@ -875,18 +881,18 @@ async function runAutoAlign(): Promise<void> {
     });
     alignAbort.signal.throwIfAborted();
     const parsed = parseTextGrid(alignment.textgrid);
-    if (!parsed.ok) throw new Error('未能解析对齐返回的 TextGrid。');
+    if (!parsed.ok) throw new Error(t('research.arp.errParseTg'));
     currentGrid.value = cleanTextGridWordLabels(parsed.value);
     activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
     const phones = phoneIntervals.value.filter((iv) => iv.text && !/^(sil|sp|spn|<sil>)$/i.test(iv.text));
-    const source = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model;
+    const source = alignment.model === 'Vox2Tract-Lite' ? t('research.arp.jointModel') : alignment.model;
     setStatus(
       purePhone
-        ? `已用 ${source} 完成不限语种纯音素识别，共 ${phones.length} 个音素区间，可直接拖动边界微调。`
+        ? t('research.arp.stAlignedPure', { source, count: phones.length })
         : text
-          ? `已用 ${source} 按原文对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`
-          : `已用 ${source} 自动识别并对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`,
+          ? t('research.arp.stAlignedText', { source, count: phones.length })
+          : t('research.arp.stAlignedAuto', { source, count: phones.length }),
     );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -903,11 +909,11 @@ function createManualSegments(): void {
     ? /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7a3]/.test(raw) && !/\s/.test(raw)
       ? Array.from(raw.replace(/[，。！？、；：,.!?;:]/g, '')).filter(Boolean)
       : raw.split(/\s+/).filter(Boolean)
-    : ['音节1', '音节2', '音节3', '音节4'];
+    : [1, 2, 3, 4].map((n) => t('research.arp.sylDefault', { n }));
   currentGrid.value = createEqualTextGrid(durationSec.value, tokens, 'words');
   activeTierIndex.value = 0;
   selectedIntervalIdx.value = 0;
-  setStatus(`已按 ${tokens.length} 个区间生成手调标注层，可拖动边界线微调。`);
+  setStatus(t('research.arp.stManualTier', { count: tokens.length }));
 }
 
 async function importGridFile(ev: Event): Promise<void> {
@@ -920,9 +926,9 @@ async function importGridFile(ev: Event): Promise<void> {
     currentGrid.value = grid;
     activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
-    setStatus(`已导入 TextGrid：${file.name}`);
+    setStatus(t('research.arp.stImportedTg', { name: file.name }));
   } catch (err) {
-    setStatus(err instanceof Error ? err.message : 'TextGrid 读取失败', 'warn');
+    setStatus(err instanceof Error ? err.message : t('research.arp.errReadTg'), 'warn');
   }
 }
 
@@ -1034,11 +1040,11 @@ async function toggleModalReRecord(): Promise<void> {
     mic.onerror = () => {
       if (gen !== micGen) return;
       stopMicCapture();
-      setStatus('录音中断，请检查麦克风输入。', 'warn');
+      setStatus(t('research.arp.errRecInterrupt'), 'warn');
     };
     mic.onstop = async () => {
       micMonitor.stop();
-      mic.stream.getTracks().forEach((t) => t.stop());
+      mic.stream.getTracks().forEach((tr) => tr.stop());
       recording.value = false;
       recorder = null;
       let ctx: AudioContext | undefined;
@@ -1052,7 +1058,7 @@ async function toggleModalReRecord(): Promise<void> {
           (c) => c.charCodeAt(0),
         );
         if (gen !== micGen) return;
-        const nextName = currentFile.value?.name || '录音.wav';
+        const nextName = currentFile.value?.name || t('research.arp.defaultFile');
         const nextFile = new File([bytes], nextName.endsWith('.wav') ? nextName : `${nextName}.wav`, { type: 'audio/wav' });
         pushUndo();
         currentFile.value = nextFile;
@@ -1063,9 +1069,9 @@ async function toggleModalReRecord(): Promise<void> {
         selStart.value = null;
         selEnd.value = null;
         await decodeAndMeasure(nextFile);
-        setStatus(`已完成重新录制（${durationSec.value.toFixed(2)} s），可先去静音、降噪或填写原文对齐。`);
+        setStatus(t('research.arp.stRerecorded', { sec: durationSec.value.toFixed(2) }));
       } catch (err) {
-        if (gen === micGen) setStatus(err instanceof Error ? err.message : '录音解码失败。', 'warn');
+        if (gen === micGen) setStatus(err instanceof Error ? err.message : t('research.arp.errRecDecode'), 'warn');
       } finally {
         if (ctx) void ctx.close();
       }
@@ -1074,7 +1080,7 @@ async function toggleModalReRecord(): Promise<void> {
     micMonitor.start(stream);
     recording.value = true;
   } catch {
-    if (gen === micGen) setStatus('麦克风不可用，请检查浏览器录音权限。', 'warn');
+    if (gen === micGen) setStatus(t('research.arp.errMicPerm'), 'warn');
     stream?.getTracks().forEach((t) => t.stop());
   } finally {
     if (gen === micGen) acquiringMic.value = false;
@@ -1212,7 +1218,7 @@ watch(
       try {
         await decodeAndMeasure(props.initialFile);
       } catch {
-        setStatus('未能解析该音频波形，请确认音频格式。', 'warn');
+        setStatus(t('research.arp.errWaveDecode'), 'warn');
       }
     }
   },
@@ -1259,40 +1265,40 @@ onBeforeUnmount(() => {
             {{ durationSec.toFixed(2) }} s<template v-if="sampleRateHz"> · {{ Math.round(sampleRateHz / 1000) }} kHz</template>
           </span>
         </div>
-        <button type="button" class="btn xs icon-only" aria-label="关闭弹窗" @click="handleClose">
+        <button type="button" class="btn xs icon-only" :aria-label="t('research.arp.closeAria')" @click="handleClose">
           <IconSvg name="close" :size="13" />
         </button>
       </header>
 
       <div class="p-body arp-body">
         <p v-if="longSingleSyllableTip" class="arp-warn">
-          当前片段较长（{{ durationSec.toFixed(2) }} s）；若用于单音节声道连续统，建议拖选目标音节点击「保留选区」（也可直接保留多音节短语）。
+          {{ t('research.arp.longClipWarn', { sec: durationSec.toFixed(2) }) }}
         </p>
 
         <!-- 1. Precision Waveform / Spectrogram Trimming Deck (Unified with MixerPrepModal) -->
         <div class="arp-section">
           <div class="arp-toolbar">
             <div class="arp-toolbar-left">
-              <span class="arp-file mono" :title="currentFile?.name || '录音.wav'">
-                {{ currentFile?.name || '录音.wav' }} · {{ durationSec.toFixed(2) }} s
+              <span class="arp-file mono" :title="currentFile?.name || t('research.arp.defaultFile')">
+                {{ currentFile?.name || t('research.arp.defaultFile') }} · {{ durationSec.toFixed(2) }} s
               </span>
               <span v-if="hasSelection && selStart !== null && selEnd !== null" class="tree-tag mono">
-                选区 {{ selStart.toFixed(2) }}–{{ selEnd.toFixed(2) }} s ({{ (selEnd - selStart).toFixed(2) }} s)
+                {{ t('research.arp.selSummary', { start: selStart.toFixed(2), end: selEnd.toFixed(2), dur: (selEnd - selStart).toFixed(2) }) }}
               </span>
-              <span v-else class="arp-hint-inline">在波形上拖拽以精确框选区间</span>
+              <span v-else class="arp-hint-inline">{{ t('research.arp.dragHint') }}</span>
             </div>
 
             <div class="arp-toolbar-right">
-              <div class="seg control-seg xs" role="group" aria-label="波形与语谱图切换">
-                <button type="button" :class="{ active: bgMode === 'waveform' }" @click="bgMode = 'waveform'">波形图</button>
-                <button type="button" :class="{ active: bgMode === 'spectrogram' }" @click="bgMode = 'spectrogram'">语谱图</button>
+              <div class="seg control-seg xs" role="group" :aria-label="t('research.arp.viewToggleAria')">
+                <button type="button" :class="{ active: bgMode === 'waveform' }" @click="bgMode = 'waveform'">{{ t('research.arp.waveform') }}</button>
+                <button type="button" :class="{ active: bgMode === 'spectrogram' }" @click="bgMode = 'spectrogram'">{{ t('research.arp.spectrogram') }}</button>
               </div>
-              <div class="arp-zoom-controls" role="group" aria-label="时间轴缩放">
+              <div class="arp-zoom-controls" role="group" :aria-label="t('research.arp.zoomAria')">
                 <button
                   type="button"
                   class="btn xs icon-only"
-                  title="缩小 X 轴"
-                  aria-label="缩小 X 轴"
+                  :title="t('research.arp.zoomOut')"
+                  :aria-label="t('research.arp.zoomOut')"
                   :disabled="viewport.zoom <= WAVE_MIN_ZOOM || durationSec <= 0"
                   @click="setZoomAt(1 / 1.4)"
                 >
@@ -1301,7 +1307,7 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn xs arp-zoom-readout mono"
-                  title="点击复位为 1× 全局视图"
+                  :title="t('research.arp.zoomReset')"
                   :disabled="viewport.zoom <= WAVE_MIN_ZOOM"
                   @click="resetZoom"
                 >
@@ -1310,47 +1316,47 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn xs icon-only"
-                  title="放大 X 轴"
-                  aria-label="放大 X 轴"
+                  :title="t('research.arp.zoomIn')"
+                  :aria-label="t('research.arp.zoomIn')"
                   :disabled="viewport.zoom >= WAVE_MAX_ZOOM || durationSec <= 0"
                   @click="setZoomAt(1.4)"
                 >
                   <IconSvg name="plus" :size="11" />
                 </button>
               </div>
-              <button type="button" class="btn xs" title="播放整段 / 停止 (Space)" :disabled="!currentFile || busy" @click="togglePlay(false)">
+              <button type="button" class="btn xs" :title="t('research.arp.playAllTitle')" :disabled="!currentFile || busy" @click="togglePlay(false)">
                 <IconSvg :name="playing ? 'stop' : 'play'" :size="11" />
-                <span>{{ playing ? '停止' : '播放全段' }}</span>
+                <span>{{ playing ? t('common.stop') : t('research.arp.playAllBtn') }}</span>
               </button>
-              <button type="button" class="btn xs" title="试听当前选区" :disabled="!hasSelection || busy" @click="togglePlay(true)">
+              <button type="button" class="btn xs" :title="t('research.arp.playSelTitle')" :disabled="!hasSelection || busy" @click="togglePlay(true)">
                 <IconSvg name="volume" :size="11" />
-                <span>试听选区</span>
+                <span>{{ t('research.arp.playSelBtn') }}</span>
               </button>
-              <button type="button" class="btn xs primary" title="只保留选区 (Ctrl+K)" :disabled="!hasSelection || busy" @click="keepSelectedRange">
+              <button type="button" class="btn xs primary" :title="t('research.arp.keepSelTitle')" :disabled="!hasSelection || busy" @click="keepSelectedRange">
                 <IconSvg name="trim" :size="11" />
-                <span>保留选区</span>
+                <span>{{ t('research.arp.keepSelBtn') }}</span>
               </button>
-              <button type="button" class="btn xs" title="剪切删除当前框选区间 (Ctrl+X)" :disabled="!hasSelection || busy" @click="exciseSelectedRange">
+              <button type="button" class="btn xs" :title="t('research.arp.cutSelTitle')" :disabled="!hasSelection || busy" @click="exciseSelectedRange">
                 <IconSvg name="scissors" :size="11" />
-                <span>剪切选区 (Ctrl+X)</span>
+                <span>{{ t('research.arp.cutSelBtn') }}</span>
               </button>
-              <button type="button" class="btn xs" title="自动裁去首尾静音" :disabled="!currentFile || busy" @click="trimSilenceAuto">
+              <button type="button" class="btn xs" :title="t('research.arp.trimSilTitle')" :disabled="!currentFile || busy" @click="trimSilenceAuto">
                 <IconSvg name="trim" :size="11" />
-                <span>去首尾静音</span>
+                <span>{{ t('research.arp.trimSilBtn') }}</span>
               </button>
               <button type="button" class="btn xs" :class="{ active: isDenoised }" :disabled="!currentFile || busy" @click="toggleDenoise">
                 <IconSvg name="sparkles" :size="11" />
-                <span>{{ busyAction === 'denoise' ? '降噪中…' : isDenoised ? '恢复原音' : '降噪' }}</span>
+                <span>{{ busyAction === 'denoise' ? t('research.arp.denoising') : isDenoised ? t('research.dialect.ui.restoreOriginal') : t('research.arp.denoiseBtn') }}</span>
               </button>
-              <button type="button" class="btn xs" title="撤销上一步编辑 (Ctrl+Z)" :disabled="!undoStack.length || busy" @click="undoLastEdit">
+              <button type="button" class="btn xs" :title="t('research.arp.undoTitle')" :disabled="!undoStack.length || busy" @click="undoLastEdit">
                 <IconSvg name="undo" :size="11" />
-                <span>撤销</span>
+                <span>{{ t('research.arp.undoBtn') }}</span>
               </button>
               <ReconstructionMicControl
                 v-if="allowReRecord"
                 size="xs"
-                idle-label="重新录制"
-                active-label="停止重录"
+                :idle-label="t('research.arp.rerecordIdle')"
+                :active-label="t('research.arp.rerecordActive')"
                 :acquiring="acquiringMic"
                 :recording="recording"
                 :elapsed="micElapsed"
@@ -1378,7 +1384,7 @@ onBeforeUnmount(() => {
               <input
                 type="range"
                 class="arp-pan-slider"
-                aria-label="水平平移时间窗口"
+                :aria-label="t('research.arp.panAria')"
                 :min="0"
                 :max="maxViewStartSec"
                 :step="Math.max(0.001, maxViewStartSec / 400)"
@@ -1399,7 +1405,7 @@ onBeforeUnmount(() => {
           <div v-if="showAlignment" class="arp-tier-wrap">
             <div class="arp-tier-head">
               <div class="arp-tier-tabs">
-                <strong>标注层微调</strong>
+                <strong>{{ t('research.arp.tierTitle') }}</strong>
                 <div v-if="currentTiers.length > 1" class="seg">
                   <button
                     v-for="(tier, idx) in currentTiers"
@@ -1411,20 +1417,20 @@ onBeforeUnmount(() => {
                     {{ tier.label }}
                   </button>
                 </div>
-                <span v-if="dragBoundaryReadout" class="tree-tag mono">边界 {{ dragBoundaryReadout }}</span>
+                <span v-if="dragBoundaryReadout" class="tree-tag mono">{{ t('research.arp.boundReadout', { val: dragBoundaryReadout }) }}</span>
               </div>
               <div class="arp-tier-actions">
                 <button type="button" class="btn xs" :disabled="busy || !currentFile" @click="createManualSegments">
-                  新建手调分段
+                  {{ t('research.arp.newManualSeg') }}
                 </button>
                 <input ref="gridFileInput" type="file" accept=".TextGrid,.txt" hidden @change="importGridFile" />
                 <button type="button" class="btn xs" :disabled="busy" @click="gridFileInput?.click()">
                   <IconSvg name="upload" :size="11" />
-                  <span>导入 TextGrid</span>
+                  <span>{{ t('research.arp.importTg') }}</span>
                 </button>
                 <button type="button" class="btn xs" :disabled="!currentGrid" @click="exportCurrentGrid">
                   <IconSvg name="download" :size="11" />
-                  <span>导出</span>
+                  <span>{{ t('common.export') }}</span>
                 </button>
               </div>
             </div>
@@ -1440,7 +1446,7 @@ onBeforeUnmount(() => {
                     left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%`,
                     width: `${((iv.xmax - iv.xmin) / Math.max(0.001, viewport.spanSec)) * 100}%`,
                   }"
-                  :title="`${iv.text || '(静音/空)'} · ${iv.xmin.toFixed(3)}–${iv.xmax.toFixed(3)} s`"
+                  :title="`${iv.text || t('research.arp.emptyIvTitle')} · ${iv.xmin.toFixed(3)}–${iv.xmax.toFixed(3)} s`"
                   @click="selectInterval(idx)"
                 >
                   <span class="arp-iv-txt" :class="{ ipa: isPhoneTier }" :translate="isPhoneTier ? 'no' : undefined">{{ iv.text || '·' }}</span>
@@ -1449,13 +1455,13 @@ onBeforeUnmount(() => {
                   v-if="idx > 0 && iv.xmin > viewport.startSec && iv.xmin < viewport.endSec"
                   class="arp-bound"
                   :style="{ left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%` }"
-                  title="左右拖动微调边界"
+                  :title="t('research.arp.dragBoundTitle')"
                   @pointerdown="startBoundaryDrag(idx, $event)"
                 />
               </template>
             </div>
             <div v-else class="arp-tier-empty">
-              <span>尚未生成标注区间：可直接点击下方「自动音素识别对齐」，或输入/自动转文字后点击「按原文对齐」，亦可「新建手调分段」。</span>
+              <span>{{ t('research.arp.noTierHint') }}</span>
             </div>
 
             <div v-if="selectedInterval && selectedIntervalIdx !== null" class="arp-iv-editor">
@@ -1469,23 +1475,23 @@ onBeforeUnmount(() => {
                 :class="{ ipa: isPhoneTier }"
                 :translate="isPhoneTier ? 'no' : undefined"
                 :value="selectedInterval.text"
-                placeholder="输入文字或音素标签…"
-                aria-label="当前标注段标签"
+                :placeholder="t('research.arp.ivLabelPh')"
+                :aria-label="t('research.arp.ivLabelAria')"
                 @input="onLabelEdit(($event.target as HTMLInputElement).value)"
               />
               <button type="button" class="btn xs" @click="playRange(selectedInterval.xmin, selectedInterval.xmax)">
-                试听此段
+                {{ t('research.arp.playIvBtn') }}
               </button>
-              <button type="button" class="btn xs" @click="splitSelectedInterval">拆分</button>
+              <button type="button" class="btn xs" @click="splitSelectedInterval">{{ t('research.arp.splitBtn') }}</button>
               <button
                 type="button"
                 class="btn xs"
                 :disabled="selectedIntervalIdx >= currentIntervals.length - 1"
                 @click="mergeSelectedInterval"
               >
-                向右合并
+                {{ t('research.arp.mergeRightBtn') }}
               </button>
-              <button type="button" class="btn xs" @click="onLabelEdit('')">清空标签</button>
+              <button type="button" class="btn xs" @click="onLabelEdit('')">{{ t('research.arp.clearLabelBtn') }}</button>
             </div>
           </div>
         </div>
@@ -1493,12 +1499,13 @@ onBeforeUnmount(() => {
         <!-- Optional Endpoint Name (Continuum) -->
         <div v-if="showLabelField" class="arp-label-card">
           <label class="arp-label-inline">
-            <strong>端点名称</strong>
+            <strong>{{ t('research.arp.endpointTitle') }}</strong>
+            <!-- i18n-ignore-next-line: object-language specimen -->
             <input
               v-model="labelText"
               type="text"
               class="inp arp-text-inp"
-              placeholder="例如：算 [swan] / 端点 A"
+              :placeholder="t('research.arp.endpointPh', { ex: '算 [swan] / A' })"
               :disabled="busy"
             />
           </label>
@@ -1507,7 +1514,7 @@ onBeforeUnmount(() => {
         <!-- 3. Automatic Speech Recognition & Forced / Blind Alignment Panel (Unified with MixerPrepModal) -->
         <div v-if="showAlignment" class="arp-align-card">
           <div class="arp-align-head">
-            <strong>自动识别文本与音素对齐</strong>
+            <strong>{{ t('research.arp.alignSecTitle') }}</strong>
             <div class="arp-asr-tools">
               <ReconstructionTranscriptionActions
                 :cloud="!!deepSeekAsrKey"
@@ -1525,10 +1532,10 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="arp-link"
-                title="在右上角 AI 助手面板配置 DeepSeek API 后可在线转写"
+                :title="t('research.arp.dsConfigTitle')"
                 @click="openDeepSeekConfig"
               >
-                {{ deepSeekAsrKey ? '已启用 DeepSeek' : '配置 DeepSeek' }}
+                {{ deepSeekAsrKey ? t('research.arp.dsEnabled') : t('research.arp.dsConfigBtn') }}
               </button>
             </div>
           </div>
@@ -1538,7 +1545,7 @@ onBeforeUnmount(() => {
               v-model="transcriptText"
               type="text"
               class="inp arp-text-inp"
-              :placeholder="isPurePhoneMode ? '纯音素识别模式：无需填写原文，直接点击右侧「纯音素识别」（不限语种）…' : recommendSingleSyllable ? '填写单音节或词句（留空也可直接自动音素识别对齐）…' : '手写文本或点击「本地自动转文字」（留空也可直接点击右侧自动音素识别对齐）…'"
+              :placeholder="isPurePhoneMode ? t('research.arp.phPure') : recommendSingleSyllable ? t('research.arp.phSingle') : t('research.arp.phMulti')"
               :disabled="busy"
               @keydown.enter.prevent="runAutoAlign"
             />
@@ -1547,7 +1554,7 @@ onBeforeUnmount(() => {
               size="sm"
               class="arp-lang-sel"
               :min-menu-width="160"
-              aria-label="对齐语种"
+              :aria-label="t('research.arp.alignLangAria')"
               :disabled="busy"
               :options="langOptions"
             />
@@ -1555,10 +1562,10 @@ onBeforeUnmount(() => {
               type="button"
               class="btn sm"
               :disabled="!currentFile || busy"
-              :title="isPurePhoneMode ? '不限定具体语种，直接识别并切分 252 音标集严式音素' : transcriptText.trim() ? '按当前原文执行引导音素对齐' : '无原文时直接运行模型自动音素识别对齐'"
+              :title="isPurePhoneMode ? t('research.arp.alignTitlePure') : transcriptText.trim() ? t('research.arp.alignTitleText') : t('research.arp.alignTitleAuto')"
               @click="runAutoAlign"
             >
-              <span>{{ busyAction === 'align' ? '对齐中…' : isPurePhoneMode ? '纯音素识别' : transcriptText.trim() ? '按原文对齐' : '自动音素识别对齐' }}</span>
+              <span>{{ busyAction === 'align' ? t('research.arp.aligning') : isPurePhoneMode ? t('research.arp.btnPurePhone') : transcriptText.trim() ? t('research.arp.btnAlignText') : t('research.arp.btnAlignAuto') }}</span>
             </button>
           </div>
         </div>
@@ -1566,13 +1573,13 @@ onBeforeUnmount(() => {
 
       <footer class="arp-foot">
         <div class="arp-status-foot" :class="{ warn: statusKind === 'warn' }" role="status">
-          {{ statusText || hint || '提示：在波形图框选区间后可按 Ctrl+X 剪切（Ctrl+Z 撤销），Space 试听，Ctrl+Enter 确认。' }}
+          {{ statusText || hint || t('research.arp.defaultFooterHint') }}
         </div>
         <div class="arp-foot-btns">
-          <button type="button" class="btn sm" :disabled="busy" @click="handleClose">取消</button>
-          <button type="button" class="btn sm primary" title="确认使用 (Ctrl+Enter)" :disabled="!currentFile || busy" @click="handleConfirm">
+          <button type="button" class="btn sm" :disabled="busy" @click="handleClose">{{ t('common.cancel') }}</button>
+          <button type="button" class="btn sm primary" :title="t('research.arp.confirmTitle')" :disabled="!currentFile || busy" @click="handleConfirm">
             <IconSvg name="check" :size="12" />
-            <span>{{ confirmLabel }}</span>
+            <span>{{ effectiveConfirmLabel }}</span>
           </button>
         </div>
       </footer>

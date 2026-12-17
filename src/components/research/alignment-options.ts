@@ -1,12 +1,13 @@
 import type { M27AlignmentLanguage } from '@vocalcut/model-adapters';
+import { t } from '@/i18n';
 
 export const ALIGNMENT_LANG_OPTIONS: ReadonlyArray<{ value: M27AlignmentLanguage; label: string }> = [
-  { value: 'auto', label: '自动识别语种' },
-  { value: 'ipa', label: '纯音素（不限语种）' },
-  { value: 'zh', label: '普通话' },
-  { value: 'en', label: '英语' },
-  { value: 'ja', label: '日语' },
-  { value: 'ko', label: '韩语' },
+  { value: 'auto', get label() { return t('research.align.lang.auto'); } },
+  { value: 'ipa', get label() { return t('research.align.lang.ipa'); } },
+  { value: 'zh', get label() { return t('research.align.lang.zh'); } },
+  { value: 'en', get label() { return t('research.align.lang.en'); } },
+  { value: 'ja', get label() { return t('research.align.lang.ja'); } },
+  { value: 'ko', get label() { return t('research.align.lang.ko'); } },
 ];
 
 export function isPurePhoneLang(lang: M27AlignmentLanguage): boolean {

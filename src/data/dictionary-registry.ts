@@ -34,6 +34,7 @@ import {
   type UserLexiconBook,
 } from './user-lexicon';
 import { findMatchingCloseBrace, peelBraceTags } from './voqs-parser';
+import { t, te } from '@/i18n';
 
 export type ManagedDictionaryKind =
   | 'personal'
@@ -78,27 +79,73 @@ export const DEFAULT_LANGUAGE_DISPLAY_ALIASES: Readonly<Record<RoutedLanguageId,
 
 const COMPAT_LANGUAGE_ALIASES: Readonly<Record<string, RoutedLanguageId>> = {
   '汉语': 'zh', '中文': 'zh', '普通话': 'zh', '国语': 'zh', '华语': 'zh', '官话': 'zh',
+  '中国語': 'zh', '普通話': 'zh', '北京語': 'zh',
   'zh': 'zh', 'zh-cn': 'zh', 'cmn': 'zh', 'mandarin': 'zh', 'chinese': 'zh',
   '英语': 'en', '英文': 'en', '美语': 'en', '英式英语': 'en', '美式英语': 'en',
+  '英語': 'en',
   'en': 'en', 'en-us': 'en', 'en-gb': 'en', 'english': 'en',
   '日语': 'ja', '日文': 'ja', '日本语': 'ja',
+  '日本語': 'ja',
   'ja': 'ja', 'jp': 'ja', 'japanese': 'ja',
   '韩语': 'ko', '韩文': 'ko', '朝鲜语': 'ko',
+  '韓国語': 'ko', '朝鮮語': 'ko',
   'ko': 'ko', 'kr': 'ko', 'korean': 'ko',
   '粤语': 'yue', '广东话': 'yue', '广府话': 'yue', '白话': 'yue',
+  '広東語': 'yue', '粤語': 'yue',
   'yue': 'yue', 'cantonese': 'yue',
   '中古': 'ltc', '中古汉语': 'ltc', '切韵': 'ltc', '广韵': 'ltc', '古汉语': 'ltc', '拟音': 'ltc',
+  '中古漢語': 'ltc', '切韻': 'ltc', '広韻': 'ltc', '古漢語': 'ltc',
   'ltc': 'ltc', 'mc': 'ltc', 'qieyun': 'ltc', 'guangyun': 'ltc',
 };
 
 export const ROUTED_LANGUAGE_LABELS: Readonly<Record<RoutedLanguageId, string>> = {
-  zh: '汉语',
-  en: '英语',
-  ja: '日语',
-  ko: '韩语',
-  yue: '粤语',
-  ltc: '历史汉语',
+  get zh() { return t('research.dict.lang.zh'); },
+  get en() { return t('research.dict.lang.en'); },
+  get ja() { return t('research.dict.lang.ja'); },
+  get ko() { return t('research.dict.lang.ko'); },
+  get yue() { return t('research.dict.lang.yue'); },
+  get ltc() { return t('research.dict.lang.ltc'); },
 };
+
+export function localizedHistoricalSchemeName(id: HistoricalChineseSchemeId, fallback?: string): string {
+  const key = `historical.scheme.${id}.name`;
+  return te(key) ? t(key) : (fallback ?? id);
+}
+
+export function localizedHistoricalSchemeShort(id: HistoricalChineseSchemeId, fallback?: string): string {
+  const key = `historical.scheme.${id}.short`;
+  return te(key) ? t(key) : (fallback ?? id);
+}
+
+export function localizedHistoricalSchemeDesc(id: HistoricalChineseSchemeId, fallback?: string): string {
+  const key = `historical.scheme.${id}.desc`;
+  return te(key) ? t(key) : (fallback ?? '');
+}
+
+export function localizedSiniticDialectName(id: SiniticDialectId, fallback?: string): string {
+  const key = `dialect.sinitic.${id}.name`;
+  return te(key) ? t(key) : (fallback ?? id);
+}
+
+export function localizedSiniticDialectShort(id: SiniticDialectId, fallback?: string): string {
+  const key = `dialect.sinitic.${id}.short`;
+  return te(key) ? t(key) : (fallback ?? id);
+}
+
+export function localizedSiniticDialectDesc(id: SiniticDialectId, fallback?: string): string {
+  const key = `dialect.sinitic.${id}.desc`;
+  return te(key) ? t(key) : (fallback ?? '');
+}
+
+export function localizedSiniticDialectPhonology(id: SiniticDialectId, fallback?: string): string {
+  const key = `dialect.sinitic.${id}.phonology`;
+  return te(key) ? t(key) : (fallback ?? '');
+}
+
+export function localizedSiniticDialectLicense(id: SiniticDialectId, fallback?: string): string {
+  const key = `dialect.sinitic.${id}.license`;
+  return te(key) ? t(key) : (fallback ?? '');
+}
 
 export const DEFAULT_DICTIONARY_DIRECT_ALIASES: Readonly<Record<string, readonly string[]>> = Object.fromEntries([
   ...HISTORICAL_CHINESE_SCHEMES.map((s) => [s.dictId, s.defaultAliases] as const),
@@ -106,58 +153,58 @@ export const DEFAULT_DICTIONARY_DIRECT_ALIASES: Readonly<Record<string, readonly
 ]);
 
 export const BUILTIN_DICTIONARY_SOURCES: readonly ManagedDictionaryInfo[] = [
-  ...mandarinDictionaryOptions.map(({ value, label }): ManagedDictionaryInfo => ({
-    id: `mandarin:${value}`,
-    name: label,
+  ...mandarinDictionaryOptions.map((opt): ManagedDictionaryInfo => ({
+    id: `mandarin:${opt.value}`,
+    get name() { return opt.label; },
     kind: 'mandarin',
-    builtin: { kind: 'mandarin', standard: value },
+    builtin: { kind: 'mandarin', standard: opt.value },
     readonly: true,
   })),
   {
     id: 'english',
-    name: '英语 · CMUdict',
+    get name() { return t('research.dict.builtin.english'); },
     kind: 'english',
     builtin: { kind: 'english' },
     readonly: true,
   },
   {
     id: 'kana',
-    name: '日语 · 标准假名',
+    get name() { return t('research.dict.builtin.kana'); },
     kind: 'kana',
     builtin: { kind: 'kana' },
     readonly: true,
   },
   {
     id: 'japanese',
-    name: '日语 · MFA 词典',
+    get name() { return t('research.dict.builtin.japanese'); },
     kind: 'japanese',
     builtin: { kind: 'japanese' },
     readonly: true,
   },
   {
     id: BUILTIN_KOREAN_ID,
-    name: '韩语 · MFA 严式词典',
+    get name() { return t('research.dict.builtin.korean'); },
     kind: 'korean',
     builtin: { kind: 'korean' },
     readonly: true,
   },
   {
     id: BUILTIN_FULL_CANTONESE_ID,
-    name: '粤语 · 完整粤拼词典',
+    get name() { return t('research.dict.builtin.cantonese'); },
     kind: 'cantonese',
     builtin: { kind: 'cantonese' },
     readonly: true,
   },
   ...HISTORICAL_CHINESE_SCHEMES.map((scheme): ManagedDictionaryInfo => ({
     id: scheme.dictId,
-    name: scheme.name,
+    get name() { return localizedHistoricalSchemeName(scheme.id, scheme.name); },
     kind: 'historical',
     builtin: { kind: 'historical', schemeId: scheme.id },
     readonly: true,
   })),
   ...SINITIC_DIALECT_SCHEMES.map((scheme): ManagedDictionaryInfo => ({
     id: scheme.dictId,
-    name: scheme.name,
+    get name() { return localizedSiniticDialectName(scheme.id, scheme.name); },
     kind: 'sinitic',
     builtin: { kind: 'sinitic', dialectId: scheme.id },
     readonly: true,
@@ -509,7 +556,7 @@ export function siniticDialectFromDictionaryId(id: string | undefined): SiniticD
 
 export function routedLanguageDictionaryName(lang: RoutedLanguageId): string {
   const id = routedLanguageDictionaryId(lang);
-  if (id === BUILTIN_FULL_CANTONESE_ID) return '粤语 · 完整粤拼词典';
+  if (id === BUILTIN_FULL_CANTONESE_ID) return t('research.dict.builtin.cantonese');
   return findManagedDictionary(id)?.name ?? id;
 }
 
@@ -569,7 +616,7 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
       return {
         kind: 'language',
         id: lang,
-        label: `${ROUTED_LANGUAGE_LABELS[lang]}默认词典（${routedLanguageDictionaryName(lang)}）`,
+        label: t('research.dict.owner.langDefault', { lang: ROUTED_LANGUAGE_LABELS[lang], name: routedLanguageDictionaryName(lang) }),
       };
     }
   }
@@ -578,14 +625,14 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
     return {
       kind: 'language',
       id: compatLang,
-      label: `${ROUTED_LANGUAGE_LABELS[compatLang]}默认词典（${routedLanguageDictionaryName(compatLang)}）`,
+      label: t('research.dict.owner.langDefault', { lang: ROUTED_LANGUAGE_LABELS[compatLang], name: routedLanguageDictionaryName(compatLang) }),
     };
   }
 
   // 3. Built-in system directives (Arabic, Persian, Spanish, IPA, Auto).
   const sysTag = parseLanguageBracketTag(`【${normalizeBracketAlias(rawAlias)}】`);
   if (sysTag && !ROUTED_LANGUAGE_IDS.includes(sysTag as RoutedLanguageId)) {
-    return { kind: 'system', id: sysTag, label: `系统语言/模式（${sysTag}）` };
+    return { kind: 'system', id: sysTag, label: t('research.dict.owner.systemMode', { tag: sysTag }) };
   }
 
   return null;
@@ -647,10 +694,10 @@ export function resetDictionaryCustomAliases(dictId: string): void {
 
 export function addDictionaryAlias(dictId: string, rawAlias: string): { ok: boolean; alias?: string; error?: string } {
   const clean = normalizeBracketAlias(rawAlias);
-  if (!clean) return { ok: false, error: '请输入有效的调用名称（1–24 字）' };
+  if (!clean) return { ok: false, error: t('research.dict.err.invalidAlias') };
   const current = getDictionaryCustomAliases(dictId);
   if (current.some((item) => canonicalAliasKey(item) === canonicalAliasKey(clean))) {
-    return { ok: false, error: `本词典已包含调用方式「【${clean}】」` };
+    return { ok: false, error: t('research.dict.err.duplicateAlias', { alias: clean }) };
   }
   setDictionaryAliases(dictId, [...current, clean]);
   return { ok: true, alias: clean };

@@ -49,6 +49,14 @@ import {
   isBuiltinDictionaryPinned,
   isDictionaryPinned,
   listAllPinnedDictionaries,
+  localizedHistoricalSchemeDesc,
+  localizedHistoricalSchemeName,
+  localizedHistoricalSchemeShort,
+  localizedSiniticDialectDesc,
+  localizedSiniticDialectLicense,
+  localizedSiniticDialectName,
+  localizedSiniticDialectPhonology,
+  localizedSiniticDialectShort,
   mandarinStandardFromDictionaryId,
   normalizeBracketAlias,
   pinnedBuiltinDictIds,
@@ -123,6 +131,7 @@ import {
 } from './dictionary-synthesis';
 import { downloadTextFile } from './research-utils';
 import { exportDialectDictionary, parseDialectDictionary } from './dialect-dictionary-io';
+import { t } from '@/i18n';
 
 export interface DictionarySource {
   id: string;
@@ -162,30 +171,34 @@ const initialSource = () => {
     return null;
   }
 };
-const builtinSources: DictionarySource[] = [
-  ...mandarinDictionaryOptions.map(({ value, label }): DictionarySource => ({
-    id: 'mandarin:' + value, name: label, kind: 'mandarin', builtin: { kind: 'mandarin', standard: value },
-  })),
-  { id: 'english', name: '英语 · CMUdict', kind: 'english', builtin: { kind: 'english' } },
-  { id: 'kana', name: '日语 · 标准假名', kind: 'kana', builtin: { kind: 'kana' } },
-  { id: 'japanese', name: '日语 · MFA 词典', kind: 'japanese', builtin: { kind: 'japanese' } },
-  { id: BUILTIN_KOREAN_ID, name: '韩语 · MFA 严式词典', kind: 'korean', builtin: { kind: 'korean' } },
-  { id: BUILTIN_FULL_CANTONESE_ID, name: '粤语 · 完整粤拼词典', kind: 'cantonese', builtin: { kind: 'cantonese' } },
-];
-const historicalBuiltinSources: DictionarySource[] = HISTORICAL_CHINESE_SCHEMES.map((scheme): DictionarySource => ({
-  id: scheme.dictId,
-  name: scheme.name,
-  kind: 'historical',
-  builtin: { kind: 'historical', schemeId: scheme.id },
-}));
-const siniticBuiltinSources: DictionarySource[] = SINITIC_DIALECT_SCHEMES.map((scheme): DictionarySource => ({
-  id: scheme.dictId,
-  name: scheme.name,
-  kind: 'sinitic',
-  builtin: { kind: 'sinitic', dialectId: scheme.id },
-}));
-const defaultBuiltinSources = builtinSources;
-const allBuiltinSources = [...builtinSources, ...historicalBuiltinSources, ...siniticBuiltinSources];
+function buildBuiltinSources(): DictionarySource[] {
+  return [
+    ...mandarinDictionaryOptions.map(({ value, label }): DictionarySource => ({
+      id: 'mandarin:' + value, name: label, kind: 'mandarin', builtin: { kind: 'mandarin', standard: value },
+    })),
+    { id: 'english', name: t('research.dict.builtin.english'), kind: 'english', builtin: { kind: 'english' } },
+    { id: 'kana', name: t('research.dict.builtin.kana'), kind: 'kana', builtin: { kind: 'kana' } },
+    { id: 'japanese', name: t('research.dict.builtin.japanese'), kind: 'japanese', builtin: { kind: 'japanese' } },
+    { id: BUILTIN_KOREAN_ID, name: t('research.dict.builtin.korean'), kind: 'korean', builtin: { kind: 'korean' } },
+    { id: BUILTIN_FULL_CANTONESE_ID, name: t('research.dict.builtin.cantonese'), kind: 'cantonese', builtin: { kind: 'cantonese' } },
+  ];
+}
+function buildHistoricalBuiltinSources(): DictionarySource[] {
+  return HISTORICAL_CHINESE_SCHEMES.map((scheme): DictionarySource => ({
+    id: scheme.dictId,
+    name: localizedHistoricalSchemeName(scheme.id, scheme.name),
+    kind: 'historical',
+    builtin: { kind: 'historical', schemeId: scheme.id },
+  }));
+}
+function buildSiniticBuiltinSources(): DictionarySource[] {
+  return SINITIC_DIALECT_SCHEMES.map((scheme): DictionarySource => ({
+    id: scheme.dictId,
+    name: localizedSiniticDialectName(scheme.id, scheme.name),
+    kind: 'sinitic',
+    builtin: { kind: 'sinitic', dialectId: scheme.id },
+  }));
+}
 
 function uniqueName(base: string, names: readonly string[]): string {
   let name = base;
@@ -222,10 +235,10 @@ export function buildDialectGroupSources(
       id: 'yue',
       name: DIALECT_PACKS.yue.name,
       kind: 'preset' as const,
-      roleBadge: '调型示例',
-      keywords: '粤语 广州话 测试示例 自建方言 调型 变调 示例',
+      roleBadge: t('research.dict.role.toneDemo'),
+      keywords: '粤语 广州话 测试示例 自建方言 调型 变调 示例 cantonese tone sandhi demo',
     },
-    ...(hasLegacyDraft ? [{ id: 'new', name: '旧版方言草稿', kind: 'preset' as const }] : []),
+    ...(hasLegacyDraft ? [{ id: 'new', name: t('research.dict.legacyDraft'), kind: 'preset' as const }] : []),
   ];
 }
 
@@ -234,27 +247,44 @@ export function usePronunciationDictionaries() {
   const isStaticWeb = isStaticWebMode();
   const libraryQuery = ref('');
 
+  const defaultBuiltinSources = computed<DictionarySource[]>(() => buildBuiltinSources());
+  const allBuiltinSources = computed<DictionarySource[]>(() => [
+    ...defaultBuiltinSources.value,
+    ...buildHistoricalBuiltinSources(),
+    ...buildSiniticBuiltinSources(),
+  ]);
+
   const allDialectGroupSources = computed<DictionarySource[]>(() =>
     buildDialectGroupSources(savedDialects.value, Boolean(readDialectDraft('new').tones?.length)),
   );
 
   const historicalSourcesAll = computed<DictionarySource[]>(() =>
-    HISTORICAL_CHINESE_SCHEMES.map((scheme): DictionarySource => ({
-      id: scheme.dictId,
-      name: scheme.name,
-      kind: 'historical',
-      builtin: { kind: 'historical', schemeId: scheme.id },
-      keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵 ' : ''}${scheme.description}`,
-    })),
+    HISTORICAL_CHINESE_SCHEMES.map((scheme): DictionarySource => {
+      const locName = localizedHistoricalSchemeName(scheme.id, scheme.name);
+      const locShort = localizedHistoricalSchemeShort(scheme.id, scheme.shortLabel);
+      const locDesc = localizedHistoricalSchemeDesc(scheme.id, scheme.description);
+      return {
+        id: scheme.dictId,
+        name: locName,
+        kind: 'historical',
+        builtin: { kind: 'historical', schemeId: scheme.id },
+        keywords: `${scheme.name} ${scheme.shortLabel} ${locShort} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵 qieyun guangyun ' : ''}${scheme.description} ${locDesc}`,
+      };
+    }),
   );
   const siniticSourcesAll = computed<DictionarySource[]>(() =>
-    SINITIC_DIALECT_SCHEMES.map((scheme): DictionarySource => ({
-      id: scheme.dictId,
-      name: scheme.name,
-      kind: 'sinitic',
-      builtin: { kind: 'sinitic', dialectId: scheme.id },
-      keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.description}`,
-    })),
+    SINITIC_DIALECT_SCHEMES.map((scheme): DictionarySource => {
+      const locName = localizedSiniticDialectName(scheme.id, scheme.name);
+      const locShort = localizedSiniticDialectShort(scheme.id, scheme.shortLabel);
+      const locDesc = localizedSiniticDialectDesc(scheme.id, scheme.description);
+      return {
+        id: scheme.dictId,
+        name: locName,
+        kind: 'sinitic',
+        builtin: { kind: 'sinitic', dialectId: scheme.id },
+        keywords: `${scheme.name} ${scheme.shortLabel} ${locShort} ${scheme.defaultAliases.join(' ')} ${scheme.description} ${locDesc}`,
+      };
+    }),
   );
 
   const supersededSources = computed<DictionarySource[]>(() => {
@@ -268,10 +298,10 @@ export function usePronunciationDictionaries() {
   });
 
   function personalRoleBadge(b: (typeof userLexiconBooks.value)[number]): string | undefined {
-    if (isPinnedMcpDictBook(b)) return '音典固定';
-    if (isCustomOcRuleBook(b)) return '上古规则';
-    if (isMcpHistoricalBook(b) || b.baseDictionaryId === 'external:ltc') return '外挂古音';
-    if (isMcpDictBook(b) || b.baseDictionaryId === 'external:sinitic') return '外挂方言';
+    if (isPinnedMcpDictBook(b)) return t('research.dict.role.mcpPinned');
+    if (isCustomOcRuleBook(b)) return t('research.dict.role.ocRule');
+    if (isMcpHistoricalBook(b) || b.baseDictionaryId === 'external:ltc') return t('research.dict.role.extHist');
+    if (isMcpDictBook(b) || b.baseDictionaryId === 'external:sinitic') return t('research.dict.role.extDialect');
     return undefined;
   }
 
@@ -283,10 +313,10 @@ export function usePronunciationDictionaries() {
         id: info.id,
         name: info.name,
         kind: 'personal',
-        builtin: b?.baseDictionaryId ? allBuiltinSources.find((s) => s.id === b.baseDictionaryId)?.builtin : undefined,
+        builtin: b?.baseDictionaryId ? allBuiltinSources.value.find((s) => s.id === b.baseDictionaryId)?.builtin : undefined,
         keywords: info.keywords,
         isMcpPinned: isMcp,
-        roleBadge: isMcp ? '已固定' : (personalRoleBadge(b!) ?? '已固定'),
+        roleBadge: isMcp ? t('research.dict.role.pinned') : (personalRoleBadge(b!) ?? t('research.dict.role.pinned')),
       };
     }
     if (info.kind === 'dialect' || info.kind === 'preset') {
@@ -295,12 +325,12 @@ export function usePronunciationDictionaries() {
         name: info.name,
         kind: info.kind,
         keywords: info.keywords,
-        roleBadge: '常用',
+        roleBadge: t('research.dict.role.frequent'),
       };
     }
-    const matchedBuiltin = allBuiltinSources.find((s) => s.id === info.id);
+    const matchedBuiltin = allBuiltinSources.value.find((s) => s.id === info.id);
     if (matchedBuiltin) {
-      return { ...matchedBuiltin, roleBadge: '常用' };
+      return { ...matchedBuiltin, roleBadge: t('research.dict.role.frequent') };
     }
     return {
       id: info.id,
@@ -308,7 +338,7 @@ export function usePronunciationDictionaries() {
       kind: 'mandarin',
       builtin: info.builtin,
       keywords: info.keywords,
-      roleBadge: '常用',
+      roleBadge: t('research.dict.role.frequent'),
     };
   }
 
@@ -331,20 +361,20 @@ export function usePronunciationDictionaries() {
     return [
       {
         kind: 'mcpdict' as const,
-        title: '外部多方言库',
+        title: t('research.dict.group.mcp'),
         collapsible: false,
         sources: [
           {
             id: MCPDICT_HUB_ID,
-            name: '汉字音典 (MCPDict)',
+            name: t('research.dict.mcp.name'),
             kind: 'mcpdict' as const,
-            keywords: 'mcpdict 汉字音典 多方言 上古音 中古音 广韵 中原音韵 老国音 白沙 郑张 官方仓库',
+            keywords: 'mcpdict 汉字音典 多方言 上古音 中古音 广韵 中原音韵 老国音 白沙 郑张 官方仓库 dialect historical',
           },
         ],
       },
       {
         kind: 'personal' as const,
-        title: '个人词典',
+        title: t('research.dict.group.personal'),
         collapsible: false,
         sources: userLexiconBooks.value
           .filter((b) => !pinned.has(b.id))
@@ -352,27 +382,27 @@ export function usePronunciationDictionaries() {
             id: book.id,
             name: book.name,
             kind: 'personal' as const,
-            builtin: allBuiltinSources.find(item => item.id === book.baseDictionaryId)?.builtin,
+            builtin: allBuiltinSources.value.find(item => item.id === book.baseDictionaryId)?.builtin,
             keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
             roleBadge: personalRoleBadge(book),
           })),
       },
       {
         kind: 'dialect' as const,
-        title: '自建方言',
+        title: t('research.dict.group.dialect'),
         collapsible: false,
         sources: allDialectGroupSources.value,
       },
-      { kind: 'builtin' as const, title: '内置词典', collapsible: false, sources: defaultBuiltinSources },
+      { kind: 'builtin' as const, title: t('research.dict.group.builtin'), collapsible: false, sources: defaultBuiltinSources.value },
       {
         kind: 'historical' as const,
-        title: '古汉语拟音',
+        title: t('research.dict.group.historical'),
         collapsible: true,
         sources: historicalSourcesAll.value.filter((item) => !sup.has(item.id)),
       },
       {
         kind: 'sinitic' as const,
-        title: '内置方言词典',
+        title: t('research.dict.group.sinitic'),
         collapsible: true,
         sources: siniticSourcesAll.value.filter((item) => !sup.has(item.id)),
       },
@@ -426,11 +456,27 @@ export function usePronunciationDictionaries() {
   const dialect = computed(() => ['preset', 'dialect'].includes(source.value.kind) ? storedDialectProfile(source.value.id) : undefined);
   const selectedHistoricalMeta = computed(() => {
     const hid = source.value.builtin?.kind === 'historical' ? source.value.builtin.schemeId : undefined;
-    return hid ? HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === hid) : undefined;
+    const found = hid ? HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === hid) : undefined;
+    if (!found) return undefined;
+    return {
+      ...found,
+      name: localizedHistoricalSchemeName(found.id, found.name),
+      shortLabel: localizedHistoricalSchemeShort(found.id, found.shortLabel),
+      description: localizedHistoricalSchemeDesc(found.id, found.description),
+    };
   });
   const selectedSiniticMeta = computed(() => {
     const did = source.value.builtin?.kind === 'sinitic' ? source.value.builtin.dialectId : undefined;
-    return did ? SINITIC_DIALECT_SCHEMES.find((s) => s.id === did) : undefined;
+    const found = did ? SINITIC_DIALECT_SCHEMES.find((s) => s.id === did) : undefined;
+    if (!found) return undefined;
+    return {
+      ...found,
+      name: localizedSiniticDialectName(found.id, found.name),
+      shortLabel: localizedSiniticDialectShort(found.id, found.shortLabel),
+      description: localizedSiniticDialectDesc(found.id, found.description),
+      phonologyNote: localizedSiniticDialectPhonology(found.id, found.phonologyNote),
+      license: localizedSiniticDialectLicense(found.id, found.license),
+    };
   });
   const selectedCitations = computed(() =>
     resolveDictionaryCitations({
@@ -608,7 +654,7 @@ export function usePronunciationDictionaries() {
       try {
         await ensureUserLexiconBookLoaded(currentBook.id);
       } catch (error) {
-        if (sequence === catalogSequence) catalogError.value = error instanceof Error ? error.message : '无法加载本地词典';
+        if (sequence === catalogSequence) catalogError.value = error instanceof Error ? error.message : t('research.dict.err.loadLocal');
       }
       if (sequence !== catalogSequence) return;
     }
@@ -628,7 +674,7 @@ export function usePronunciationDictionaries() {
         if (!draft.value && visibleRows.value[0]) openEntry(visibleRows.value[0]);
       }
     } catch (error) {
-      if (sequence === catalogSequence) catalogError.value = error instanceof Error ? error.message : '无法加载本地词典';
+      if (sequence === catalogSequence) catalogError.value = error instanceof Error ? error.message : t('research.dict.err.loadLocal');
     } finally {
       if (sequence === catalogSequence) loading.value = false;
     }
@@ -732,7 +778,7 @@ export function usePronunciationDictionaries() {
   function saveDialectProfile(profile: SavedDialect, copy = false, name?: string): SavedDialect {
     const current = savedDialects.value.find(item => item.id === profile.id);
     const title = name ?? (copy || !current
-      ? uniqueName(`${profile.name} · 副本`, savedDialects.value.map(item => item.name)) : profile.name);
+      ? uniqueName(`${profile.name}${t('research.dict.save.copySuffix')}`, savedDialects.value.map(item => item.name)) : profile.name);
     const saved = saveDialect({ ...profile, name: title }, copy ? undefined : current?.id);
     try { localStorage.removeItem(dialectDraftKey(saved.id)); } catch { /* ignore */ }
     selectDictionary(saved.id);
@@ -741,7 +787,11 @@ export function usePronunciationDictionaries() {
   function saveDialectTools(profile: SavedDialect, section: 'tone' | 'sandhi' | 'all') {
     try {
       saveDialectProfile(profile);
-      const label = section === 'sandhi' ? '已保存变调规则' : section === 'tone' ? '已保存调型' : '已保存方言工具';
+      const label = section === 'sandhi'
+        ? t('research.dict.toast.savedSandhi')
+        : section === 'tone'
+          ? t('research.dict.toast.savedTone')
+          : t('research.dict.toast.savedTools');
       store.pushToast(label, 'success');
     } catch (error) { notifyError(error); }
   }
@@ -790,7 +840,7 @@ export function usePronunciationDictionaries() {
       previous?: UserLexiconEntry, note?: string) => {
       const key = userLexiconEntryKey(word, language, scope);
       const next = personalEntryForReading(word, language, ipa, scope, previous ?? targetEntries[key], note);
-      if (!next) throw new Error('请检查字词和 IPA');
+      if (!next) throw new Error(t('research.dict.err.checkWordIpa'));
       entries.push(next);
     };
     for (const { row, indexes } of changes(entry)) {
@@ -846,9 +896,9 @@ export function usePronunciationDictionaries() {
         : [entry.ipa];
       if (!entry.word.trim() || allUnitValues.some(val => !isDictionaryIpa(val))
         || (requireSingleUnit && allUnitValues.some(val => dictionaryIpaUnits(val).length !== 1))) {
-        throw new Error(requireSingleUnit ? '请填写有效的字词和 IPA。编辑多音节或批量替换时，每个音节槽位请输入一个音节' : '请填写有效的字词和 IPA');
+        throw new Error(requireSingleUnit ? t('research.dict.err.singleUnitIpa') : t('research.dict.err.validWordIpa'));
       }
-      if (all && !matchCount.value) throw new Error('请先预览同音节范围');
+      if (all && !matchCount.value) throw new Error(t('research.dict.err.previewBatchFirst'));
       let rowId: string | undefined;
       if (profile) {
         rowId = writeDialectDraft(entry, profile);
@@ -857,10 +907,10 @@ export function usePronunciationDictionaries() {
         const entries = makePersonalChanges(entry, target.entries);
         const previousKey = entry.mode === 'edit' ? entry.row?.entry?.key : undefined;
         if (!all && !builtinEditing.value && entries.some(next => next.key !== previousKey && target.entries[next.key])) {
-          throw new Error('已存在同名且范围相同的词条，请更换字词或转写方案');
+          throw new Error(t('research.dict.err.dupEntry'));
         }
         if (!entries.length || !writeUserLexiconEntries(target.id, entries,
-          previousKey && !all && previousKey !== entries[0].key ? [previousKey] : [])) throw new Error('无法写入个人词典，请检查本机存储空间');
+          previousKey && !all && previousKey !== entries[0].key ? [previousKey] : [])) throw new Error(t('research.dict.err.writePersonalStorage'));
         if (target.customOcRules && !personalOnly.value) {
           const refreshed = await loadCustomOcRuleCatalog(target);
           if (disposed || seq !== saveEntrySequence) return;
@@ -877,7 +927,7 @@ export function usePronunciationDictionaries() {
       if (disposed || seq !== saveEntrySequence) return;
       const row = rowId ? readRow(rowId) : undefined;
       if (row) openEntry(row);
-      store.pushToast(`已保存 ${affected} 处读音`, 'success');
+      store.pushToast(t('research.dict.toast.savedReadings', { count: affected }), 'success');
     } catch (error) {
       if (!disposed && seq === saveEntrySequence) notifyError(error);
     }
@@ -896,21 +946,21 @@ export function usePronunciationDictionaries() {
       } else if (prompt.kind === 'rename' && profile) {
         saveDialectProfile(profile, false, name);
       } else if (prompt.kind === 'rename' && book.value) {
-        if (!renameUserLexiconBook(book.value.id, name)) throw new Error('词典名称已存在，或本机存储写入失败');
+        if (!renameUserLexiconBook(book.value.id, name)) throw new Error(t('research.dict.err.nameExistsOrStorage'));
       } else {
         const id = createUserLexiconBook(name);
-        if (!id) throw new Error('词典名称已存在，或本机存储写入失败');
+        if (!id) throw new Error(t('research.dict.err.nameExistsOrStorage'));
         selectDictionary(id);
       }
       nameDialog.value = undefined;
-      store.pushToast(`已保存「${name}」`, 'success');
+      store.pushToast(t('research.dict.toast.savedBook', { name }), 'success');
     } catch (error) { notifyError(error); }
   }
   async function copyDictionary(profile = dialect.value) {
     try {
       if (profile) {
         const copy = saveDialectProfile(profile, true);
-        store.pushToast(`已复制为「${copy.name}」`, 'success');
+        store.pushToast(t('research.dict.toast.copiedBook', { name: copy.name }), 'success');
         return;
       }
       const targetBook = book.value;
@@ -920,11 +970,11 @@ export function usePronunciationDictionaries() {
         await ensureUserLexiconBookLoaded(targetBook.id);
         if (disposed || source.value.id !== targetSourceId) return;
       }
-      const name = uniqueName(`${targetSourceName} · 副本`, userLexiconBooks.value.map(item => item.name));
+      const name = uniqueName(`${targetSourceName}${t('research.dict.save.copySuffix')}`, userLexiconBooks.value.map(item => item.name));
       const id = createUserLexiconBook(name, targetBook?.id, targetBook ? undefined : targetSourceId, false);
-      if (!id) throw new Error('无法复制词典，请检查本机存储空间');
+      if (!id) throw new Error(t('research.dict.err.copyStorage'));
       selectDictionary(id);
-      store.pushToast(`已复制为「${name}」`, 'success');
+      store.pushToast(t('research.dict.toast.copiedBook', { name }), 'success');
     } catch (error) { notifyError(error); }
   }
   const canSetPersonalActive = computed(() => Boolean(book.value && isPersonalOverrideBook(book.value)));
@@ -952,7 +1002,7 @@ export function usePronunciationDictionaries() {
     if (!book.value || !isPersonalOverrideBook(book.value)) return;
     const standard = source.value.builtin?.standard;
     updateDictionaryPrefs({ activeBookId: book.value.id, ...(standard ? { zhStandard: standard } : {}) });
-    store.pushToast(`已在语音合成和编曲中使用「${book.value.name}」`, 'success');
+    store.pushToast(t('research.dict.toast.activePersonal', { name: book.value.name }), 'success');
   }
 
   function setAsDefaultRoute() {
@@ -960,11 +1010,11 @@ export function usePronunciationDictionaries() {
     if (!role) return;
     if (role === 'ltc') {
       updateDictionaryPrefs({ ltcDictionaryId: source.value.id });
-      store.pushToast(`已将「${source.value.name}」设为默认古汉语词典`, 'success');
+      store.pushToast(t('research.dict.toast.defaultHistorical', { name: source.value.name }), 'success');
       return;
     }
     updateDictionaryPrefs({ dialectPackId: source.value.id });
-    store.pushToast(`已将「${source.value.name}」设为全局方言词典`, 'success');
+    store.pushToast(t('research.dict.toast.defaultDialect', { name: source.value.name }), 'success');
   }
 
   function selectMcpHotDialect(keyword: string): void {
@@ -1004,7 +1054,7 @@ export function usePronunciationDictionaries() {
       if (request.type === 'dictionary') {
         const isPersonal = Boolean(book.value);
         const deleted = isPersonal ? deleteUserLexiconBook(request.id) : deleteDialect(request.id);
-        if (!deleted) throw new Error('无法删除。请保留至少一本个人词典，并检查本机存储');
+        if (!deleted) throw new Error(t('research.dict.err.deleteKeepOne'));
         removeAliasesForDeletedDictionary(request.id);
         const prefsPatch: Partial<typeof dictionaryPrefs.value> = {};
         if (dictionaryPrefs.value.zhDictionaryId === request.id) {
@@ -1039,7 +1089,7 @@ export function usePronunciationDictionaries() {
         }
         selectDictionary(activeUserLexiconBook.value.id);
       } else if (book.value) {
-        if (!removeUserLexiconEntry(request.id, book.value.id)) throw new Error('无法删除词条，请检查本机存储');
+        if (!removeUserLexiconEntry(request.id, book.value.id)) throw new Error(t('research.dict.err.deleteEntry'));
         if (activeDictionaryEntryTarget.value?.sourceId === book.value.id && activeDictionaryEntryTarget.value.rowId === request.id) {
           activeDictionaryEntryTarget.value = null;
         }
@@ -1049,11 +1099,11 @@ export function usePronunciationDictionaries() {
           activeDictionaryEntryTarget.value = null;
         }
       } else {
-        throw new Error('请在可编辑词典中删除词条');
+        throw new Error(t('research.dict.err.deleteEditableOnly'));
       }
       clearEditor();
       deletion.value = undefined;
-      store.pushToast(`已删除「${request.label}」`, 'success');
+      store.pushToast(t('research.dict.toast.deleted', { label: request.label }), 'success');
     } catch (error) { notifyError(error); }
   }
 
@@ -1085,7 +1135,7 @@ export function usePronunciationDictionaries() {
         }
         downloadTextFile(name + '.json', JSON.stringify(exported, null, 2));
         if (exportBook.externalNotice) {
-          store.pushToast('提醒：该词典含外部受版权保护词表，请仅作个人本地备份，勿对外分发', 'warning', 5000);
+          store.pushToast(t('research.dict.toast.copyrightWarn'), 'warning', 5000);
         }
       } catch (error) {
         if (!disposed) notifyError(error);
@@ -1095,7 +1145,7 @@ export function usePronunciationDictionaries() {
 
   function downloadImportExample() {
     const rows = ['字词,IPA,备注,调类', '詩,si˥˥,广州粤语,55', '史,si˧˥,广州粤语,35'];
-    downloadTextFile('发音词典示例.csv', '\uFEFF' + rows.join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+    downloadTextFile(t('research.dict.csvSampleFile'), '\uFEFF' + rows.join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
   }
 
   const importError = ref('');
@@ -1167,61 +1217,61 @@ export function usePronunciationDictionaries() {
   }
 
   function saveHistoricalSymbolPatches() {
-    const t = tableImport.value;
-    if (!t) return;
-    saveSymbolPatches(t.symbolPatches);
-    store.pushToast('已保存符号替换模板到本地（后续导入自动应用）', 'success', 2600);
+    const tbl = tableImport.value;
+    if (!tbl) return;
+    saveSymbolPatches(tbl.symbolPatches);
+    store.pushToast(t('research.dict.toast.savedHistPatch'), 'success', 2600);
   }
 
   async function reparseDialectByodImport() {
-    const t = tableImport.value;
-    if (!t || t.mode !== 'dialect-byod') return;
+    const tbl = tableImport.value;
+    if (!tbl || tbl.mode !== 'dialect-byod') return;
     const seq = ++importSequence;
     importError.value = '';
-    const tradMap = t.expandTradVariants ? await ensureTradVariants() : undefined;
-    if (disposed || seq !== importSequence || tableImport.value !== t) return;
+    const tradMap = tbl.expandTradVariants ? await ensureTradVariants() : undefined;
+    if (disposed || seq !== importSequence || tableImport.value !== tbl) return;
     try {
-      const combinedNotice = [t.rimeHeaderNotice, t.detectedLicense].filter(Boolean).join('；') || undefined;
-      const parsed = parseDialectByodTable(t.rows, {
-        preset: t.dialectPreset,
-        wordCol: t.columns[0],
-        readingCol: t.columns[1],
-        noteCol: t.columns[2],
-        hasHeader: t.header,
-        customSymbolMap: t.symbolPatches,
-        expandTradVariants: t.expandTradVariants,
+      const combinedNotice = [tbl.rimeHeaderNotice, tbl.detectedLicense].filter(Boolean).join('；') || undefined;
+      const parsed = parseDialectByodTable(tbl.rows, {
+        preset: tbl.dialectPreset,
+        wordCol: tbl.columns[0],
+        readingCol: tbl.columns[1],
+        noteCol: tbl.columns[2],
+        hasHeader: tbl.header,
+        customSymbolMap: tbl.symbolPatches,
+        expandTradVariants: tbl.expandTradVariants,
         tradToVariants: tradMap,
         detectedLicense: combinedNotice,
       });
-      t.dialectParsed = parsed;
+      tbl.dialectParsed = parsed;
     } catch (error) {
-      t.dialectParsed = undefined;
+      tbl.dialectParsed = undefined;
       importError.value = error instanceof Error ? error.message : String(error);
     }
   }
 
   function saveDialectByodSymbolPatches() {
-    const t = tableImport.value;
-    if (!t) return;
-    saveDialectSymbolPatches(t.symbolPatches);
-    store.pushToast('已保存方言符号替换模板到本地', 'success', 2600);
+    const tbl = tableImport.value;
+    if (!tbl) return;
+    saveDialectSymbolPatches(tbl.symbolPatches);
+    store.pushToast(t('research.dict.toast.savedDialectPatch'), 'success', 2600);
   }
 
   async function switchTableImportMode(nextMode: 'table' | 'historical' | 'dialect-byod') {
-    const t = tableImport.value;
-    if (!t || t.mode === nextMode) return;
+    const tbl = tableImport.value;
+    if (!tbl || tbl.mode === nextMode) return;
     importError.value = '';
-    t.mode = nextMode;
+    tbl.mode = nextMode;
     if (nextMode === 'dialect-byod') {
-      t.symbolPatches = loadSavedDialectSymbolPatches();
+      tbl.symbolPatches = loadSavedDialectSymbolPatches();
       await reparseDialectByodImport();
       return;
     }
     if (nextMode === 'historical') {
-      const cols = detectHistoricalTableColumns(t.rows);
-      t.columns = [cols.wordCol, cols.ocCol, cols.glossCol, cols.langCol];
-      t.header = cols.hasHeader;
-      t.symbolPatches = loadSavedSymbolPatches();
+      const cols = detectHistoricalTableColumns(tbl.rows);
+      tbl.columns = [cols.wordCol, cols.ocCol, cols.glossCol, cols.langCol];
+      tbl.header = cols.hasHeader;
+      tbl.symbolPatches = loadSavedSymbolPatches();
       await reparseHistoricalImport();
     }
   }
@@ -1242,7 +1292,7 @@ export function usePronunciationDictionaries() {
     } = {},
   ) {
     if ((rows[0]?.length ?? 0) < 2) {
-      throw new Error('词表至少要有字词和 IPA（或拟音/拼音）两列。可参照 CSV 示例。');
+      throw new Error(t('research.dict.err.needTwoCols'));
     }
     const seq = ++importSequence;
     const cols = detectHistoricalTableColumns(rows);
@@ -1269,7 +1319,7 @@ export function usePronunciationDictionaries() {
         detectedLicense: combinedNotice,
       });
       tableImport.value = {
-        name: baseName || '方言词表（本地 BYOD 导入）',
+        name: baseName || t('research.dict.defaultDialectByodName'),
         rows,
         header: hasHead,
         columns: [0, 1, (rows[0]?.length ?? 0) > 2 ? 2 : -1, -1],
@@ -1307,7 +1357,7 @@ export function usePronunciationDictionaries() {
         detectedLicense: opts.detectedLicense,
       });
       tableImport.value = {
-        name: baseName || '上古汉语词表（本地导入）',
+        name: baseName || t('research.dict.defaultHistImportName'),
         rows,
         header: cols.hasHeader,
         columns: [cols.wordCol, cols.ocCol, cols.glossCol, cols.langCol],
@@ -1351,7 +1401,7 @@ export function usePronunciationDictionaries() {
 
   async function processImportedBytes(fileName: string, buf: Uint8Array, profile = dialect.value) {
     const lower = fileName.toLowerCase();
-    const baseName = fileName.replace(/\.(?:dict\.yaml|json|csv|tsv|txt|xlsx|ya?ml|zip)$/iu, '') || '外部词表';
+    const baseName = fileName.replace(/\.(?:dict\.yaml|json|csv|tsv|txt|xlsx|ya?ml|zip)$/iu, '') || t('research.dict.defaultExtName');
     if (lower.endsWith('.xlsx')) {
       const rows = readXlsxRows(buf);
       await stageTabularRows(baseName, rows, { forceHistorical: isBaxterSagartTableHeader(rows[0] ?? []), profile });
@@ -1369,7 +1419,7 @@ export function usePronunciationDictionaries() {
     }
     let raw: string;
     try { raw = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
-    catch { throw new Error('文件无法按 UTF-8 读取，请另存为 CSV UTF-8 后重新选择。'); }
+    catch { throw new Error(t('research.dict.err.utf8')); }
 
     if (lower.endsWith('.dict.yaml') || lower.endsWith('.yaml') || lower.endsWith('.yml')) {
       const rime = parseRimeDictYaml(raw);
@@ -1401,7 +1451,7 @@ export function usePronunciationDictionaries() {
     }
     let parsed;
     try { parsed = JSON.parse(raw); }
-    catch { throw new Error('JSON 格式无效，请选择 VoxFigura 导出的词典文件。'); }
+    catch { throw new Error(t('research.dict.err.jsonFormat')); }
     if (parsed?.format === 'vocalcut.dialect/1') {
       const imported = parseDialectDictionary(parsed);
       const name = uniqueName(imported.name, savedDialects.value.map(item => item.name));
@@ -1410,11 +1460,11 @@ export function usePronunciationDictionaries() {
       selectDictionary(saved.id);
     } else {
       const imported = importUserLexiconJson(raw);
-      if (!imported) throw new Error('无法导入个人词典。请检查词典格式与本机存储空间');
+      if (!imported) throw new Error(t('research.dict.err.importPersonal'));
       registerImportedDictionaryAliases(imported.id, imported.callAliases);
       selectDictionary(imported.id);
     }
-    store.pushToast('已导入词典', 'success');
+    store.pushToast(t('research.dict.toast.imported'), 'success');
   }
 
   async function importFile(file: File, profile = dialect.value) {
@@ -1424,7 +1474,7 @@ export function usePronunciationDictionaries() {
     try {
       const ok = /\.(?:json|csv|tsv|txt|xlsx|yaml|yml|zip)$/iu.test(file.name);
       if (!ok) {
-        throw new Error('请选择 CSV、TSV、TXT、XLSX、Rime (.dict.yaml)、CLDF (.zip) 或 VoxFigura 导出的 JSON。');
+        throw new Error(t('research.dict.err.fileTypes'));
       }
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (disposed || sequence !== importSequence) return;
@@ -1436,14 +1486,14 @@ export function usePronunciationDictionaries() {
     }
   }
 
-  async function importPastedText(rawText: string, nameHint = '剪贴板导入上古词表') {
+  async function importPastedText(rawText: string, nameHint?: string) {
     cancelTableImport();
     const sequence = importSequence;
     importBusy.value = true;
     try {
       const pasted = parsePastedHistoricalText(rawText);
       if (disposed || sequence !== importSequence) return;
-      await stageTabularRows(nameHint, pasted.rows, {
+      await stageTabularRows(nameHint ?? t('research.dict.pasteDefaultName'), pasted.rows, {
         forceHistorical: pasted.isHistorical,
         detectedLicense: pasted.detectedLicense,
       });
@@ -1477,7 +1527,7 @@ export function usePronunciationDictionaries() {
       if (table.mode === 'dialect-byod' && table.dialectParsed) {
         const parsed = table.dialectParsed;
         if (!parsed.entries.length) {
-          throw new Error('当前没有可写入的有效方言词条，请切换记法预设或补全未识别符号替换。');
+          throw new Error(t('research.dict.err.noValidDialectEntries'));
         }
         const name = uniqueName(table.name, userLexiconBooks.value.map(item => item.name));
         const suggestedAlias = defaultAliasForDialectByodPreset(table.dialectPreset);
@@ -1489,13 +1539,19 @@ export function usePronunciationDictionaries() {
           callAliases: safeAliases,
           entries: Object.fromEntries(parsed.entries.map(entry => [entry.key, entry])),
         });
-        if (!imported) throw new Error('无法写入导入的方言词表，请检查本机存储空间');
+        if (!imported) throw new Error(t('research.dict.err.writeDialectStorage'));
         registerImportedDictionaryAliases(imported.id, imported.callAliases);
         selectDictionary(imported.id);
         tableImport.value = undefined;
-        const expandedMsg = parsed.expandedVariantChars ? `（含简繁扩展 ${parsed.expandedVariantChars} 字）` : '';
+        const expandedMsg = parsed.expandedVariantChars
+          ? t('research.dict.expandedVariants', { count: parsed.expandedVariantChars })
+          : '';
         store.pushToast(
-          `已导入 ${parsed.entries.length} 个方言词条 / ${parsed.validReadings} 条 IPA${expandedMsg}，仅限本地自用`,
+          t('research.dict.toast.importedDialect', {
+            entries: parsed.entries.length,
+            readings: parsed.validReadings,
+            expanded: expandedMsg,
+          }),
           'success',
           4600,
         );
@@ -1504,7 +1560,7 @@ export function usePronunciationDictionaries() {
       if (table.mode === 'historical' && table.historicalParsed) {
         const parsed = table.historicalParsed;
         if (!parsed.entries.length) {
-          throw new Error('当前没有可写入的有效词条，请调整记法预设或先在下方补全未知符号映射。');
+          throw new Error(t('research.dict.err.noValidHistEntries'));
         }
         const name = uniqueName(table.name, userLexiconBooks.value.map(item => item.name));
         const defaultAliases =
@@ -1522,13 +1578,19 @@ export function usePronunciationDictionaries() {
           callAliases: defaultAliases,
           entries: Object.fromEntries(parsed.entries.map(entry => [entry.key, entry])),
         });
-        if (!imported) throw new Error('无法写入导入的词表，请检查本机存储空间');
+        if (!imported) throw new Error(t('research.dict.err.writeTableStorage'));
         registerImportedDictionaryAliases(imported.id, imported.callAliases);
         selectDictionary(imported.id);
         tableImport.value = undefined;
-        const expandedMsg = parsed.expandedVariantChars ? `（含自动扩展 ${parsed.expandedVariantChars} 个简繁字）` : '';
+        const expandedMsg = parsed.expandedVariantChars
+          ? t('research.dict.expandedVariants', { count: parsed.expandedVariantChars })
+          : '';
         store.pushToast(
-          `已导入 ${parsed.entries.length} 个词条 / ${parsed.validReadings} 条拟音${expandedMsg}，仅限本地自用`,
+          t('research.dict.toast.importedHist', {
+            entries: parsed.entries.length,
+            readings: parsed.validReadings,
+            expanded: expandedMsg,
+          }),
           'success',
           4600,
         );
@@ -1537,11 +1599,11 @@ export function usePronunciationDictionaries() {
       const isDialect = table.kind === 'dialect';
       const [text, ipa, note, tone = -1] = isDialect ? table.columns : table.columns.slice(0, 3);
       const assigned = [text, ipa, note, tone].filter(column => column >= 0);
-      if (text < 0 || ipa < 0 || new Set(assigned).size !== assigned.length) throw new Error('词条、IPA、备注和调类须使用不同列');
+      if (text < 0 || ipa < 0 || new Set(assigned).size !== assigned.length) throw new Error(t('research.dict.err.distinctCols'));
       const rows = table.rows.slice(table.header ? 1 : 0).filter(row => row[text]?.trim() || row[ipa]?.trim()).map(row => ({
         text: row[text]?.trim() ?? '', ipa: row[ipa]?.trim() ?? '', note: row[note]?.trim() ?? '', tone: row[tone]?.trim() || undefined,
       }));
-      if (!rows.length || rows.some(row => !row.text || !isDictionaryIpa(row.ipa))) throw new Error('请检查词条和 IPA 列，修正空值或无效读音');
+      if (!rows.length || rows.some(row => !row.text || !isDictionaryIpa(row.ipa))) throw new Error(t('research.dict.err.invalidRows'));
       if (isDialect) {
         const title = uniqueName(table.name, savedDialects.value.map(item => item.name));
         saveDialectProfile({ ...(table.profile ?? builtInDialectProfile('new')), lexicon: rows }, true, title);
@@ -1549,16 +1611,16 @@ export function usePronunciationDictionaries() {
         const name = uniqueName(table.name, userLexiconBooks.value.map(item => item.name));
         const entries = rows.map(row => {
           const entry = personalEntryForReading(row.text, detectWordLanguage(row.text), row.ipa, {}, undefined, row.note);
-          if (!entry) throw new Error(`无法导入「${row.text}」，请检查字词和 IPA`);
+          if (!entry) throw new Error(t('research.dict.err.importRow', { word: row.text }));
           return entry;
         });
-        if (new Set(entries.map(entry => entry.key)).size !== entries.length) throw new Error('表内有重复词条，请先保留需要采用的读音');
+        if (new Set(entries.map(entry => entry.key)).size !== entries.length) throw new Error(t('research.dict.err.dupRows'));
         const imported = importUserLexiconBook({ name, entries: Object.fromEntries(entries.map(entry => [entry.key, entry])) });
-        if (!imported) throw new Error('无法写入导入的词表，请检查本机存储空间');
+        if (!imported) throw new Error(t('research.dict.err.writeTableStorage'));
         selectDictionary(imported.id);
       }
       tableImport.value = undefined;
-      store.pushToast(`已导入 ${rows.length} 条读音`, 'success');
+      store.pushToast(t('research.dict.toast.importedRows', { count: rows.length }), 'success');
     } catch (error) { importError.value = error instanceof Error ? error.message : String(error); }
   }
   // ===== Entry Audition (Single-Syllable & Flow) + Fine Timing + Jump to Synthesis =====
@@ -1713,7 +1775,7 @@ export function usePronunciationDictionaries() {
         const refreshed = readRow(row.id);
         if (refreshed) openEntry(refreshed);
       });
-      store.pushToast('已清除该词条保存的试听韵律状态', 'success');
+      store.pushToast(t('research.dict.toast.clearedProsody'), 'success');
       return;
     }
     if (book.value && row.entry) {
@@ -1732,7 +1794,7 @@ export function usePronunciationDictionaries() {
           const refreshed = readRow(row.id);
           if (refreshed) openEntry(refreshed);
         });
-        store.pushToast('已清除该词条保存的试听韵律状态', 'success');
+        store.pushToast(t('research.dict.toast.clearedProsody'), 'success');
       }
     }
   }
@@ -1759,16 +1821,16 @@ export function usePronunciationDictionaries() {
   function submitCallAlias(): void {
     const res = addDictionaryAlias(source.value.id, callAliasInput.value);
     if (!res.ok) {
-      store.pushToast(res.error ?? '无法添加调用方式', 'warning');
+      store.pushToast(res.error ?? t('research.dict.toast.aliasAddFail'), 'warning');
       return;
     }
     callAliasInput.value = '';
-    store.pushToast(`已添加调用方式【${res.alias}】→ ${source.value.name}`, 'success', 2600);
+    store.pushToast(t('research.dict.toast.aliasAdded', { alias: res.alias, name: source.value.name }), 'success', 2600);
   }
 
   function deleteCallAlias(alias: string): void {
     removeDictionaryAlias(source.value.id, alias);
-    store.pushToast(`已移除调用方式【${alias}】`, 'info', 2000);
+    store.pushToast(t('research.dict.toast.aliasRemoved', { alias }), 'info', 2000);
   }
 
   function removeLanguageAlias(lang: RoutedLanguageId, alias: string): void {
@@ -1777,17 +1839,17 @@ export function usePronunciationDictionaries() {
       lang,
       current.filter((item) => item !== alias),
     );
-    store.pushToast(`已移除默认调用方式【${alias}】`, 'info', 2000);
+    store.pushToast(t('research.dict.toast.defaultAliasRemoved', { alias }), 'info', 2000);
   }
 
   function restoreLanguageAliases(lang: RoutedLanguageId): void {
     resetLanguageRouteAliases(lang);
-    store.pushToast('已恢复该语言的默认调用方式', 'success', 2000);
+    store.pushToast(t('research.dict.toast.langAliasRestored'), 'success', 2000);
   }
 
   function restoreDictionaryAliases(): void {
     resetDictionaryCustomAliases(source.value.id);
-    store.pushToast('已恢复该词典的默认调用方式', 'success', 2000);
+    store.pushToast(t('research.dict.toast.dictAliasRestored'), 'success', 2000);
   }
 
   // ===== MCPDict (汉字音典) Dual-Mode Bridge (Official Repo + Local APK/DB) =====
@@ -1862,7 +1924,7 @@ export function usePronunciationDictionaries() {
         return;
       }
       if (next.extraction.state === 'error') {
-        mcpError.value = next.extraction.error || next.extraction.message || 'APK 解包失败';
+        mcpError.value = next.extraction.error || next.extraction.message || t('research.dict.mcp.errApkUnpack');
         return;
       }
       if (next.mounted) {
@@ -1916,7 +1978,7 @@ export function usePronunciationDictionaries() {
         await loadMcpCatalog(false);
       }
       if (forceRefresh && !disposed && seq === mcpQuerySeq) {
-        store.pushToast(`已刷新《汉字音典》官方仓库目录（${meta.total} 点 · ${meta.mirrorLabel}）`, 'success', 2600);
+        store.pushToast(t('research.dict.mcp.refreshedRemote', { total: meta.total, mirror: meta.mirrorLabel }), 'success', 2600);
       }
     } catch (err) {
       if (!disposed && seq === mcpQuerySeq && !(err instanceof Error && err.name === 'AbortError')) {
@@ -2154,7 +2216,7 @@ export function usePronunciationDictionaries() {
       const picked = await pickLocalMcpDictFile();
       if (disposed || op !== mcpOpSeq) return;
       if (picked.unsupported) {
-        mcpError.value = picked.hint || '请手动填写本机 MCPDict.APK 或 mcpdict.db 绝对路径';
+        mcpError.value = picked.hint || t('research.dict.mcp.errEnterPath');
         return;
       }
       if (picked.cancelled || !picked.path) return;
@@ -2170,7 +2232,7 @@ export function usePronunciationDictionaries() {
   async function mountMcpDictFromInput(): Promise<void> {
     const path = mcpPathInput.value.trim();
     if (!path) {
-      mcpError.value = '请先选择文件或填写本地 MCPDict.APK / mcpdict.db 绝对路径';
+      mcpError.value = t('research.dict.mcp.errNeedFileOrPath');
       return;
     }
     const op = ++mcpOpSeq;
@@ -2184,13 +2246,13 @@ export function usePronunciationDictionaries() {
       mcpLookupResult.value = null;
       if (code === 202 || data.extraction.state === 'extracting') {
         scheduleMcpPoll();
-        store.pushToast('正在后台解压 mcpdict.db，请稍候…', 'info', 3000);
+        store.pushToast(t('research.dict.mcp.unpackingToast'), 'info', 3000);
         return;
       }
       if (data.mounted) {
         await loadMcpCatalog();
         if (!disposed && op === mcpOpSeq) {
-          store.pushToast(`已挂载《汉字音典》（共 ${data.dialectCount} 个方言/历史音条目）`, 'success', 2800);
+          store.pushToast(t('research.dict.mcp.mountedToast', { count: data.dialectCount }), 'success', 2800);
         }
       }
     } catch (err) {
@@ -2220,25 +2282,23 @@ export function usePronunciationDictionaries() {
       if (filenameHint.trim()) {
         const exact = candidates.find((c) => c.exactMatch);
         if (exact) {
-          store.pushToast(`已从本机目录匹配到「${exact.name}」，正在挂载…`, 'info', 2600);
+          store.pushToast(t('research.dict.mcp.matchedLocalToast', { name: exact.name }), 'info', 2600);
           await mountMcpDictCandidatePath(exact.path);
           return;
         }
-        mcpError.value =
-          '浏览器安全限制无法读取拖入文件的磁盘路径，且未在「下载」或「桌面」目录找到同名文件；请点击「选择本地 MCPDict.APK 或 mcpdict.db」或粘贴绝对路径挂载。';
+        mcpError.value = t('research.dict.mcp.dropNotFound');
         return;
       }
       if (candidates.length === 1) {
-        store.pushToast(`检测到下载目录中的「${candidates[0].name}」，正在自动挂载…`, 'info', 2600);
+        store.pushToast(t('research.dict.mcp.autoMountToast', { name: candidates[0].name }), 'info', 2600);
         await mountMcpDictCandidatePath(candidates[0].path);
         return;
       }
       if (candidates.length > 1) {
-        store.pushToast(`在下载目录发现 ${candidates.length} 个汉字音典文件，请选择要挂载的版本`, 'info', 3000);
+        store.pushToast(t('research.dict.mcp.foundManyToast', { count: candidates.length }), 'info', 3000);
         return;
       }
-      mcpError.value =
-        '未在默认下载目录发现有效的汉字音典 APK 或 mcpdict.db。请先点击上方官方发布页下载，或点击「选择本地文件」指定其他目录。';
+      mcpError.value = t('research.dict.mcp.noneInDownloads');
     } catch (err) {
       if (!disposed && op === mcpOpSeq) mcpError.value = err instanceof Error ? err.message : String(err);
     } finally {
@@ -2250,7 +2310,7 @@ export function usePronunciationDictionaries() {
     if (isStaticWeb) return;
     mcpError.value = '';
     if (!/\.(?:apk|db|sqlite|sqlite3)$/iu.test(file.name)) {
-      mcpError.value = '仅支持拖入 .APK、.db、.sqlite 或 .sqlite3 格式的汉字音典文件';
+      mcpError.value = t('research.dict.mcp.errDropExt');
       return;
     }
     await scanAndMountMcpDictDownloads(file.name);
@@ -2273,9 +2333,13 @@ export function usePronunciationDictionaries() {
       mcpLookupResult.value = null;
       mcpSelectedLangKey.value = '';
       if (next.extraction?.warning) {
-        store.pushToast(next.extraction.message || '已卸载《汉字音典》（部分缓存暂无法删除）', 'warning', 3200);
+        store.pushToast(next.extraction.message || t('research.dict.mcp.unmountedWarn'), 'warning', 3200);
       } else {
-        store.pushToast(deleteCache ? '已卸载《汉字音典》并清理缓存数据库' : '已卸载《汉字音典》', 'success', 2400);
+        store.pushToast(
+          deleteCache ? t('research.dict.mcp.unmountedClean') : t('research.dict.mcp.unmounted'),
+          'success',
+          2400,
+        );
       }
     } catch (err) {
       if (!disposed && op === mcpOpSeq) mcpError.value = err instanceof Error ? err.message : String(err);
@@ -2311,7 +2375,7 @@ export function usePronunciationDictionaries() {
     if (!item || mcpSourceMode.value !== 'remote') return;
     const ch = mcpRemotePreviewChar.value.trim();
     if (!ch) {
-      mcpRemotePreviewError.value = '请输入 1 个汉字进行单点在线试听';
+      mcpRemotePreviewError.value = t('research.dict.mcp.errNeedChar');
       return;
     }
     mcpRemotePreviewBusy.value = true;
@@ -2361,11 +2425,21 @@ export function usePronunciationDictionaries() {
         await loadMcpCatalog(false);
       }
       if (alreadyPinned) {
-        store.pushToast(`「${pinnedBook.name}」已在本地固定词典中`, 'info', 2200);
+        store.pushToast(t('research.dict.mcp.alreadyPinned', { name: pinnedBook.name }), 'info', 2200);
         return;
       }
-      const supMsg = supersededNames.length ? `，并已替代内置「${supersededNames.join('、')}」` : '';
-      store.pushToast(`已固定「${pinnedBook.name}」至本地词典（${pinnedBook.entryCount ?? 0} 条${supMsg}）`, 'success', 4200);
+      const supMsg = supersededNames.length
+        ? t('research.dict.mcp.supersededSuffix', { names: supersededNames.join(', ') })
+        : '';
+      store.pushToast(
+        t('research.dict.mcp.pinnedToast', {
+          name: pinnedBook.name,
+          count: pinnedBook.entryCount ?? 0,
+          sup: supMsg,
+        }),
+        'success',
+        4200,
+      );
     } catch (err) {
       if (mcpSourceMode.value === 'remote') {
         void loadMcpCatalog(false);
@@ -2387,7 +2461,9 @@ export function usePronunciationDictionaries() {
     if (res.ok) {
       if (source.value.id === target.id) selectDictionary(MCPDICT_HUB_ID);
       store.pushToast(
-        res.restoredIds.length ? `已取消固定「${target.name}」并恢复对应内置词典` : `已取消固定「${target.name}」`,
+        res.restoredIds.length
+          ? t('research.dict.mcp.unpinnedRestored', { name: target.name })
+          : t('research.dict.mcp.unpinned', { name: target.name }),
         'success',
         2600,
       );
@@ -2400,7 +2476,7 @@ export function usePronunciationDictionaries() {
     const res = unpinMcpDictDialect(req.bookId, mode);
     mcpUnpinPrompt.value = null;
     if (!res.ok) {
-      notifyError(new Error('取消固定失败，请检查本地存储'));
+      notifyError(new Error(t('research.dict.mcp.errUnpin')));
       return;
     }
     if (mode === 'delete' && source.value.id === req.bookId) {
@@ -2408,8 +2484,8 @@ export function usePronunciationDictionaries() {
     }
     store.pushToast(
       mode === 'keep-personal'
-        ? `已取消固定「${req.name}」，保留已编辑词条为普通个人词典`
-        : `已删除固定词典「${req.name}」`,
+        ? t('research.dict.mcp.unpinKeptPersonal', { name: req.name })
+        : t('research.dict.mcp.unpinDeleted', { name: req.name }),
       'success',
       3000,
     );
@@ -2434,7 +2510,7 @@ export function usePronunciationDictionaries() {
     mode: AuditionMode,
   ): Promise<void> {
     if (item.synthTier === 'lookup_only') {
-      store.pushToast(item.probeReason || '该词表当前为非 IPA 格式，仅支持查阅', 'info', 2600);
+      store.pushToast(item.probeReason || t('research.dict.mcp.lookupOnlyAudition'), 'info', 2600);
       return;
     }
     const row = buildMcpSyntheticRow(item, reading);
@@ -2474,7 +2550,7 @@ export function usePronunciationDictionaries() {
 
   function sendMcpReadingToSynthesis(item: McpDictDialectMeta, reading: McpDictReading): void {
     if (item.synthTier === 'lookup_only') {
-      store.pushToast(item.probeReason || '该词表当前为非 IPA 格式，无法发送至语音合成', 'info', 2600);
+      store.pushToast(item.probeReason || t('research.dict.mcp.lookupOnlySend'), 'info', 2600);
       return;
     }
     stopRowAudition();
@@ -2525,7 +2601,7 @@ export function usePronunciationDictionaries() {
   }): Promise<boolean> {
     const cleanName = payload.name.trim();
     if (!cleanName) {
-      store.pushToast('请填写规则词典名称', 'warning');
+      store.pushToast(t('research.dict.oc.errNeedName'), 'warning');
       return false;
     }
     const seq = ++saveRuleSequence;
@@ -2535,23 +2611,23 @@ export function usePronunciationDictionaries() {
       const existing = userLexiconBooks.value.find((b) => b.id === bookId);
       if (!existing) return false;
       if (existing.name !== cleanName && !renameUserLexiconBook(bookId, cleanName)) {
-        store.pushToast('词典名称已存在', 'warning');
+        store.pushToast(t('research.dict.oc.errDupName'), 'warning');
         return false;
       }
       if (!updateUserLexiconBookRules(bookId, cloned)) {
-        store.pushToast('保存规则失败，请检查本机存储', 'warning');
+        store.pushToast(t('research.dict.oc.errSaveStorage'), 'warning');
         return false;
       }
     } else {
       const uniqueBookName = uniqueName(cleanName, userLexiconBooks.value.map((b) => b.name));
       const createdId = createUserLexiconBook(uniqueBookName, undefined, 'custom-oc-rules', false);
       if (!createdId) {
-        store.pushToast('创建规则词典失败', 'warning');
+        store.pushToast(t('research.dict.oc.errCreate'), 'warning');
         return false;
       }
       if (!updateUserLexiconBookRules(createdId, cloned)) {
         deleteUserLexiconBook(createdId);
-        store.pushToast('保存规则失败，请检查字段配置或本机存储', 'warning');
+        store.pushToast(t('research.dict.oc.errSaveFields'), 'warning');
         return false;
       }
       bookId = createdId;
@@ -2560,7 +2636,7 @@ export function usePronunciationDictionaries() {
     if (trimmedAlias) {
       const owner = findAliasOwner(trimmedAlias);
       if (owner && owner.id !== bookId) {
-        store.pushToast(`调用标签「${trimmedAlias}」已被「${owner.label}」占用，已跳过绑定以免覆盖`, 'warning', 3200);
+        store.pushToast(t('research.dict.oc.aliasOccupied', { alias: trimmedAlias, owner: owner.label }), 'warning', 3200);
       } else {
         addDictionaryAlias(bookId, trimmedAlias);
       }
@@ -2568,7 +2644,7 @@ export function usePronunciationDictionaries() {
     const lex = await ensureCustomOcRuleLexicon(bookId, cloned);
     if (disposed || seq !== saveRuleSequence) return false;
     if (!lex) {
-      store.pushToast('展开自定上古规则词典失败，请检查资源文件', 'warning');
+      store.pushToast(t('research.dict.oc.errExpand'), 'warning');
       return false;
     }
     selectDictionary(bookId);
@@ -2577,11 +2653,11 @@ export function usePronunciationDictionaries() {
     const loaded = await loadCustomOcRuleCatalog(currentBook);
     if (disposed || seq !== saveRuleSequence) return false;
     if (!loaded) {
-      store.pushToast('规则词典已保存，但索引目录生成失败', 'warning');
+      store.pushToast(t('research.dict.oc.errCatalog'), 'warning');
       return false;
     }
     catalog.value = loaded;
-    store.pushToast(`已展开自定上古规则词典「${cleanName}」（约 2.1 万字）`, 'success', 3200);
+    store.pushToast(t('research.dict.oc.expandedToast', { name: cleanName }), 'success', 3200);
     return true;
   }
 

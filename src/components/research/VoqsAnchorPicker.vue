@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { PhonationAnchor } from '@vocalcut/core';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import { defaultVoqsHeight, VOQS_GROUPS, voqsAnchorLabel, voqsAudioUrl, voqsProfile, type VoqsGroup, type VoqsProfile, type VoqsTake } from '@/data/voqs-library';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   anchor?: PhonationAnchor; symbol?: string; referenceId?: string; renderHeight?: number; mediaOwned?: boolean;
@@ -35,7 +36,7 @@ const symbolOptions = computed<SelectOption<string>[]>(() =>
 const takeOptions = computed<SelectOption<string>[]>(() =>
   (profile.value?.takes ?? []).map((item) => ({
     value: item.id,
-    label: `${item.tagged ? '已标声段' : '录音工程'} · ${item.id}`,
+    label: `${item.tagged ? t('research.voqs.picker.tagged') : t('research.voqs.picker.project')} · ${item.id}`,
   })),
 );
 
@@ -62,7 +63,7 @@ watch(profile, current => {
       v-if="!props.symbol"
       class="voqs-picker-sel ipa"
       size="xs"
-      aria-label="实录 VoQS 类型"
+      :aria-label="t('research.voqs.picker.typeAria')"
       :model-value="symbol"
       :options="symbolOptions"
       :min-menu-width="200"
@@ -73,27 +74,27 @@ watch(profile, current => {
         v-if="profile.takes.length > 1 && !referenceId"
         class="voqs-picker-sel"
         size="xs"
-        aria-label="VoQS 参考实录"
+        :aria-label="t('research.voqs.picker.takeAria')"
         :model-value="take.id"
         :options="takeOptions"
         :min-menu-width="180"
         @update:model-value="(v) => { takeId = String(v); }"
       />
-      <label v-if="profile.group === 'height' && !mediaOwned" class="voqs-height">喉位控制量（cm）
-        <input v-model.number="height" class="inp" aria-label="VoQS 喉位控制量" type="number"
+      <label v-if="profile.group === 'height' && !mediaOwned" class="voqs-height">{{ t('research.voqs.picker.heightLabel') }}
+        <input v-model.number="height" class="inp" :aria-label="t('research.voqs.picker.heightAria')" type="number"
           :min="(modeledHeight ?? 0) > 0 ? 0.05 : -1" :max="(modeledHeight ?? 0) > 0 ? 1 : -0.05" step="0.05" />
       </label>
       <div class="voqs-actions">
-        <button type="button" class="btn xs primary" :disabled="!validHeight" @click="emit('apply', profile, take, pickedHeight)">写入声门锚点</button>
-        <button v-if="!mediaOwned && take.file" type="button" class="btn xs" :aria-expanded="showAudio" @click="showAudio = !showAudio">参考录音</button>
+        <button type="button" class="btn xs primary" :disabled="!validHeight" @click="emit('apply', profile, take, pickedHeight)">{{ t('research.voqs.picker.writeAnchor') }}</button>
+        <button v-if="!mediaOwned && take.file" type="button" class="btn xs" :aria-expanded="showAudio" @click="showAudio = !showAudio">{{ t('research.voqs.panel.refLabel') }}</button>
       </div>
-      <audio v-if="showAudio && take.file" :key="take.id" :src="voqsAudioUrl(take)" controls preload="none" aria-label="VoQS 实录音频" />
-      <small class="muted">{{ take.file ? `${take.id} · 第 ${take.frame + 1} 帧` : '物理声门预设' }} · {{ take.glottis.pr_pa.toFixed(0) }} Pa</small>
-      <small v-if="profile.group === 'height' && !mediaOwned" class="muted">声门参数取自实录。喉位控制量由此输入，单位 cm。</small>
-      <small v-if="!mediaOwned" class="muted">锚点参数保持至下一发声态锚点。</small>
+      <audio v-if="showAudio && take.file" :key="take.id" :src="voqsAudioUrl(take)" controls preload="none" :aria-label="t('research.voqs.picker.audioAria')" />
+      <small class="muted">{{ take.file ? t('research.voqs.picker.frameInfo', { id: take.id, frame: take.frame + 1 }) : t('research.voqs.picker.physicalPreset') }} · {{ take.glottis.pr_pa.toFixed(0) }} Pa</small>
+      <small v-if="profile.group === 'height' && !mediaOwned" class="muted">{{ t('research.voqs.picker.heightHint') }}</small>
+      <small v-if="!mediaOwned" class="muted">{{ t('research.voqs.picker.holdHint') }}</small>
     </template>
-    <small v-else class="muted">{{ mediaOwned ? '这条实录尚无可写入锚点的代表帧。' : '暂无对应 VoQS 实录声门估计。' }}</small>
-    <small v-if="anchor" class="muted">当前锚点 {{ voqsAnchorLabel(anchor) }}</small>
+    <small v-else class="muted">{{ mediaOwned ? t('research.voqs.picker.noRepFrame') : t('research.voqs.picker.noEstimate') }}</small>
+    <small v-if="anchor" class="muted">{{ t('research.voqs.picker.currentAnchor', { label: voqsAnchorLabel(anchor) }) }}</small>
   </div>
 </template>
 

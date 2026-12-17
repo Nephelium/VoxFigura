@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify trilingual i18n parity
+        run: npm run check:i18n
+
       - name: Build website landing page and public web app for GitHub Pages
         env:
           VITE_BASE_URL: /VoxFigura/app/
@@ -39,11 +42,23 @@ jobs:
           mkdir -p dist-pages/app dist-pages/editions dist-pages/media/tour
           cp website/index.html dist-pages/index.html
           cp website/editions/figura-site.css website/editions/figura-site.js dist-pages/editions/
+          if [ -f website/editions/figura-i18n.js ]; then
+            cp website/editions/figura-i18n.js dist-pages/editions/
+          fi
+          if [ -d website/editions/locales ]; then
+            cp -r website/editions/locales dist-pages/editions/locales
+          fi
+          if [ -d website/credits ]; then
+            cp -r website/credits dist-pages/credits
+          fi
           cp website/media/app-icon-blue.png dist-pages/media/
           cp -r website/media/fonts dist-pages/media/fonts
           cp -r website/media/examples dist-pages/media/examples
           cp -r website/media/tour/swan-steps dist-pages/media/tour/swan-steps
           cp -r dist-public/* dist-pages/app/
+          if [ -f scripts/build-website-i18n.mjs ]; then
+            node scripts/build-website-i18n.mjs dist-pages
+          fi
           touch dist-pages/.nojekyll
 
       - name: Upload Pages artifact

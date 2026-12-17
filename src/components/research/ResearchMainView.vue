@@ -111,6 +111,15 @@ import { textPoseSource } from '@/data/ipa-pose-source';
 import { positionDictionaryPopover } from './dictionary-popover';
 import { needsKanaReading, resolveKanaPhones } from './japanese-annotation';
 import ResearchTimeline from './ResearchTimeline.vue';
+import ResearchPhonemeBatchPopover from './ResearchPhonemeBatchPopover.vue';
+import type { PhonemeBatchOperation } from '@/components/studio/arranger-phoneme-batch';
+import {
+  cloneSyllableSnapshot,
+  countBatchableClipSyllables,
+  isBatchableClipSyllable,
+  planRestoreClipExperimentSyllables,
+  type ClipBatchTransformPlan,
+} from './clip-phoneme-batch';
 import {
   syncSyllableTextFromSegments,
   trackFrameAt,
@@ -235,6 +244,8 @@ import {
   listActiveCallTagChips,
   listAllPinnedDictionaries,
   listPriorityCallTagChips,
+  localizedHistoricalSchemeName,
+  localizedSiniticDialectName,
   mandarinStandardFromDictionaryId,
   registerImportedDictionaryAliases,
   resolveDialectProfileById,
@@ -279,10 +290,13 @@ import {
   FALLBACK_PROSODY_GROUPS,
   FALLBACK_TONE_GROUPS,
   findQuickIpaTake,
+  loadIpaCatalogOverlay,
   quickIpaKey,
+  type IpaCatalogOverlay,
   type QuickIpaCatalog,
   type QuickIpaGroup,
 } from './quick-ipa';
+import { currentLocale, t } from '@/i18n';
 import AssignIpaPoseModal from './AssignIpaPoseModal.vue';
 import { createFirstUserSynthesisNoticeTracker } from './first-synthesis-notice';
 import { createLiveTractPlayer } from './tract-audition';
@@ -369,101 +383,108 @@ const corpusDragging = ref(false);
 const tractParamsOpen = ref(false);
 
 // Select options replacing native select elements (AGENTS.md §5.3)
-const vowelSourceOptions: ReadonlyArray<SelectOption<VowelReferenceMode>> = [
-  { value: 'recorded', label: '原音' },
-  { value: 'transfer', label: '构型' },
-];
-const vowelScaleOptions: ReadonlyArray<SelectOption<VowelCoordinateScale>> = [
-  { value: 'logarithmic', label: '对数' },
-  { value: 'linear', label: '线性' },
-];
-const reconstructLangOptions: ReadonlyArray<SelectOption<'auto' | 'zh' | 'en'>> = [
-  { value: 'auto', label: '自动识别语言' },
-  { value: 'zh', label: '普通话 (中文)' },
-  { value: 'en', label: '英语 (English)' },
-];
+const vowelSourceOptions = computed<ReadonlyArray<SelectOption<VowelReferenceMode>>>(() => [
+  { value: 'recorded', label: t('research.main.vowelSrc.recorded') },
+  { value: 'transfer', label: t('research.main.vowelSrc.transfer') },
+]);
+const vowelScaleOptions = computed<ReadonlyArray<SelectOption<VowelCoordinateScale>>>(() => [
+  { value: 'logarithmic', label: t('research.main.scale.log') },
+  { value: 'linear', label: t('research.main.scale.lin') },
+]);
+const reconstructLangOptions = computed<ReadonlyArray<SelectOption<'auto' | 'zh' | 'en'>>>(() => [
+  { value: 'auto', label: t('research.main.reconLang.auto') },
+  { value: 'zh', label: t('research.main.reconLang.zh') },
+  { value: 'en', label: t('research.main.reconLang.en') },
+]);
 const isDialectScopedBook = isStandaloneDialectBook;
 const isHistoricalScopedBook = isStandaloneHistoricalBook;
 
 const dialectPackOptions = computed<SelectOption<string>[]>(() => {
+  void currentLocale.value;
   const mcpDialectBooks = userLexiconBooks.value.filter(isDialectCompatibleBook);
   return [
-    { value: '', label: '不启用全局方言（按各语种与【标签】混排）', group: '默认模式' },
+    { value: '', label: t('research.main.globalDict.none'), group: t('research.main.globalDict.grpDef') },
     ...mcpDialectBooks.map((book): SelectOption<string> => ({
       value: book.id,
       label: `${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: book.sourceMeta?.provider === 'mcpdict' ? '汉字音典 / 导入方言' : '导入方言词典',
+      group: book.sourceMeta?.provider === 'mcpdict' ? t('research.main.globalDict.grpMcp') : t('research.main.globalDict.grpImp'),
       keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
     })),
     ...SINITIC_DIALECT_SCHEMES.filter((s) => !s.catalogOnly && !isDictionarySuperseded(s.dictId)).map((s): SelectOption<string> => ({
       value: s.dictId,
-      label: s.name,
-      group: '内置方言词典',
-      keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}`,
+      label: localizedSiniticDialectName(s.id, s.name),
+      group: t('research.main.globalDict.grpBuiltin'),
+      keywords: `${s.name} ${s.shortLabel} ${s.defaultAliases.join(' ')}`,
     })),
     ...savedDialects.value.map((pack): SelectOption<string> => ({
       value: pack.id,
-      label: `方言 · ${pack.name}`,
-      group: '自定义方言包',
+      label: t('research.main.prefix.dialect', { name: pack.name }),
+      group: t('research.main.globalDict.grpCustom'),
     })),
   ];
 });
-const zhDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  ...mandarinDictionaryOptions.map((opt) => ({ value: `mandarin:${opt.value}`, label: opt.label })),
-  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'zh')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
-  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言词典 · ${pack.name}` })),
-]);
+const zhDictionaryOptions = computed<SelectOption<string>[]>(() => {
+  void currentLocale.value;
+  return [
+    ...mandarinDictionaryOptions.map((opt) => ({ value: `mandarin:${opt.value}`, label: opt.label })),
+    ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'zh')).map((book) => ({ value: book.id, label: t('research.main.prefix.personal', { name: book.name }) })),
+    ...savedDialects.value.map((pack) => ({ value: pack.id, label: t('research.main.prefix.dialectDict', { name: pack.name }) })),
+  ];
+});
 const enDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  { value: 'english:personal', label: '英语 · CMUdict + 个人词典优先（支持多音节切分）' },
-  { value: 'english:only', label: '仅使用内置英语 · CMUdict' },
-  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'en')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  { value: 'english:personal', label: t('research.main.dictOpt.enPersonal') },
+  { value: 'english:only', label: t('research.main.dictOpt.enOnly') },
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'en')).map((book) => ({ value: `book:${book.id}`, label: t('research.main.prefix.personalFirst', { name: book.name }) })),
 ]);
 const jaDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  { value: 'japanese:personal', label: '日语 · MFA 词典 + 个人词典优先' },
-  { value: 'japanese:only', label: '仅使用内置日语 · MFA 词典' },
-  { value: 'kana:personal', label: '日语 · 标准假名 + 个人词典优先' },
-  { value: 'kana:only', label: '仅使用内置日语 · 标准假名' },
-  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'ja')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  { value: 'japanese:personal', label: t('research.main.dictOpt.jaPersonal') },
+  { value: 'japanese:only', label: t('research.main.dictOpt.jaOnly') },
+  { value: 'kana:personal', label: t('research.main.dictOpt.kanaPersonal') },
+  { value: 'kana:only', label: t('research.main.dictOpt.kanaOnly') },
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'ja')).map((book) => ({ value: `book:${book.id}`, label: t('research.main.prefix.personalFirst', { name: book.name }) })),
 ]);
 const koDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  { value: `${BUILTIN_KOREAN_ID}:personal`, label: '韩语 · MFA 严式词典 + 个人词典优先' },
-  { value: `${BUILTIN_KOREAN_ID}:only`, label: '仅使用内置韩语 · MFA 严式词典' },
-  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'ko')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  { value: `${BUILTIN_KOREAN_ID}:personal`, label: t('research.main.dictOpt.koPersonal') },
+  { value: `${BUILTIN_KOREAN_ID}:only`, label: t('research.main.dictOpt.koOnly') },
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'ko')).map((book) => ({ value: `book:${book.id}`, label: t('research.main.prefix.personalFirst', { name: book.name }) })),
 ]);
 const yueDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  { value: BUILTIN_FULL_CANTONESE_ID, label: '粤语 · 完整粤拼词典' },
-  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言词典 · ${pack.name}` })),
-  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'yue')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+  { value: BUILTIN_FULL_CANTONESE_ID, label: t('research.main.dictOpt.yueFull') },
+  ...savedDialects.value.map((pack) => ({ value: pack.id, label: t('research.main.prefix.dialectDict', { name: pack.name }) })),
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'yue')).map((book) => ({ value: book.id, label: t('research.main.prefix.personal', { name: book.name }) })),
 ]);
-const ltcDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  ...HISTORICAL_CHINESE_SCHEMES
-    .filter((s) => !isDictionarySuperseded(s.dictId))
-    .map((s) => ({
-      value: s.dictId,
-      label: s.name,
-      keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')} ${s.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
-    })),
-  ...userLexiconBooks.value
-    .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
-    .map((book) => ({ value: book.id, label: `外挂 / 古音 · ${book.name}` })),
-]);
+const ltcDictionaryOptions = computed<SelectOption<string>[]>(() => {
+  void currentLocale.value;
+  return [
+    ...HISTORICAL_CHINESE_SCHEMES
+      .filter((s) => !isDictionarySuperseded(s.dictId))
+      .map((s) => ({
+        value: s.dictId,
+        label: localizedHistoricalSchemeName(s.id, s.name),
+        keywords: `${s.name} ${s.shortLabel} ${s.defaultAliases.join(' ')} ${s.storageKind === 'qieyun' ? '切韵音系 广韵 qieyun guangyun' : ''}`.trim(),
+      })),
+    ...userLexiconBooks.value
+      .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
+      .map((book) => ({ value: book.id, label: t('research.main.prefix.extHist', { name: book.name }) })),
+  ];
+});
 const saveTargetDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...personalOverrideBooks.value.map((book) => ({
     value: book.id,
-    label: `个人词典 · ${book.name} (${userLexiconBookEntryCount(book)})`,
-    group: '个人词典',
+    label: `${t('research.main.prefix.personal', { name: book.name })} (${userLexiconBookEntryCount(book)})`,
+    group: t('research.main.dictOpt.grpPersonal'),
   })),
   ...userLexiconBooks.value
     .filter((book) => isStandaloneExternalBook(book))
     .map((book) => ({
       value: book.id,
-      label: `外挂 / 已固定 · ${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: '外挂 / 已固定词典',
+      label: `${t('research.main.prefix.extPinned', { name: book.name })} (${userLexiconBookEntryCount(book)})`,
+      group: t('research.main.dictOpt.grpExtPinned'),
     })),
   ...savedDialects.value.map((pack) => ({
     value: pack.id,
-    label: `方言词典 · ${pack.name} (${pack.lexicon.length})`,
-    group: '自定义方言包',
+    label: `${t('research.main.prefix.dialectDict', { name: pack.name })} (${pack.lexicon.length})`,
+    group: t('research.main.globalDict.grpCustom'),
   })),
 ]);
 const userLexiconBookOptions = computed<SelectOption<string>[]>(() =>
@@ -498,7 +519,7 @@ const pinnedQuickItems = computed(() =>
       name: info.name,
       tag: tag ? `【${tag}】` : '',
       isPersonal,
-      hint: tag ? `点击插入 【${tag}】` : isPersonal ? `点击切换为当前个人词典「${info.name}」` : info.name,
+      hint: tag ? t('research.main.quickChipInsert', { tag }) : isPersonal ? t('research.main.quickChipSwitch', { name: info.name }) : info.name,
     };
   }),
 );
@@ -510,7 +531,7 @@ function onPickPinnedQuickItem(item: (typeof pinnedQuickItems.value)[number]): v
   if (item.isPersonal) {
     updateDictionaryPrefs({ activeBookId: item.id });
     runG2pReview();
-    store.pushToast(`已切换当前个人词典为「${item.name}」`, 'success', 2000);
+    store.pushToast(t('research.main.toastSwitchedPersonal', { name: item.name }), 'success', 2000);
   }
 }
 const activeCallTagChips = computed(() => listActiveCallTagChips());
@@ -568,25 +589,27 @@ const globalDialectDirective = computed<ResolvedBracketDirective | null>(() => {
   };
 });
 const activeDictButtonLabel = computed(() => {
-  if (selectedDictionary.value) return `方言 · ${selectedDictionary.value.name}`;
+  void currentLocale.value;
+  if (selectedDictionary.value) return t('research.main.prefix.dialect', { name: selectedDictionary.value.name });
   if (selectedGlobalSiniticDictId.value) {
     const name = findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? selectedGlobalSiniticDictId.value;
-    return `方言 · ${name}`;
+    return t('research.main.prefix.dialect', { name });
   }
-  return '词典管理';
+  return t('research.main.dictBtn');
 });
 const activeDictButtonTitle = computed(() => {
+  void currentLocale.value;
   const parts = [
-    `普通话：${routedLanguageDictionaryName('zh')}`,
-    `英语：${routedLanguageDictionaryName('en')}`,
-    `日语：${routedLanguageDictionaryName('ja')}`,
-    `韩语：${routedLanguageDictionaryName('ko')}`,
-    `粤语：${routedLanguageDictionaryName('yue')}`,
-    `古汉语：${routedLanguageDictionaryName('ltc')}`,
+    t('research.main.dictSumZh', { name: routedLanguageDictionaryName('zh') }),
+    t('research.main.dictSumEn', { name: routedLanguageDictionaryName('en') }),
+    t('research.main.dictSumJa', { name: routedLanguageDictionaryName('ja') }),
+    t('research.main.dictSumKo', { name: routedLanguageDictionaryName('ko') }),
+    t('research.main.dictSumYue', { name: routedLanguageDictionaryName('yue') }),
+    t('research.main.dictSumLtc', { name: routedLanguageDictionaryName('ltc') }),
   ];
-  if (selectedDictionary.value) parts.unshift(`全局方言：${selectedDictionary.value.name}`);
-  else if (selectedGlobalSiniticDictId.value) parts.unshift(`全局方言：${findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? selectedGlobalSiniticDictId.value}`);
-  return `词典管理（${parts.join(' · ')}）`;
+  if (selectedDictionary.value) parts.unshift(t('research.main.dictSumGlobal', { name: selectedDictionary.value.name }));
+  else if (selectedGlobalSiniticDictId.value) parts.unshift(t('research.main.dictSumGlobal', { name: findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? selectedGlobalSiniticDictId.value }));
+  return t('research.main.dictSummary', { detail: parts.join(' · ') });
 });
 
 const zhDictionarySelectValue = computed(() => routedLanguageDictionaryId('zh'));
@@ -758,7 +781,7 @@ const speakerModel = computed<string>({
   set: (val) => {
     store.executeCommand({
       type: 'project.set_speaker',
-      label: `切换说话人 ${val}`,
+      label: t('research.main.cmdSwitchSpeaker', { val }),
       payload: { voice_id: store.activeVoiceId.value, speaker: val },
     });
     void preloadPtbIpaPresets(val);
@@ -782,10 +805,30 @@ const isDenoising = ref(false);
 const annotationPlaybackSource = ref<'recording' | 'edited' | 'synthesis'>(loadedAnnotationRecording.value ? 'recording' : 'synthesis');
 // T-07: Bind directly to global `voiceRenderMode` (deprecated localStorage['vocalcut.annotation.synth-mode.v1'])
 const annotationRenderMode = voiceRenderMode;
-const annotationModes: SelectOption<VoiceRenderMode>[] = [
-  { value: 'neural', label: voiceRenderLabels.neural },
-  { value: 'physical', label: voiceRenderLabels.physical },
-];
+const annotationModes = computed<SelectOption<VoiceRenderMode>[]>(() => [
+  { value: 'neural', label: t('research.main.renderMode.neural') },
+  { value: 'physical', label: t('research.main.renderMode.physical') },
+]);
+const consonantFloorModeOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
+  CONSONANT_FLOOR_MODE_OPTIONS.map((opt) => ({
+    value: opt.value,
+    label: opt.value === 'off'
+      ? t('research.main.floorOpt.off')
+      : opt.value === 'min_ms'
+        ? t('research.main.floorOpt.ms')
+        : t('research.main.floorOpt.pct'),
+    badge: opt.value === 'off'
+      ? t('research.main.floorOpt.offBadge')
+      : opt.value === 'min_ms'
+        ? t('research.main.floorOpt.msBadge')
+        : t('research.main.floorOpt.pctBadge'),
+  })),
+);
+function localizedSpeechRateLabel(rate: number): string {
+  return currentLocale.value === 'zh-CN'
+    ? formatSpeechRateLabel(rate)
+    : t('research.main.speechRateLbl', { rate: rate.toFixed(1) });
+}
 
 async function decodeRecording(file: File): Promise<AudioBuffer> {
   const bytes = await file.arrayBuffer();
@@ -825,7 +868,7 @@ async function denoiseAnnotationRecording(): Promise<void> {
     showRecordingVersion(true);
   } catch (error) {
     if (loadedAnnotationRecording.value === recording) {
-      store.pushToast(error instanceof Error ? error.message : '录音降噪失败', 'warning');
+      store.pushToast(error instanceof Error ? error.message : t('research.main.errDenoiseFail'), 'warning');
     }
   } finally {
     isDenoising.value = false;
@@ -833,6 +876,7 @@ async function denoiseAnnotationRecording(): Promise<void> {
 }
 
 watch(store.annotationResetVersion, () => {
+  clearActiveClipExperimentSnapshots();
   if (!store.annotationAudioBuffer.value) {
     loadedAnnotationRecording.value = null;
     annotationPlaybackSource.value = 'synthesis';
@@ -867,7 +911,9 @@ const focusedQuickIpa = ref<QuickIpaItem>(QUICK_IPA_ITEMS[0]);
 const focusedQuickDiacritic = ref<QuickIpaItem>();
 const focusedQuickTone = ref<QuickIpaItem>();
 const focusedQuickProsody = ref<QuickIpaItem>();
-const catalogGroups = shallowRef<QuickIpaGroup[]>([]);
+const rawQuickCatalog = shallowRef<QuickIpaCatalog | null>(null);
+const quickCatalogOverlay = shallowRef<IpaCatalogOverlay | null>(null);
+const quickCatalogFailed = ref(false);
 function buildFallbackQuickIpaGroups(): QuickIpaGroup[] {
   const byCategory: Record<QuickIpaItem['category'], QuickIpaItem[]> = {
     vowel: [],
@@ -878,36 +924,61 @@ function buildFallbackQuickIpaGroups(): QuickIpaGroup[] {
   };
   for (const item of QUICK_IPA_ITEMS) byCategory[item.category].push(item);
   const groups: QuickIpaGroup[] = [
-    { label: '单元音', category: 'vowel', items: byCategory.vowel },
-    { label: '常用辅音', category: 'consonant', items: byCategory.consonant },
-    { label: '附加符号', category: 'diacritic', items: byCategory.diacritic },
+    { label: t('research.main.quickGrpVowel'), category: 'vowel', items: byCategory.vowel },
+    { label: t('research.main.quickGrpCons'), category: 'consonant', items: byCategory.consonant },
+    { label: t('research.main.quickGrpDiac'), category: 'diacritic', items: byCategory.diacritic },
     ...FALLBACK_TONE_GROUPS,
     ...FALLBACK_PROSODY_GROUPS,
   ];
   return groups.filter((g) => g.items.length > 0);
 }
 
+const catalogGroups = computed<QuickIpaGroup[]>(() => {
+  void currentLocale.value;
+  if (rawQuickCatalog.value) {
+    return buildQuickIpaGroups(rawQuickCatalog.value, quickCatalogOverlay.value);
+  }
+  return quickCatalogFailed.value ? buildFallbackQuickIpaGroups() : [];
+});
+
+let quickOverlaySeq = 0;
+async function refreshQuickCatalogOverlay(): Promise<void> {
+  const seq = ++quickOverlaySeq;
+  const ov = await loadIpaCatalogOverlay(currentLocale.value);
+  if (seq === quickOverlaySeq) quickCatalogOverlay.value = ov;
+}
+watch(currentLocale, () => {
+  void refreshQuickCatalogOverlay();
+});
+
 onMounted(async () => {
   try {
     const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
-    const res = await fetch(`${base}data/ipa-plus-catalog.json`);
+    const [res, ov] = await Promise.all([
+      fetch(`${base}data/ipa-plus-catalog.json`),
+      loadIpaCatalogOverlay(currentLocale.value),
+    ]);
     if (!res.ok) throw new Error();
-    catalogGroups.value = buildQuickIpaGroups(await res.json() as QuickIpaCatalog);
+    quickCatalogOverlay.value = ov;
+    rawQuickCatalog.value = await res.json() as QuickIpaCatalog;
   } catch {
-    catalogGroups.value = buildFallbackQuickIpaGroups();
-    store.pushToast('完整音标表载入失败，已切换至内置快捷音标表', 'warning');
+    quickCatalogFailed.value = true;
+    store.pushToast(t('research.main.toastIpaFallback'), 'warning');
   }
 });
+const catalogQuickById = computed(() => new Map(
+  catalogGroups.value.flatMap(group => group.items.flatMap(item => item.entryId ? [[item.entryId, item] as const] : [])),
+));
 const catalogQuickIpa = computed(() => new Map(
   catalogGroups.value.filter(group => group.category === 'vowel' || group.category === 'consonant')
     .flatMap(group => group.items.map(item => [quickIpaKey(item.symbol), item] as const)),
 ));
 const quickGroups = computed(() => quickTab.value === 'favorites'
-  ? [{ label: '常用音标', items: [...new Set(ipaFavorites.value.map(item => quickIpaKey(item.symbol)))]
+  ? [{ label: t('research.main.quickGrpFav'), items: [...new Set(ipaFavorites.value.map(item => quickIpaKey(item.symbol)))]
     .flatMap(key => {
-      const cat = catalogQuickIpa.value.get(key);
-      if (cat) return [cat];
       const fav = ipaFavorites.value.find(item => quickIpaKey(item.symbol) === key);
+      const cat = (fav?.entryId ? catalogQuickById.value.get(fav.entryId) : undefined) ?? catalogQuickIpa.value.get(key);
+      if (cat) return [cat];
       return fav ? [fav] : [];
     }) }]
   : catalogGroups.value.filter(group => group.category === quickTab.value));
@@ -943,23 +1014,28 @@ function formatHistoricalMissingNotice(
   }
   const segments: string[] = [];
   let hasSchuessler = false;
+  const SCHUESSLER_ALT_TAGS = '【nulll】/【上古】PBOC、【王力上古】、【李方桂】';
   for (const [sid, chars] of byScheme.entries()) {
     if (sid === 'schuessler-oc' || sid === 'schuessler-lhan' || sid === 'sagart2019-oc') hasSchuessler = true;
+    const histMatch = sid === 'generic' ? undefined : HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === sid);
+    const diaMatch = sid === 'generic' || histMatch ? undefined : SINITIC_DIALECT_SCHEMES.find((s) => s.id === sid);
     const label = sid === 'generic'
-      ? '当前词典方案'
-      : (HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === sid)?.name ??
-        SINITIC_DIALECT_SCHEMES.find((s) => s.id === sid)?.name ??
-        sid);
-    segments.push(`${label}未收录「${chars.join('、')}」`);
+      ? t('research.main.histCurScheme')
+      : histMatch
+        ? localizedHistoricalSchemeName(histMatch.id, histMatch.name)
+        : diaMatch
+          ? localizedSiniticDialectName(diaMatch.id, diaMatch.name)
+          : sid;
+    segments.push(t('research.main.histMissingPair', { label, chars: chars.join(t('research.main.sepComma')) }));
   }
-  const detail = segments.join('；') || '当前词典方案存在未收录字';
+  const detail = segments.join(t('research.main.sepSemi')) || t('research.main.histMissingFallback');
   const hint = hasSchuessler
-    ? '可改用【nulll】/【上古】PBOC、【王力上古】、【李方桂】、以 [IPA] 替换或写入个人词典'
-    : '可以 [IPA] 替换、写入个人词典或切换其他方案';
+    ? t('research.main.histHintOc', { tags: SCHUESSLER_ALT_TAGS })
+    : t('research.main.histHintOther');
   if (compiledSyllableCount !== undefined && compiledSyllableCount > 0) {
-    return `已编译 ${compiledSyllableCount} 个音节：${detail}（已跳过且不回退普通话；${hint}）`;
+    return t('research.main.histMissingPartial', { count: compiledSyllableCount, detail, hint });
   }
-  return `${detail}，已按严格口径跳过且不回退普通话，${hint}`;
+  return t('research.main.histMissingAll', { detail, hint });
 }
 
 const copyingDraft = ref(false);
@@ -1062,7 +1138,7 @@ async function copyDraftNotation() {
               missingDraftItems.push({ word: row.word, schemeId: row.missingSchemeId });
               continue;
             }
-            if (!ipa || ipa.includes('?')) throw new Error('缺少「' + row.word + '」的读音，可用 [IPA] 指定');
+            if (!ipa || ipa.includes('?')) throw new Error(t('research.main.errMissingWord', { word: row.word }));
             groups.push(ipa);
             if (row.pause >= 180) groups.push(row.pause >= 350 ? '‖' : '|');
           }
@@ -1073,11 +1149,11 @@ async function copyDraftNotation() {
       }
     }
     if (text !== g2pText.value.trim() || standard !== g2pStandard.value) return;
-    if (!groups.length) throw new Error('输入中没有可转写的音素');
+    if (!groups.length) throw new Error(t('research.main.errNoTransPhones'));
     const copied = await copyTextToClipboard('[' + groups.join(' ').replace(/['’]/g, 'ˈ') + ']');
-    store.pushToast(copied ? '已复制输入文本的音标' : '复制失败，请重试', copied ? 'success' : 'warning');
+    store.pushToast(copied ? t('research.main.toastCopiedInputIpa') : t('research.main.toastCopyRetry'), copied ? 'success' : 'warning');
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '无法转写输入文本', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('research.main.toastTranscribeErr'), 'warning');
   } finally {
     copyingDraft.value = false;
   }
@@ -1085,7 +1161,7 @@ async function copyDraftNotation() {
 
 async function copyTrackTranscription() {
   const copied = await copyTextToClipboard(trackTranscription.value);
-  store.pushToast(copied ? '已复制轨道音标' : '复制失败，可在音标栏中手动复制', copied ? 'success' : 'warning');
+  store.pushToast(copied ? t('research.main.toastCopiedTrackIpa') : t('research.main.toastCopyTrackManual'), copied ? 'success' : 'warning');
 }
 
 function saveSynthesisProject() {
@@ -1093,11 +1169,11 @@ function saveSynthesisProject() {
 }
 const speechRate = ref<number>(normalizeSpeechRateMultiplier(activeClip.value?.source?.speech_rate));
 let suppressSpeechRateWatch = false;
-const speechRateOptions = SPEECH_RATE_MULTIPLIERS.map((rate) => ({
+const speechRateOptions = computed(() => SPEECH_RATE_MULTIPLIERS.map((rate) => ({
   value: rate,
-  label: formatSpeechRateLabel(rate),
-  badge: Math.abs(rate - DEFAULT_SPEECH_RATE_MULTIPLIER) < 1e-6 ? '标准' : undefined,
-}));
+  label: localizedSpeechRateLabel(rate),
+  badge: Math.abs(rate - DEFAULT_SPEECH_RATE_MULTIPLIER) < 1e-6 ? t('research.main.rateStdBadge') : undefined,
+})));
 
 const speechConsonantFloor = ref<ConsonantFloorConfig>({ ...DEFAULT_CONSONANT_FLOOR });
 const equalSyllableDuration = ref<EqualSyllableDurationConfig>({ ...DEFAULT_EQUAL_SYLLABLE_DURATION });
@@ -1322,16 +1398,16 @@ function updateSpeechConsonantFloorMode(rawMode: string | number): void {
   const nextState: SpeechTimingControlState = { ...prevState, floor: nextFloor };
   const desc =
     mode === 'off'
-      ? '已关闭送气音与擦音下限'
+      ? t('research.main.floorOff')
       : mode === 'min_ms'
-        ? `送气音与擦音最小时长 ${nextFloor.minMs} ms`
-        : `送气音与擦音最小比例 ${nextFloor.minRatioPct}%`;
+        ? t('research.main.floorMs', { ms: nextFloor.minMs })
+        : t('research.main.floorPct', { pct: nextFloor.minRatioPct });
   applyLiveSpeechTimingChange(
     nextState,
     prevState,
-    '切换送气音与擦音下限模式',
-    ({ clip }) => `${desc}（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
-    `${desc}，将在下次编译入轨时生效`,
+    t('research.main.cmdFloorMode'),
+    ({ clip }) => t('research.main.toastFloorApplied', { desc, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
+    t('research.main.toastFloorDeferred', { desc }),
   );
 }
 
@@ -1352,9 +1428,9 @@ function updateSpeechConsonantFloorValue(event: Event): void {
     applyLiveSpeechTimingChange(
       nextState,
       prevState,
-      '调整送气音与擦音最小时长',
-      ({ clip }) => `送气音与擦音最小时长 ${rounded} ms（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
-      `已设送气音与擦音最小时长 ${rounded} ms，将在下次编译入轨时生效`,
+      t('research.main.cmdFloorMs'),
+      ({ clip }) => t('research.main.toastFloorMsApplied', { ms: rounded, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
+      t('research.main.toastFloorMsDef', { ms: rounded }),
     );
     return;
   }
@@ -1371,9 +1447,9 @@ function updateSpeechConsonantFloorValue(event: Event): void {
     applyLiveSpeechTimingChange(
       nextState,
       prevState,
-      '调整送气音与擦音最小比例',
-      ({ clip }) => `送气音与擦音最小比例 ${rounded}%（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
-      `已设送气音与擦音最小比例 ${rounded}%，将在下次编译入轨时生效`,
+      t('research.main.cmdFloorPct'),
+      ({ clip }) => t('research.main.toastFloorPctApplied', { pct: rounded, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
+      t('research.main.toastFloorPctDef', { pct: rounded }),
     );
   }
 }
@@ -1388,14 +1464,14 @@ function toggleEqualSyllableDuration(): void {
   applyLiveSpeechTimingChange(
     nextState,
     prevState,
-    nextEnabled ? '开启等时长模式' : '关闭等时长模式',
+    nextEnabled ? t('research.main.cmdEqualOn') : t('research.main.cmdEqualOff'),
     ({ clip, effectiveEqualSyllableMs }) =>
       nextEnabled
-        ? `已开启等时长（每字 ${effectiveEqualSyllableMs ?? effectiveEqualSyllableTargetMs.value} ms · 总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`
-        : `已关闭等时长，恢复自然时长（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+        ? t('research.main.toastEqualOnNow', { ms: effectiveEqualSyllableMs ?? effectiveEqualSyllableTargetMs.value, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) })
+        : t('research.main.toastEqualOffNow', { sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
     nextEnabled
-      ? `已开启等时长（基准 ${prevState.equal.baseMs} ms），将在下次编译入轨时生效`
-      : '已关闭等时长，将在下次编译入轨时生效',
+      ? t('research.main.toastEqualOnDef', { ms: prevState.equal.baseMs })
+      : t('research.main.toastEqualOffDef'),
   );
 }
 
@@ -1417,16 +1493,16 @@ function updateEqualSyllableBaseMs(event: Event): void {
   applyLiveSpeechTimingChange(
     nextState,
     prevState,
-    '调整等时长基准字长',
+    t('research.main.cmdEqualBase'),
     ({ clip, effectiveEqualSyllableMs }) =>
-      `等时长基准 ${rounded} ms（当前每字 ${effectiveEqualSyllableMs ?? Math.round(rounded * speechRateToDurationScale(prevState.rate))} ms · 总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
-    `已设等时长基准 ${rounded} ms，将在下次编译入轨时生效`,
+      t('research.main.toastEqualBaseNow', { base: rounded, eff: effectiveEqualSyllableMs ?? Math.round(rounded * speechRateToDurationScale(prevState.rate)), sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
+    t('research.main.toastEqualBaseDef', { base: rounded }),
   );
 }
 
 watch(speechRate, (next, prev) => {
   if (suppressSpeechRateWatch || prev === undefined || next === prev) return;
-  const rateLabel = formatSpeechRateLabel(next);
+  const rateLabel = localizedSpeechRateLabel(next);
   const prevState: SpeechTimingControlState = {
     rate: prev,
     floor: { ...speechConsonantFloor.value },
@@ -1440,12 +1516,12 @@ watch(speechRate, (next, prev) => {
   applyLiveSpeechTimingChange(
     nextState,
     prevState,
-    `调整${rateLabel}`,
+    t('research.main.cmdRate', { rate: rateLabel }),
     ({ clip, effectiveEqualSyllableMs }) =>
       effectiveEqualSyllableMs !== undefined
-        ? `已切换为${rateLabel}（等时长 ${effectiveEqualSyllableMs} ms/字 · 总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`
-        : `已切换为${rateLabel}（时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
-    `已切换为${rateLabel}，将在下次编译入轨时生效`,
+        ? t('research.main.toastRateEqual', { rate: rateLabel, ms: effectiveEqualSyllableMs, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) })
+        : t('research.main.toastRateNorm', { rate: rateLabel, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
+    t('research.main.toastRateDef', { rate: rateLabel }),
   );
 });
 interface AnnotationRender {
@@ -1506,13 +1582,13 @@ const synthStatusState = computed<'synthesizing' | 'ready' | 'pending' | 'empty'
 const synthStatusText = computed(() => {
   switch (synthStatusState.value) {
     case 'synthesizing':
-      return '合成中…';
+      return t('research.main.pillSynthesizing');
     case 'ready':
-      return '已就绪';
+      return t('research.main.pillReady');
     case 'pending':
-      return '待合成';
+      return t('research.main.pillPending');
     default:
-      return '待输入';
+      return t('research.main.pillEmpty');
   }
 });
 const streamingTractFrames = shallowRef<AnnotationTractFrame[] | null>(null);
@@ -1647,10 +1723,10 @@ const displayQuickIpa = computed(() => {
   return focusedQuickIpa.value;
 });
 const quickSelectedKey = computed(() => quickIpaKey(primarySelectedEntry.value?.seg.ipa));
-const quickAudition = shallowRef<{ key: string; source: '实录' | 'VTL 合成' } | null>(null);
+const quickAudition = shallowRef<{ key: string; source: 'recorded' | 'vtl' } | null>(null);
 const quickAuditionBusy = ref(false);
 const displayedQuickSource = computed(() => quickAudition.value?.key === quickIpaKey(displayQuickIpa.value.symbol)
-  ? quickAudition.value.source : null);
+  ? (quickAudition.value.source === 'recorded' ? t('research.main.quickSrcRec') : t('research.main.quickSrcVtl')) : null);
 let quickAuditionRequest: AbortController | undefined;
 let quickReferenceList: ReturnType<typeof fetchIpaReferences> | undefined;
 
@@ -1950,7 +2026,7 @@ async function applyModelIpaPoses(clip: Clip, stillCurrent: () => boolean): Prom
     isCurrent: stillCurrent,
     respectUserModified: true,
     onFallback: (hint) => {
-      store.pushToast(`${hint}，已回退至当前 IPA 构型完成编译`, 'warning', 3800);
+      store.pushToast(t('research.main.toastPoseFallback', { hint }), 'warning', 3800);
     },
   });
 }
@@ -2320,17 +2396,17 @@ async function compileDirectiveAwareSentence(
         const clampedPitch = clampF0PinPointsToSpan(jaProsody.pitch, firstSmp, lastSmp);
         const jaBadge =
           jaProsody.prosodySource === 'neural_ja'
-            ? `Text2Prosody-Lite 日语韵律 · ${jaProsody.syllableOrder.length} 拍`
+            ? t('research.main.badgeJaT2p', { count: jaProsody.syllableOrder.length })
             : jaProsody.prosodySource === 'hybrid_dur'
-              ? `Text2Prosody 时长 + 日语重音词典 · ${jaProsody.syllableOrder.length} 拍`
-              : `日语精简重音词典 · ${jaProsody.syllableOrder.length} 拍`;
+              ? t('research.main.badgeJaHybrid', { count: jaProsody.syllableOrder.length })
+              : t('research.main.badgeJaDict', { count: jaProsody.syllableOrder.length });
         parts.push({
           syllableOrder: jaProsody.syllableOrder,
           syllables: jaProsody.syllables,
           totalSmp: jaProsody.totalSmp,
           f0Pins: clampedPitch.length >= 2 ? [{ id: `prosody-${opts.clipId}`, points: clampedPitch }] : [],
           voqsAnchors: [],
-          badge: jaPersonalSubCount > 0 ? `${jaBadge}（局部音标替换 ${jaPersonalSubCount} 处）` : jaBadge,
+          badge: jaPersonalSubCount > 0 ? t('research.main.badgeLocalSub', { badge: jaBadge, count: jaPersonalSubCount }) : jaBadge,
           appliedMixedProsodyRuns: jaProsody.prosodySource === 'rule' ? 0 : 1,
           skippedVoqsSymbols: [],
           missingLexiconItems: [],
@@ -2423,13 +2499,13 @@ async function compileDirectiveAwareSentence(
   };
 }
 
-const SENTENCE_LANG_LABELS: Record<SentenceLanguage, string> = {
-  zh: '普通话',
-  en: '英语',
-  ja: '日语',
-  zh_en: '中英',
-  rule: '音标/规则',
-};
+function sentenceLangLabel(lang: SentenceLanguage): string {
+  if (lang === 'zh') return t('research.main.langTag.zh');
+  if (lang === 'en') return t('research.main.langTag.en');
+  if (lang === 'ja') return t('research.main.langTag.ja');
+  if (lang === 'zh_en') return t('research.main.langTag.zhEn');
+  return t('research.main.langTag.rule');
+}
 
 const firstUserSynthesisNoticeTracker = createFirstUserSynthesisNoticeTracker();
 const firstUserSynthesisNoticeOpen = ref(false);
@@ -2483,7 +2559,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
 
     const sentences = splitTextIntoSentences(text);
     if (sentences.length === 0) {
-      store.pushToast('请输入需要编译的中/英/日/韩、[IPA] 或 {VoQS} 文本', 'warning');
+      store.pushToast(t('research.main.toastNeedInput'), 'warning');
       return;
     }
 
@@ -2577,18 +2653,18 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
             f0Pins: clampedPitch.length >= 2 ? [{ id: `prosody-${clipId}`, points: clampedPitch }] : [],
             voqsAnchors: [],
             badge: dictSub.substitutedCount > 0
-              ? `Text2Prosody-Lite（局部音标替换 ${dictSub.substitutedCount} 处） · ${prosody.syllableOrder.length} 个音节`
-              : `Text2Prosody-Lite · ${prosody.syllableOrder.length} 个音节`,
+              ? t('research.main.badgeT2pSub', { sub: dictSub.substitutedCount, count: prosody.syllableOrder.length })
+              : t('research.main.badgeT2p', { count: prosody.syllableOrder.length }),
             appliedMixedProsodyRuns: 1,
             skippedVoqsSymbols: [],
             missingLexiconItems: [],
           };
         } catch (error) {
           if (!stillCurrent()) return;
-          const hint = error instanceof Error ? error.message : '模型未返回可用结果';
-          const isSegmentationFallback = hint.includes('分段不同');
+          const hint = error instanceof Error ? error.message : t('research.main.errNoModelOut');
+          const isSegmentationFallback = hint === t('research.main.errSegMismatch') || hint.includes('分段不同');
           if (!isSegmentationFallback && !prosodyFallbackNotified) {
-            store.pushToast(`韵律模型：${hint}，已切回全语法编译`, 'warning', 3800);
+            store.pushToast(t('research.main.toastProsodyFallback', { hint }), 'warning', 3800);
             prosodyFallbackNotified = true;
           }
         }
@@ -2623,17 +2699,17 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
             : jaProsody.pitch;
           const jaBadge =
             jaProsody.prosodySource === 'neural_ja'
-              ? `Text2Prosody-Lite 日语韵律 · ${jaProsody.syllableOrder.length} 拍`
+              ? t('research.main.badgeJaT2p', { count: jaProsody.syllableOrder.length })
               : jaProsody.prosodySource === 'hybrid_dur'
-                ? `Text2Prosody 时长 + 日语重音词典 · ${jaProsody.syllableOrder.length} 拍`
-                : `日语精简重音词典 · ${jaProsody.syllableOrder.length} 拍`;
+                ? t('research.main.badgeJaHybrid', { count: jaProsody.syllableOrder.length })
+                : t('research.main.badgeJaDict', { count: jaProsody.syllableOrder.length });
           compiled = {
             syllableOrder: jaProsody.syllableOrder,
             syllables: jaProsody.syllables,
             totalSmp: jaProsody.totalSmp,
             f0Pins: clampedPitch.length >= 2 ? [{ id: `prosody-${clipId}`, points: clampedPitch }] : [],
             voqsAnchors: [],
-            badge: jaSubCount > 0 ? `${jaBadge}（局部音标替换 ${jaSubCount} 处）` : jaBadge,
+            badge: jaSubCount > 0 ? t('research.main.badgeLocalSub', { badge: jaBadge, count: jaSubCount }) : jaBadge,
             appliedMixedProsodyRuns: jaProsody.prosodySource === 'rule' ? 0 : 1,
             skippedVoqsSymbols: [],
             missingLexiconItems: [],
@@ -2641,8 +2717,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
           if (jaProsody.warnings.length > 0) warningsList.push(jaProsody.warnings[0]);
         } catch (error) {
           if (!stillCurrent()) return;
-          const hint = error instanceof Error ? error.message : '日语重音词典不可用';
-          store.pushToast(`日语重音词典：${hint}，已切回纯假名规则编译`, 'warning', 3800);
+          const hint = error instanceof Error ? error.message : t('research.main.errJaAccentUnavail');
+          store.pushToast(t('research.main.toastJaFallback', { hint }), 'warning', 3800);
         }
       }
 
@@ -2688,7 +2764,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
 
     if (skippedVoqsAll.size > 0) {
       store.pushToast(
-        `标签 ${[...skippedVoqsAll].join('、')} 尚未收录实录参数，已跳过该音质修饰`,
+        t('research.main.toastVoqsSkipped', { tags: [...skippedVoqsAll].join(t('research.main.sepComma')) }),
         'warning',
         4200,
       );
@@ -2728,7 +2804,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
       if (missingLexiconAll.length > 0) {
         store.pushToast(formatHistoricalMissingNotice(missingLexiconAll), 'warning', 5200);
       } else {
-        store.pushToast('请输入需要编译的中/英/日/韩、[IPA] 或 {VoQS} 文本', 'warning');
+        store.pushToast(t('research.main.toastNeedInput'), 'warning');
       }
       return;
     }
@@ -2792,8 +2868,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     const res = store.applyProposal(
       commands,
       compiledEntries.length > 1
-        ? `分句编译入轨 (${compiledEntries.length} 句 · ${mergedOrder.length} 音节)`
-        : `编译入轨 (${mergedOrder.length} 音节 · ${standard})`,
+        ? t('research.main.cmdCompileSplit', { clauses: compiledEntries.length, syls: mergedOrder.length })
+        : t('research.main.cmdCompileSingle', { syls: mergedOrder.length, std: standard }),
     );
     if (res.ok) {
       speechTimingBaseSkeleton = timed.skeleton;
@@ -2803,47 +2879,47 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         if (compiledEntries[0].compiled.badge) {
           summaryToast = compiledEntries[0].compiled.badge;
         } else {
-          const prosodyBadge = totalMixedRuns > 0 ? ' · Text2Prosody-Lite 混排韵律' : '';
-          const voqsBadge = finalVoqsAnchors.length > 0 ? ` · ${finalVoqsAnchors.length} 个 VoQS 锚点` : '';
-          summaryToast = `已将 ${mergedOrder.length} 个音节编译入多轨时间轴${prosodyBadge}${voqsBadge}`;
+          const prosodyBadge = totalMixedRuns > 0 ? t('research.main.badgeMixedProsody') : '';
+          const voqsBadge = finalVoqsAnchors.length > 0 ? t('research.main.badgeVoqsCount', { count: finalVoqsAnchors.length }) : '';
+          summaryToast = t('research.main.toastCompiledSingle', { count: mergedOrder.length, prosody: prosodyBadge, voqs: voqsBadge });
         }
       } else {
-        const langSummary = uniqueLangs.map((l) => SENTENCE_LANG_LABELS[l]).join('/');
-        const voqsBadge = finalVoqsAnchors.length > 0 ? ` · ${finalVoqsAnchors.length} 个 VoQS 锚点` : '';
-        summaryToast = `已按句号拆分为 ${compiledEntries.length} 句（${langSummary}），共 ${mergedOrder.length} 个音节编入时间轴${voqsBadge}`;
+        const langSummary = uniqueLangs.map((l) => sentenceLangLabel(l)).join('/');
+        const voqsBadge = finalVoqsAnchors.length > 0 ? t('research.main.badgeVoqsCount', { count: finalVoqsAnchors.length }) : '';
+        summaryToast = t('research.main.toastCompiledSplit', { clauses: compiledEntries.length, langs: langSummary, syls: mergedOrder.length, voqs: voqsBadge });
       }
       if (timed.effectiveEqualSyllableMs !== undefined) {
-        summaryToast += ` · 等时长 ${timed.effectiveEqualSyllableMs} ms/字`;
+        summaryToast += t('research.main.toastEqualSuffix', { ms: timed.effectiveEqualSyllableMs });
       }
       const hasYueTag = /【(?:粤语|广东话|广府话|白话|yue|cantonese)】/iu.test(foldZhTradToSimp(text)) || routedLanguageDictionaryId('yue') === selectedDictionary.value?.id;
       const prosodySummary: CompileProsodySummary = !effectiveTextProsodyEnabled.value
         ? {
             tone: 'warn',
             icon: 'info',
-            label: '规则韵律（模型已关）',
-            detail: 'Text2Prosody-Lite 自然韵律已关闭，当前按词典声调与规则时长合成。点击查看规则说明。',
+            label: t('research.main.prosody.ruleOffLbl'),
+            detail: t('research.main.prosody.ruleOffDesc'),
           }
         : totalSubstitutedCount > 0 && totalMixedRuns > 0
           ? {
               tone: 'hybrid',
               icon: 'sliders',
-              label: `神经韵律 + 局部音标替换 (${totalSubstitutedCount})`,
-              detail: '保留 Text2Prosody-Lite 学到的时长、语调与停顿，仅替换被词典或转写标准修改的局部音素。',
+              label: t('research.main.prosody.subLbl', { count: totalSubstitutedCount }),
+              detail: t('research.main.prosody.subDesc'),
             }
           : totalMixedRuns > 0
             ? {
                 tone: 'neural',
                 icon: 'sparkles',
-                label: '神经韵律 · Text2Prosody',
-                detail: '当前音轨采用 Text2Prosody-Lite 预测的自然时长与语调曲线（无标调 [IPA] 走 LANG_IPA）。',
+                label: t('research.main.prosody.neuralLbl'),
+                detail: t('research.main.prosody.neuralDesc'),
               }
             : {
                 tone: 'rule',
                 icon: 'book',
-                label: hasYueTag ? '词典与变调规则 · 粤语' : 'IPA 声调与规则时长',
+                label: hasYueTag ? t('research.main.prosody.yueLbl') : t('research.main.prosody.ipaRuleLbl'),
                 detail: hasYueTag
-                  ? '粤语不在 Text2Prosody-Lite 训练集内，当前严格按粤拼声调、连读变调与入声闭塞规则合成。'
-                  : '直写标调 [IPA]、自定义方言或词条固定韵律：严格按所写声调、调型与规则时长合成。',
+                  ? t('research.main.prosody.yueDesc')
+                  : t('research.main.prosody.ipaRuleDesc'),
               };
       completeTextCompile(finalClip, summaryToast, {
         prosodySummary,
@@ -2856,10 +2932,10 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         store.pushToast(warningsList[0], 'warning', 3600);
       }
     } else {
-      store.pushToast(res.error?.hint ?? '文本编译写入轨道失败，请检查词条参数是否越界', 'warning', 4200);
+      store.pushToast(res.error?.hint ?? t('research.main.errCompileWrite'), 'warning', 4200);
     }
   } catch (error) {
-    if (stillCurrent()) store.pushToast(error instanceof Error ? error.message : '文本编译失败', 'warning');
+    if (stillCurrent()) store.pushToast(error instanceof Error ? error.message : t('research.main.errCompileFail'), 'warning');
   } finally {
     if (sequence === compileSequence) compilingText.value = false;
   }
@@ -2933,13 +3009,13 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
       readings = unsplitRows;
       usedUnsplitEn = true;
     } else {
-      throw new Error('模型与所选转写方案的分段不同');
+      throw new Error(t('research.main.errSegMismatch'));
     }
   }
   let substitutedCount = 0;
   for (const [index, syllable] of syllables.entries()) {
     const reading = readings[index];
-    if (!reading.ipa) throw new Error(`所选转写方案未解析「${reading.word}」`);
+    if (!reading.ipa) throw new Error(t('research.main.errUnparsedWord', { word: reading.word }));
     const langBookId = personalBookForLang(reading.language);
     const userEntry =
       lookupUserLexiconReading(reading, activeZhStd, langBookId, Boolean(langBookId)) ??
@@ -3037,7 +3113,7 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
       }
     }
     if (segments.some(seg => seg.stop_timing && seg.end_smp - seg.start_smp < msToSamples(seg.stop_timing.closure_ms + seg.stop_timing.release_ms))) {
-      throw new Error(`预测时长使「${reading.word}」低于塞音闭塞和释放下限`);
+      throw new Error(t('research.main.errStopBelowFloor', { word: reading.word }));
     }
     syllable.ipa = phones;
     syllable.segments = segments;
@@ -3097,17 +3173,17 @@ async function compileDialectToTrack(stillCurrent: () => boolean, userInitiated 
         ? [{ type: 'phonation.set_anchors' as const, payload: { anchors: timed.voqsAnchors } }]
         : []),
     ];
-    if (store.applyProposal(commands, `编译方言 ${dictionary.name}`).ok) {
+    if (store.applyProposal(commands, t('research.main.cmdCompileDialect', { name: dictionary.name })).ok) {
       speechTimingBaseSkeleton = timed.skeleton;
       lastSpeechTimingStamp = timed.appliedStamp;
-      const equalSuffix = timed.effectiveEqualSyllableMs !== undefined ? ` · 等时长 ${timed.effectiveEqualSyllableMs} ms/字` : '';
-      completeTextCompile(finalClip, `${dictionary.name} · ${fragment.syllableOrder.length} 个音节${equalSuffix}`, {
+      const equalSuffix = timed.effectiveEqualSyllableMs !== undefined ? t('research.main.toastEqualSuffix', { ms: timed.effectiveEqualSyllableMs }) : '';
+      completeTextCompile(finalClip, t('research.main.toastDialectCompiled', { name: dictionary.name, count: fragment.syllableOrder.length, equal: equalSuffix }), {
         userInitiated,
         prosodySummary: {
           tone: 'rule',
           icon: 'book',
-          label: `方言规则 · ${dictionary.name}`,
-          detail: '方言词典严格按方言声调类别、自定调型曲线与连读变调规则合成，不套用普通话韵律。',
+          label: t('research.main.dialectRuleLbl', { name: dictionary.name }),
+          detail: t('research.main.dialectRuleDesc'),
         },
       });
     }
@@ -3144,6 +3220,8 @@ function completeTextCompile(
     saveEntryWordDraft.value = '';
   }
   store.clearAnnotationAudio();
+  clearActiveClipExperimentSnapshots();
+  timelineSelectedSyllableIds.value = [];
   setAnnotationSource(null);
   store.playheadSmp.value = 0;
   store.selectedSyllableId.value = first;
@@ -3263,7 +3341,7 @@ function clearCorpusList(): void {
   savedCorpusDirectory.value = undefined;
   corpusDirectoryNeedsPermission.value = false;
   if (supportsCorpusDirectoryPicker()) {
-    void saveCorpusDirectory().catch(() => store.pushToast('无法清除上次目录的记录', 'warning'));
+    void saveCorpusDirectory().catch(() => store.pushToast(t('research.main.toastClearCorpusErr'), 'warning'));
   }
   localFiles.value = [];
   corpusDragFileRegistry.clear();
@@ -3304,7 +3382,7 @@ function ingestCorpusFiles(files: CorpusFile[], notify = true): void {
   localFiles.value = [...byPath.values()];
   if (notify && addedCount > 0) {
     store.pushToast(
-      `已收入 ${addedCount} 个语料文件，将其拖入右侧时间轴即可解码上轨`,
+      t('research.main.toastAddedCorpus', { count: addedCount }),
       'info',
       3000,
     );
@@ -3354,7 +3432,7 @@ async function loadCorpusDirectory(action: 'restore' | 'pick' | 'authorize'): Pr
     if (permission !== 'granted') {
       savedCorpusDirectory.value = directory;
       corpusDirectoryNeedsPermission.value = true;
-      if (action === 'authorize') store.pushToast('语料目录访问未获允许，可点击「目录」重新选择', 'warning');
+      if (action === 'authorize') store.pushToast(t('research.main.toastCorpusDenied'), 'warning');
       return;
     }
 
@@ -3365,11 +3443,11 @@ async function loadCorpusDirectory(action: 'restore' | 'pick' | 'authorize'): Pr
     corpusDirectoryNeedsPermission.value = false;
     if (action === 'pick') {
       try { await saveCorpusDirectory(directory); }
-      catch { if (!task.signal.aborted) store.pushToast('已加载目录，下次打开需重新选择', 'warning'); }
+      catch { if (!task.signal.aborted) store.pushToast(t('research.main.toastCorpusNoPersist'), 'warning'); }
     }
   } catch (error) {
     if (task.signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) return;
-    store.pushToast(action === 'pick' ? '无法加载语料目录' : '无法恢复上次的语料目录，请重新选择', 'warning');
+    store.pushToast(action === 'pick' ? t('research.main.toastCorpusPickErr') : t('research.main.toastCorpusRestoreErr'), 'warning');
   } finally {
     if (corpusDirectoryTask === task) {
       corpusDirectoryTask = undefined;
@@ -3452,13 +3530,13 @@ async function applyTextGridFileToTimeline(
     const durationSmp = Math.max(msToSamples(60), Math.round(durSec * SAMPLE_RATE_HZ));
     const imported = clipFromTextGrid(grid, durationSmp, store.activeClipId.value, store.activeVoiceId.value);
     if (!imported) {
-      store.pushToast(`TextGrid ${gridFile.name} 中未解析出有效标注区间`, 'warning');
+      store.pushToast(t('research.main.toastTgEmpty', { name: gridFile.name }), 'warning');
       return null;
     }
     const clip = withImportedTractFrames(imported, store.annotationTractFrames.value);
     store.executeCommand({
       type: 'clip.edit',
-      label: `导入 TextGrid (${gridFile.name})`,
+      label: t('research.main.cmdImportTg', { name: gridFile.name }),
       payload: { clip, resetAnnotation: !loadedAnnotationRecording.value },
     });
     store.selectedSyllableId.value = clip.syllable_order[0] ?? '';
@@ -3474,7 +3552,7 @@ async function applyTextGridFileToTimeline(
     }
     return grid;
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '无法读取 TextGrid', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('research.main.toastTgReadErr'), 'warning');
     return null;
   }
 }
@@ -3582,7 +3660,13 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
         if (loadSeq !== timelineLoadSeq) return;
         if (parsedGrid) {
           store.pushToast(
-            `已上轨音频 ${audioFile.name} (${decoded.duration.toFixed(2)}s)${autoPairedGrid ? `，已顺带选配同名 ${gridFile.name}` : ` 与 ${gridFile.name}`}`,
+            t('research.main.toastLoadedAudioTg', {
+              audio: audioFile.name,
+              sec: decoded.duration.toFixed(2),
+              pair: autoPairedGrid
+                ? t('research.main.pairAutoTg', { name: gridFile.name })
+                : t('research.main.pairManualTg', { name: gridFile.name }),
+            }),
             'success',
             3400,
           );
@@ -3590,13 +3674,13 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
         }
       }
       store.pushToast(
-        `已上轨音频 ${audioFile.name} (${decoded.duration.toFixed(2)}s)，可点击下方「声道重建并对齐」提取轨迹`,
+        t('research.main.toastLoadedAudio', { audio: audioFile.name, sec: decoded.duration.toFixed(2) }),
         'success',
         3400,
       );
     } catch {
       if (loadSeq === timelineLoadSeq) {
-        store.pushToast(`音频 ${audioFile.name} 解码失败`, 'danger');
+        store.pushToast(t('research.main.toastAudioDecodeErr', { name: audioFile.name }), 'danger');
       }
     }
     return;
@@ -3607,7 +3691,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
     if (loadSeq === timelineLoadSeq && parsedGrid) {
       firstUserSynthesisNoticeTracker.clearPending();
       corpusDrawerOpen.value = false;
-      store.pushToast(`已加载 TextGrid ${gridFile.name} 至时间轴`, 'success');
+      store.pushToast(t('research.main.toastTgLoaded', { name: gridFile.name }), 'success');
     }
   }
 }
@@ -3824,7 +3908,7 @@ async function runInlineReconstructAndAlign(opts: {
       return;
     }
     if (!Array.isArray(rows) || !rows.length) {
-      store.pushToast('声道重建服务未返回有效的 50 Hz 轨迹', 'warning');
+      store.pushToast(t('research.main.toastNo50Hz'), 'warning');
       return;
     }
 
@@ -3839,7 +3923,7 @@ async function runInlineReconstructAndAlign(opts: {
       const parsed = parseTextGrid(alignmentTextGrid);
       if (parsed.ok) resolvedGrid = parsed.value;
     } else if (!opts.useUploadedGrid && guideText && alignmentErrHint) {
-      store.pushToast(`对齐提示：${alignmentErrHint}`, 'warning', 3800);
+      store.pushToast(t('research.main.toastAlignHint', { hint: alignmentErrHint }), 'warning', 3800);
     }
 
     let baseClip = resolvedGrid
@@ -3902,7 +3986,7 @@ async function runInlineReconstructAndAlign(opts: {
       });
     }
 
-    const applied = store.applyProposal(cmds, `声道重建并对齐 (${rec.raw.name})`);
+    const applied = store.applyProposal(cmds, t('research.main.cmdReconAlign', { name: rec.raw.name }));
     if (applied.ok) {
       store.annotationTractFrames.value = frames;
       followImportedTract.value = true;
@@ -3923,15 +4007,15 @@ async function runInlineReconstructAndAlign(opts: {
       if (guideText) g2pText.value = guideText;
       store.pushToast(
         resolvedGrid
-          ? `声道重建完成 · 已写入 ${enrichedClip.syllable_order.length} 个对齐音节与 ${rows.length} 帧轨迹`
-          : `声道重建完成 · 已写入 ${rows.length} 帧 50 Hz 声道轨迹`,
+          ? t('research.main.toastReconWithSyl', { syls: enrichedClip.syllable_order.length, frames: rows.length })
+          : t('research.main.toastReconTrajOnly', { frames: rows.length }),
         'success',
         3600,
       );
     }
   } catch (err) {
     if (!controller.signal.aborted) {
-      store.pushToast(err instanceof Error ? err.message : '声道重建请求失败', 'danger');
+      store.pushToast(err instanceof Error ? err.message : t('research.main.toastReconFail'), 'danger');
     }
   } finally {
     if (inlineReconstructAbort === controller) inlineReconstructAbort = null;
@@ -3941,15 +4025,18 @@ async function runInlineReconstructAndAlign(opts: {
 
 // ===== Compact Permanent IPA Quick-Replace Grid + Clipboard Copy (T-08) =====
 function quickIpaTitle(item: QuickIpaItem): string {
+  const sym = item.display ?? item.symbol;
   if (item.category === 'tone' || item.category === 'prosody') {
-    return `${item.display ?? item.symbol} · ${item.nameZh}（点击插入编译框并复制；Ctrl+点击仅复制）`;
+    return t('research.main.quickTipInsert', { sym, name: item.nameZh });
   }
   const segment = primarySelectedEntry.value?.seg;
   if (segment) {
-    const action = item.category === 'diacritic' ? `叠加到 [${segment.ipa}]` : `替换选中 [${segment.ipa}]`;
-    return `${item.display ?? item.symbol} · ${item.nameZh}（点击${action}并复制；Ctrl+点击仅复制）`;
+    const action = item.category === 'diacritic'
+      ? t('research.main.quickActOverlay', { ipa: segment.ipa })
+      : t('research.main.quickActReplace', { ipa: segment.ipa });
+    return t('research.main.quickTipEdit', { sym, name: item.nameZh, action });
   }
-  return `${item.display ?? item.symbol} · ${item.nameZh}（点击复制符号）`;
+  return t('research.main.quickTipCopy', { sym, name: item.nameZh });
 }
 
 function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
@@ -3966,14 +4053,15 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
       insertTextAtG2pCursor(item.symbol);
     }
     void copyTextToClipboard(item.symbol).then((copied) => {
+      const sym = item.display ?? item.symbol;
       if (copyOnlyText) {
         store.pushToast(
-          copied ? `已复制 [${item.display ?? item.symbol}]` : '无法写入剪贴板',
+          copied ? t('research.main.toastCopiedSym', { sym }) : t('research.main.toastClipErr'),
           copied ? 'info' : 'warning',
           2000,
         );
       } else {
-        store.pushToast(`已插入编译框${copied ? '并复制' : ''} [${item.display ?? item.symbol}]`, 'success', 2000);
+        store.pushToast(t('research.main.toastInsertedSym', { copy: copied ? t('research.main.andCopied') : '', sym }), 'success', 2000);
       }
     });
     return;
@@ -3986,7 +4074,7 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
   if (copyOnly) {
     void copyTextToClipboard(item.symbol).then((copied) => {
       store.pushToast(
-        copied ? `已复制 [${item.display ?? item.symbol}]` : '无法写入剪贴板',
+        copied ? t('research.main.toastCopiedSym', { sym: item.display ?? item.symbol }) : t('research.main.toastClipErr'),
         copied ? 'info' : 'warning',
         2000,
       );
@@ -4000,7 +4088,7 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
     const symbol = isMark ? combineIpaDiacritic(seg.ipa, item.symbol) : item.symbol;
     if (isMark && symbol === seg.ipa.normalize('NFC')) continue;
     if (phoneTraits(symbol).stop && seg.end_smp - seg.start_smp < msToSamples(11)) {
-      store.pushToast(`当前选中段不足 11 ms 塞音下限，未${isMark ? '叠加' : '替换'}`, 'warning', 2400);
+      store.pushToast(t('research.main.toastStopUnder11', { act: isMark ? t('research.main.actOverlay') : t('research.main.actReplace') }), 'warning', 2400);
       return;
     }
     targets.set(seg.id, symbol);
@@ -4008,7 +4096,7 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
   if (!targets.size) {
     void copyTextToClipboard(item.symbol).then((copied) => {
       store.pushToast(
-        copied ? `已复制 [${item.display ?? item.symbol}]` : '无法写入剪贴板',
+        copied ? t('research.main.toastCopiedSym', { sym: item.display ?? item.symbol }) : t('research.main.toastClipErr'),
         copied ? 'info' : 'warning',
         2000,
       );
@@ -4049,16 +4137,16 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
   const res = store.executeCommand({
     type: 'clip.edit',
     label: isMark
-      ? `为 ${targets.size} 个音素叠加 [${item.display ?? item.symbol}]`
-      : `替换 ${targets.size} 个音素为 [${item.symbol}]`,
+      ? t('research.main.cmdOverlayPhones', { count: targets.size, sym: item.display ?? item.symbol })
+      : t('research.main.cmdReplacePhones', { count: targets.size, sym: item.symbol }),
     payload: { clip: cloned },
   });
   if (res.ok) {
     void copyTextToClipboard(item.symbol);
     store.pushToast(
       isMark
-        ? `已为 ${targets.size} 个选中音素叠加 [${item.display ?? item.symbol}] 并复制`
-        : `已将 ${targets.size} 个选中音素替换为 [${item.display ?? item.symbol}] 并复制`,
+        ? t('research.main.toastOverlaidPhones', { count: targets.size, sym: item.display ?? item.symbol })
+        : t('research.main.toastReplacedPhones', { count: targets.size, sym: item.display ?? item.symbol }),
       'success',
       2000,
     );
@@ -4099,7 +4187,7 @@ async function auditionQuickIpa(item: QuickIpaItem): Promise<void> {
               durationSeconds: take.end - take.start,
               voiceAutoGain: synthesisGainMode.value === 'peak',
             });
-            quickAudition.value = { key: quickIpaKey(item.symbol), source: '实录' };
+            quickAudition.value = { key: quickIpaKey(item.symbol), source: 'recorded' };
             return;
           }
         }
@@ -4108,7 +4196,7 @@ async function auditionQuickIpa(item: QuickIpaItem): Promise<void> {
       }
     }
     if (!canSynthesizeQuickIpa(item.symbol)) {
-      store.pushToast(`暂无 [${label}] 的实录可供试听`, 'warning');
+      store.pushToast(t('research.main.toastNoRecIpa', { sym: label }), 'warning');
       return;
     }
     const speaker = speakerModel.value;
@@ -4124,7 +4212,7 @@ async function auditionQuickIpa(item: QuickIpaItem): Promise<void> {
     });
     if (!buffer || request.signal.aborted) return;
     await store.playAudioBuffer(buffer, { voiceAutoGain: synthesisGainMode.value === 'peak' });
-    quickAudition.value = { key: quickIpaKey(item.symbol), source: 'VTL 合成' };
+    quickAudition.value = { key: quickIpaKey(item.symbol), source: 'vtl' };
   } finally {
     if (quickAuditionRequest === request) quickAuditionBusy.value = false;
   }
@@ -4151,8 +4239,8 @@ const assignPoseInitialSymbol = computed(() =>
 
 const assignPoseSourceLabel = computed(() =>
   activeScrubTractParams.value
-    ? (followingSynthesis.value ? '当前合成轨迹帧' : '当前录音轨迹帧')
-    : (primarySelectedEntry.value ? `当前构型 · [${primarySelectedEntry.value.seg.ipa}]` : '当前实时声道构型'),
+    ? (followingSynthesis.value ? t('research.main.poseSrcSynthFrame') : t('research.main.poseSrcRecFrame'))
+    : (primarySelectedEntry.value ? t('research.main.poseSrcSelected', { ipa: primarySelectedEntry.value.seg.ipa }) : t('research.main.poseSrcLive')),
 );
 
 watch(
@@ -4201,13 +4289,13 @@ async function toggleLiveTractSound(): Promise<void> {
   if (!__APP_STATIC_WEB__ && store.engineStatus.value !== 'python-vtl') {
     const status = await store.probeEngine();
     if (status !== 'python-vtl') {
-      store.pushToast('本地 VTL 2.4 引擎未连接，无法开启实时持续发声', 'warning', 3200);
+      store.pushToast(t('research.main.toastVtlOffline'), 'warning', 3200);
       return;
     }
   }
   if (annotationRenderMode.value === 'neural') {
     store.pushToast(
-      '持续发声已启用 VTL 2.4 实时物理管腔（演示真实构音动作的声学效果建议用 VTL 2.4，存入国际音标表用于后续调音建议用 Tract2Vox-Lite 试听）',
+      t('research.main.toastVtlLiveOn'),
       'info',
       4600,
     );
@@ -4228,10 +4316,15 @@ function onAssignPoseSaved(info: {
   switchedSet: boolean;
 }): void {
   const modeHint = textPoseSource.value === 'model'
-    ? '（文本合成切为「当前 IPA 构型」或「自动切换」时生效）'
+    ? t('research.main.toastPoseSavedHint')
     : '';
-  const prefix = info.createdNewSet ? `已新建方案「${info.setName}」并` : `已写入方案「${info.setName}」的`;
-  store.pushToast(`${prefix} [${info.symbol}] 构型${modeHint}`, 'success', 3800);
+  store.pushToast(
+    info.createdNewSet
+      ? t('research.main.toastPoseSavedNew', { set: info.setName, sym: info.symbol, hint: modeHint })
+      : t('research.main.toastPoseSaved', { set: info.setName, sym: info.symbol, hint: modeHint }),
+    'success',
+    3800,
+  );
 }
 
 // ===== Vocal Tract Direct Drag & On-Demand 19-D Parameter Drawer (Plan A) =====
@@ -4307,7 +4400,7 @@ function commitPose(delta: TractDelta, label: string) {
 }
 
 function onViewportDragEnd(delta: TractDelta): void {
-  commitPose(delta, '拖动声道控制点');
+  commitPose(delta, t('research.main.cmdDragTract'));
 }
 
 function onSliderTractInput(key: TractParamName, value: number): void {
@@ -4351,12 +4444,12 @@ function onSliderTractCommit(key: TractParamName, value: number): void {
     window.cancelAnimationFrame(sliderPoseFrameId);
     sliderPoseFrameId = 0;
   }
-  commitPose({ ...pendingPose.value, [key]: value }, `调节 ${key} = ${value.toFixed(2)}`);
+  commitPose({ ...pendingPose.value, [key]: value }, t('research.main.cmdTuneKey', { key, val: value.toFixed(2) }));
 }
 
 function resetSelectedPhonemePose(): void {
   if (followImportedTract.value || store.isPlaying.value) {
-    store.pushToast('当前正在跟随轨迹预览，关闭轨迹跟随即可复位构型', 'info', 2400);
+    store.pushToast(t('research.main.toastUnfollowToReset'), 'info', 2400);
     return;
   }
   playheadScrubActive.value = false;
@@ -4369,13 +4462,13 @@ function resetSelectedPhonemePose(): void {
     const schwa = getFullPoseForIpa('ə', undefined, speakerModel.value);
     const res = store.executeCommand({
       type: 'artic.set_pose',
-      label: '复位 [ə] 标准 IPA 构型',
+      label: t('research.main.cmdResetSchwa'),
       payload: { params: schwa.params },
     });
     if (res.ok) {
       store.currentTractExtras.value = cloneTractExtras(schwa.extras);
       void store.requestVtlPose(schwa.params, speakerModel.value, schwa.extras);
-      store.pushToast('已恢复 [ə] 标准 IPA 构型', 'success', 2000);
+      store.pushToast(t('research.main.toastResetSchwa'), 'success', 2000);
     }
     return;
   }
@@ -4399,7 +4492,7 @@ function resetSelectedPhonemePose(): void {
   }
   const res = store.executeCommand({
     type: 'batch',
-    label: `复位 [${entry.seg.ipa}] 标准 IPA 构型`,
+    label: t('research.main.cmdResetPhone', { ipa: entry.seg.ipa }),
     payload: {
       commands: [
         { type: 'clip.edit', payload: { clip: edited } },
@@ -4418,7 +4511,7 @@ function resetSelectedPhonemePose(): void {
   if (res.ok) {
     store.currentTractExtras.value = cloneTractExtras(full.extras);
     void store.requestVtlPose(full.params, speakerModel.value, full.extras);
-    store.pushToast(`已恢复 [${entry.seg.ipa}] 标准 IPA 构型`, 'success', 2000);
+    store.pushToast(t('research.main.toastResetPhone', { ipa: entry.seg.ipa }), 'success', 2000);
   }
 }
 
@@ -4451,15 +4544,16 @@ const currentLexiconSelection = computed(() => {
   return clip && syllable ? speechLexiconSelection(clip, syllable, speechLexiconReadings.value, speechLexiconStandard.value) : null;
 });
 const currentLexiconDictionaryLabel = computed(() => {
+  void currentLocale.value;
   const selection = currentLexiconSelection.value;
   if (!selection) return '';
-  if (selection.language === 'en') return '英语';
-  if (selection.language === 'ja') return '日语';
-  if (selection.language === 'ko') return '韩语';
+  if (selection.language === 'en') return t('research.main.langTag.en');
+  if (selection.language === 'ja') return t('research.main.langTag.ja');
+  if (selection.language === 'ko') return t('research.main.langTag.ko');
   if (selection.language === 'ipa') return 'IPA';
   return savedDialects.value.find(pack => pack.id === selection.standard)?.name
     ?? mandarinStandardOptions.find(option => option.value === selection.standard)?.label
-    ?? '普通话';
+    ?? t('research.main.langTag.zh');
 });
 
 const saveTargetDictionaryId = ref<string>(activeUserLexiconBook.value.id);
@@ -4495,7 +4589,7 @@ const currentEntryDurationLabel = computed(() => {
   const clip = activeClip.value;
   if (!clip || !clip.syllable_order.length) return '';
   const durSec = Math.max(0, clip.end_smp - clip.start_smp) / SAMPLE_RATE_HZ;
-  return `${clip.syllable_order.length} 音节 · ${durSec.toFixed(2)} s`;
+  return t('research.main.clipMeta', { count: clip.syllable_order.length, sec: durSec.toFixed(2) });
 });
 
 watch(
@@ -4515,7 +4609,7 @@ watch(
 function handleSaveCurrentEntry(): void {
   const clip = activeClip.value;
   if (!clip || !clip.syllable_order.length) {
-    store.pushToast('当前时间轴没有可保存的词条内容', 'warning');
+    store.pushToast(t('research.main.toastNoSaveEntry'), 'warning');
     return;
   }
   const result = saveCurrentEntryToDictionary({
@@ -4529,7 +4623,7 @@ function handleSaveCurrentEntry(): void {
     activeTarget: activeDictionaryEntryTarget.value,
   });
   if (!result.ok) {
-    store.pushToast(result.error ?? '保存词条失败', 'warning');
+    store.pushToast(result.error ?? t('research.main.toastSaveEntryErr'), 'warning');
     return;
   }
   if (result.createdDialectCopy) {
@@ -4556,9 +4650,14 @@ function handleSaveCurrentEntry(): void {
       dialectEntry: result.savedDialectEntry ?? activeDictionaryEntryTarget.value.dialectEntry,
     };
   }
-  const copyTip = result.createdDialectCopy ? '（已自动创建可编辑方言副本）' : '';
+  const copyTip = result.createdDialectCopy ? t('research.main.toastCopyTip') : '';
   store.pushToast(
-    `已存当前条目「${result.savedWord}」[${result.savedIpa}]（含基频趋势与时间比例）→ ${result.targetName}${copyTip}`,
+    t('research.main.toastSavedEntry', {
+      word: result.savedWord ?? '',
+      ipa: result.savedIpa ?? '',
+      target: result.targetName ?? '',
+      copy: copyTip,
+    }),
     'success',
     3600,
   );
@@ -4579,16 +4678,22 @@ function saveCurrentSyllableToPersonalLexicon(): void {
     selection,
   });
   if (!result.ok) {
-    store.pushToast(result.error ?? '保存当前音节失败', 'warning');
+    store.pushToast(result.error ?? t('research.main.toastSaveSylErr'), 'warning');
     return;
   }
   if (result.createdDialectCopy) {
     saveTargetDictionaryId.value = result.createdDialectCopy.id;
   }
-  const unit = selection.syllableIndex === undefined ? '' : ` · 第 ${selection.syllableIndex + 1} 音节`;
-  const copyTip = result.createdDialectCopy ? '（已自动创建可编辑方言副本）' : '';
+  const unit = selection.syllableIndex === undefined ? '' : t('research.main.sylIndexUnit', { n: selection.syllableIndex + 1 });
+  const copyTip = result.createdDialectCopy ? t('research.main.toastCopyTip') : '';
   store.pushToast(
-    `已存当前音节「${result.savedWord}」${unit} [${result.savedIpa}]（含基频趋势与时间比例）→ ${result.targetName}${copyTip}`,
+    t('research.main.toastSavedSyl', {
+      word: result.savedWord ?? '',
+      unit,
+      ipa: result.savedIpa ?? '',
+      target: result.targetName ?? '',
+      copy: copyTip,
+    }),
     'success',
     3400,
   );
@@ -4610,9 +4715,9 @@ function handleExportPersonalLexicon(): void {
     }
     const safeName = activeBook.name.replace(/[\\/:*?"<>|]/g, '_') || 'user-lexicon';
     downloadTextFile(`${safeName}.json`, JSON.stringify(exported, null, 2));
-    store.pushToast(`已导出个人词典「${activeBook.name}」`, 'success', 2200);
+    store.pushToast(t('research.main.toastExportPersonal', { name: activeBook.name }), 'success', 2200);
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : '导出个人词典失败', 'warning');
+    store.pushToast(err instanceof Error ? err.message : t('research.main.toastExportPersonalErr'), 'warning');
   }
 }
 
@@ -4625,14 +4730,14 @@ async function handleImportPersonalLexicon(e: Event): Promise<void> {
     const raw = await file.text();
     const book = importUserLexiconJson(raw);
     if (!book) {
-      store.pushToast('无效的个人词典 JSON 格式', 'warning');
+      store.pushToast(t('research.main.toastBadPersonalJson'), 'warning');
       return;
     }
     registerImportedDictionaryAliases(book.id, book.callAliases);
     runG2pReview();
-    store.pushToast(`已导入个人词典「${book.name}」（${Object.keys(book.entries).length} 条）`, 'success', 2800);
+    store.pushToast(t('research.main.toastImportPersonal', { name: book.name, count: Object.keys(book.entries).length }), 'success', 2800);
   } catch {
-    store.pushToast('读取个人词典 JSON 失败', 'warning');
+    store.pushToast(t('research.main.toastReadPersonalErr'), 'warning');
   }
 }
 
@@ -4640,11 +4745,11 @@ const newBookNameDraft = ref('');
 function handleCreateLexiconBook(): void {
   const id = createUserLexiconBook(newBookNameDraft.value);
   if (!id) {
-    store.pushToast('请输入唯一的新词典簿名称', 'warning');
+    store.pushToast(t('research.main.toastNeedUniqueBook'), 'warning');
     return;
   }
   newBookNameDraft.value = '';
-  store.pushToast('已创建并切换到新个人词典簿', 'success', 2000);
+  store.pushToast(t('research.main.toastCreatedBook'), 'success', 2000);
 }
 
 // ===== 2x2 PTB Scientific Physics & Acoustic Vowel Space Quad =====
@@ -4902,15 +5007,15 @@ const liveSnapshot = computed<PtbPoseSnapshot | null>(() => {
   return null;
 });
 
-const acousticCards = [
-  { id: 'area', label: '面积 A(x)', title: '声道面积函数' },
-  { id: 'transfer', label: '传递 H(f)', title: '声道传递函数' },
-  { id: 'section', label: '横截面 / 唇形', title: '声道横截面与正面唇形' },
-  { id: 'vowel', label: '元音图', title: '声学元音图' },
-] as const;
-type AcousticCardId = (typeof acousticCards)[number]['id'];
-const openAcousticCards = ref(new Set<AcousticCardId>(acousticCards.map(card => card.id)));
-const acousticFontScale = computed(() => openAcousticCards.value.size === acousticCards.length ? 0.92 : 1);
+type AcousticCardId = 'area' | 'transfer' | 'section' | 'vowel';
+const acousticCards = computed<ReadonlyArray<{ id: AcousticCardId; label: string; title: string }>>(() => [
+  { id: 'area', label: t('research.main.card.areaLbl'), title: t('research.main.card.areaTitle') },
+  { id: 'transfer', label: t('research.main.card.tfLbl'), title: t('research.main.card.tfTitle') },
+  { id: 'section', label: t('research.main.card.secLbl'), title: t('research.main.card.secTitle') },
+  { id: 'vowel', label: t('research.main.card.vowelLbl'), title: t('research.main.card.vowelTitle') },
+]);
+const openAcousticCards = ref(new Set<AcousticCardId>(['area', 'transfer', 'section', 'vowel']));
+const acousticFontScale = computed(() => openAcousticCards.value.size === acousticCards.value.length ? 0.92 : 1);
 
 function toggleAcousticCard(id: AcousticCardId) {
   const next = new Set(openAcousticCards.value);
@@ -4920,7 +5025,7 @@ function toggleAcousticCard(id: AcousticCardId) {
 }
 
 function openAllAcousticCards() {
-  openAcousticCards.value = new Set(acousticCards.map(card => card.id));
+  openAcousticCards.value = new Set(acousticCards.value.map(card => card.id));
 }
 
 const areaCanvasRef = ref<HTMLCanvasElement | null>(null);
@@ -5005,7 +5110,7 @@ function dragCrossHandle(e:PointerEvent,key:TractParamName|'lip_width',direction
     if(ev.type==='pointerup')update(ev);
     cleanup();
     if(ev.type==='pointerup'&&value!==base){
-      await commitPose(horizontal?{}:{[key]:value},horizontal?'调节唇宽':'调节舌侧缘 '+key);
+      await commitPose(horizontal?{}:{[key]:value},horizontal?t('research.main.cmdLipWidth'):t('research.main.cmdTongueSide', { key }));
     }else{
       pendingPose.value={};pendingExtras.value=null;
       if(changed)await store.requestVtlPose();
@@ -5101,9 +5206,16 @@ async function loadSpeakerVowelReferences(speaker: string): Promise<void> {
       symbol: point.symbol,
       source: mode, f1: point.f1, f2: point.f2,
       nasal: mode === 'transfer' ? point.nasal === true : point.symbol.normalize('NFD').includes('̃'),
-      name: (mode === 'transfer' ? speaker + ' · 65 截面 · '
-        + (measured.anatomy_adaptation === 'native_landmarks' ? 'JD2 反演轨经解剖适配 · ' : '') : '')
-        + point.id + ' · 标注核心 ' + point.core_start_s.toFixed(2) + '–' + point.core_end_s.toFixed(2) + ' s · ' + point.frames + ' 帧',
+      name: (mode === 'transfer' ? t('research.main.vowelSec65', {
+        spk: speaker,
+        adapt: measured.anatomy_adaptation === 'native_landmarks' ? t('research.main.vowelJd2Adapt') : '',
+      }) : '')
+        + t('research.main.vowelCoreMeta', {
+          id: point.id,
+          start: point.core_start_s.toFixed(2),
+          end: point.core_end_s.toFixed(2),
+          frames: point.frames,
+        }),
     }));
     vowelOmissions.value = {
       annotation: measured.omitted.filter(point => point.code === 'missing_annotation' || point.reason?.includes('标注')).length,
@@ -5127,13 +5239,13 @@ async function loadSpeakerVowelReferences(speaker: string): Promise<void> {
         const result = await measureSavedVowelPoses(speaker, poses, request.signal);
         if (request.signal.aborted) return;
         vowelReferences.value = [...vowelReferences.value, ...result.records.map(point => ({ ...point, source: 'pose' as const,
-          name: speaker + ' · 65 截面 · ' + bySet }))];
+          name: t('research.main.vowelPoseMeta', { spk: speaker, set: bySet }) }))];
         vowelOmissions.value.peaks += result.omitted.filter(point => point.code === 'missing_peaks').length;
         vowelOmissions.value.invalid += result.omitted.filter(point => point.code === 'invalid_pose').length;
       }
     }
   } catch (error) {
-    if (!request.signal.aborted) vowelReferenceError.value = error instanceof Error ? error.message : '无法读取元音参考数据';
+    if (!request.signal.aborted) vowelReferenceError.value = error instanceof Error ? error.message : t('research.main.errVowelRef');
   } finally {
     if (!request.signal.aborted) {
       vowelReferenceLoading.value = false;
@@ -5372,6 +5484,7 @@ watch(
     () => store.surfaceStyle.value,
     () => store.customAccentHex.value,
     () => store.anatomyAppearance.value,
+    () => currentLocale.value,
   ],
   (_next, prev) => {
     if (
@@ -5389,7 +5502,7 @@ watch(
 );
 
 watch(
-  [speakerModel, vowelReferenceMode, selectedIpaPoseSetId, customIpaPoses, ipaPoseSets],
+  [speakerModel, vowelReferenceMode, selectedIpaPoseSetId, customIpaPoses, ipaPoseSets, currentLocale],
   ([spk, mode], [prevSpk, prevMode]) => {
     if (spk !== prevSpk || mode !== prevMode) {
       vowelHistory.value = [];
@@ -5405,13 +5518,15 @@ const pendingAnnotationRenders = new Map<string, Promise<AnnotationRender | null
 const pendingAnnotationKey = ref('');
 const annotationSynthesizing = computed(() => pendingAnnotationKey.value === annotationRenderKey.value);
 const canSynthesizeAnnotation = computed(() => Boolean(activeClip.value?.syllable_order.some(id => activeClip.value?.syllables[id].segments.length)));
-const annotationSynthesisLabel = computed(() => voiceRenderLabels[annotationRenderMode.value]);
+const annotationSynthesisLabel = computed(() =>
+  annotationRenderMode.value === 'neural' ? t('research.main.renderMode.neural') : t('research.main.renderMode.physical'),
+);
 const annotationAudioLabel = computed(() => {
-  if (annotationPlaybackSource.value === 'edited') return '录音剪辑';
+  if (annotationPlaybackSource.value === 'edited') return t('research.main.audioLblEdited');
   if (annotationPlaybackSource.value === 'recording') {
     const recording = loadedAnnotationRecording.value;
-    if (recording?.denoised) return '降噪录音';
-    return '原始音频';
+    if (recording?.denoised) return t('research.main.audioLblDenoised');
+    return t('research.main.audioLblRaw');
   }
   const result = hasSynthesizedRecording.value ? displayedAnnotationRender.value?.provenance : undefined;
   const hardware = result?.device === 'cuda' ? 'GPU' : result?.device === 'cpu' ? 'CPU' : '';
@@ -5420,20 +5535,20 @@ const annotationAudioLabel = computed(() => {
     renderMode === 'neural' && store.customSpeakerAudioBase64.value
       ? store.customSpeakerName.value
       : renderMode === 'neural' && shouldUseAnnotationSourceSpeaker(returnSource.value)
-        ? '沿用原录音音色'
+        ? t('research.main.spkBadgeKeepRaw')
         : result?.voiceProfile === 'default-female'
-          ? '默认女声'
+          ? t('research.main.spkDefaultFemale')
           : result?.voiceProfile === 'default-male' || result?.voiceProfile === 'jingjing-lecture'
             ? DEFAULT_SPEAKER_REFERENCE_NAME
             : '';
   const references = [...new Set(result?.recordedArticulation?.map(span =>
-    '[' + span.ipa + '] ' + (span.reference_position === 'intervocalic' ? '元音间' : span.reference_position === 'onset' ? '起首' : '单音')))];
+    '[' + span.ipa + '] ' + (span.reference_position === 'intervocalic' ? t('research.main.refPosIntervocalic') : span.reference_position === 'onset' ? t('research.main.refPosOnset') : t('research.main.refPosSolo'))))];
   return [result?.sourceBadge ?? annotationSynthesisLabel.value, hardware,
-    speakerBadge, references.length ? '动态参考 ' + references.join(' / ') : '',
-    result?.protectedIpaPoses?.length ? '已保护 ' + result.protectedIpaPoses.map(ipa => '[' + ipa + ']').join(' / ') : '',
-    result?.articulationModel ?? (result?.articulationSource === 'reference' ? '分段时域规整轨迹' : ''),
-    result?.ignoredGeometryFields?.length ? '未使用唇宽/舌面等附加构型' : '',
-    !hasSynthesizedRecording.value ? '待合成' : '']
+    speakerBadge, references.length ? t('research.main.badgeDynRef', { refs: references.join(' / ') }) : '',
+    result?.protectedIpaPoses?.length ? t('research.main.badgeProtected', { list: result.protectedIpaPoses.map(ipa => '[' + ipa + ']').join(' / ') }) : '',
+    result?.articulationModel ?? (result?.articulationSource === 'reference' ? t('research.main.badgeWarpTraj') : ''),
+    result?.ignoredGeometryFields?.length ? t('research.main.badgeIgnoredGeom') : '',
+    !hasSynthesizedRecording.value ? t('research.main.pillPending') : '']
     .filter(Boolean).join(' · ');
 });
 let annotationPlaybackIntent = 0;
@@ -5489,7 +5604,7 @@ watch(annotationRenderKey, key => {
 async function renderCurrentAnnotation(streamPlay?: PlayAudioOptions): Promise<AnnotationRender | null> {
   const clip = activeClip.value, key = annotationRenderKey.value;
   if (!clip || !canSynthesizeAnnotation.value) {
-    store.pushToast('请先编译文本或载入带音素的标注。', 'info');
+    store.pushToast(t('research.main.toastCompileFirst'), 'info');
     return null;
   }
   const cached = annotationRenderCache.get(key);
@@ -5601,8 +5716,279 @@ const syntaxMenuOpen = ref(false);
 const syntaxMenuBtnRef = ref<HTMLButtonElement | null>(null);
 const syntaxMenuFloatingRef = ref<HTMLDivElement | null>(null);
 const syntaxMenuStyle = ref<ReturnType<typeof positionDictionaryPopover>>({});
+const batchPhoneMenuOpen = ref(false);
+const batchPhoneBtnRef = ref<HTMLButtonElement | null>(null);
+const batchPhonePopoverRef = ref<InstanceType<typeof ResearchPhonemeBatchPopover> | null>(null);
+const batchPhoneMenuStyle = ref<ReturnType<typeof positionDictionaryPopover>>({});
+const timelineSelectedSyllableIds = ref<string[]>([]);
+const experimentSyllableSnapshots = new Map<string, Map<string, Syllable>>();
+const experimentSnapshotRev = ref(0);
+
+function activeClipSnapshotKey(): string {
+  return `${store.project.value.id}::${activeClip.value?.id ?? ''}`;
+}
+
+function clearActiveClipExperimentSnapshots(): void {
+  const key = activeClipSnapshotKey();
+  if (experimentSyllableSnapshots.delete(key)) {
+    experimentSnapshotRev.value++;
+  }
+}
+
+const activeClipOriginalSnapshots = computed<ReadonlyMap<string, Syllable>>(() => {
+  void experimentSnapshotRev.value;
+  return experimentSyllableSnapshots.get(activeClipSnapshotKey()) ?? new Map<string, Syllable>();
+});
+
+const batchableClipSyllableCount = computed(() =>
+  countBatchableClipSyllables(activeClip.value, activeClipOriginalSnapshots.value),
+);
+
+const selectedBatchSyllableIds = computed<string[]>(() => {
+  const clip = activeClip.value;
+  if (!clip) return [];
+  const snapshots = activeClipOriginalSnapshots.value;
+  if (timelineSelectedSyllableIds.value.length > 0) {
+    return timelineSelectedSyllableIds.value.filter((id) => {
+      const syl = clip.syllables[id];
+      return Boolean(syl && isBatchableClipSyllable(syl, snapshots));
+    });
+  }
+  const phoneIds = store.selectedPhonemeIds.value;
+  if (phoneIds.length > 0) {
+    const phoneSet = new Set(phoneIds);
+    const out: string[] = [];
+    for (const sid of clip.syllable_order) {
+      const syl = clip.syllables[sid];
+      if (!syl || !isBatchableClipSyllable(syl, snapshots)) continue;
+      if (syl.segments.some((seg) => phoneSet.has(seg.id))) {
+        out.push(sid);
+      }
+    }
+    if (out.length > 0) return out;
+  }
+  const focusedId = store.selectedSyllableId.value;
+  if (focusedId) {
+    const syl = clip.syllables[focusedId];
+    if (syl && isBatchableClipSyllable(syl, snapshots)) return [focusedId];
+  }
+  return [];
+});
+
+const hasMultiBatchSelection = computed(() =>
+  selectedBatchSyllableIds.value.length > 1 && selectedBatchSyllableIds.value.length < batchableClipSyllableCount.value,
+);
+
+const hasBatchTimingConstraintHint = computed(() =>
+  equalSyllableDuration.value.enabled || isConsonantFloorActive(speechConsonantFloor.value),
+);
+
+function describeClipPhonemeBatchOp(op: PhonemeBatchOperation): string {
+  switch (op.kind) {
+    case 'delete_onset': return t('studio.arranger.pbatchOp.deleteOnset');
+    case 'replace_onset': return t('studio.arranger.pbatchOp.replaceOnset');
+    case 'replace_syllable': return t('studio.arranger.pbatchOp.replaceSyllable');
+    case 'keep_nucleus_only': return t('studio.arranger.pbatchOp.keepNucleus');
+    case 'delete_coda': return t('studio.arranger.pbatchOp.deleteCoda');
+    case 'replace_coda': return t('studio.arranger.pbatchOp.replaceCoda');
+    case 'mute_syllable': return t('studio.arranger.pbatchOp.muteSyllable');
+  }
+}
+
+function syncClipSelectionAfterBatch(nextClip: Clip): void {
+  const validSegIds = new Set<string>();
+  for (const sid of nextClip.syllable_order) {
+    const syl = nextClip.syllables[sid];
+    if (!syl) continue;
+    for (const seg of syl.segments) validSegIds.add(seg.id);
+  }
+  const keptPhones = store.selectedPhonemeIds.value.filter((id) => validSegIds.has(id));
+  if (keptPhones.length > 0) {
+    store.selectedPhonemeIds.value = keptPhones;
+    return;
+  }
+  const focusSylId = nextClip.syllables[store.selectedSyllableId.value]
+    ? store.selectedSyllableId.value
+    : (nextClip.syllable_order[0] ?? '');
+  store.selectedSyllableId.value = focusSylId;
+  const firstSeg = focusSylId ? nextClip.syllables[focusSylId]?.segments[0] : undefined;
+  store.selectedPhonemeIds.value = firstSeg ? [firstSeg.id] : [];
+}
+
+function applyClipPhonemeBatch(payload: {
+  operation: PhonemeBatchOperation;
+  scope: 'selection' | 'all';
+  targetSyllableIds?: ReadonlySet<string>;
+  plan: Extract<ClipBatchTransformPlan, { ok: true }>;
+}): void {
+  const clip = activeClip.value;
+  if (!clip) return;
+  const { plan, operation, scope } = payload;
+  if (plan.changedCount === 0) {
+    store.pushToast(t('studio.arranger.toastPbatchNone'), 'info', 2200);
+    return;
+  }
+
+  const snapKey = activeClipSnapshotKey();
+  const existingMap = experimentSyllableSnapshots.get(snapKey);
+  const newlyCaptured = new Map<string, Syllable>();
+  for (const sylId of plan.touchedSyllableIds) {
+    if (existingMap?.has(sylId)) continue;
+    const orig = clip.syllables[sylId];
+    if (orig) newlyCaptured.set(sylId, cloneSyllableSnapshot(orig));
+  }
+
+  const prevSkeleton = speechTimingBaseSkeleton;
+  const prevStamp = lastSpeechTimingStamp;
+  const nextSkeleton = captureSpeechTimingSkeleton(plan.nextClip, speechRate.value);
+  const nextStamp = computeClipTimingStamp(plan.nextClip);
+  const opLabel = describeClipPhonemeBatchOp(operation);
+
+  const commitSnapshots = () => {
+    if (newlyCaptured.size === 0) return;
+    let map = experimentSyllableSnapshots.get(snapKey);
+    if (!map) {
+      map = new Map<string, Syllable>();
+      experimentSyllableSnapshots.set(snapKey, map);
+    }
+    for (const [id, snap] of newlyCaptured) map.set(id, cloneSyllableSnapshot(snap));
+    experimentSnapshotRev.value++;
+  };
+
+  const rollbackSnapshots = () => {
+    if (newlyCaptured.size === 0) return;
+    const map = experimentSyllableSnapshots.get(snapKey);
+    if (!map) return;
+    for (const id of newlyCaptured.keys()) map.delete(id);
+    if (map.size === 0) experimentSyllableSnapshots.delete(snapKey);
+    experimentSnapshotRev.value++;
+  };
+
+  store.stopPlayback();
+  const res = store.executeCommand(
+    {
+      type: 'clip.edit',
+      label: opLabel,
+      payload: { clip: plan.nextClip },
+    },
+    {
+      localEdit: {
+        undo: () => {
+          rollbackSnapshots();
+          speechTimingBaseSkeleton = prevSkeleton;
+          lastSpeechTimingStamp = prevStamp;
+        },
+        redo: () => {
+          commitSnapshots();
+          speechTimingBaseSkeleton = nextSkeleton;
+          lastSpeechTimingStamp = nextStamp;
+        },
+      },
+    },
+  );
+  if (!res.ok) return;
+
+  commitSnapshots();
+  speechTimingBaseSkeleton = nextSkeleton;
+  lastSpeechTimingStamp = nextStamp;
+  store.clearAnnotationAudio();
+  syncClipSelectionAfterBatch(plan.nextClip);
+  const scopeLabel = scope === 'selection'
+    ? t('research.pbatch.toastScopeSelection')
+    : t('research.pbatch.toastScopeAll');
+  store.pushToast(
+    t('studio.arranger.toastPbatchDone', {
+      scope: scopeLabel,
+      changed: plan.changedCount,
+      op: opLabel,
+      skipped: plan.skippedCount,
+    }),
+    'success',
+    2600,
+  );
+}
+
+function restoreClipPhonemeBatch(payload: {
+  scope: 'selection' | 'all';
+  targetSyllableIds?: ReadonlySet<string>;
+}): void {
+  const clip = activeClip.value;
+  if (!clip) return;
+  const snapKey = activeClipSnapshotKey();
+  const map = experimentSyllableSnapshots.get(snapKey);
+  if (!map || map.size === 0) {
+    store.pushToast(t('studio.arranger.toastPbatchNoRestore'), 'info', 2200);
+    return;
+  }
+
+  const restorePlan = planRestoreClipExperimentSyllables(clip, map, payload.targetSyllableIds);
+  if (restorePlan.changedCount === 0) {
+    store.pushToast(t('studio.arranger.toastPbatchNoRestore'), 'info', 2200);
+    return;
+  }
+
+  const removedSnapshots = new Map<string, Syllable>();
+  for (const id of restorePlan.restoredSyllableIds) {
+    const snap = map.get(id);
+    if (snap) removedSnapshots.set(id, cloneSyllableSnapshot(snap));
+  }
+
+  const prevSkeleton = speechTimingBaseSkeleton;
+  const prevStamp = lastSpeechTimingStamp;
+  const nextSkeleton = captureSpeechTimingSkeleton(restorePlan.nextClip, speechRate.value);
+  const nextStamp = computeClipTimingStamp(restorePlan.nextClip);
+
+  const removeRestoredFromMap = () => {
+    const current = experimentSyllableSnapshots.get(snapKey);
+    if (!current) return;
+    for (const id of removedSnapshots.keys()) current.delete(id);
+    if (current.size === 0) experimentSyllableSnapshots.delete(snapKey);
+    experimentSnapshotRev.value++;
+  };
+
+  const reinsertRemovedToMap = () => {
+    let current = experimentSyllableSnapshots.get(snapKey);
+    if (!current) {
+      current = new Map<string, Syllable>();
+      experimentSyllableSnapshots.set(snapKey, current);
+    }
+    for (const [id, snap] of removedSnapshots) current.set(id, cloneSyllableSnapshot(snap));
+    experimentSnapshotRev.value++;
+  };
+
+  store.stopPlayback();
+  const res = store.executeCommand(
+    {
+      type: 'clip.edit',
+      label: t('research.pbatch.cmdRestore'),
+      payload: { clip: restorePlan.nextClip },
+    },
+    {
+      localEdit: {
+        undo: () => {
+          reinsertRemovedToMap();
+          speechTimingBaseSkeleton = prevSkeleton;
+          lastSpeechTimingStamp = prevStamp;
+        },
+        redo: () => {
+          removeRestoredFromMap();
+          speechTimingBaseSkeleton = nextSkeleton;
+          lastSpeechTimingStamp = nextStamp;
+        },
+      },
+    },
+  );
+  if (!res.ok) return;
+
+  removeRestoredFromMap();
+  speechTimingBaseSkeleton = nextSkeleton;
+  lastSpeechTimingStamp = nextStamp;
+  store.clearAnnotationAudio();
+  syncClipSelectionAfterBatch(restorePlan.nextClip);
+  store.pushToast(t('research.pbatch.toastRestored', { count: restorePlan.changedCount }), 'success', 2400);
+}
 const jaPopoverProsodyTag = computed(() =>
-  routedLanguageDictionaryId('ja') === 'kana' ? '规则假名' : '神经韵律',
+  routedLanguageDictionaryId('ja') === 'kana' ? t('research.main.jaProsodyKana') : t('research.main.jaProsodyNeural'),
 );
 
 const annotationSendItems = computed<SendAudioMenuItem[]>(() => {
@@ -5610,40 +5996,40 @@ const annotationSendItems = computed<SendAudioMenuItem[]>(() => {
   return [
     {
       id: 'studio',
-      label: returnSource.value?.origin ? '送回剪辑原片段' : '发送到剪辑',
+      label: returnSource.value?.origin ? t('research.main.returnToStage') : t('research.main.send.studio'),
       icon: 'stage',
       disabled: busy,
     },
     {
       id: 'arranger',
-      label: '发送到编曲工作台',
+      label: t('research.main.send.arranger'),
       icon: 'piano',
       disabled: busy,
     },
     {
       id: 'mixer',
-      label: '发送到发声调音台（单人调制）',
+      label: t('research.main.send.mixer'),
       icon: 'sliders',
       dividerBefore: true,
       disabled: busy,
     },
     {
       id: 'mixerA',
-      label: '发送到发声调音台 · 说话人 A',
+      label: t('research.main.send.mixerA'),
       icon: 'sliders',
       badge: 'A',
       disabled: busy,
     },
     {
       id: 'mixerB',
-      label: '发送到发声调音台 · 说话人 B',
+      label: t('research.main.send.mixerB'),
       icon: 'sliders',
       badge: 'B',
       disabled: busy,
     },
     {
       id: 'continuumA',
-      label: '发送到连续统端点 A',
+      label: t('research.main.send.contA'),
       icon: 'sliders',
       badge: 'A',
       dividerBefore: true,
@@ -5651,7 +6037,7 @@ const annotationSendItems = computed<SendAudioMenuItem[]>(() => {
     },
     {
       id: 'continuumB',
-      label: '发送到连续统端点 B',
+      label: t('research.main.send.contB'),
       icon: 'sliders',
       badge: 'B',
       disabled: busy,
@@ -5704,20 +6090,57 @@ watchEffect((onCleanup) => {
   });
 }, { flush: 'post' });
 
+watchEffect((onCleanup) => {
+  const button = batchPhoneMenuOpen.value ? batchPhoneBtnRef.value : null;
+  const panel = batchPhoneMenuOpen.value ? (batchPhonePopoverRef.value?.rootEl ?? null) : null;
+  const scale = store.pageScale.value;
+  if (!button || !panel) return;
+
+  const position = () => {
+    batchPhoneMenuStyle.value = positionDictionaryPopover(button, panel, scale);
+  };
+  position();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(position) : null;
+  ro?.observe(panel);
+  window.addEventListener('resize', position);
+  window.addEventListener('scroll', position, true);
+  onCleanup(() => {
+    ro?.disconnect();
+    window.removeEventListener('resize', position);
+    window.removeEventListener('scroll', position, true);
+  });
+}, { flush: 'post' });
+
 function toggleDictMenu(): void {
   const next = !dictMenuOpen.value;
-  if (next) syntaxMenuOpen.value = false;
+  if (next) {
+    syntaxMenuOpen.value = false;
+    batchPhoneMenuOpen.value = false;
+  }
   dictMenuOpen.value = next;
 }
 
 function toggleSyntaxMenu(): void {
   const next = !syntaxMenuOpen.value;
-  if (next) dictMenuOpen.value = false;
+  if (next) {
+    dictMenuOpen.value = false;
+    batchPhoneMenuOpen.value = false;
+  }
   syntaxMenuOpen.value = next;
+}
+
+function toggleBatchPhoneMenu(): void {
+  const next = !batchPhoneMenuOpen.value;
+  if (next) {
+    dictMenuOpen.value = false;
+    syntaxMenuOpen.value = false;
+  }
+  batchPhoneMenuOpen.value = next;
 }
 
 function openSyntaxMenuFromPill(): void {
   dictMenuOpen.value = false;
+  batchPhoneMenuOpen.value = false;
   syntaxMenuOpen.value = true;
 }
 
@@ -5732,6 +6155,12 @@ function onGlobalPopoverDown(e: PointerEvent): void {
   if (syntaxMenuOpen.value) {
     if (!syntaxMenuFloatingRef.value?.contains(t) && !syntaxMenuBtnRef.value?.contains(t)) {
       syntaxMenuOpen.value = false;
+    }
+  }
+  if (batchPhoneMenuOpen.value) {
+    const panel = batchPhonePopoverRef.value?.rootEl;
+    if (!panel?.contains(t) && !batchPhoneBtnRef.value?.contains(t)) {
+      batchPhoneMenuOpen.value = false;
     }
   }
 }
@@ -5750,6 +6179,11 @@ function onSynthesisPageKeyDown(e: KeyboardEvent): void {
   }
   if (reconstructConfirmOpen.value) {
     reconstructConfirmOpen.value = false;
+    e.preventDefault();
+    return;
+  }
+  if (batchPhoneMenuOpen.value) {
+    batchPhoneMenuOpen.value = false;
     e.preventDefault();
     return;
   }
@@ -5887,7 +6321,7 @@ function performExciseSmpRange(cutStartSmp: number, cutEndSmp: number, label: st
   const c0 = Math.max(0, Math.round(cutStartSmp));
   const c1 = Math.max(c0, Math.round(cutEndSmp));
   if (c1 - c0 < msToSamples(15)) {
-    store.pushToast('剪切区间至少需 15 ms', 'info');
+    store.pushToast(t('research.main.toastCutMin15'), 'info');
     return false;
   }
   annotationPlaybackIntent++;
@@ -5991,8 +6425,8 @@ function performExciseSmpRange(cutStartSmp: number, cutEndSmp: number, label: st
 
 function onTimelineCutRange(payload: { startSmp: number; endSmp: number }): void {
   const ms = Math.round(samplesToMs(payload.endSmp - payload.startSmp));
-  if (performExciseSmpRange(payload.startSmp, payload.endSmp, `剪切区间 (${ms} ms)`)) {
-    store.pushToast(`已剪切删除 ${ms} ms 区间（可按 Ctrl+Z 撤销）`, 'success', 2600);
+  if (performExciseSmpRange(payload.startSmp, payload.endSmp, t('research.main.cmdCutRange', { ms }))) {
+    store.pushToast(t('research.main.toastCutRange', { ms }), 'success', 2600);
   }
 }
 
@@ -6009,7 +6443,7 @@ function onTimelineTrimSilence(): void {
     grid: loadedAnnotationRecording.value?.uploadedTextGrid ?? null,
   });
   if (!bounds) {
-    store.pushToast('未检测到超过 45 ms 的首尾可裁剪静音段', 'info', 2400);
+    store.pushToast(t('research.main.toastNoSilence45'), 'info', 2400);
     return;
   }
   annotationPlaybackIntent++;
@@ -6123,7 +6557,7 @@ function onTimelineTrimSilence(): void {
     editedAudio: null,
   };
 
-  const label = `裁剪首尾静音 (首 ${bounds.leadRemovedMs} ms / 尾 ${bounds.trailRemovedMs} ms)`;
+  const label = t('research.main.cmdTrimSil', { lead: bounds.leadRemovedMs, trail: bounds.trailRemovedMs });
   const res = store.executeCommand(
     {
       type: 'project.replace',
@@ -6142,7 +6576,7 @@ function onTimelineTrimSilence(): void {
   applyCutAuxSnapshot(afterAux);
   store.playheadSmp.value = 0;
   store.pushToast(
-    `已裁剪首部 ${bounds.leadRemovedMs} ms、尾部 ${bounds.trailRemovedMs} ms 静音（Ctrl+Z 可撤销）`,
+    t('research.main.toastTrimSil', { lead: bounds.leadRemovedMs, trail: bounds.trailRemovedMs }),
     'success',
     2800,
   );
@@ -6151,7 +6585,7 @@ function onTimelineTrimSilence(): void {
 function openAnnotationInArranger(points?: { t_smp: number; f0_hz: number }[]): void {
   const clip = activeClip.value;
   if (!clip?.syllable_order.length) {
-    store.pushToast('请先载入音节标注或编译文字', 'info');
+    store.pushToast(t('research.main.toastLoadBeforeSend'), 'info');
     return;
   }
   const earlier = pendingPianoPitch.value;
@@ -6257,7 +6691,7 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       const phone = changedPhones.find(seg => sample >= seg.start_smp && sample < seg.end_smp);
       return phone?.params ? { ...frame, params: [...phone.params] } : frame;
     }) : renderedFrames);
-    const label = clip.source?.lyrics?.slice(0, 25) || recording?.raw.name.replace(/\.wav$/i,'') || '标注音频';
+    const label = clip.source?.lyrics?.slice(0, 25) || recording?.raw.name.replace(/\.wav$/i,'') || t('research.main.annotAudioFallback');
     const isMixerTarget = target === 'mixer' || target === 'mixerA' || target === 'mixerB';
     const textGridForTarget = isMixerTarget
       ? (recording?.uploadedTextGrid ?? buildClipTextGridForHandoff(clip, duration))
@@ -6313,7 +6747,7 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       speechMeta,
     });
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '无法发送标注音频', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('research.main.toastSendAnnotErr'), 'warning');
   } finally {
     sendingAudio.value = false;
   }
@@ -6326,10 +6760,10 @@ async function convertLegacyKana() {
   try {
     const result = await resolveKanaPhones(clip, speakerModel.value);
     if (clip !== activeClip.value || result === clip) return;
-    store.executeCommand({ type: 'clip.edit', label: '日语假名转 IPA', payload: { clip: result } });
+    store.executeCommand({ type: 'clip.edit', label: t('research.main.cmdKanaToIpa'), payload: { clip: result } });
     const selected = result.syllables[store.selectedSyllableId.value]?.segments[0];
     store.selectedPhonemeIds.value = selected ? [selected.id] : [];
-  } catch (error) { store.pushToast(error instanceof Error ? error.message : '日语读音解析失败', 'warning'); }
+  } catch (error) { store.pushToast(error instanceof Error ? error.message : t('research.main.toastJaParseErr'), 'warning'); }
 }
 
 async function receiveAnnotationAudio(): Promise<void> {
@@ -6360,7 +6794,7 @@ async function receiveAnnotationAudio(): Promise<void> {
     const cmds: WorkbenchCommand[] = [
       {
         type: 'clip.edit',
-        label: `载入 ${incoming.label ?? incoming.file.name}`,
+        label: t('research.main.cmdLoadIncoming', { label: incoming.label ?? incoming.file.name }),
         payload: { clip: next, resetAnnotation: !incoming.stageOrigin, switchAnnotation: !!incoming.stageOrigin },
       },
     ];
@@ -6404,7 +6838,7 @@ async function receiveAnnotationAudio(): Promise<void> {
     const result = store.executeCommand(
       cmds.length === 1
         ? cmds[0]
-        : { type: 'batch', label: `载入 ${incoming.label ?? incoming.file.name}`, payload: { commands: cmds } },
+        : { type: 'batch', label: t('research.main.cmdLoadIncoming', { label: incoming.label ?? incoming.file.name }), payload: { commands: cmds } },
     );
     if (!result.ok) return;
     store.activeClipId.value = next.id;
@@ -6456,9 +6890,9 @@ async function receiveAnnotationAudio(): Promise<void> {
       id: transferId, name: incoming.file.name, relativePath: incoming.file.name, ext: 'wav',
       sizeKb: Math.max(1, Math.round(incoming.file.size / 1024)), file: incoming.file,
     }, ...localFiles.value.filter(f => f.relativePath !== incoming.file.name)];
-    store.pushToast(`已载入 ${incoming.label ?? incoming.file.name}`, 'success');
+    store.pushToast(t('research.main.toastLoadedIncoming', { label: incoming.label ?? incoming.file.name }), 'success');
   } catch {
-    store.pushToast('无法解码发送到标注工作台的音频', 'warning');
+    store.pushToast(t('research.main.toastIncomingDecodeErr'), 'warning');
   }
 }
 
@@ -6498,7 +6932,7 @@ async function handleMainTourAction(e: Event): Promise<void> {
     await loadFilesOntoTimeline([files[0]]);
     corpusDrawerOpen.value = false;
     corpusDragging.value = false;
-    store.pushToast(`已载入内置示例语料 ${files[0].name}，下一步可直接点击播放合成试听`, 'success', 3200);
+    store.pushToast(t('research.main.toastTourDemoLoaded', { name: files[0].name }), 'success', 3200);
     detail?.done?.(true);
     return;
   }
@@ -6529,11 +6963,11 @@ async function handleMainTourAction(e: Event): Promise<void> {
       store.playheadSmp.value = activeClip.value?.start_smp ?? 0;
       await nextTick();
       await toggleTransportPlay();
-      store.pushToast('正在合成并试听内置示例语料', 'success', 2800);
+      store.pushToast(t('research.main.toastTourDemoPlay'), 'success', 2800);
       detail?.done?.(true);
     } catch (err) {
       if (!mainTourUnmounted) {
-        store.pushToast(err instanceof Error ? err.message : '示例语料试听失败', 'warning', 3200);
+        store.pushToast(err instanceof Error ? err.message : t('research.main.toastTourDemoErr'), 'warning', 3200);
       }
       detail?.done?.(false);
     }
@@ -6562,11 +6996,11 @@ async function handleMainTourAction(e: Event): Promise<void> {
     store.playheadSmp.value = activeClip.value?.start_smp ?? 0;
     await nextTick();
     await toggleTransportPlay();
-    store.pushToast('已填入中英日与 IPA/VoQS 示例并开始分句合成试听', 'success', 3200);
+    store.pushToast(t('research.main.toastTourVoqs'), 'success', 3200);
     detail?.done?.(true);
   } catch (err) {
     if (!mainTourUnmounted) {
-      store.pushToast(err instanceof Error ? err.message : '编译或合成示例失败，请确认本地引擎已就绪', 'warning', 3200);
+      store.pushToast(err instanceof Error ? err.message : t('research.main.toastTourVoqsErr'), 'warning', 3200);
     }
     detail?.done?.(false);
   }
@@ -6681,7 +7115,7 @@ async function consumePendingDictionaryEntry(): Promise<void> {
     g2pText.value = target.word;
     saveEntryWordDraft.value = target.word;
     annotationPlaybackSource.value = 'synthesis';
-    const res = store.applyProposal(commands, `载入词条「${target.word}」(${target.sourceName})`);
+    const res = store.applyProposal(commands, t('research.main.cmdLoadEntry', { word: target.word, src: target.sourceName }));
     if (res.ok) {
       speechTimingBaseSkeleton = null;
       lastSpeechTimingStamp = '';
@@ -6693,13 +7127,13 @@ async function consumePendingDictionaryEntry(): Promise<void> {
       }
       completeTextCompile(
         clip,
-        `已载入「${target.sourceName}」词条「${target.word}」，编辑后可直接存回词条`,
+        t('research.main.toastLoadedEntry', { src: target.sourceName, word: target.word }),
         { preserveEntryTarget: true },
       );
     }
   } catch (error) {
     if (stillCurrent()) {
-      store.pushToast(error instanceof Error ? error.message : '载入词条失败', 'warning');
+      store.pushToast(error instanceof Error ? error.message : t('research.main.toastLoadEntryErr'), 'warning');
     }
   } finally {
     if (sequence === compileSequence) compilingText.value = false;
@@ -6823,11 +7257,11 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="btn sm"
-            title="选择本地音频、TextGrid 或 .vcproj 工程并直接载入时间轴"
+            :title="t('research.main.ui.openFileTitle')"
             @click="openFileInputRef?.click()"
           >
             <IconSvg name="upload" :size="12" />
-            <span>打开文件</span>
+            <span>{{ t('research.main.ui.openFileBtn') }}</span>
           </button>
 
           <button
@@ -6837,45 +7271,45 @@ onBeforeUnmount(() => {
             :class="{ active: corpusDrawerOpen }"
             :aria-expanded="corpusDrawerOpen"
             aria-controls="rm-corpus-drawer"
-            title="展开或收起左侧语料目录抽屉（支持多级文件夹、检索、双击或拖拽上轨）"
+            :title="t('research.main.ui.corpusTitle')"
             @click="corpusDrawerOpen = !corpusDrawerOpen"
           >
             <IconSvg name="folder-open" :size="12" />
-            <span>语料目录</span>
+            <span>{{ t('research.main.ui.corpusBtn') }}</span>
             <span v-if="localFiles.length" class="mono rm-corpus-badge">{{ localFiles.length }}</span>
             <i
               v-if="corpusDirectoryNeedsPermission"
               class="rm-corpus-perm-dot"
-              title="上次语料目录待授权恢复"
+              :title="t('research.main.ui.corpusReauthTitle')"
               aria-hidden="true"
             />
           </button>
         </div>
 
         <span class="tree-tag mono">{{ speakerModel }}</span>
-        <span class="muted">{{ activeClip?.syllable_order.length ?? 0 }} 个音节</span>
-        <span v-if="playheadScrubActive && activeClip" class="metric-chip" title="正在按时间轴播放头实时显示该帧舌位与声学特征（点击音素块或直接拖动声道控制点可切回编辑模式）">
-          播放头 <strong class="mono">{{ (store.playheadSmp.value / SAMPLE_RATE_HZ).toFixed(2) }}s</strong>
+        <span class="muted">{{ t('research.main.ui.sylCount', { count: activeClip?.syllable_order.length ?? 0 }) }}</span>
+        <span v-if="playheadScrubActive && activeClip" class="metric-chip" :title="t('research.main.ui.playheadChipTitle')">
+          {{ t('research.main.ui.playheadLbl') }} <strong class="mono">{{ (store.playheadSmp.value / SAMPLE_RATE_HZ).toFixed(2) }}s</strong>
           <strong v-if="playheadSegmentEntry && playheadSegmentEntry.seg.role !== 'rest' && playheadSegmentEntry.seg.ipa !== 'sil'" class="ipa notranslate" translate="no">[{{ playheadSegmentEntry.seg.ipa }}]</strong>
-          <span v-else class="muted">静音</span>
+          <span v-else class="muted">{{ t('research.main.ui.silenceLbl') }}</span>
         </span>
         <span v-else-if="primarySelectedEntry" class="metric-chip">
-          当前音素 <strong class="ipa notranslate" translate="no">[{{ primarySelectedEntry.seg.ipa }}]</strong>
+          {{ t('research.main.ui.curPhoneLbl') }} <strong class="ipa notranslate" translate="no">[{{ primarySelectedEntry.seg.ipa }}]</strong>
         </span>
       </div>
 
       <div style="margin-left: auto" class="subbar-group">
         <CustomSelect v-model="annotationRenderMode" :options="annotationModes" size="sm"
-          aria-label="标注合成音源" class="rm-synth-sel"
-          title="全局合成音源（与声道重建及工作室同步）：神经合成使用 JD2 几何，VTL 运行物理声管。" />
+          :aria-label="t('research.main.ui.synthSrcAria')" class="rm-synth-sel"
+          :title="t('research.main.ui.synthSrcTitle')" />
         <SpeakerReferenceSelect v-if="annotationRenderMode === 'neural'" class="rm-speaker-reference" />
-        <span v-else class="muted" title="VTL 物理声管运行在本机 CPU">CPU</span>
+        <span v-else class="muted" :title="t('research.main.ui.vtlCpuTitle')">CPU</span>
 
         <SendAudioMenu
           :items="annotationSendItems"
           :disabled="sendingAudio"
           :busy="sendingAudio"
-          busy-label="发送中…"
+          :busy-label="t('research.main.ui.sendingBusy')"
           size="sm"
           align="right"
           @select="onSelectAnnotationSend"
@@ -6884,11 +7318,11 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn sm"
-          title="查看导出格式与说明"
+          :title="t('research.main.ui.exportTitle')"
           @click="store.openExportModal('research')"
         >
           <IconSvg name="download" :size="12" />
-          <span>导出</span>
+          <span>{{ t('research.main.ui.exportBtn') }}</span>
         </button>
 
         <ModuleGuideButton module-id="main" size="sm" data-tour="main-guide-btn" />
@@ -6911,28 +7345,28 @@ onBeforeUnmount(() => {
         class="panel rm-corpus-drawer"
         :class="{ 'drop-active': dropActive }"
         role="region"
-        aria-label="语料目录"
+        :aria-label="t('research.main.ui.corpusBtn')"
         @dragover="onCorpusDragOver"
         @dragleave="onCorpusDragLeave"
         @drop.prevent="onFileDrop"
       >
         <div class="p-head">
-          <span>语料目录 <small v-if="localFiles.length" class="muted mono">({{ localFiles.length }})</small></span>
+          <span>{{ t('research.main.ui.corpusBtn') }} <small v-if="localFiles.length" class="muted mono">({{ localFiles.length }})</small></span>
           <div class="rm-head-acts">
-            <button type="button" class="btn xs" title="添加本地音频 / TextGrid / .vcproj 至语料目录" @click="fileInputRef?.click()">
+            <button type="button" class="btn xs" :title="t('research.main.ui.addFilesTitle')" @click="fileInputRef?.click()">
               <IconSvg name="upload" :size="11" />
-              <span>文件</span>
+              <span>{{ t('research.main.ui.fileBtn') }}</span>
             </button>
-            <button type="button" class="btn xs" title="添加多级语料文件夹至目录树"
+            <button type="button" class="btn xs" :title="t('research.main.ui.addFolderTitle')"
               :disabled="corpusDirectoryLoading" @click="loadCorpusDirectory('pick')">
               <IconSvg name="folder" :size="11" />
-              <span>目录</span>
+              <span>{{ t('research.main.ui.folderBtn') }}</span>
             </button>
             <button v-if="localFiles.length || savedCorpusDirectory" type="button" class="btn xs icon-only"
-              aria-label="清空语料目录" title="清空语料列表并忘记上次目录" @click="clearCorpusList">
+              :aria-label="t('research.main.ui.clearCorpusAria')" :title="t('research.main.ui.clearCorpusTitle')" @click="clearCorpusList">
               <IconSvg name="trash" :size="11" />
             </button>
-            <button type="button" class="btn xs icon-only" aria-label="收起语料目录" title="收起语料目录 (Esc)"
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.main.ui.closeCorpusAria')" :title="t('research.main.ui.closeCorpusTitle')"
               @click="corpusDrawerOpen = false; corpusDragging = false">
               <IconSvg name="close" :size="11" />
             </button>
@@ -6944,34 +7378,34 @@ onBeforeUnmount(() => {
             v-model="corpusSearch"
             type="text"
             class="inp rm-corpus-search-inp"
-            placeholder="搜索文件名或子目录…"
-            aria-label="搜索语料目录文件"
+            :placeholder="t('research.main.ui.searchCorpusPh')"
+            :aria-label="t('research.main.ui.searchCorpusAria')"
           />
-          <button v-if="corpusSearch" type="button" class="btn xs icon-only" aria-label="清除搜索" @click="corpusSearch = ''">
+          <button v-if="corpusSearch" type="button" class="btn xs icon-only" :aria-label="t('research.main.ui.clearSearchAria')" @click="corpusSearch = ''">
             <IconSvg name="close" :size="10" />
           </button>
         </div>
         <div class="p-body rm-file-list">
-          <div v-if="corpusDirectoryLoading" class="rm-drop-hint muted" role="status">正在读取语料目录…</div>
+          <div v-if="corpusDirectoryLoading" class="rm-drop-hint muted" role="status">{{ t('research.main.ui.corpusLoading') }}</div>
           <div v-else-if="corpusDirectoryNeedsPermission" class="rm-drop-hint">
-            <p class="muted">允许访问「{{ savedCorpusDirectory?.name }}」后即可恢复上次的语料目录。</p>
-            <button type="button" class="btn xs" @click="loadCorpusDirectory('authorize')">恢复上次目录</button>
+            <p class="muted">{{ t('research.main.ui.corpusPermHint', { name: savedCorpusDirectory?.name ?? '' }) }}</p>
+            <button type="button" class="btn xs" @click="loadCorpusDirectory('authorize')">{{ t('research.main.ui.restoreFolderBtn') }}</button>
           </div>
           <div v-else-if="!localFiles.length" class="rm-corpus-empty">
             <IconSvg name="folder-open" :size="28" />
-            <strong>{{ dropActive ? '松开即可导入' : '拖放文件或文件夹到这里' }}</strong>
-            <p class="muted">音频、TextGrid 或 .vcproj 工程</p>
+            <strong>{{ dropActive ? t('research.main.ui.dropFilesActive') : t('research.main.ui.dropFilesIdle') }}</strong>
+            <p class="muted">{{ t('research.main.ui.dropFilesSub') }}</p>
             <div class="rm-corpus-empty-acts">
               <button type="button" class="btn sm" @click="fileInputRef?.click()">
-                <IconSvg name="upload" :size="12" />添加文件
+                <IconSvg name="upload" :size="12" />{{ t('research.main.ui.addFileBtn') }}
               </button>
               <button type="button" class="btn sm" :disabled="corpusDirectoryLoading" @click="loadCorpusDirectory('pick')">
-                <IconSvg name="folder" :size="12" />打开目录
+                <IconSvg name="folder" :size="12" />{{ t('research.main.ui.openFolderBtn') }}
               </button>
             </div>
           </div>
           <div v-else class="rm-drop-hint muted">
-            拖到下方时间轴或双击文件即可载入
+            {{ t('research.main.ui.corpusDragHint') }}
           </div>
           <template v-for="row in visibleCorpusRows" :key="row.key">
             <button
@@ -6994,7 +7428,7 @@ onBeforeUnmount(() => {
               draggable="true"
               role="button"
               tabindex="0"
-              :title="`${row.item.relativePath} (${row.item.sizeKb} KB) · 拖拽至下方时间轴解码上轨（双击也可直接上轨）`"
+              :title="t('research.main.ui.corpusItemTip', { path: row.item.relativePath, kb: row.item.sizeKb })"
               @dragstart="corpusDragging = true; onCorpusItemDragStart(row.item, $event)"
               @dragend="corpusDragging = false"
               @click="onCorpusRowClick(row.item)"
@@ -7014,25 +7448,25 @@ onBeforeUnmount(() => {
         <!-- Column 1: Full-Height IPA Quick-Replace Panel -->
         <aside class="panel rm-ipa-quick" data-tour="main-ipa-quick" :style="{ width: `${leftW}px` }">
           <div class="p-head">
-            <span>音素替换</span>
+            <span>{{ t('research.main.ui.quickIpaHead') }}</span>
             <button
               type="button"
               class="btn xs"
-              title="展开 655 条目国际音标表 Plus"
+              :title="t('research.main.ui.fullIpaTitle')"
               @click="store.researchTab.value = 'ipa'"
             >
-              <span>完整音标表</span>
+              <span>{{ t('research.main.ui.fullIpaBtn') }}</span>
             </button>
           </div>
           <div class="rm-ipa-tabs">
-            <div class="seg" role="group" aria-label="音素替换分类">
+            <div class="seg" role="group" :aria-label="t('research.main.ui.quickTabAria')">
               <button
                 type="button"
                 :class="{ active: quickTab === 'vowel' }"
                 :aria-pressed="quickTab === 'vowel'"
                 @click="quickTab = 'vowel'"
               >
-                元音
+                {{ t('research.main.ui.tabVowel') }}
               </button>
               <button
                 type="button"
@@ -7040,7 +7474,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="quickTab === 'consonant'"
                 @click="quickTab = 'consonant'"
               >
-                辅音
+                {{ t('research.main.ui.tabCons') }}
               </button>
               <button
                 type="button"
@@ -7048,7 +7482,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="quickTab === 'diacritic'"
                 @click="quickTab = 'diacritic'"
               >
-                附加符号
+                {{ t('research.main.ui.tabDiac') }}
               </button>
               <button
                 type="button"
@@ -7056,7 +7490,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="quickTab === 'tone'"
                 @click="quickTab = 'tone'"
               >
-                声调
+                {{ t('research.main.ui.tabTone') }}
               </button>
               <button
                 type="button"
@@ -7064,7 +7498,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="quickTab === 'prosody'"
                 @click="quickTab = 'prosody'"
               >
-                韵律
+                {{ t('research.main.ui.tabProsody') }}
               </button>
               <button
                 type="button"
@@ -7072,12 +7506,12 @@ onBeforeUnmount(() => {
                 :aria-pressed="quickTab === 'favorites'"
                 @click="quickTab = 'favorites'"
               >
-                收藏
+                {{ t('research.main.ui.tabFav') }}
               </button>
             </div>
           </div>
           <div class="rm-ipa-grid" @mouseleave="hoveredQuickIpa = null">
-            <span v-if="quickTab === 'favorites' && !filteredQuickIpa.length" class="rm-ipa-empty muted">可在完整音标表收藏此处支持的音标</span>
+            <span v-if="quickTab === 'favorites' && !filteredQuickIpa.length" class="rm-ipa-empty muted">{{ t('research.main.ui.favEmpty') }}</span>
             <template v-for="group in quickGroups" :key="group.label">
               <div v-if="quickGroups.length > 1" class="rm-manner">{{ group.label }}</div>
               <button
@@ -7112,14 +7546,14 @@ onBeforeUnmount(() => {
             >
               {{
                 displayQuickIpa.category === 'tone' || displayQuickIpa.category === 'prosody'
-                  ? '插入文本'
+                  ? t('research.main.ui.tagInsertText')
                   : displayQuickIpa.category === 'diacritic'
-                    ? (primarySelectedEntry ? '叠加符号' : '复制符号')
+                    ? (primarySelectedEntry ? t('research.main.ui.tagOverlay') : t('research.main.ui.tagCopy'))
                     : hoveredQuickIpa
-                      ? (primarySelectedEntry ? '点击替换' : '复制符号')
+                      ? (primarySelectedEntry ? t('research.main.ui.tagReplace') : t('research.main.ui.tagCopy'))
                       : quickSelectedKey === quickIpaKey(displayQuickIpa.symbol)
-                        ? '当前音素'
-                        : '快速预览'
+                        ? t('research.main.ui.curPhoneLbl')
+                        : t('research.main.ui.tagPreview')
               }}
             </span>
             <span
@@ -7134,8 +7568,8 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs"
               :title="displayQuickIpa.category === 'vowel'
-                ? `试听单元音 [${displayQuickIpa.symbol}]`
-                : `试听 [a${displayQuickIpa.symbol}a]`"
+                ? t('research.main.ui.auditionVowelTitle', { sym: displayQuickIpa.symbol })
+                : t('research.main.ui.auditionConsTitle', { sym: displayQuickIpa.symbol })"
               :aria-busy="quickAuditionBusy"
               :disabled="quickAuditionBusy"
               @click="auditionQuickIpa(displayQuickIpa)"
@@ -7161,13 +7595,13 @@ onBeforeUnmount(() => {
           <!-- Column 2: 2D/3D Interactive Vocal Tract Viewport + On-Demand 19-D Parameters Drawer -->
           <div class="panel rm-tract-panel" data-tour="main-tract" :style="{ width: `${tractPaneW}px` }">
             <div class="p-head">
-              <span>声道剖面</span>
+              <span>{{ t('research.main.ui.tractHead') }}</span>
               <div class="rm-head-acts">
                 <button v-if="displayedTractFrames?.length" type="button" class="btn xs"
                   :class="{ active: followImportedTract }" :aria-pressed="followImportedTract"
-                  title="按播放头查看当前音源的声道轨迹"
-                  @click="followImportedTract = !followImportedTract">{{ followingSynthesis ? '合成轨迹' : '录音轨迹' }}</button>
-                <span v-if="SPEAKER_OPTIONS.length <= 1" class="tree-tag mono" title="VTL 说话人解剖模型">
+                  :title="t('research.main.ui.followTrajTitle')"
+                  @click="followImportedTract = !followImportedTract">{{ followingSynthesis ? t('research.main.ui.synthTrajBtn') : t('research.main.ui.recTrajBtn') }}</button>
+                <span v-if="SPEAKER_OPTIONS.length <= 1" class="tree-tag mono" :title="t('research.main.ui.vtlModelTitle')">
                   {{ speakerModel }}
                 </span>
                 <CustomSelect
@@ -7175,17 +7609,17 @@ onBeforeUnmount(() => {
                   v-model="speakerModel"
                   :options="SPEAKER_OPTIONS"
                   size="xs"
-                  title="VTL 说话人解剖模型"
+                  :title="t('research.main.ui.vtlModelTitle')"
                   class="rm-spk-sel"
                 />
                 <button type="button" class="btn xs" :class="{ active: showLabels }" @click="showLabels = !showLabels">
-                  器官标注
+                  {{ t('research.main.ui.labelsBtn') }}
                 </button>
                 <button type="button" class="btn xs" :class="{ active: showTractGrid }" @click="showTractGrid = !showTractGrid">
-                  网格
+                  {{ t('research.main.ui.gridBtn') }}
                 </button>
                 <button type="button" class="btn xs" :disabled="!store.currentTractState.value" :class="{ active: showHead && store.currentTractState.value }" @click="showHead = !showHead">
-                  头部
+                  {{ t('research.main.ui.headBtn') }}
                 </button>
                 <button
                   type="button"
@@ -7193,20 +7627,20 @@ onBeforeUnmount(() => {
                   data-tour="main-inspector"
                   :class="{ active: tractParamsOpen }"
                   :aria-expanded="tractParamsOpen"
-                  title="展开或收起 19 维声道解剖精调滑杆（支持实时预览）"
+                  :title="t('research.main.ui.fineParamsTitle')"
                   @click="tractParamsOpen = !tractParamsOpen"
                 >
                   <IconSvg name="sliders" :size="11" />
-                  <span>精调参数</span>
+                  <span>{{ t('research.main.ui.fineParamsBtn') }}</span>
                 </button>
                 <button
                   type="button"
                   class="btn xs"
                   :disabled="followImportedTract || store.isPlaying.value"
-                  :title="primarySelectedEntry ? `恢复 [${primarySelectedEntry.seg.ipa}] 的标准 IPA 声道构型` : '恢复默认 [ə] 标准 IPA 声道构型'"
+                  :title="primarySelectedEntry ? t('research.main.ui.resetPhoneTitle', { ipa: primarySelectedEntry.seg.ipa }) : t('research.main.ui.resetSchwaTitle')"
                   @click="playheadScrubActive = false; resetSelectedPhonemePose()"
                 >
-                  复位
+                  {{ t('research.main.ui.resetBtn') }}
                 </button>
               </div>
             </div>
@@ -7233,10 +7667,10 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Plan A: On-Demand 19-D Articulatory Parameter Drawer inside Vocal Tract Card -->
-              <aside v-if="tractParamsOpen" class="rm-tract-params-drawer" aria-label="声道 19 维精调参数">
+              <aside v-if="tractParamsOpen" class="rm-tract-params-drawer" :aria-label="t('research.main.ui.paramsDrawerAria')">
                 <div class="rm-tract-params-head">
                   <span class="rm-tract-params-title">
-                    构型精调
+                    {{ t('research.main.ui.paramsDrawerHead') }}
                     <small v-if="primarySelectedEntry" class="mono ipa notranslate" translate="no">
                       [{{ primarySelectedEntry.seg.ipa }}]
                     </small>
@@ -7244,8 +7678,8 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="btn xs icon-only"
-                    aria-label="收起精调参数"
-                    title="收起精调参数"
+                    :aria-label="t('research.main.ui.closeParamsAria')"
+                    :title="t('research.main.ui.closeParamsAria')"
                     @click="tractParamsOpen = false"
                   >
                     <IconSvg name="close" :size="11" />
@@ -7254,7 +7688,7 @@ onBeforeUnmount(() => {
 
                 <div class="rm-tract-params-body">
                   <div v-if="followImportedTract" class="rm-tract-readonly-note">
-                    当前正在跟随轨迹预览，关闭上方「{{ followingSynthesis ? '合成轨迹' : '录音轨迹' }}」后可手动微调构型。
+                    {{ t('research.main.ui.followLockNote', { mode: followingSynthesis ? t('research.main.ui.synthTrajBtn') : t('research.main.ui.recTrajBtn') }) }}
                   </div>
                   <fieldset class="rm-tract-fieldset" :disabled="followImportedTract || store.isPlaying.value">
                     <div class="param-grid-2">
@@ -7273,7 +7707,7 @@ onBeforeUnmount(() => {
                     </div>
 
                     <details class="adv-box">
-                      <summary>其余 13 维精细解剖参数 (HX–TS3)</summary>
+                      <summary>{{ t('research.main.ui.extra13Summary') }}</summary>
                       <div class="param-grid-2" style="margin-top: 6px">
                         <CompactSlider
                           v-for="meta in extra13Meta"
@@ -7301,13 +7735,13 @@ onBeforeUnmount(() => {
                     @click="resetSelectedPhonemePose"
                   >
                     <IconSvg name="refresh" :size="11" />
-                    <span>{{ primarySelectedEntry ? `恢复 [${primarySelectedEntry.seg.ipa}] 标准构型` : '恢复默认 [ə] 标准构型' }}</span>
+                    <span>{{ primarySelectedEntry ? t('research.main.ui.resetPhoneBtn', { ipa: primarySelectedEntry.seg.ipa }) : t('research.main.ui.resetSchwaBtn') }}</span>
                   </button>
                 </div>
               </aside>
             </div>
 
-            <div class="rm-tract-foot" aria-label="声道构型实时发声与音标赋值">
+            <div class="rm-tract-foot" :aria-label="t('research.main.ui.tractFootAria')">
               <div class="rm-tract-audition-group">
                 <button
                   type="button"
@@ -7315,32 +7749,32 @@ onBeforeUnmount(() => {
                   :class="{ active: !tractAuditionVoiced }"
                   :aria-pressed="!tractAuditionVoiced"
                   :title="tractAuditionVoiced
-                    ? '当前调整的目标音为浊音（点击切为清音；清浊仅作用于当前调整的目标音，/aCa/ 前后的 [a] 始终保持浊音）'
-                    : '当前调整的目标音为清音（点击切为浊音；清浊仅作用于当前调整的目标音，/aCa/ 前后的 [a] 始终保持浊音）'"
+                    ? t('research.main.ui.voicedTip')
+                    : t('research.main.ui.voicelessTip')"
                   @click="tractAuditionVoiced = !tractAuditionVoiced"
                 >
-                  <span>{{ tractAuditionVoiced ? '浊' : '清' }}</span>
+                  <span>{{ tractAuditionVoiced ? t('research.main.ui.voicedShort') : t('research.main.ui.voicelessShort') }}</span>
                 </button>
                 <button
                   type="button"
                   class="btn xs"
                   :class="{ active: liveTractActive, primary: liveTractActive }"
                   :aria-pressed="liveTractActive"
-                  title="开启 VTL 2.4 实时持续发声，拖动声道器官或滑杆时声音同步连续变化（按 Esc 停止）"
+                  :title="t('research.main.ui.liveSustainTitle')"
                   @click="toggleLiveTractSound"
                 >
                   <IconSvg :name="liveTractActive ? 'stop' : 'volume'" :size="11" />
-                  <span>{{ liveTractActive ? '停止发声' : '持续发声' }}</span>
+                  <span>{{ liveTractActive ? t('research.main.ui.stopLiveSustain') : t('research.main.ui.startLiveSustain') }}</span>
                 </button>
               </div>
               <button
                 type="button"
                 class="btn xs rm-assign-pose-trigger"
-                title="将当前显示的声道构型写入指定构型方案的某个国际音标"
+                :title="t('research.main.ui.assignPoseTitle')"
                 @click="openAssignPoseModal"
               >
                 <IconSvg name="ipa" :size="11" />
-                <span>赋给音标</span>
+                <span>{{ t('research.main.ui.assignPoseBtn') }}</span>
               </button>
             </div>
           </div>
@@ -7351,21 +7785,21 @@ onBeforeUnmount(() => {
             :min="Math.min(340, Math.round(Math.max(640, upperPairWidth - 6) * 0.3))"
             :max="Math.max(340, Math.max(640, upperPairWidth - 6) - Math.min(440, Math.round(Math.max(640, upperPairWidth - 6) * 0.36)))"
             :default-value="Math.round(Math.max(640, upperPairWidth - 6) * 0.44)"
-            title="拖动调整声道剖面与声学分析宽度，双击恢复默认比例"
+            :title="t('research.main.ui.splitTractTitle')"
           />
 
           <!-- Column 3: 2x2 PTB Scientific Physics & Acoustic Vowel Space Quad (All 4 Expanded by Default) -->
           <div class="panel rm-trio-panel" data-tour="main-trio">
             <div class="p-head">
-              <span>声学分析 <small class="rm-source">{{ liveSnapshot ? importedTractParams ? followingSynthesis ? '合成构型' : '反演构型' : store.currentTractState.value ? '实时构型' : '参考样本' : '等待构型' }}</small></span>
+              <span>{{ t('research.main.ui.acousticsHead') }} <small class="rm-source">{{ liveSnapshot ? importedTractParams ? followingSynthesis ? t('research.main.ui.srcSynthPose') : t('research.main.ui.srcInvPose') : store.currentTractState.value ? t('research.main.ui.srcLivePose') : t('research.main.ui.srcRefSample') : t('research.main.ui.srcWaiting') }}</small></span>
               <div class="rm-head-acts">
                 <span class="mono metric-chip">
-                  {{ spectrumReadout.peaks.slice(0, 3).map((hz, i) => spectrumReadout.prefix + (i + 1) + ' ' + Math.round(hz)).join(' · ') || '暂无峰值' }}{{ spectrumReadout.peaks.length ? ' Hz' : '' }}
+                  {{ spectrumReadout.peaks.slice(0, 3).map((hz, i) => spectrumReadout.prefix + (i + 1) + ' ' + Math.round(hz)).join(' · ') || t('research.main.ui.noPeaks') }}{{ spectrumReadout.peaks.length ? ' Hz' : '' }}
                 </span>
                 <button
                   type="button"
                   class="btn xs mono"
-                  title="切换传递函数高频上限 (5 kHz / 8 kHz)"
+                  :title="t('research.main.ui.tfMaxFreqTitle')"
                   @click="hfMaxHz = hfMaxHz === 5000 ? 8000 : 5000"
                 >
                   {{ hfMaxHz / 1000 }} kHz
@@ -7373,7 +7807,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div class="acoustic-card-switches" role="group" aria-label="声学分析卡片">
+            <div class="acoustic-card-switches" role="group" :aria-label="t('research.main.ui.cardsAria')">
               <button
                 v-for="card in acousticCards"
                 :key="card.id"
@@ -7390,14 +7824,14 @@ onBeforeUnmount(() => {
                 class="btn xs acoustic-open-all"
                 :disabled="openAcousticCards.size === acousticCards.length"
                 @click="openAllAcousticCards"
-              >全部展开</button>
+              >{{ t('research.main.ui.expandAll') }}</button>
             </div>
             <div class="rm-trio-grid" :data-open-count="openAcousticCards.size" :style="{ '--acoustic-font-scale': acousticFontScale }">
-              <p v-if="!openAcousticCards.size" class="acoustic-empty muted">从上方选择要展开的卡片</p>
+              <p v-if="!openAcousticCards.size" class="acoustic-empty muted">{{ t('research.main.ui.cardsEmpty') }}</p>
               <!-- Quad 1 (Top-Left): PTB A(x) Vocal Tract Area Function -->
               <div v-if="openAcousticCards.has('area')" id="acoustic-area" class="trio-card sci-plane acoustic-plot">
                 <div class="trio-hdr">
-                  <span class="trio-lbl">A(x) 声道面积函数</span>
+                  <span class="trio-lbl">{{ t('research.main.ui.areaLbl') }}</span>
                   <span v-if="effectiveAminCm2 !== null && activeSectionPosCm !== null" class="mono trio-val" :class="{ danger: effectiveAminCm2 < 0.16 }">
                     Amin {{ effectiveAminCm2.toFixed(2) }} cm² · @{{ activeSectionPosCm.toFixed(1) }}cm
                   </span>
@@ -7406,55 +7840,55 @@ onBeforeUnmount(() => {
                   <canvas
                     ref="areaCanvasRef"
                     class="quad-canvas quad-area-canvas"
-                    title="点击或拖拽可实时扫描声道截面位置 · 双击恢复自动追踪 Amin（实线=几何面积 · 虚线=声学修正管）"
+                    :title="t('research.main.ui.areaCanvasTitle')"
                     @pointerdown="onAreaPointerDown"
                     @dblclick="userPinnedSection = false; drawAllPhysicsQuadCharts()"
                   />
                 </div>
                 <div v-if="areaSummary" class="quad-legend">
-                  <span><i class="key-line" />几何面积</span>
-                  <span><i class="key-line dashed" />声学管</span>
+                  <span><i class="key-line" />{{ t('research.main.ui.legGeomArea') }}</span>
+                  <span><i class="key-line dashed" />{{ t('research.main.ui.legAcTube') }}</span>
                 </div>
               </div>
 
               <!-- Quad 2 (Top-Right): PTB H(f) Model Transfer Function -->
               <div v-if="openAcousticCards.has('transfer')" id="acoustic-transfer" class="trio-card sci-plane acoustic-plot">
                 <div class="trio-hdr">
-                  <span class="trio-lbl">H(f) 声道传递函数</span>
+                  <span class="trio-lbl">{{ t('research.main.ui.tfLbl') }}</span>
                   <span class="trio-legend-tag">
-                    {{ lipFront.nasalOpen ? '鼻腔耦合' : '模型传递函数' }}
+                    {{ lipFront.nasalOpen ? t('research.main.ui.nasalCoupled') : t('research.main.ui.modelTf') }}
                   </span>
                 </div>
                 <div class="quad-stage">
-                  <canvas ref="spectrumCanvasRef" class="quad-canvas" aria-label="声道传递函数" />
+                  <canvas ref="spectrumCanvasRef" class="quad-canvas" :aria-label="t('research.main.card.tfTitle')" />
                 </div>
-                <div class="quad-legend" aria-label="声道传递函数图例">
-                  <span title="软腭闭合时的口腔声道共振峰 (F1, F2…)"><i class="key-line dashed key-formant" />F 共振峰</span>
-                  <span title="口鼻耦合时的声道传递谱峰 (P1, P2…)"><i class="key-line dashed key-nasal-peak" />P 鼻耦合峰</span>
-                  <span title="鼻腔或旁支声腔耦合引入的反共振零点 (Z1, Z2…)"><i class="key-line dashed key-zero" />Z 反共振峰</span>
+                <div class="quad-legend" :aria-label="t('research.main.ui.tfLegendAria')">
+                  <span :title="t('research.main.ui.legFormantTitle')"><i class="key-line dashed key-formant" />{{ t('research.main.ui.legFormant') }}</span>
+                  <span :title="t('research.main.ui.legNasalTitle')"><i class="key-line dashed key-nasal-peak" />{{ t('research.main.ui.legNasal') }}</span>
+                  <span :title="t('research.main.ui.legZeroTitle')"><i class="key-line dashed key-zero" />{{ t('research.main.ui.legZero') }}</span>
                 </div>
               </div>
 
               <!-- Quad 3 (Bottom-Left): PTB Transverse Cross-Section & Real Frontal Lip Contour -->
               <div v-if="openAcousticCards.has('section')" id="acoustic-section" class="trio-card sci-plane acoustic-plot">
                 <div class="trio-hdr">
-                  <span class="trio-lbl">横截面 &amp; 正面唇形</span>
+                  <span class="trio-lbl">{{ t('research.main.ui.secHead') }}</span>
                   <span v-if="liveSnapshot?.nasal" class="quad-nasal-pill" :class="{ open: lipFront.nasalOpen }">
-                    {{ lipFront.nasalOpen ? `鼻腔连通 ${lipFront.portAreaCm2.toFixed(2)} cm²` : '软腭闭塞' }}
+                    {{ lipFront.nasalOpen ? t('research.main.ui.velumOpen', { area: lipFront.portAreaCm2.toFixed(2) }) : t('research.main.ui.velumClosed') }}
                   </span>
                 </div>
                 <div v-if="liveSnapshot?.airway_sections?.length || lipFront.isRealMesh" class="quad-sec-lip-grid">
                   <div class="quad-sec-box">
-                    <canvas ref="sectionCanvasRef" class="quad-canvas" aria-label="模型声道横截面" />
+                    <canvas ref="sectionCanvasRef" class="quad-canvas" :aria-label="t('research.main.ui.secCanvasAria')" />
                     <template v-if="!importedTractParams">
-                      <button v-for="(handle,n) in sideHandles" :key="n" type="button" class="side-grip" :style="{left:handle.x+'px',top:handle.y+'px'}" :aria-label="'拖动舌侧缘 '+handle.key" :title="handle.key+' · 上下拖动舌侧缘'" @pointerdown="dragCrossHandle($event,handle.key)" />
+                      <button v-for="(handle,n) in sideHandles" :key="n" type="button" class="side-grip" :style="{left:handle.x+'px',top:handle.y+'px'}" :aria-label="t('research.main.ui.sideGripAria', { key: handle.key })" :title="t('research.main.ui.sideGripTitle', { key: handle.key })" @pointerdown="dragCrossHandle($event,handle.key)" />
                     </template>
                     <span v-if="sectionStatus.available && sectionStatus.open" class="quad-mini-tag mono">
                       {{ sectionStatus.areaCm2.toFixed(2) }} cm²
                     </span>
                   </div>
                   <div class="quad-lip-box">
-                    <svg v-if="lipFront.isRealMesh" class="quad-lip-svg" role="img" aria-label="模型正面唇形" :viewBox="lipFront.viewBox" preserveAspectRatio="xMidYMid meet">
+                    <svg v-if="lipFront.isRealMesh" class="quad-lip-svg" role="img" :aria-label="t('research.main.ui.lipSvgAria')" :viewBox="lipFront.viewBox" preserveAspectRatio="xMidYMid meet">
                       <path
                         :d="lipFront.outerPath"
                         fill="color-mix(in srgb, var(--anatomy-lip) 58%, var(--chart-panel))"
@@ -7468,49 +7902,49 @@ onBeforeUnmount(() => {
                         stroke-width="0.15"
                       />
                       <template v-if="!importedTractParams">
-                        <g v-for="side in [-1,1]" :key="side" class="lip-grip" :aria-label="side===-1?'调整左唇角宽度':'调整右唇角宽度'"
+                        <g v-for="side in [-1,1]" :key="side" class="lip-grip" :aria-label="side===-1?t('research.main.ui.lipLeftAria'):t('research.main.ui.lipRightAria')"
                           @pointerdown="dragCrossHandle($event,'lip_width',side)">
                           <circle :cx="side*lipFront.cornerZ" cy="0" r="0.28" fill="transparent" aria-hidden="true" />
                           <circle :cx="side*lipFront.cornerZ" cy="0" r="0.11" fill="var(--panel)" stroke="var(--teal)" stroke-width="0.05" />
                         </g>
                       </template>
                     </svg>
-                    <span v-else class="rm-no-section">暂无唇形网格</span>
+                    <span v-else class="rm-no-section">{{ t('research.main.ui.noLipMesh') }}</span>
                     <span v-if="lipFront.isRealMesh" class="quad-mini-tag mono">
-                      唇宽 {{ (liveSnapshot?.lip_width ?? store.currentTractExtras.value.lip_width).toFixed(2) }}×
+                      {{ t('research.main.ui.lipWidthVal', { val: (liveSnapshot?.lip_width ?? store.currentTractExtras.value.lip_width).toFixed(2) }) }}
                     </span>
                   </div>
                 </div>
-                <div v-else class="rm-no-section">暂无横截面或正面唇形数据</div>
+                <div v-else class="rm-no-section">{{ t('research.main.ui.noSecData') }}</div>
               </div>
 
               <!-- Quad 4 (Bottom-Right): PTB Acoustic Vowel Space -->
               <div v-if="openAcousticCards.has('vowel')" id="acoustic-vowel" class="trio-card sci-plane acoustic-plot">
                 <div class="trio-hdr vowel-card-header">
-                  <span class="trio-lbl">声学元音图</span>
+                  <span class="trio-lbl">{{ t('research.main.card.vowelTitle') }}</span>
                   <div class="rm-head-acts vowel-card-controls">
                     <CustomSelect
                       v-model="vowelReferenceMode"
                       :options="vowelSourceOptions"
                       size="xs"
-                      aria-label="元音图参考来源"
-                      title="原音实测使用 Praat Burg，构型 H(f) 使用 TextGrid 核心区逐帧声道传递函数"
+                      :aria-label="t('research.main.ui.vowelSrcAria')"
+                      :title="t('research.main.ui.vowelSrcTitle')"
                       class="vowel-source-sel"
                     />
                     <CustomSelect
                       v-model="vowelCoordinateScale"
                       :options="vowelScaleOptions"
                       size="xs"
-                      aria-label="元音图坐标刻度"
-                      title="F1 与 F2 的间距，可在线性和对数之间切换"
+                      :aria-label="t('research.main.ui.vowelScaleAria')"
+                      :title="t('research.main.ui.vowelScaleTitle')"
                       class="vowel-scale-sel"
                     />
                     <button
                       v-if="manualVowelAxes"
                       type="button"
                       class="btn xs icon-only quad-reset"
-                      aria-label="复位声学元音图坐标范围"
-                      title="复位声学元音图坐标范围"
+                      :aria-label="t('research.main.ui.vowelResetAria')"
+                      :title="t('research.main.ui.vowelResetAria')"
                       @click="resetVowelView"
                     >
                       <IconSvg name="refresh" :size="10" />
@@ -7521,8 +7955,8 @@ onBeforeUnmount(() => {
                   <canvas
                     ref="vowelCanvasRef"
                     class="quad-canvas quad-vowel-canvas"
-                    :aria-label="(vowelReferenceMode === 'transfer' ? '当前解剖模型的逐帧声道传递峰' : '原音实测元音') + (vowelCoordinateScale === 'logarithmic' ? '，对数坐标' : '，线性坐标')"
-                    :title="vowelHover ? vowelHover.name : '悬停查看数据来源 · 滚轮缩放 · 拖动平移 · 双击复位'"
+                    :aria-label="(vowelReferenceMode === 'transfer' ? t('research.main.ui.vowelCanvasTransfer') : t('research.main.ui.vowelCanvasRecorded')) + (vowelCoordinateScale === 'logarithmic' ? t('research.main.ui.vowelCanvasLog') : t('research.main.ui.vowelCanvasLin'))"
+                    :title="vowelHover ? vowelHover.name : t('research.main.ui.vowelHoverHint')"
                     @wheel.prevent="onVowelWheel"
                     @pointerdown="onVowelPointerDown"
                     @pointermove="onVowelHover"
@@ -7533,34 +7967,34 @@ onBeforeUnmount(() => {
                     <strong class="ipa notranslate" translate="no">
                       {{ formatVowelChartLabel(vowelHover.symbol) }}
                       <small class="vowel-lip-tag" :class="isRoundedVowelSymbol(vowelHover.symbol) ? 'rounded' : 'unrounded'">
-                        {{ isRoundedVowelSymbol(vowelHover.symbol) ? '圆唇' : '不圆唇' }}
+                        {{ isRoundedVowelSymbol(vowelHover.symbol) ? t('research.main.ui.rounded') : t('research.main.ui.unrounded') }}
                       </small>
                     </strong>
                     <span class="mono">F1 · F2 {{ Math.round(vowelHover.f1) }} / {{ Math.round(vowelHover.f2) }} Hz</span>
-                    <span>{{ vowelHover.source === 'recorded' ? 'Praat Burg 实测' : vowelHover.source === 'transfer'
-                      ? 'VTL H(f) 核心区中位数' : '套装单帧构型 H(f)' }} · {{ vowelHover.name }}</span>
+                    <span>{{ vowelHover.source === 'recorded' ? t('research.main.ui.srcBurg') : vowelHover.source === 'transfer'
+                      ? t('research.main.ui.srcVtlMed') : t('research.main.ui.srcSetPose') }} · {{ vowelHover.name }}</span>
                   </div>
                 </div>
                 <div class="quad-legend vowel-legend" :data-measured="measuredVowelCount" :data-transfer="transferVowelCount"
                   :data-nasal="nasalVowelCount" :data-pose="savedPoseVowelCount"
                   :data-speaker="vowelReferenceMode === 'transfer' ? speakerModel : undefined">
-                  <span v-if="vowelReferenceLoading">正在读取元音参考…</span>
+                  <span v-if="vowelReferenceLoading">{{ t('research.main.ui.loadingVowelRef') }}</span>
                   <span v-else-if="vowelReferenceError">{{ vowelReferenceError }}</span>
                   <template v-else>
-                    <span v-if="vowelReferences.length" title="不圆唇元音高斯峰值"><i class="key-gauss unrounded" />不圆唇</span>
-                    <span v-if="vowelReferences.length" title="圆唇元音高斯峰值"><i class="key-gauss rounded" />圆唇</span>
-                    <span v-if="transferVowelCount" title="各元音核心区的第一、第二稳定传递峰中位数">
-                      {{ speakerModel }} · 65 截面 · {{ transferVowelCount }}
+                    <span v-if="vowelReferences.length" :title="t('research.main.ui.legUnroundedTitle')"><i class="key-gauss unrounded" />{{ t('research.main.ui.unrounded') }}</span>
+                    <span v-if="vowelReferences.length" :title="t('research.main.ui.legRoundedTitle')"><i class="key-gauss rounded" />{{ t('research.main.ui.rounded') }}</span>
+                    <span v-if="transferVowelCount" :title="t('research.main.ui.legTransferTitle')">
+                      {{ t('research.main.ui.legTransferStat', { spk: speakerModel, count: transferVowelCount }) }}
                     </span>
-                    <span v-if="measuredVowelCount">原音 Burg {{ measuredVowelCount }}</span>
-                    <span v-if="savedPoseVowelCount">套装构型 {{ savedPoseVowelCount }}</span>
-                    <span v-if="vowelOmissions.annotation" :title="'缺可用 TextGrid 元音边界'">缺标注 {{ vowelOmissions.annotation }}</span>
-                    <span v-if="vowelOmissions.track">缺轨 {{ vowelOmissions.track }}</span>
-                    <span v-if="vowelOmissions.peaks">缺稳定峰 {{ vowelOmissions.peaks }}</span>
-                    <span v-if="vowelOmissions.invalid">构型无效 {{ vowelOmissions.invalid }}</span>
-                    <span v-if="vowelOmissions.unlinked">无关联原音 {{ vowelOmissions.unlinked }}</span>
-                    <span v-if="!vowelReferences.length && !Object.values(vowelOmissions).some(Boolean)">暂无参考元音</span>
-                    <span v-if="vowelCurrentInView"><i class="key-live" />当前构型</span>
+                    <span v-if="measuredVowelCount">{{ t('research.main.ui.legBurgStat', { count: measuredVowelCount }) }}</span>
+                    <span v-if="savedPoseVowelCount">{{ t('research.main.ui.legPoseStat', { count: savedPoseVowelCount }) }}</span>
+                    <span v-if="vowelOmissions.annotation" :title="t('research.main.ui.omitAnnotTitle')">{{ t('research.main.ui.omitAnnot', { count: vowelOmissions.annotation }) }}</span>
+                    <span v-if="vowelOmissions.track">{{ t('research.main.ui.omitTrack', { count: vowelOmissions.track }) }}</span>
+                    <span v-if="vowelOmissions.peaks">{{ t('research.main.ui.omitPeaks', { count: vowelOmissions.peaks }) }}</span>
+                    <span v-if="vowelOmissions.invalid">{{ t('research.main.ui.omitInvalid', { count: vowelOmissions.invalid }) }}</span>
+                    <span v-if="vowelOmissions.unlinked">{{ t('research.main.ui.omitUnlinked', { count: vowelOmissions.unlinked }) }}</span>
+                    <span v-if="!vowelReferences.length && !Object.values(vowelOmissions).some(Boolean)">{{ t('research.main.ui.noVowelRefs') }}</span>
+                    <span v-if="vowelCurrentInView"><i class="key-live" />{{ t('research.main.ui.legCurrentPose') }}</span>
                   </template>
                 </div>
               </div>
@@ -7580,9 +8014,9 @@ onBeforeUnmount(() => {
       />
 
       <!-- Lower Deck: 100% Full-Width G2P Compile Bar & Multi-Track Timeline -->
-      <section class="rm-dock" data-tour="main-timeline" :style="{ height: `${dockHeight}px` }" aria-label="多轨标注">
+      <section class="rm-dock" data-tour="main-timeline" :style="{ height: `${dockHeight}px` }" :aria-label="t('research.main.ui.dockAria')">
         <div class="panel rm-timeline-g2p-bar" data-tour="main-g2p-bar">
-          <div class="rm-timeline-transport" role="group" aria-label="时间轴状态与播放">
+          <div class="rm-timeline-transport" role="group" :aria-label="t('research.main.ui.transportAria')">
             <span
               class="rm-synth-status-badge"
               :class="synthStatusState"
@@ -7594,11 +8028,11 @@ onBeforeUnmount(() => {
               <span>{{ synthStatusText }}</span>
             </span>
 
-            <button type="button" class="btn xs primary" data-tour="main-play-btn" :aria-label="store.isPlaying.value ? '停止时间轴播放' : '播放标注时间轴'"
-              :title="'点击自动合成（若待合成）并播放 · ' + annotationAudioLabel" :disabled="annotationSynthesizing && !store.isPlaying.value"
+            <button type="button" class="btn xs primary" data-tour="main-play-btn" :aria-label="store.isPlaying.value ? t('research.main.ui.stopTimelineAria') : t('research.main.ui.playTimelineAria')"
+              :title="t('research.main.ui.playBtnTitle', { src: annotationAudioLabel })" :disabled="annotationSynthesizing && !store.isPlaying.value"
               @click="toggleTransportPlay">
               <IconSvg :name="store.isPlaying.value ? 'stop' : 'play'" :size="12" />
-              <span>{{ store.isPlaying.value ? '停止' : '播放' }}</span>
+              <span>{{ store.isPlaying.value ? t('research.main.ui.stopBtn') : t('research.main.ui.playBtn') }}</span>
             </button>
 
             <!-- Consolidated Recording Source Switcher (raw / denoised / edited / resynthesis) -->
@@ -7606,8 +8040,8 @@ onBeforeUnmount(() => {
               v-if="loadedAnnotationRecording"
               class="seg rm-playback-src-seg"
               role="group"
-              aria-label="录音与重合成音源切换"
-              title="切换原始录音、DPDFNet 降噪录音、编辑音频或分段规整重合成语音"
+              :aria-label="t('research.main.ui.srcToggleAria')"
+              :title="t('research.main.ui.srcToggleTitle')"
             >
               <button
                 type="button"
@@ -7615,7 +8049,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="annotationPlaybackSource === 'recording' && !loadedAnnotationRecording.denoised"
                 @click="showRecordingVersion(false)"
               >
-                原音
+                {{ t('research.main.ui.srcRawBtn') }}
               </button>
               <button
                 type="button"
@@ -7624,7 +8058,7 @@ onBeforeUnmount(() => {
                 :disabled="isDenoising"
                 @click="denoiseAnnotationRecording"
               >
-                {{ isDenoising ? '降噪中…' : 'DPDFNet 降噪' }}
+                {{ isDenoising ? t('research.main.ui.denoisingBtn') : t('research.main.ui.srcDenoiseBtn') }}
               </button>
               <button
                 v-if="store.editedAnnotationAudio.value"
@@ -7633,7 +8067,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="isEditedRecordingActive"
                 @click="showEditedRecording"
               >
-                编辑音频
+                {{ t('research.main.ui.srcEditedBtn') }}
               </button>
               <button
                 type="button"
@@ -7641,7 +8075,7 @@ onBeforeUnmount(() => {
                 :aria-pressed="annotationPlaybackSource === 'synthesis'"
                 @click="showSynthesizedRecording"
               >
-                重合成{{ hasEditedReconstructedSource && !hasSynthesizedRecording ? ' *' : '' }}
+                {{ t('research.main.ui.srcResynthBtn') }}{{ hasEditedReconstructedSource && !hasSynthesizedRecording ? ' *' : '' }}
               </button>
             </div>
 
@@ -7651,12 +8085,12 @@ onBeforeUnmount(() => {
               class="btn xs rm-reconstruct-action"
               :disabled="reconstructingTimeline"
               :title="loadedAnnotationRecording.uploadedTextGrid
-                ? `沿用已上传的 ${loadedAnnotationRecording.uploadedTextGridName ?? 'TextGrid'} 边界直接提取 50Hz 声道重建轨迹`
-                : '提取 50Hz 声道重建轨迹并执行参考文本音素对齐'"
+                ? t('research.main.ui.reconBtnKeepTg', { name: loadedAnnotationRecording.uploadedTextGridName ?? 'TextGrid' })
+                : t('research.main.ui.reconBtnAlign')"
               @click="onClickReconstructAndAlign"
             >
               <IconSvg name="reconstruct" :size="12" />
-              <span>{{ reconstructingTimeline ? '重建对齐中…' : '声道重建并对齐' }}</span>
+              <span>{{ reconstructingTimeline ? t('research.main.ui.reconBtnBusy') : t('research.main.ui.reconBtn') }}</span>
             </button>
           </div>
 
@@ -7668,8 +8102,8 @@ onBeforeUnmount(() => {
               type="text"
               class="inp rm-g2p-inp notranslate"
               translate="no"
-              placeholder="输入文本、用【汉语】【英语】【日语】【韩语】【粤语】【古汉语】或方言名切词典，或写 [IPA] 与 {VoQS}"
-              title="支持【汉语】【英语】【日语】【韩语】【粤语】【古汉语】、20 套古音/方言及自定义词典；[IPA] 内 . 与空格为 0 ms 音节界、‿ 强制连读、(.) 80 ms 短停顿、|/(..) 180 ms、‖/(...) 350 ms、(0.5s) 定时停顿；{VoQS ...} 切换发声态"
+              :placeholder="t('research.main.ui.textInputPh')"
+              :title="t('research.main.ui.textInputTitle')"
               @keydown.enter="onUserCompileG2pToTrack"
             />
           </div>
@@ -7681,8 +8115,8 @@ onBeforeUnmount(() => {
             :class="{ active: syntaxMenuOpen }"
             aria-haspopup="dialog"
             :aria-expanded="syntaxMenuOpen"
-            aria-label="输入语法与韵律规则"
-            title="查看输入语法、停顿时长、词典触发词与韵律优先级"
+            :aria-label="t('research.main.ui.syntaxBtnAria')"
+            :title="t('research.main.ui.syntaxBtnTitle')"
             @click="toggleSyntaxMenu"
           >
             <IconSvg name="help" :size="11" />
@@ -7708,21 +8142,21 @@ onBeforeUnmount(() => {
             :model-value="speechRate"
             :options="speechRateOptions"
             size="xs"
-            aria-label="合成语速"
-            title="选择语速倍数（0.2×–3.0×，步进 0.1×），切换后立即缩放当前合成轨时长，并在编译入轨时作用于神经韵律与规则合成"
+            :aria-label="t('research.main.ui.rateAria')"
+            :title="t('research.main.ui.rateTitle')"
             @update:model-value="(val) => { const n = Number(val); if (Number.isFinite(n)) speechRate = n; }"
           />
 
           <div
             class="rm-timing-control"
-            title="为所有送气音（带 ʰ/ʱ 的塞音、塞擦音等）和擦音设置最小时长（ms）或最小音节比例（%），默认关闭"
+            :title="t('research.main.ui.floorBoxTitle')"
           >
             <CustomSelect
               :model-value="speechConsonantFloor.mode"
-              :options="CONSONANT_FLOOR_MODE_OPTIONS"
+              :options="consonantFloorModeOptions"
               size="xs"
               class="rm-consonant-floor-sel"
-              aria-label="送气音与擦音下限模式"
+              :aria-label="t('research.main.ui.floorModeAria')"
               @update:model-value="updateSpeechConsonantFloorMode"
             />
             <template v-if="speechConsonantFloor.mode !== 'off'">
@@ -7732,7 +8166,7 @@ onBeforeUnmount(() => {
                 :min="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
                 :max="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
                 :step="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
-                :aria-label="speechConsonantFloor.mode === 'min_ms' ? '送气音与擦音最小时长（毫秒）' : '送气音与擦音最小比例（百分比）'"
+                :aria-label="speechConsonantFloor.mode === 'min_ms' ? t('research.main.ui.floorMsAria') : t('research.main.ui.floorPctAria')"
                 class="inp rm-timing-inp mono"
                 @change="updateSpeechConsonantFloorValue"
               />
@@ -7743,8 +8177,8 @@ onBeforeUnmount(() => {
           <div
             class="rm-timing-control"
             :title="equalSyllableDuration.enabled
-              ? `等时长已开启：基准 ${equalSyllableDuration.baseMs} ms（当前 ${speechRate.toFixed(1)}× 语速下约每字 ${effectiveEqualSyllableTargetMs} ms），保留原停顿`
-              : '强制让所有字/音节时长相同（默认关闭；按基准字长随语速缩放，保留原停顿）'"
+              ? t('research.main.ui.equalOnTitle', { base: equalSyllableDuration.baseMs, rate: speechRate.toFixed(1), eff: effectiveEqualSyllableTargetMs })
+              : t('research.main.ui.equalOffTitle')"
           >
             <button
               type="button"
@@ -7754,7 +8188,7 @@ onBeforeUnmount(() => {
               @click="toggleEqualSyllableDuration"
             >
               <IconSvg name="clock" :size="11" />
-              <span>等时长</span>
+              <span>{{ t('research.main.ui.equalBtn') }}</span>
             </button>
             <template v-if="equalSyllableDuration.enabled">
               <input
@@ -7763,24 +8197,38 @@ onBeforeUnmount(() => {
                 :min="EQUAL_SYLLABLE_BASE_MS_RANGE.min"
                 :max="EQUAL_SYLLABLE_BASE_MS_RANGE.max"
                 :step="EQUAL_SYLLABLE_BASE_MS_RANGE.step"
-                aria-label="等时长基准字长（1.0× 语速毫秒）"
+                :aria-label="t('research.main.ui.equalBaseAria')"
                 class="inp rm-timing-inp mono"
                 @change="updateEqualSyllableBaseMs"
               />
               <span class="rm-timing-unit mono">ms</span>
             </template>
           </div>
-          <button v-if="hasKanaPlaceholders" type="button" class="btn xs" @click="convertLegacyKana">假名转 IPA</button>
+          <button
+            ref="batchPhoneBtnRef"
+            type="button"
+            class="btn xs rm-pbatch-trigger"
+            :class="{ active: batchPhoneMenuOpen }"
+            :disabled="!batchableClipSyllableCount"
+            :aria-expanded="batchPhoneMenuOpen"
+            aria-haspopup="dialog"
+            :title="t('research.pbatch.btnTitle')"
+            @click="toggleBatchPhoneMenu"
+          >
+            <IconSvg name="wand" :size="11" />
+            <span>{{ hasMultiBatchSelection ? t('research.pbatch.btnSelection') : t('research.pbatch.btn') }}</span>
+          </button>
+          <button v-if="hasKanaPlaceholders" type="button" class="btn xs" @click="convertLegacyKana">{{ t('research.main.ui.kanaToIpaBtn') }}</button>
           <button type="button" class="btn xs primary" :disabled="compilingText" @click="onUserCompileG2pToTrack">
             <IconSvg name="send" :size="11" />
-            <span>{{ compilingText ? '编译中…' : '编译入轨' }}</span>
+            <span>{{ compilingText ? t('research.main.ui.compilingBtn') : t('research.main.ui.compileBtn') }}</span>
           </button>
         </div>
 
-        <div v-if="activeDictionaryEntryTarget" class="rm-dict-edit-banner" role="region" aria-label="词条编辑快捷回存">
+        <div v-if="activeDictionaryEntryTarget" class="rm-dict-edit-banner" role="region" :aria-label="t('research.main.ui.dictBannerAria')">
           <div class="rm-dict-edit-info">
             <IconSvg name="book" :size="12" />
-            <span>正在编辑词条</span>
+            <span>{{ t('research.main.ui.editingEntry') }}</span>
             <strong>{{ activeDictionaryEntryTarget.sourceName }} · {{ activeDictionaryEntryTarget.word }}</strong>
             <span v-if="currentEntryDurationLabel" class="muted mono">{{ currentEntryDurationLabel }}</span>
           </div>
@@ -7789,28 +8237,28 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs primary"
               :disabled="!activeClip || !activeClip.syllable_order.length"
-              title="将当前整条时间轴的 IPA、基频趋势、音节与音素时间比例及构型保存到词条"
+              :title="t('research.main.ui.saveEntryTitle')"
               @click="handleSaveCurrentEntry"
             >
-              存当前条目
+              {{ t('research.main.ui.saveEntryBtn') }}
             </button>
             <button
               type="button"
               class="btn xs"
               :disabled="!currentLexiconSelection"
-              title="将当前选中单个音节的 IPA、基频趋势、音素时间比例及构型保存到词典"
+              :title="t('research.main.ui.saveSylTitle')"
               @click="saveCurrentSyllableToPersonalLexicon"
             >
-              存当前音节
+              {{ t('research.main.ui.saveSylBtn') }}
             </button>
             <button type="button" class="btn xs" @click="returnToDictionaryManager">
-              返回词典
+              {{ t('research.main.ui.backDictBtn') }}
             </button>
             <button
               type="button"
               class="btn xs icon-only"
-              aria-label="结束词条回存关联"
-              title="结束词条回存关联"
+              :aria-label="t('research.main.ui.unlinkEntryAria')"
+              :title="t('research.main.ui.unlinkEntryAria')"
               @click="activeDictionaryEntryTarget = null"
             >
               <IconSvg name="close" :size="11" />
@@ -7819,9 +8267,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="rm-track-transcription">
-          <label for="rm-track-ipa">轨道音标</label>
+          <label for="rm-track-ipa">{{ t('research.main.ui.trackIpaLbl') }}</label>
           <input id="rm-track-ipa" class="inp ipa notranslate" translate="no" readonly :value="trackTranscription"
-            placeholder="编译入轨后显示，随音素编辑同步" />
+            :placeholder="t('research.main.ui.trackIpaPh')" />
           <span v-if="activeClip && trackTranscription" class="mono">{{ ((activeClip.end_smp - activeClip.start_smp) / SAMPLE_RATE_HZ).toFixed(2) }} s</span>
           <button
             v-if="activeClip && lastCompileProsody"
@@ -7834,10 +8282,10 @@ onBeforeUnmount(() => {
             <IconSvg :name="lastCompileProsody.icon" :size="10" />
             <span>{{ lastCompileProsody.label }}</span>
           </button>
-          <button v-if="hasDraft" type="button" class="btn xs" :disabled="copyingDraft" @click="copyDraftNotation">{{ copyingDraft ? '转写中…' : '复制输入音标' }}</button>
-          <button type="button" class="btn xs" :disabled="!trackTranscription" @click="copyTrackTranscription">复制轨道 [IPA]</button>
-          <button type="button" class="btn xs" title="保存构型、节奏和音段时长，下次可继续编辑" @click="saveSynthesisProject">保存工程</button>
-          <button type="button" class="btn xs" title="载入已保存的 .vcproj 工程" @click="projectInput?.click()">打开工程</button>
+          <button v-if="hasDraft" type="button" class="btn xs" :disabled="copyingDraft" @click="copyDraftNotation">{{ copyingDraft ? t('research.main.ui.transcribingBtn') : t('research.main.ui.copyInputIpa') }}</button>
+          <button type="button" class="btn xs" :disabled="!trackTranscription" @click="copyTrackTranscription">{{ t('research.main.ui.copyTrackIpa') }}</button>
+          <button type="button" class="btn xs" :title="t('research.main.ui.saveProjTitle')" @click="saveSynthesisProject">{{ t('research.main.ui.saveProjBtn') }}</button>
+          <button type="button" class="btn xs" :title="t('research.main.ui.openProjTitle')" @click="projectInput?.click()">{{ t('research.main.ui.openProjBtn') }}</button>
           <input ref="projectInput" type="file" accept=".vcproj,.json" class="hidden"
             @change="(e) => { const el = e.target as HTMLInputElement; if (el.files?.length) void loadFilesOntoTimeline(Array.from(el.files)); el.value = ''; }" />
         </div>
@@ -7855,7 +8303,7 @@ onBeforeUnmount(() => {
                 @update:model-value="(v) => { dialectChoices[token.key] = Number(v); }"
               />
             </label>
-            <span v-else-if="!token.readings.length" class="muted">未收录 {{ token.text }}</span>
+            <span v-else-if="!token.readings.length" class="muted">{{ t('research.main.ui.unlistedTok', { text: token.text }) }}</span>
           </template>
         </div>
         <div v-else-if="!selectedDictionary && missingHistoricalReview.length > 0" class="rm-dialect-review rm-missing-review" role="status">
@@ -7875,6 +8323,7 @@ onBeforeUnmount(() => {
             @save-dictionary="saveCurrentSyllableToPersonalLexicon"
             @playhead-scrub="onTimelinePlayheadScrub"
             @phoneme-focus="onTimelinePhonemeFocus"
+            @selection-change="timelineSelectedSyllableIds = $event"
           />
         </div>
       </section>
@@ -7889,21 +8338,21 @@ onBeforeUnmount(() => {
         class="rm-dict-popover panel"
         :style="dictMenuStyle"
         role="dialog"
-        aria-label="词典管理"
+        :aria-label="t('research.main.dictBtn')"
       >
         <div class="rm-dict-pop-head">
-          <strong>词典管理</strong>
+          <strong>{{ t('research.main.dictBtn') }}</strong>
           <div class="rm-dict-head-actions">
             <button
               type="button"
               class="btn xs"
-              title="前往发音词典管理页编辑词条与方括号调用方式"
+              :title="t('research.main.ui.openDictMgrTitle')"
               @click="dictMenuOpen = false; openPronunciationDictionaryManager()"
             >
               <IconSvg name="external-link" :size="11" />
-              <span>发音词典管理</span>
+              <span>{{ t('research.main.ui.openDictMgrBtn') }}</span>
             </button>
-            <button type="button" class="btn xs icon-only" aria-label="关闭词典管理" @click="dictMenuOpen = false">
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.main.ui.closeDictMenuAria')" @click="dictMenuOpen = false">
               <IconSvg name="close" :size="11" />
             </button>
           </div>
@@ -7911,8 +8360,8 @@ onBeforeUnmount(() => {
 
         <div v-if="pinnedQuickItems.length" class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>常用 / 已固定</span>
-            <span class="muted">点选插入【…】或切换</span>
+            <span>{{ t('research.main.ui.pinnedSecHead') }}</span>
+            <span class="muted">{{ t('research.main.ui.pinnedSecHint') }}</span>
           </div>
           <div class="rm-dict-tag-chips">
             <button
@@ -7931,7 +8380,7 @@ onBeforeUnmount(() => {
         <!-- Save Current Synthesis State (Entry vs Syllable) -->
         <div class="rm-dict-sec rm-dict-save-box">
           <div class="rm-dict-sec-title">
-            <span>保存试听状态到词条</span>
+            <span>{{ t('research.main.ui.saveStateHead') }}</span>
             <span v-if="currentEntryDurationLabel" class="muted mono">{{ currentEntryDurationLabel }}</span>
           </div>
           <div class="rm-dict-row">
@@ -7940,7 +8389,7 @@ onBeforeUnmount(() => {
               size="xs"
               style="flex: 1"
               :options="saveTargetDictionaryOptions"
-              aria-label="保存目标词典"
+              :aria-label="t('research.main.ui.saveTargetAria')"
             />
           </div>
           <div class="rm-dict-row">
@@ -7949,161 +8398,161 @@ onBeforeUnmount(() => {
               type="text"
               class="inp"
               style="flex: 1"
-              :placeholder="effectiveEntryWord || '条目名称（默认取当前文本）'"
-              aria-label="保存词条名称"
+              :placeholder="effectiveEntryWord || t('research.main.ui.entryNamePh')"
+              :aria-label="t('research.main.ui.entryNameAria')"
             />
           </div>
           <div v-if="currentEntryIpaPreview || currentLexiconSelection" class="rm-lexicon-save-preview">
             <span v-if="currentEntryIpaPreview" class="rm-lexicon-preview-line">
-              <span class="muted">条目</span>
-              <strong class="notranslate" translate="no">{{ effectiveEntryWord || '当前条目' }}</strong>
+              <span class="muted">{{ t('research.main.ui.entryLbl') }}</span>
+              <strong class="notranslate" translate="no">{{ effectiveEntryWord || t('research.main.ui.curEntryFallback') }}</strong>
               <span class="ipa notranslate" translate="no">[{{ currentEntryIpaPreview }}]</span>
             </span>
             <span v-if="currentLexiconSelection" class="rm-lexicon-preview-line">
-              <span class="muted">音节</span>
+              <span class="muted">{{ t('research.main.ui.sylLbl') }}</span>
               <strong class="notranslate" translate="no">{{ primarySelectedEntry?.syl.text }}</strong>
               <span class="ipa notranslate" translate="no">[{{ currentLexiconSelection.ipa }}]</span>
             </span>
           </div>
-          <div v-else class="muted">先编译或选中音节后，可保存当前基频趋势、时间比例与声道构型</div>
+          <div v-else class="muted">{{ t('research.main.ui.saveStateEmpty') }}</div>
           <div class="rm-lexicon-save-row">
             <button
               type="button"
               class="btn xs primary"
               style="flex: 1"
               :disabled="!activeClip || !activeClip.syllable_order.length"
-              title="将当前整条试听状态（全部音节 IPA、基频趋势、时长与停顿比例、声道构型）存为词条"
+              :title="t('research.main.ui.saveEntryPopTitle')"
               @click="handleSaveCurrentEntry"
             >
               <IconSvg name="book" :size="11" />
-              <span>存当前条目</span>
+              <span>{{ t('research.main.ui.saveEntryBtn') }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               style="flex: 1"
               :disabled="!currentLexiconSelection"
-              title="仅将当前选中单个音节的 IPA、基频趋势、音素时长比例与声道构型存入目标词典"
+              :title="t('research.main.ui.saveSylPopTitle')"
               @click="saveCurrentSyllableToPersonalLexicon"
             >
-              <span>存当前音节</span>
+              <span>{{ t('research.main.ui.saveSylBtn') }}</span>
             </button>
           </div>
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>1. 普通话词典</span>
+            <span>{{ t('research.main.ui.sec1Zh') }}</span>
             <label class="rm-dict-chk">
               <input
                 type="checkbox"
                 :checked="dictionaryPrefs.zhUsePersonal"
                 @change="updateDictionaryPrefs({ zhUsePersonal: ($event.target as HTMLInputElement).checked })"
               />
-              <span>个人汉字优先</span>
+              <span>{{ t('research.main.ui.personalHanziFirst') }}</span>
             </label>
           </div>
           <CustomSelect
             size="xs"
             :model-value="zhDictionarySelectValue"
             :options="zhDictionaryOptions"
-            aria-label="普通话词典"
+            :aria-label="t('research.main.ui.sec1ZhAria')"
             @update:model-value="(v) => selectZhDictionary(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>2. 英语词典</span>
-            <span class="rm-dict-prosody-tag">神经韵律</span>
+            <span>{{ t('research.main.ui.sec2En') }}</span>
+            <span class="rm-dict-prosody-tag">{{ t('research.main.jaProsodyNeural') }}</span>
           </div>
           <CustomSelect
             size="xs"
             :model-value="enDictionarySelectValue"
             :options="enDictionaryOptions"
-            aria-label="英语词典"
+            :aria-label="t('research.main.ui.sec2EnAria')"
             @update:model-value="(v) => selectEnDictionary(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>3. 日语词典</span>
+            <span>{{ t('research.main.ui.sec3Ja') }}</span>
             <span class="rm-dict-prosody-tag">{{ jaPopoverProsodyTag }}</span>
           </div>
           <CustomSelect
             size="xs"
             :model-value="jaDictionarySelectValue"
             :options="jaDictionaryOptions"
-            aria-label="日语词典"
+            :aria-label="t('research.main.ui.sec3JaAria')"
             @update:model-value="(v) => selectJaDictionary(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>4. 韩语词典</span>
-            <span class="rm-dict-prosody-tag">神经韵律 · 首尔严式</span>
+            <span>{{ t('research.main.ui.sec4Ko') }}</span>
+            <span class="rm-dict-prosody-tag">{{ t('research.main.ui.sec4KoTag') }}</span>
           </div>
           <CustomSelect
             size="xs"
             :model-value="koDictionarySelectValue"
             :options="koDictionaryOptions"
-            aria-label="韩语词典"
+            :aria-label="t('research.main.ui.sec4KoAria')"
             @update:model-value="(v) => selectKoDictionary(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>5. 粤语词典</span>
-            <span class="rm-dict-prosody-tag">调型 / 变调规则</span>
+            <span>{{ t('research.main.ui.sec5Yue') }}</span>
+            <span class="rm-dict-prosody-tag">{{ t('research.main.ui.sec5YueTag') }}</span>
           </div>
           <CustomSelect
             size="xs"
             :model-value="yueDictionarySelectValue"
             :options="yueDictionaryOptions"
-            aria-label="粤语词典"
+            :aria-label="t('research.main.ui.sec5YueAria')"
             @update:model-value="(v) => selectYueDictionary(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>6. 古汉语词典（上古至近代）</span>
-            <span class="rm-dict-prosody-tag">声调规则 / 二十套拟音</span>
+            <span>{{ t('research.main.ui.sec6Hist') }}</span>
+            <span class="rm-dict-prosody-tag">{{ t('research.main.ui.sec6HistTag') }}</span>
           </div>
           <CustomSelect
             size="xs"
             searchable
-            search-placeholder="搜索上古/中古拟音（如 nulll）..."
+            :search-placeholder="t('research.main.ui.sec6HistSearch')"
             :model-value="ltcDictionarySelectValue"
             :options="ltcDictionaryOptions"
-            aria-label="古汉语词典"
+            :aria-label="t('research.main.ui.sec6HistAria')"
             @update:model-value="(v) => selectLtcDictionary(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>7. 全局方言词典（可选）</span>
-            <span class="rm-dict-prosody-tag">已固定 / 内置 / 自定义</span>
+            <span>{{ t('research.main.ui.sec7Global') }}</span>
+            <span class="rm-dict-prosody-tag">{{ t('research.main.ui.sec7GlobalTag') }}</span>
           </div>
           <CustomSelect
             size="xs"
             searchable
-            search-placeholder="搜索方言点或别名..."
+            :search-placeholder="t('research.main.ui.sec7GlobalSearch')"
             :model-value="selectedDictionary ? selectedDictionary.id : selectedGlobalSiniticDictId"
             :options="dialectPackOptions"
-            aria-label="全局方言词典"
+            :aria-label="t('research.main.ui.sec7GlobalAria')"
             @update:model-value="(v) => selectDialectPack(String(v))"
           />
         </div>
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>个人发音词典簿</span>
-            <span class="mono muted">{{ activeUserEntryCount }} 词条</span>
+            <span>{{ t('research.main.ui.personalBookHead') }}</span>
+            <span class="mono muted">{{ t('research.main.ui.entryCount', { count: activeUserEntryCount }) }}</span>
           </div>
           <div class="rm-dict-row">
             <CustomSelect
@@ -8111,14 +8560,14 @@ onBeforeUnmount(() => {
               style="flex: 1"
               :model-value="activeUserLexiconBook.id"
               :options="userLexiconBookOptions"
-              aria-label="个人发音词典簿"
+              :aria-label="t('research.main.ui.personalBookHead')"
               @update:model-value="(v) => updateDictionaryPrefs({ activeBookId: String(v) })"
             />
-            <button type="button" class="btn xs" title="导出个人词典 JSON" @click="handleExportPersonalLexicon">
-              导出
+            <button type="button" class="btn xs" :title="t('research.main.ui.exportPersonalTitle')" @click="handleExportPersonalLexicon">
+              {{ t('research.main.ui.exportBtn') }}
             </button>
-            <button type="button" class="btn xs" title="导入个人词典 JSON" @click="lexiconImportInputRef?.click()">
-              导入
+            <button type="button" class="btn xs" :title="t('research.main.ui.importPersonalTitle')" @click="lexiconImportInputRef?.click()">
+              {{ t('research.main.ui.importBtn') }}
             </button>
             <input
               ref="lexiconImportInputRef"
@@ -8133,45 +8582,45 @@ onBeforeUnmount(() => {
               v-model="newBookNameDraft"
               type="text"
               class="inp"
-              placeholder="新建个人词典簿名称…"
+              :placeholder="t('research.main.ui.newBookPh')"
               @keydown.enter.prevent="handleCreateLexiconBook"
             />
             <button type="button" class="btn xs" :disabled="!newBookNameDraft.trim()" @click="handleCreateLexiconBook">
-              新建
+              {{ t('research.main.ui.newBtn') }}
             </button>
           </div>
         </div>
 
         <div class="rm-dict-sec rm-dict-call-box">
           <div class="rm-dict-sec-title">
-            <span>输入栏显式调用方式</span>
+            <span>{{ t('research.main.ui.callTagsHead') }}</span>
             <div class="rm-dict-head-actions">
               <button
                 type="button"
                 class="btn xs"
                 @click="showAllCallTags = !showAllCallTags"
               >
-                {{ showAllCallTags ? '仅看常用标签' : `展开全部 (${activeCallTagChips.length})` }}
+                {{ showAllCallTags ? t('research.main.ui.callTagsLess') : t('research.main.ui.callTagsMore', { count: activeCallTagChips.length }) }}
               </button>
               <button
                 type="button"
                 class="btn xs"
                 @click="dictMenuOpen = false; openPronunciationDictionaryManager()"
               >
-                自定义
+                {{ t('research.main.ui.customBtn') }}
               </button>
             </div>
           </div>
           <p class="rm-dict-call-desc">
-            用中文方括号包裹语言或词典名称即可在输入栏显式切换词典（繁简体不区分，含对应音素与声调规则），点击下方标签可直接插入输入栏：
+            {{ t('research.main.ui.callTagsDesc') }}
           </p>
           <input
             v-if="showAllCallTags || activeCallTagChips.length > 18"
             v-model="callTagFilter"
             type="text"
             class="inp rm-dict-tag-filter"
-            placeholder="过滤标签或词典名（如 nulll、上海）…"
-            aria-label="过滤调用标签"
+            :placeholder="t('research.main.ui.filterTagsPh')"
+            :aria-label="t('research.main.ui.filterTagsAria')"
           />
           <div class="rm-dict-tag-chips">
             <button
@@ -8179,7 +8628,7 @@ onBeforeUnmount(() => {
               :key="chip.tag"
               type="button"
               class="btn xs rm-dict-tag-chip"
-              :title="`点击插入 ${chip.tag} · 调用：${chip.targetName}`"
+              :title="t('research.main.ui.chipTip', { tag: chip.tag, target: chip.targetName })"
               @click="insertDirectiveTag(chip.tag)"
             >
               <span>{{ chip.tag }}</span>
@@ -8189,9 +8638,24 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-note">
           <IconSvg name="info" :size="12" />
-          <span>直写 <code>[...]</code> 与 <code>{VoQS ...}</code> 不受词典改写；<code>.</code> 与空格为 <code>0 ms</code> 音节界，<code>‿</code> 强制连读，extIPA <code>(.)</code> <code>80 ms</code>、<code>|</code> / <code>(..)</code> <code>180 ms</code>、<code>‖</code> / <code>(...)</code> <code>350 ms</code>，<code>(0.5s)</code> / <code>(250ms)</code> 定时停顿。训练语种纯文本及局部改音保留神经韵律，粤语与方言严格按词典声调与连读变调规则编译。</span>
+          <span>{{ t('research.main.ui.dictFooterNote') }}</span>
         </div>
       </div>
+
+      <!-- Experimental Phoneme Batch Popover -->
+      <ResearchPhonemeBatchPopover
+        v-if="batchPhoneMenuOpen"
+        ref="batchPhonePopoverRef"
+        :style="batchPhoneMenuStyle"
+        :clip="activeClip ?? null"
+        :speaker="speakerModel"
+        :selected-syllable-ids="selectedBatchSyllableIds"
+        :original-snapshots="activeClipOriginalSnapshots"
+        :has-timing-constraint-hint="hasBatchTimingConstraintHint"
+        @close="batchPhoneMenuOpen = false"
+        @apply="applyClipPhonemeBatch"
+        @restore="restoreClipPhonemeBatch"
+      />
 
       <!-- Input Grammar & Prosody Priority Cheat-Sheet Popover -->
       <div
@@ -8200,21 +8664,21 @@ onBeforeUnmount(() => {
         class="rm-syntax-popover panel"
         :style="syntaxMenuStyle"
         role="dialog"
-        aria-label="输入语法与韵律规则"
+        :aria-label="t('research.main.ui.syntaxBtnAria')"
       >
         <div class="rm-dict-pop-head">
-          <strong>输入语法与韵律规则</strong>
+          <strong>{{ t('research.main.ui.syntaxBtnAria') }}</strong>
           <div class="rm-dict-head-actions">
             <button
               type="button"
               class="btn xs"
-              title="前往引擎设置开关 Text2Prosody-Lite 自然韵律"
+              :title="t('research.main.ui.engineSettingsTitle')"
               @click="syntaxMenuOpen = false; store.openOverlay('settings', 'engine')"
             >
               <IconSvg name="settings" :size="11" />
-              <span>引擎设置</span>
+              <span>{{ t('research.main.ui.engineSettingsBtn') }}</span>
             </button>
-            <button type="button" class="btn xs icon-only" aria-label="关闭语法与规则" @click="syntaxMenuOpen = false">
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.main.ui.closeSyntaxAria')" @click="syntaxMenuOpen = false">
               <IconSvg name="close" :size="11" />
             </button>
           </div>
@@ -8222,96 +8686,96 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>一、韵律合成 3 条优先级</span>
+            <span>{{ t('research.main.ui.synSec1') }}</span>
             <span class="tree-tag">
-              {{ effectiveTextProsodyEnabled ? '神经韵律已启用' : '当前走规则韵律' }}
+              {{ effectiveTextProsodyEnabled ? t('research.main.ui.synNeuralOn') : t('research.main.ui.synRuleMode') }}
             </span>
           </div>
           <div class="rm-rule-list">
             <div class="rm-rule-item">
               <span class="rm-rule-num">1</span>
-              <span><strong>训练语种纯文本</strong>：自动由 <code>Text2Prosody-Lite</code> 预测自然时长、语调曲线与停顿。</span>
+              <span><strong>{{ t('research.main.ui.synTier1Lead') }}</strong>{{ t('research.main.ui.colon') }}{{ t('research.main.ui.synTier1Body') }}</span>
             </div>
             <div class="rm-rule-item">
               <span class="rm-rule-num">2</span>
-              <span><strong>局部音标 / 词典修改</strong>：在训练语种内仅修改部分词音标或切换汉字转写标准时，保留原语种韵律，仅替换修改处的音素。</span>
+              <span><strong>{{ t('research.main.ui.synTier2Lead') }}</strong>{{ t('research.main.ui.colon') }}{{ t('research.main.ui.synTier2Body') }}</span>
             </div>
             <div class="rm-rule-item">
               <span class="rm-rule-num">3</span>
-              <span><strong>未训练语种 / 汉语方言 / 古音 / 标调 [IPA]</strong>：各类汉语方言（含内置方言词典、汉字音典导入方言与自建方言）、古汉语拟音及带声调 <code>[IPA]</code> 严格按音标声调、连读变调与规则时长合成（无标调 <code>[IPA]</code> 在开启自然韵律时由 <code>LANG_IPA</code> 补全自然句调）。</span>
+              <span><strong>{{ t('research.main.ui.synTier3Lead') }}</strong>{{ t('research.main.ui.colon') }}{{ t('research.main.ui.synTier3Body') }}</span>
             </div>
           </div>
         </div>
 
         <div class="rm-dict-sec">
-          <div class="rm-dict-sec-title"><span>二、Text2Prosody-Lite 训练集范围</span></div>
+          <div class="rm-dict-sec-title"><span>{{ t('research.main.ui.synSec2') }}</span></div>
           <div class="rm-rule-list">
             <div class="rm-rule-item">
-              <span class="rm-rule-num">有</span>
+              <span class="rm-rule-num">{{ t('research.main.ui.badgeIn') }}</span>
               <span>
-                <strong>M33 v3 已训练语种（8 槽位）</strong>：普通话、英语、日语（东京重音）、韩语（首尔严式词典，直接输入谚文或 <code>【韩语】</code> 均可触发）、阿拉伯语、波斯语、通用无标调 IPA（阿/波斯通过 <code>【阿拉伯语/波斯语】+[IPA]</code> 触发；桌面端与网页版共用同一 M33 韵律模型）。
+                <strong>{{ t('research.main.ui.synTrainedLead') }}</strong>{{ t('research.main.ui.colon') }}{{ t('research.main.ui.synTrainedBody') }}
               </span>
             </div>
             <div class="rm-rule-item">
-              <span class="rm-rule-num">无</span>
+              <span class="rm-rule-num">{{ t('research.main.ui.badgeOut') }}</span>
               <span>
-                <strong>未进训练集语种</strong>：各类汉语方言（含内置方言词典、汉字音典导入方言与自建方言）、古汉语拟音、显式标调 <code>[IPA]</code>（严格按词典音标声调与变调规则编译，不受普通话/英语语调覆盖）。
+                <strong>{{ t('research.main.ui.synUntrainedLead') }}</strong>{{ t('research.main.ui.colon') }}{{ t('research.main.ui.synUntrainedBody') }}
               </span>
             </div>
           </div>
         </div>
 
         <div class="rm-dict-sec">
-          <div class="rm-dict-sec-title"><span>三、输入语法与停顿速查</span></div>
+          <div class="rm-dict-sec-title"><span>{{ t('research.main.ui.synSec3') }}</span></div>
           <table class="mini-tbl rm-syntax-tbl">
             <thead>
-              <tr><th>写法</th><th>示例</th><th>效果</th></tr>
+              <tr><th>{{ t('research.main.ui.colSyntax') }}</th><th>{{ t('research.main.ui.colExample') }}</th><th>{{ t('research.main.ui.colEffect') }}</th></tr>
             </thead>
             <tbody>
               <tr>
-                <td><code>【词典/语种】</code></td>
-                <td><code>【日语】【粤语】【汉语】</code></td>
-                <td>显式切换词典、声调与变调规则</td>
+                <td><code>{{ t('research.main.ui.synTagCell') }}</code></td>
+                <td><code>{{ t('research.main.ui.synTagEx') }}</code></td>
+                <td>{{ t('research.main.ui.synTagEff') }}</td>
               </tr>
               <tr>
                 <td><code>[IPA]</code></td>
                 <td><code>[saːm⁵⁵ kɐu³⁵]</code></td>
-                <td>按音素与五度声调直接合成</td>
+                <td>{{ t('research.main.ui.synIpaEff') }}</td>
               </tr>
               <tr>
-                <td><code>.</code> / <code>空格</code></td>
+                <td><code>{{ t('research.main.ui.synSpaceCell') }}</code></td>
                 <td><code>[ɹi.ækt]</code> · <code>[pʰa tʰa]</code></td>
-                <td><code>0 ms</code> 音节切分（IPA 音节间隔），连续协同过渡</td>
+                <td>{{ t('research.main.ui.synSpaceEff') }}</td>
               </tr>
               <tr>
                 <td><code>‿</code></td>
                 <td><code>[fɑːɹ̠‿əˈweɪ]</code></td>
-                <td>强制 <code>0 ms</code> 连读（IPA 连接），压制词间停顿</td>
+                <td>{{ t('research.main.ui.synLinkEff') }}</td>
               </tr>
               <tr>
                 <td><code>(.)</code></td>
                 <td><code>[pʰa (.) tʰa]</code></td>
-                <td><code>80 ms</code> extIPA 短停顿，不重设语调</td>
+                <td>{{ t('research.main.ui.synShortEff') }}</td>
               </tr>
               <tr>
                 <td><code>|</code> / <code>(..)</code> / <code>,</code></td>
                 <td><code>[a | b]</code> · <code>[pʰa (..) tʰa]</code></td>
-                <td><code>180 ms</code> 小（音步）组块 / extIPA 中等停顿</td>
+                <td>{{ t('research.main.ui.synMedEff') }}</td>
               </tr>
               <tr>
-                <td><code>‖</code> / <code>(...)</code> / 括外句号</td>
+                <td><code>{{ t('research.main.ui.synLongCell') }}</code></td>
                 <td><code>[a ‖ b]</code> · <code>[pʰa (...) tʰa]</code></td>
-                <td><code>350 ms</code> 大（语调）组块 / extIPA 长停顿</td>
+                <td>{{ t('research.main.ui.synLongEff') }}</td>
               </tr>
               <tr>
                 <td><code>(0.5s)</code> / <code>(250ms)</code></td>
                 <td><code>[pʰa (1.3 sec) tʰa]</code></td>
-                <td>extIPA 定时停顿（精确毫秒，上限 <code>5 s</code>）</td>
+                <td>{{ t('research.main.ui.synTimedEff') }}</td>
               </tr>
               <tr>
                 <td><code>{VoQS ...}</code></td>
-                <td><code>{F 假声 F}</code> · <code>{W "hi" W}</code></td>
-                <td>发声态与喉高作用域</td>
+                <td><code>{{ t('research.main.ui.synVoqsEx') }}</code></td>
+                <td>{{ t('research.main.ui.synVoqsEff') }}</td>
               </tr>
             </tbody>
           </table>
@@ -8328,36 +8792,36 @@ onBeforeUnmount(() => {
       >
         <form class="rm-recon-form" @submit.prevent="confirmReconstructModal">
           <div class="rm-recon-head">
-            <strong id="rm-recon-title">声道重建并对齐</strong>
+            <strong id="rm-recon-title">{{ t('research.main.ui.reconBtn') }}</strong>
             <span class="mono muted">{{ loadedAnnotationRecording?.raw.name }}</span>
           </div>
           <p class="rm-recon-hint">
-            输入与录音一致的文本可显著提升音素对齐效果（可留空，留空则仅执行 50 Hz 声道轨迹重建）。
+            {{ t('research.main.ui.reconModalDesc') }}
           </p>
           <label class="rm-recon-field">
-            <span>参考文本（可选）</span>
+            <span>{{ t('research.main.ui.reconModalTextLbl') }}</span>
             <textarea
               v-model="reconstructTextDraft"
               rows="2"
               class="inp"
-              placeholder="例如：春江潮水连海平 或 Hello world"
+              :placeholder="t('research.main.ui.reconModalTextPh')"
               autofocus
             />
           </label>
           <div class="rm-recon-field rm-recon-lang">
-            <span>文本语言</span>
+            <span>{{ t('research.main.ui.reconModalLangLbl') }}</span>
             <CustomSelect
               v-model="reconstructLangDraft"
               :options="reconstructLangOptions"
               size="sm"
-              aria-label="文本语言"
+              :aria-label="t('research.main.ui.reconModalLangLbl')"
             />
           </div>
           <div class="rm-recon-actions">
-            <button type="button" class="btn sm" @click="closeReconstructModal">取消</button>
+            <button type="button" class="btn sm" @click="closeReconstructModal">{{ t('research.main.ui.cancelBtn') }}</button>
             <button type="submit" class="btn sm primary">
               <IconSvg name="reconstruct" :size="12" />
-              <span>开始重建并写回时间轴</span>
+              <span>{{ t('research.main.ui.reconModalRun') }}</span>
             </button>
           </div>
         </form>
@@ -8377,16 +8841,16 @@ onBeforeUnmount(() => {
           aria-labelledby="rm-recon-confirm-title"
         >
           <div class="p-head">
-            <strong id="rm-recon-confirm-title">确认重新声道重建</strong>
-            <button type="button" class="btn xs icon-only" aria-label="关闭确认框" @click="reconstructConfirmOpen = false">
+            <strong id="rm-recon-confirm-title">{{ t('research.main.ui.reconOverwriteTitle') }}</strong>
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.main.ui.closeConfirmAria')" @click="reconstructConfirmOpen = false">
               <IconSvg name="close" :size="11" />
             </button>
           </div>
           <div class="p-body rm-confirm-body">
-            <p>重新执行声道重建并对齐会覆盖当前时间轴上已修改的音素边界、构型与基频曲线。确认继续吗？</p>
+            <p>{{ t('research.main.ui.reconOverwriteBody') }}</p>
             <div class="rm-recon-actions">
-              <button type="button" class="btn sm" @click="reconstructConfirmOpen = false">取消</button>
-              <button type="button" class="btn sm danger" @click="confirmOverwriteReconstruct">确认覆盖并重建</button>
+              <button type="button" class="btn sm" @click="reconstructConfirmOpen = false">{{ t('research.main.ui.cancelBtn') }}</button>
+              <button type="button" class="btn sm danger" @click="confirmOverwriteReconstruct">{{ t('research.main.ui.reconOverwriteBtn') }}</button>
             </div>
           </div>
         </div>
@@ -8409,12 +8873,12 @@ onBeforeUnmount(() => {
               <span class="rm-first-synth-badge" aria-hidden="true">
                 <IconSvg name="info" :size="14" />
               </span>
-              <strong id="rm-first-synth-notice-title">合成听感提示</strong>
+              <strong id="rm-first-synth-notice-title">{{ t('research.main.ui.firstSynthTitle') }}</strong>
             </div>
             <button
               type="button"
               class="btn xs icon-only"
-              aria-label="关闭提示框"
+              :aria-label="t('research.main.ui.closeNoticeAria')"
               @click="closeFirstUserSynthesisNotice"
             >
               <IconSvg name="close" :size="11" />
@@ -8422,20 +8886,20 @@ onBeforeUnmount(() => {
           </div>
           <div class="p-body rm-first-synth-body">
             <p class="rm-first-synth-lead">
-              当前模型训练时所用语料较少，仍有多种语言及方言尚未涉及，自动预测的默认音素时长可能不够自然。
+              {{ t('research.main.ui.firstSynthP1') }}
             </p>
             <div class="rm-first-synth-tip">
-              为获得更好的听感，请在下方多轨时间轴的「音素」轨中拖动音素边界，对各音素的时长进行手动调整后再试听。
+              {{ t('research.main.ui.firstSynthP2') }}
             </div>
             <div class="rm-first-synth-foot">
-              <span class="rm-first-synth-once muted">本提示仅展示一次</span>
+              <span class="rm-first-synth-once muted">{{ t('research.main.ui.firstSynthOnce') }}</span>
               <button
                 ref="firstUserSynthesisNoticeConfirmBtnRef"
                 type="button"
                 class="btn sm primary"
                 @click="closeFirstUserSynthesisNotice"
               >
-                知道了
+                {{ t('research.main.ui.gotItBtn') }}
               </button>
             </div>
           </div>
@@ -9898,6 +10362,11 @@ onBeforeUnmount(() => {
 
 .rm-syntax-trigger {
   flex: none;
+}
+
+.rm-pbatch-trigger {
+  flex: none;
+  white-space: nowrap;
 }
 
 .rm-prosody-pill {

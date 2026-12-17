@@ -1,5 +1,6 @@
 import { ref, shallowRef, watch } from 'vue';
 import { recordRecentTool } from '@/data/recent-tools';
+import { t } from '@/i18n';
 import {
   defaultTractParams,
   DEFAULT_TRACT_EXTRAS,
@@ -10,9 +11,9 @@ import {
 
 export const exploreMode = ref<'single' | 'compare'>('single');
 export const exploreActiveCaseId = ref<string>('swan');
-export const exploreWordLabel = ref<string>('汉语“算”');
+export const exploreWordLabel = ref<string>(t('specimen.card.defaultWordA'));
 export const exploreIpaLabel = ref<string>('[swan⁵¹]');
-export const exploreCompareLabelB = ref<string>('英语“swan”');
+export const exploreCompareLabelB = ref<string>(t('specimen.card.defaultWordB'));
 export const exploreCompareIpaB = ref<string>('[swɒn]');
 export const exploreMorphPct = ref<number>(0);
 export const exploreComparePoseA = ref<Record<TractParamName, number>>(defaultTractParams());

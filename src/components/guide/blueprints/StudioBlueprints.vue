@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{
   blueprintKey: 'dialect' | 'card' | 'arranger' | 'stage';
@@ -11,6 +12,7 @@ const emit = defineEmits<{
   (e: 'select', hotspotId: string): void;
 }>();
 
+const { t } = useI18n();
 const dialectMockTab = ref<'entry' | 'sandhi'>('entry');
 const dialectToolTab = ref<'tone' | 'record' | 'guide'>('tone');
 
@@ -65,12 +67,12 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.space.prevent="selectHotspot('mcpdict')"
         >
           <span class="bp-badge">1</span>
-          <div class="bp-group-label">外部多方言库</div>
+          <div class="bp-group-label">{{ t('bp.st.extGrp') }}</div>
           <div class="bp-list-item is-accent-outline">
-            <span class="bp-item-title">汉字音典 (MCPDict)</span>
-            <span class="bp-tag is-teal">本地挂载</span>
+            <span class="bp-item-title">{{ t('bp.st.mcpTitle') }}</span>
+            <span class="bp-tag is-teal">{{ t('bp.st.localMount') }}</span>
           </div>
-          <div class="bp-rule-sub muted">官方下载 APK → 扫描 / 拖入 → 3,000+ 点查听固定</div>
+          <div class="bp-rule-sub muted">{{ t('bp.st.mcpSub') }}</div>
         </div>
 
         <div
@@ -86,63 +88,63 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           <div class="bp-row-between bp-head-row">
             <span class="bp-title">
               <IconSvg name="dialect" :size="11" />
-              词典库
+              {{ t('bp.st.dictLib') }}
             </span>
             <span class="btn xs bp-compact">
               <IconSvg name="upload" :size="9" />
-              导入
+              {{ t('bp.st.import') }}
             </span>
           </div>
 
           <div class="bp-pair-grid">
             <span class="btn xs bp-compact">
               <IconSvg name="plus" :size="9" />
-              个人词典
+              {{ t('bp.st.personalDict') }}
             </span>
             <span class="btn xs bp-compact">
               <IconSvg name="plus" :size="9" />
-              方言词典
+              {{ t('bp.st.dialectDict') }}
             </span>
             <span class="btn xs bp-compact">
               <IconSvg name="plus" :size="9" />
-              上古规则
+              {{ t('bp.st.ocRule') }}
             </span>
           </div>
 
           <div class="bp-mock-inp">
             <IconSvg name="search" :size="10" class="muted" />
-            <span class="bp-inp-val">筛选词典 / 方案…</span>
+            <span class="bp-inp-val">{{ t('bp.st.filterDict') }}</span>
           </div>
 
           <div class="bp-group">
-            <div class="bp-group-label">常用 / 已固定</div>
+            <div class="bp-group-label">{{ t('bp.st.pinnedGrp') }}</div>
             <div class="bp-list-item is-accent-outline">
-              <span class="bp-item-title">杭州话</span>
-              <span class="bp-tag is-teal">已固定</span>
+              <span class="bp-item-title">{{ t('bp.st.hangzhou') }}</span>
+              <span class="bp-tag is-teal">{{ t('bp.st.pinnedTag') }}</span>
             </div>
           </div>
 
           <div class="bp-group">
-            <div class="bp-group-label">个人词典</div>
+            <div class="bp-group-label">{{ t('bp.st.personalDict') }}</div>
             <div class="bp-list-item is-selected">
-              <span class="bp-item-title">我的自定义词典</span>
-              <span class="bp-tag is-accent">在用</span>
+              <span class="bp-item-title">{{ t('bp.st.myCustom') }}</span>
+              <span class="bp-tag is-accent">{{ t('bp.st.activeTag') }}</span>
             </div>
           </div>
 
           <div class="bp-group">
-            <div class="bp-group-label">内置词典</div>
+            <div class="bp-group-label">{{ t('bp.st.builtinGrp') }}</div>
             <div class="bp-list-item">
-              <span class="bp-item-title">9 多语 · 20 古汉语 · 20 方言</span>
-              <span class="bp-tag">内置</span>
+              <span class="bp-item-title">{{ t('bp.st.builtinSum') }}</span>
+              <span class="bp-tag">{{ t('bp.st.builtinTag') }}</span>
             </div>
           </div>
 
           <div class="bp-group">
-            <div class="bp-group-label">自建方言</div>
+            <div class="bp-group-label">{{ t('bp.st.customDiaGrp') }}</div>
             <div class="bp-list-item">
-              <span class="bp-item-title">广州粤语</span>
-              <span class="bp-tag is-teal">示例</span>
+              <span class="bp-item-title">{{ t('bp.st.gzCantonese') }}</span>
+              <span class="bp-tag is-teal">{{ t('bp.st.sampleTag') }}</span>
             </div>
           </div>
         </div>
@@ -162,49 +164,49 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         <div class="bp-row-between bp-head-row">
           <span class="bp-title">
             <IconSvg name="book" :size="11" />
-            词条 / 音典查字
+            {{ t('bp.st.entriesH') }}
           </span>
           <span class="btn xs primary bp-compact">
             <IconSvg name="plus" :size="9" />
-            新增
+            {{ t('bp.st.add') }}
           </span>
         </div>
 
         <div class="bp-mock-inp">
           <IconSvg name="search" :size="10" class="muted" />
-          <span class="bp-inp-val">一杯白水 / 查单字</span>
+          <span class="bp-inp-val">{{ t('example.bp.st.searchEx') }}</span>
         </div>
 
         <div class="bp-entry-list">
           <div class="bp-entry-row is-selected">
             <div class="bp-row-between">
-              <span class="bp-entry-word">一杯白水</span>
-              <span class="bp-tag is-accent">单音 · 语流</span>
+              <span class="bp-entry-word">{{ t('example.bp.st.wWater') }}</span>
+              <span class="bp-tag is-accent">{{ t('bp.st.singleFlow') }}</span>
             </div>
             <div class="bp-entry-ipa ipa">[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]</div>
           </div>
 
           <div class="bp-entry-row">
             <div class="bp-row-between">
-              <span class="bp-entry-word">重</span>
-              <span class="bp-tag is-warn">2 种读音</span>
+              <span class="bp-entry-word">{{ t('example.bp.st.wChong') }}</span>
+              <span class="bp-tag is-warn">{{ t('bp.st.twoRead') }}</span>
             </div>
             <div class="bp-entry-ipa ipa">tʂʊŋ⁵¹ · tʂʰʊŋ³⁵</div>
           </div>
 
           <div class="bp-entry-row">
             <div class="bp-row-between">
-              <span class="bp-entry-word">成都话 · 水</span>
-              <span class="bp-tag">音典固定</span>
+              <span class="bp-entry-word">{{ t('example.bp.st.wChengdu') }}</span>
+              <span class="bp-tag">{{ t('bp.st.mcpPinned') }}</span>
             </div>
             <div class="bp-entry-ipa ipa">suei⁵³</div>
           </div>
         </div>
 
         <div class="bp-pager">
-          <span class="bp-pager-ctl">上一页</span>
+          <span class="bp-pager-ctl">{{ t('bp.st.prevPage') }}</span>
           <span class="mono muted">1/12</span>
-          <span class="bp-pager-ctl">下一页</span>
+          <span class="bp-pager-ctl">{{ t('bp.st.nextPage') }}</span>
         </div>
       </div>
 
@@ -226,14 +228,14 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
               :class="{ active: dialectMockTab === 'entry' }"
               @click.stop="switchDialectTab('entry')"
             >
-              词条编辑
+              {{ t('bp.st.tabEntry') }}
             </button>
             <button
               type="button"
               :class="{ active: dialectMockTab === 'sandhi' }"
               @click.stop="switchDialectTab('sandhi')"
             >
-              连读变调规则
+              {{ t('bp.st.tabSandhi') }}
             </button>
           </div>
         </div>
@@ -250,10 +252,10 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.space.prevent="selectHotspot('entry-edit')"
         >
           <span class="bp-badge">5</span>
-          <div class="bp-sub-label">音典详情固定 / 整词转写</div>
+          <div class="bp-sub-label">{{ t('bp.st.entrySub1') }}</div>
           <div class="bp-ipa-banner ipa">[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]</div>
 
-          <div class="bp-sub-label">音节切分与调类槽</div>
+          <div class="bp-sub-label">{{ t('bp.st.entrySub2') }}</div>
           <div class="bp-syl-strip">
             <span class="bp-syl-pill">
               <em class="mono">1</em>
@@ -275,17 +277,17 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
           <div class="bp-detail-box">
             <div class="bp-row-between">
-              <span class="muted">当前音节</span>
-              <span class="ipa bp-strong">paːk̚² · 阳入</span>
+              <span class="muted">{{ t('bp.st.curSyl') }}</span>
+              <span class="ipa bp-strong">{{ t('bp.st.yangRu') }}</span>
             </div>
             <div class="bp-radio-row">
-              <span class="bp-radio-item is-checked">◉ 仅此词条</span>
-              <span class="bp-radio-item">○ 所有同音节</span>
+              <span class="bp-radio-item is-checked">{{ t('bp.st.scopeOne') }}</span>
+              <span class="bp-radio-item">{{ t('bp.st.scopeAll') }}</span>
             </div>
           </div>
 
           <div class="bp-row-end bp-mt-auto">
-            <span class="btn xs primary bp-compact">保存词条</span>
+            <span class="btn xs primary bp-compact">{{ t('bp.st.saveEntry') }}</span>
           </div>
         </div>
 
@@ -301,26 +303,26 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.space.prevent="selectHotspot('sandhi')"
         >
           <span class="bp-badge">6</span>
-          <div class="bp-sub-label">已启用连读变调规则</div>
+          <div class="bp-sub-label">{{ t('bp.st.sandhiOn') }}</div>
           <div class="bp-rule-card is-enabled">
             <div class="bp-rule-line">
               <span class="bp-check-mark"><IconSvg name="check" :size="10" /></span>
-              <span class="bp-strong">邻接双字</span>
+              <span class="bp-strong">{{ t('bp.st.adjBi') }}</span>
               <span class="bp-tag is-accent mono">214+214 → 35+214</span>
             </div>
-            <div class="bp-rule-sub muted">上声相连时前字自动转为阳平调型</div>
+            <div class="bp-rule-sub muted">{{ t('bp.st.sandhiDesc') }}</div>
           </div>
 
           <div class="bp-sandbox-box">
-            <div class="bp-sub-label">变调试算沙盒</div>
+            <div class="bp-sub-label">{{ t('bp.st.sandboxH') }}</div>
             <div class="bp-row-between bp-gap-xs">
-              <span class="bp-mock-chip mono">调序 214+214 · 例词 你好</span>
-              <span class="btn xs primary bp-compact">试算</span>
+              <span class="bp-mock-chip mono">{{ t('example.bp.st.sandboxIn') }}</span>
+              <span class="btn xs primary bp-compact">{{ t('bp.st.tryCalc') }}</span>
             </div>
             <div class="bp-sandhi-res">
-              <span class="bp-syl-pill is-highlight">你 <em class="mono">35</em></span>
+              <span class="bp-syl-pill is-highlight">{{ t('example.bp.ph.cNi') }} <em class="mono">35</em></span>
               <span class="muted">→</span>
-              <span class="bp-syl-pill">好 <em class="mono">214</em></span>
+              <span class="bp-syl-pill">{{ t('example.bp.ph.cHao') }} <em class="mono">214</em></span>
             </div>
           </div>
         </div>
@@ -345,30 +347,30 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 :class="{ active: dialectToolTab === 'tone' }"
                 @click.stop="switchDialectTool('tone')"
               >
-                调型
+                {{ t('bp.st.tTone') }}
               </button>
               <button
                 type="button"
                 :class="{ active: dialectToolTab === 'record' }"
                 @click.stop="switchDialectTool('record')"
               >
-                采录
+                {{ t('bp.st.tRec') }}
               </button>
               <button
                 type="button"
                 :class="{ active: dialectToolTab === 'guide' }"
                 @click.stop="switchDialectTool('guide')"
               >
-                指引
+                {{ t('bp.st.tGuide') }}
               </button>
             </div>
-            <span class="btn xs primary bp-compact">保存修改</span>
+            <span class="btn xs primary bp-compact">{{ t('bp.st.saveMod') }}</span>
           </div>
 
           <div class="bp-chip-row bp-mt-xs">
-            <span class="bp-chip">语速 1.0×</span>
-            <span class="bp-chip is-highlight">【杭州】</span>
-            <span class="bp-chip">阴入 5（-p̚/-t̚/-k̚）</span>
+            <span class="bp-chip">{{ t('bp.st.speed1x') }}</span>
+            <span class="bp-chip is-highlight">{{ t('bp.st.tagHz') }}</span>
+            <span class="bp-chip">{{ t('bp.st.yinRu') }}</span>
           </div>
         </div>
 
@@ -386,23 +388,23 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             <div class="bp-row-inline">
               <span class="btn xs bp-compact">
                 <IconSvg name="volume" :size="9" />
-                试听
+                {{ t('bp.st.audition') }}
               </span>
               <span class="btn xs bp-compact">
                 <IconSvg name="send" :size="9" />
-                写入主轨
+                {{ t('bp.st.sendTrack') }}
               </span>
             </div>
-            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 入声无闻除阻</span>
+            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> {{ t('bp.st.unrelChecked') }}</span>
           </div>
 
           <!-- 上画布：赵氏五度 3 圆点曲线 + 右侧红色入声截断区 -->
           <div class="bp-svg-card">
             <div class="bp-svg-cap">
-              <span>赵氏五度调值</span>
-              <span class="bp-cap-danger">入声截断</span>
+              <span>{{ t('bp.st.chaoLbl') }}</span>
+              <span class="bp-cap-danger">{{ t('bp.st.checkedCut') }}</span>
             </div>
-            <svg class="bp-mini-svg" viewBox="0 0 220 58" aria-label="赵氏五度调型曲线">
+            <svg class="bp-mini-svg" viewBox="0 0 220 58" :aria-label="t('bp.st.chaoAria')">
               <g class="svg-grid">
                 <line x1="20" y1="8" x2="212" y2="8" />
                 <line x1="20" y1="19" x2="212" y2="19" />
@@ -429,13 +431,13 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           <!-- 下画布：Hz 基频曲线 -->
           <div class="bp-svg-card">
             <div class="bp-svg-cap">
-              <span>基频曲线 (Hz)</span>
+              <span>{{ t('bp.st.f0Curve') }}</span>
               <span class="btn xs bp-micro-ctl">
                 <IconSvg name="refresh" :size="8" />
-                重置为五度
+                {{ t('bp.st.resetChao') }}
               </span>
             </div>
-            <svg class="bp-mini-svg" viewBox="0 0 220 50" aria-label="基频 Hz 曲线">
+            <svg class="bp-mini-svg" viewBox="0 0 220 50" :aria-label="t('bp.st.f0Aria')">
               <g class="svg-grid">
                 <line x1="24" y1="10" x2="212" y2="10" />
                 <line x1="24" y1="26" x2="212" y2="26" />
@@ -464,7 +466,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         >
           <span class="bp-badge">8</span>
           <IconSvg name="mic" :size="11" class="bp-tip-ico" />
-          <span class="bp-tip-txt">切至「采录」：录制字词 → 汇总调域 → 按调域写入调类</span>
+          <span class="bp-tip-txt">{{ t('bp.st.recTip') }}</span>
         </div>
       </div>
     </div>
@@ -484,21 +486,21 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         <span class="bp-badge">1</span>
         <div class="bp-row-inline">
           <IconSvg name="layout" :size="12" />
-          <span class="bp-title">发音卡排版与导出工坊</span>
+          <span class="bp-title">{{ t('bp.st.cardH') }}</span>
           <span class="bp-tag mono">1080 × 1080 px</span>
         </div>
         <div class="bp-row-inline">
           <span class="btn xs bp-compact">
             <IconSvg name="undo" :size="9" />
-            撤销
+            {{ t('bp.st.undo') }}
           </span>
           <span class="btn xs bp-compact">
             <IconSvg name="redo" :size="9" />
-            重做
+            {{ t('bp.st.redo') }}
           </span>
           <span class="btn xs primary bp-compact">
             <IconSvg name="sparkles" :size="9" />
-            载入当前工作台推荐模块
+            {{ t('bp.st.loadRec') }}
           </span>
         </div>
       </div>
@@ -517,16 +519,16 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             @keydown.space.prevent="selectHotspot('presets')"
           >
             <span class="bp-badge">2</span>
-            <div class="bp-sub-label">推荐组合</div>
+            <div class="bp-sub-label">{{ t('bp.st.recSets') }}</div>
             <div class="bp-chip-row">
-              <span class="bp-chip is-highlight">声道四联</span>
-              <span class="bp-chip">合成演播</span>
-              <span class="bp-chip">清空</span>
+              <span class="bp-chip is-highlight">{{ t('bp.st.quadSet') }}</span>
+              <span class="bp-chip">{{ t('bp.st.synthDeck') }}</span>
+              <span class="bp-chip">{{ t('bp.st.clear') }}</span>
             </div>
             <div class="bp-cat-row">
-              <span class="bp-cat">全部</span>
-              <span class="bp-cat is-active">已选(3)</span>
-              <span class="bp-cat">声道声学</span>
+              <span class="bp-cat">{{ t('bp.st.all') }}</span>
+              <span class="bp-cat is-active">{{ t('bp.st.sel3') }}</span>
+              <span class="bp-cat">{{ t('bp.st.tractAc') }}</span>
             </div>
           </div>
 
@@ -540,27 +542,27 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             @keydown.space.prevent="selectHotspot('modules')"
           >
             <span class="bp-badge">3</span>
-            <div class="bp-sub-label">模块库</div>
+            <div class="bp-sub-label">{{ t('bp.st.modLib') }}</div>
             <div class="bp-mod-list">
               <div class="bp-mod-card is-selected">
-                <div class="bp-mod-name">声道剖面</div>
+                <div class="bp-mod-name">{{ t('bp.st.mTract') }}</div>
                 <div class="bp-status-pill">
                   <span class="bp-dot is-live" />
-                  <span>实时联动</span>
+                  <span>{{ t('bp.st.liveSync') }}</span>
                 </div>
               </div>
               <div class="bp-mod-card is-selected">
-                <div class="bp-mod-name">传递函数 H(f)</div>
+                <div class="bp-mod-name">{{ t('bp.st.mHf') }}</div>
                 <div class="bp-status-pill">
                   <span class="bp-dot is-live" />
-                  <span>实时联动</span>
+                  <span>{{ t('bp.st.liveSync') }}</span>
                 </div>
               </div>
               <div class="bp-mod-card">
-                <div class="bp-mod-name">语音合成时间轴</div>
+                <div class="bp-mod-name">{{ t('bp.st.mTl') }}</div>
                 <div class="bp-status-pill">
                   <span class="bp-dot is-idle" />
-                  <span class="muted">待录入</span>
+                  <span class="muted">{{ t('bp.st.pending') }}</span>
                 </div>
               </div>
             </div>
@@ -580,13 +582,13 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">4</span>
             <div class="bp-row-inline">
-              <span class="btn xs bp-compact">智能重排</span>
-              <span class="btn xs bp-compact">均分长宽</span>
-              <span class="btn xs bp-compact">收拢空槽</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.smartArr') }}</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.eqSplit') }}</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.compactEmpty') }}</span>
             </div>
             <div class="seg bp-seg-mini">
-              <button type="button" class="active" tabindex="-1">排版拖拽</button>
-              <button type="button" tabindex="-1">微移声道</button>
+              <button type="button" class="active" tabindex="-1">{{ t('bp.st.dragLay') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.panTract') }}</button>
             </div>
           </div>
 
@@ -602,13 +604,13 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             <span class="bp-badge">5</span>
             <div class="bp-card-mockup">
               <div class="bp-card-mock-head">
-                <span class="bp-strong">普通话「算」</span>
+                <span class="bp-strong">{{ t('example.bp.ph.epA') }}</span>
                 <span class="ipa bp-accent-txt">[swan⁵¹]</span>
               </div>
               <div class="bp-card-mock-body">
                 <!-- 左格：大声道 -->
                 <div class="bp-mock-slot bp-slot-tract">
-                  <svg class="bp-tract-svg" viewBox="0 0 120 112" aria-label="声道剖面示意">
+                  <svg class="bp-tract-svg" viewBox="0 0 120 112" :aria-label="t('bp.st.tractAria')">
                     <!-- 头部与硬腭咽壁外廓 -->
                     <path
                       d="M 22 46 C 24 22, 46 10, 74 12 C 98 14, 108 32, 106 60 L 104 98"
@@ -623,7 +625,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                     <!-- 下唇下颌 -->
                     <path d="M 16 62 C 20 74, 28 84, 38 98" class="svg-tract-wall" />
                   </svg>
-                  <span class="bp-slot-hint">拖边分栏 · 滚轮缩放</span>
+                  <span class="bp-slot-hint">{{ t('bp.st.dragZoom') }}</span>
                 </div>
 
                 <!-- 中间可拖拽缝隙竖条 -->
@@ -634,8 +636,8 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 <!-- 右栏上下两格 -->
                 <div class="bp-mock-right-col">
                   <div class="bp-mock-slot bp-slot-hf">
-                    <div class="bp-slot-mini-title">传递函数 H(f)</div>
-                    <svg class="bp-hf-svg" viewBox="0 0 120 48" aria-label="传递函数曲线">
+                    <div class="bp-slot-mini-title">{{ t('bp.st.mHf') }}</div>
+                    <svg class="bp-hf-svg" viewBox="0 0 120 48" :aria-label="t('bp.st.hfAria')">
                       <g class="svg-grid">
                         <line x1="6" y1="12" x2="114" y2="12" />
                         <line x1="6" y1="26" x2="114" y2="26" />
@@ -652,7 +654,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                   </div>
                   <div class="bp-mock-slot bp-slot-empty">
                     <IconSvg name="plus" :size="10" />
-                    <span>虚线留白空槽</span>
+                    <span>{{ t('bp.st.emptySlot') }}</span>
                   </div>
                 </div>
               </div>
@@ -671,7 +673,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             <span class="bp-badge">6</span>
             <span class="btn xs primary bp-compact">
               <IconSvg name="play" :size="9" />
-              声画同步预览
+              {{ t('bp.st.syncPrev') }}
             </span>
             <div class="bp-prog-wrap">
               <div class="bp-prog-track">
@@ -682,7 +684,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             </div>
             <span class="btn xs bp-compact">
               <IconSvg name="eye" :size="9" />
-              实机样片预览
+              {{ t('bp.st.liveSample') }}
             </span>
           </div>
         </div>
@@ -700,29 +702,29 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">7</span>
             <div class="seg bp-seg-mini bp-seg-full">
-              <button type="button" class="active" tabindex="-1">画幅与排版</button>
-              <button type="button" tabindex="-1">样式与标题</button>
-              <button type="button" tabindex="-1">模块细节</button>
+              <button type="button" class="active" tabindex="-1">{{ t('bp.st.tabFrame') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.tabStyle') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.tabDet') }}</button>
             </div>
 
-            <div class="bp-sub-label bp-mt-xs">画幅预设</div>
+            <div class="bp-sub-label bp-mt-xs">{{ t('bp.st.aspectPre') }}</div>
             <div class="bp-chip-row">
-              <span class="bp-chip is-highlight">自动默认</span>
-              <span class="bp-chip">1:1 方卡</span>
-              <span class="bp-chip">16:9 横卡</span>
-              <span class="bp-chip">3:4 竖卡</span>
+              <span class="bp-chip is-highlight">{{ t('bp.st.autoDef') }}</span>
+              <span class="bp-chip">{{ t('bp.st.sqCard') }}</span>
+              <span class="bp-chip">{{ t('bp.st.wideCard') }}</span>
+              <span class="bp-chip">{{ t('bp.st.portCard') }}</span>
             </div>
 
             <div class="bp-field-row bp-mt-xs">
-              <span class="muted">规整行数</span>
-              <span class="bp-tag mono">1–5行</span>
+              <span class="muted">{{ t('bp.st.gridRows') }}</span>
+              <span class="bp-tag mono">{{ t('bp.st.rows15') }}</span>
             </div>
             <div class="bp-mini-slider">
               <span class="bp-mini-slider-fill bp-w-60" />
             </div>
 
             <div class="bp-mt-auto">
-              <span class="btn xs bp-compact bp-full-w">保存当前方案</span>
+              <span class="btn xs bp-compact bp-full-w">{{ t('bp.st.saveScheme') }}</span>
             </div>
           </div>
 
@@ -737,18 +739,18 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">8</span>
             <div class="seg bp-seg-mini bp-seg-full">
-              <button type="button" class="active" tabindex="-1">PNG 静态卡</button>
-              <button type="button" tabindex="-1">MP4 视频</button>
-              <button type="button" tabindex="-1">GIF 动图</button>
+              <button type="button" class="active" tabindex="-1">{{ t('bp.st.fmtPng') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.fmtMp4') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.fmtGif') }}</button>
             </div>
             <div class="bp-pair-grid bp-mt-xs">
               <span class="btn xs bp-compact">
                 <IconSvg name="copy" :size="9" />
-                复制图片
+                {{ t('bp.st.copyImg') }}
               </span>
               <span class="btn xs primary bp-compact">
                 <IconSvg name="download" :size="9" />
-                导出 PNG
+                {{ t('bp.st.expPng') }}
               </span>
             </div>
           </div>
@@ -772,12 +774,12 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           <span class="bp-badge">1</span>
           <span class="btn xs primary bp-compact">
             <IconSvg name="play" :size="9" />
-            合奏试听
+            {{ t('bp.st.playEns') }}
           </span>
-          <span class="btn xs bp-compact">人声试听</span>
-          <span class="btn xs bp-compact">乐器试听</span>
-          <span class="bp-select-pill">神经合成 ▾</span>
-          <span class="bp-select-pill">默认音色 ▾</span>
+          <span class="btn xs bp-compact">{{ t('bp.st.playVoc') }}</span>
+          <span class="btn xs bp-compact">{{ t('bp.st.playInst') }}</span>
+          <span class="bp-select-pill">{{ t('bp.st.neuralSel') }}</span>
+          <span class="bp-select-pill">{{ t('bp.st.defVoiceSel') }}</span>
         </div>
 
         <div
@@ -790,11 +792,11 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.space.prevent="selectHotspot('footer-export')"
         >
           <span class="bp-badge">8</span>
-          <span class="bp-select-pill">送至 A1 ▾</span>
-          <span class="bp-select-pill">发送音频 ▾</span>
+          <span class="bp-select-pill">{{ t('bp.st.sendA1') }}</span>
+          <span class="bp-select-pill">{{ t('bp.st.sendAudSel') }}</span>
           <span class="btn xs bp-compact">
             <IconSvg name="download" :size="9" />
-            导出
+            {{ t('bp.ph.export') }}
           </span>
         </div>
       </div>
@@ -814,25 +816,25 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">2</span>
             <div class="bp-chip-row">
-              <span class="btn xs bp-compact">导入乐谱</span>
-              <span class="btn xs bp-compact">载入示例</span>
-              <span class="btn xs bp-compact">新人声轨</span>
-              <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 同屏叠显</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.impScore') }}</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.loadSample') }}</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.newVoc') }}</span>
+              <span class="bp-check-inline"><IconSvg name="check" :size="10" /> {{ t('bp.st.overlayAll') }}</span>
             </div>
 
             <div class="bp-track-list bp-mt-xs">
               <div class="bp-track-item is-vocal is-selected">
                 <span class="bp-track-bar is-accent" />
-                <span class="bp-track-name">人声 1</span>
+                <span class="bp-track-name">{{ t('bp.st.voc1') }}</span>
                 <div class="bp-ms-group">
                   <span class="bp-ms">M</span>
                   <span class="bp-ms is-on">S</span>
-                  <span class="bp-ms">锁</span>
+                  <span class="bp-ms">{{ t('bp.st.lock') }}</span>
                 </div>
               </div>
               <div class="bp-track-item">
                 <span class="bp-track-bar is-teal" />
-                <span class="bp-track-name">洞箫伴奏</span>
+                <span class="bp-track-name">{{ t('bp.st.xiaoBgm') }}</span>
                 <div class="bp-ms-group">
                   <span class="bp-ms">M</span>
                   <span class="bp-ms">S</span>
@@ -852,18 +854,18 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">3</span>
             <div class="bp-row-between">
-              <span class="bp-title">歌词与简谱编辑</span>
-              <span class="btn xs bp-compact">批量填词</span>
+              <span class="bp-title">{{ t('bp.st.lyrScoreH') }}</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.batchLyr') }}</span>
             </div>
             <div class="bp-row-between bp-mt-xs">
-              <span class="bp-select-pill">语言一: 中文</span>
-              <span class="muted">七言分句</span>
+              <span class="bp-select-pill">{{ t('bp.st.langZh') }}</span>
+              <span class="muted">{{ t('bp.st.phr7') }}</span>
             </div>
-            <div class="bp-lyric-box">杨家有女初长成</div>
+            <div class="bp-lyric-box">{{ t('example.bp.st.yangLine') }}</div>
             <div class="bp-score-box mono">《6》《5/ 6/》《[1]》</div>
             <div class="bp-pair-grid bp-mt-auto">
-              <span class="btn xs bp-compact">套用《》</span>
-              <span class="btn xs primary bp-compact">应用简谱</span>
+              <span class="btn xs bp-compact">{{ t('bp.st.wrapGui') }}</span>
+              <span class="btn xs primary bp-compact">{{ t('bp.st.applyScore') }}</span>
             </div>
           </div>
         </div>
@@ -881,16 +883,16 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">4</span>
             <div class="seg bp-seg-mini">
-              <button type="button" class="active" tabindex="-1">选择</button>
-              <button type="button" tabindex="-1">画音符</button>
-              <button type="button" tabindex="-1">手绘F0</button>
-              <button type="button" tabindex="-1">选段</button>
+              <button type="button" class="active" tabindex="-1">{{ t('bp.st.tSel') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.tDraw') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.tF0') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.tRange') }}</button>
             </div>
             <div class="bp-row-inline">
-              <span class="bp-select-pill">JE 谱 ▾</span>
+              <span class="bp-select-pill">{{ t('bp.st.jeSel') }}</span>
               <span class="bp-tag mono">1=B2</span>
               <span class="bp-tag mono">84 BPM</span>
-              <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 辅音抢拍</span>
+              <span class="bp-check-inline"><IconSvg name="check" :size="10" /> {{ t('bp.st.preBeat') }}</span>
             </div>
           </div>
 
@@ -906,7 +908,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
               @keydown.space.prevent="selectHotspot('piano-keys')"
             >
               <span class="bp-badge">5</span>
-              <div class="bp-piano-modes">音名 | 简谱 | 频率</div>
+              <div class="bp-piano-modes">{{ t('bp.st.pianoModes') }}</div>
               <div class="bp-piano-keys">
                 <div class="bp-pkey is-white"><span class="mono">C5</span></div>
                 <div class="bp-pkey is-white"><span class="mono">B4</span></div>
@@ -933,12 +935,12 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
               >
                 <span class="bp-badge">6</span>
                 <div class="bp-word-strip">
-                  <span class="bp-word-cell">杨</span>
-                  <span class="bp-word-cell">家</span>
-                  <span class="bp-word-cell is-hi">有</span>
-                  <span class="bp-word-cell">女</span>
-                  <span class="bp-word-cell">初</span>
-                  <span class="bp-word-note">点字调发声</span>
+                  <span class="bp-word-cell">{{ t('example.bp.st.cYang') }}</span>
+                  <span class="bp-word-cell">{{ t('example.bp.st.cJia') }}</span>
+                  <span class="bp-word-cell is-hi">{{ t('example.bp.st.cYou') }}</span>
+                  <span class="bp-word-cell">{{ t('example.bp.st.cNv') }}</span>
+                  <span class="bp-word-cell">{{ t('example.bp.st.cChu') }}</span>
+                  <span class="bp-word-note">{{ t('bp.st.clickVoqs') }}</span>
                 </div>
                 <div class="bp-ipa-strip ipa">
                   <span>jɑŋ</span>
@@ -962,23 +964,23 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 <!-- 阶梯音符块 -->
                 <div class="bp-note-bar bp-n1">
                   <span class="bp-note-pre" />
-                  <span>杨</span>
+                  <span>{{ t('example.bp.st.cYang') }}</span>
                 </div>
                 <div class="bp-note-bar bp-n2">
                   <span class="bp-note-pre" />
-                  <span>家</span>
+                  <span>{{ t('example.bp.st.cJia') }}</span>
                 </div>
                 <div class="bp-note-bar bp-n3 is-selected">
                   <span class="bp-note-pre" />
-                  <span>有</span>
+                  <span>{{ t('example.bp.st.cYou') }}</span>
                 </div>
                 <div class="bp-note-bar bp-n4">
                   <span class="bp-note-pre" />
-                  <span>女</span>
+                  <span>{{ t('example.bp.st.cNv') }}</span>
                 </div>
                 <div class="bp-note-bar bp-n5">
                   <span class="bp-note-pre" />
-                  <span>初</span>
+                  <span>{{ t('example.bp.st.cChu') }}</span>
                 </div>
 
                 <!-- F0 弯曲线与播放头 -->
@@ -1006,13 +1008,13 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           >
             <span class="bp-badge">8</span>
             <div class="bp-row-inline">
-              <span class="bp-chip is-highlight">实际合成 F0</span>
-              <span class="muted">滑音 λ</span>
+              <span class="bp-chip is-highlight">{{ t('bp.st.actualF0') }}</span>
+              <span class="muted">{{ t('bp.st.glideLam') }}</span>
               <span class="bp-inline-slider"><em class="bp-w-52" /></span>
             </div>
             <div class="bp-row-inline">
-              <span class="bp-tag mono">横缩 30–1200%</span>
-              <span class="bp-tag mono">纵缩</span>
+              <span class="bp-tag mono">{{ t('bp.st.hZoom') }}</span>
+              <span class="bp-tag mono">{{ t('bp.st.vZoom') }}</span>
             </div>
           </div>
         </div>
@@ -1034,18 +1036,18 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         <span class="bp-badge">1</span>
         <div class="bp-row-inline">
           <IconSvg name="stage" :size="12" />
-          <span class="bp-title">长恨歌_MV</span>
+          <span class="bp-title">{{ t('bp.st.projTitle') }}</span>
           <span class="bp-tag mono">1920×1080 · 30fps</span>
         </div>
         <div class="bp-row-inline">
           <span class="btn xs bp-compact">
             <IconSvg name="folder-open" :size="9" />
-            本地目录
+            {{ t('bp.st.localDir') }}
           </span>
-          <span class="bp-select-pill">神经合成 ▾</span>
+          <span class="bp-select-pill">{{ t('bp.st.neuralSel') }}</span>
           <span class="btn xs primary bp-compact">
             <IconSvg name="download" :size="9" />
-            导出
+            {{ t('bp.ph.export') }}
           </span>
         </div>
       </div>
@@ -1064,10 +1066,10 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         >
           <span class="bp-badge">2</span>
           <div class="bp-row-between bp-head-row">
-            <span class="bp-title">媒体库</span>
+            <span class="bp-title">{{ t('bp.st.mediaBin') }}</span>
             <span class="btn xs bp-compact">
               <IconSvg name="upload" :size="9" />
-              导入
+              {{ t('bp.st.import') }}
             </span>
           </div>
 
@@ -1082,7 +1084,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 </span>
                 <span class="bp-thumb-cnt mono">×2</span>
               </div>
-              <div class="bp-thumb-name">声道主轨</div>
+              <div class="bp-thumb-name">{{ t('bp.st.tractMain') }}</div>
             </div>
 
             <div class="bp-media-thumb">
@@ -1095,14 +1097,14 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 </span>
                 <span class="bp-thumb-cnt mono">×2</span>
               </div>
-              <div class="bp-thumb-name">人声干音</div>
+              <div class="bp-thumb-name">{{ t('bp.st.dryVoc') }}</div>
             </div>
           </div>
 
           <div class="bp-mt-auto">
             <span class="btn xs bp-compact bp-full-w">
               <IconSvg name="sparkles" :size="9" />
-              DPDFNet 降噪
+              {{ t('bp.st.dpdf') }}
             </span>
           </div>
         </div>
@@ -1119,12 +1121,12 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         >
           <span class="bp-badge">3</span>
           <div class="bp-row-between bp-head-row">
-            <span class="bp-title">节目监视器</span>
-            <span class="bp-chip is-highlight">安全框</span>
+            <span class="bp-title">{{ t('bp.st.progMon') }}</span>
+            <span class="bp-chip is-highlight">{{ t('bp.st.safeFrame') }}</span>
           </div>
 
           <div class="bp-monitor-screen">
-            <svg class="bp-monitor-svg" viewBox="0 0 240 120" aria-label="16比9节目监视器预览">
+            <svg class="bp-monitor-svg" viewBox="0 0 240 120" :aria-label="t('bp.st.monAria')">
               <!-- 安全框与透视地格 -->
               <rect x="14" y="9" width="212" height="102" rx="2" class="svg-safe-frame" />
               <g class="svg-persp-grid">
@@ -1146,10 +1148,10 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             <!-- 双行卡拉 OK 字幕 -->
             <div class="bp-karaoke">
               <div class="bp-karaoke-main">
-                <span class="bp-accent-txt">杨家有女</span>
-                <span>初长成</span>
+                <span class="bp-accent-txt">{{ t('example.bp.st.yangLine1') }}</span>
+                <span>{{ t('example.bp.st.yangLine2') }}</span>
               </div>
-              <div class="bp-karaoke-sub">养在深闺人未识</div>
+              <div class="bp-karaoke-sub">{{ t('example.bp.st.yangSub') }}</div>
             </div>
           </div>
 
@@ -1171,27 +1173,27 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         >
           <span class="bp-badge">4</span>
           <div class="bp-row-between bp-head-row">
-            <span class="bp-title">属性检查器</span>
-            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 自动插帧</span>
+            <span class="bp-title">{{ t('bp.st.inspH') }}</span>
+            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> {{ t('bp.st.autoKf') }}</span>
           </div>
 
           <div class="seg bp-seg-mini bp-seg-full">
-            <button type="button" tabindex="-1">变换与关键帧</button>
-            <button type="button" class="active" tabindex="-1">外观与转场</button>
+            <button type="button" tabindex="-1">{{ t('bp.st.tabXform') }}</button>
+            <button type="button" class="active" tabindex="-1">{{ t('bp.st.tabLook') }}</button>
           </div>
 
           <div class="bp-prop-stack bp-mt-xs">
             <div class="seg bp-seg-mini bp-seg-full">
-              <button type="button" class="active" tabindex="-1">2D 矢状</button>
-              <button type="button" tabindex="-1">3D 空间</button>
+              <button type="button" class="active" tabindex="-1">{{ t('bp.ph.sag2d') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.ph.spa3d') }}</button>
             </div>
             <div class="seg bp-seg-mini bp-seg-full">
-              <button type="button" class="active" tabindex="-1">半张脸声道</button>
-              <button type="button" tabindex="-1">完整头模</button>
+              <button type="button" class="active" tabindex="-1">{{ t('bp.st.halfFace') }}</button>
+              <button type="button" tabindex="-1">{{ t('bp.st.fullHead') }}</button>
             </div>
             <div class="bp-field-row">
-              <span class="muted">入场转场</span>
-              <span class="bp-select-pill">甩镜横扫 ▾</span>
+              <span class="muted">{{ t('bp.st.inTrans') }}</span>
+              <span class="bp-select-pill">{{ t('bp.st.whipSel') }}</span>
             </div>
           </div>
         </div>
@@ -1211,15 +1213,15 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             @keydown.space.prevent="selectHotspot('edit-tools')"
           >
             <span class="bp-badge">5</span>
-            <span class="btn xs bp-compact">+画面轨</span>
-            <span class="btn xs bp-compact">+人声轨</span>
-            <span class="bp-chip is-highlight">同源联动·开</span>
-            <span class="bp-chip">磁吸 N</span>
+            <span class="btn xs bp-compact">{{ t('bp.st.addV') }}</span>
+            <span class="btn xs bp-compact">{{ t('bp.st.addA') }}</span>
+            <span class="bp-chip is-highlight">{{ t('bp.st.linkOn') }}</span>
+            <span class="bp-chip">{{ t('bp.st.snapN') }}</span>
             <span class="bp-chip">
               <IconSvg name="scissors" :size="9" />
-              切分 B
+              {{ t('bp.st.splitB') }}
             </span>
-            <span class="bp-chip">按文字切分</span>
+            <span class="bp-chip">{{ t('bp.st.splitChar') }}</span>
           </div>
 
           <div
@@ -1234,10 +1236,10 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             <span class="bp-badge">6</span>
             <span class="btn xs bp-compact">
               <IconSvg name="sparkles" :size="9" />
-              识别节拍
+              {{ t('bp.st.detectBeat') }}
             </span>
-            <span class="bp-chip is-warn">84 BPM·吸附</span>
-            <span class="bp-chip mono">适应全宽 \</span>
+            <span class="bp-chip is-warn">{{ t('bp.st.bpmSnap') }}</span>
+            <span class="bp-chip mono">{{ t('bp.st.fitW') }}</span>
           </div>
         </div>
 
@@ -1272,32 +1274,32 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             <span class="bp-badge">7</span>
 
             <div class="bp-lane-row">
-              <span class="bp-lane-head">V3 字幕</span>
+              <span class="bp-lane-head">{{ t('bp.st.v3Sub') }}</span>
               <div class="bp-lane-track">
-                <span class="bp-clip is-violet bp-c-sub1">杨家有女初长成</span>
-                <span class="bp-clip is-violet bp-c-sub2">养在深闺人未识</span>
+                <span class="bp-clip is-violet bp-c-sub1">{{ t('example.bp.st.yangLine') }}</span>
+                <span class="bp-clip is-violet bp-c-sub2">{{ t('example.bp.st.yangSub') }}</span>
               </div>
             </div>
 
             <div class="bp-lane-row">
-              <span class="bp-lane-head">V2 形象</span>
+              <span class="bp-lane-head">{{ t('bp.st.v2Av') }}</span>
               <div class="bp-lane-track">
-                <span class="bp-clip is-teal bp-c-avatar">主讲立绘 · 呼吸联动</span>
+                <span class="bp-clip is-teal bp-c-avatar">{{ t('bp.st.avClip') }}</span>
               </div>
             </div>
 
             <div class="bp-lane-row">
-              <span class="bp-lane-head">V1 声道</span>
+              <span class="bp-lane-head">{{ t('bp.st.v1Tr') }}</span>
               <div class="bp-lane-track">
                 <div class="bp-clip is-accent bp-c-tract">
-                  <span>声道动画主轨</span>
+                  <span>{{ t('bp.st.trClip') }}</span>
                   <!-- 嵌套可点击关键帧组 keyframes (8) -->
                   <div
                     class="bp-kf-cluster bp-hot"
                     :class="{ 'is-active': isHot('keyframes') }"
                     role="button"
                     tabindex="0"
-                    title="关键帧插值点"
+                    :title="t('bp.st.kfTitle')"
                     @click.stop="selectHotspot('keyframes')"
                     @keydown.enter.stop.prevent="selectHotspot('keyframes')"
                     @keydown.space.stop.prevent="selectHotspot('keyframes')"
@@ -1313,9 +1315,9 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
             </div>
 
             <div class="bp-lane-row">
-              <span class="bp-lane-head">V0 背景</span>
+              <span class="bp-lane-head">{{ t('bp.st.v0Bg') }}</span>
               <div class="bp-lane-track">
-                <span class="bp-clip is-muted bp-c-bg">水墨渐变舞台背景</span>
+                <span class="bp-clip is-muted bp-c-bg">{{ t('bp.st.bgClip') }}</span>
               </div>
             </div>
           </div>
@@ -1334,7 +1336,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
             <div class="bp-lane-row">
               <span class="bp-lane-head bp-audio-head">
-                <span>A1 人声</span>
+                <span>{{ t('bp.st.a1Voc') }}</span>
                 <span class="bp-ms-mini">
                   <em>M</em>
                   <em class="is-on">S</em>
@@ -1354,7 +1356,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
             <div class="bp-lane-row">
               <span class="bp-lane-head bp-audio-head">
-                <span>A3 伴奏</span>
+                <span>{{ t('bp.st.a3Bgm') }}</span>
                 <span class="bp-ms-mini">
                   <em>M</em>
                   <em>S</em>

@@ -2,6 +2,7 @@ import type { TextGridDocument, TextGridInterval, TextGridTier } from '@vocalcut
 import { audioBufferFile } from '@/data/workspace-transfer';
 import type { CurveAlignInterval, MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
 import { exciseAudioBufferRange } from './audio-cut';
+import { t } from '@/i18n';
 
 export interface MixerAnnotationTierView {
   index: number;
@@ -43,7 +44,11 @@ export function extractIntervalTiers(grid: TextGridDocument | null | undefined):
     if (tier.kind !== 'IntervalTier' || !tier.intervals.length) return;
     const isPhone = isPhoneTierName(tier.name);
     const isWord = /syl|word|char|text|音节|词|字/i.test(tier.name);
-    const label = isWord ? '音节 / 词层' : isPhone ? '音素层' : tier.name || `标注层 ${index + 1}`;
+    const label = isWord
+      ? t('research.mixer.prep.tierWord')
+      : isPhone
+        ? t('research.mixer.prep.tierPhone')
+        : tier.name || t('research.mixer.prep.tierIndexed', { index: index + 1 });
     out.push({
       index,
       name: tier.name,
@@ -70,7 +75,13 @@ export function createEqualTextGrid(
 ): TextGridDocument {
   const dur = Math.max(MIN_AUDIO_SEC, roundSec(durationSec));
   const cleanLabels = labels.map((s) => s.trim()).filter(Boolean);
-  const items = cleanLabels.length ? cleanLabels : ['段 1', '段 2', '段 3'];
+  const items = cleanLabels.length
+    ? cleanLabels
+    : [
+        t('research.mixer.prep.segIndexed', { index: 1 }),
+        t('research.mixer.prep.segIndexed', { index: 2 }),
+        t('research.mixer.prep.segIndexed', { index: 3 }),
+      ];
   const step = dur / items.length;
   const intervals: TextGridInterval[] = items.map((text, idx) => ({
     xmin: idx === 0 ? 0 : roundSec(idx * step),
@@ -335,7 +346,7 @@ export async function sliceAudioBlobKeepRange(
   const s1 = Math.max(s0, Math.min(decoded.length, Math.round(keepEndSec * sr)));
   const len = s1 - s0;
   if (len / sr < MIN_AUDIO_SEC) {
-    throw new Error('保留选区时长不得短于 0.04 秒');
+    throw new Error(t('research.mixer.prep.errKeepTooShort'));
   }
   const out = new AudioBuffer({
     length: len,
@@ -373,10 +384,10 @@ export async function exciseAudioBlobRange(
   const bytes = await blob.arrayBuffer();
   const decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes.slice(0));
   if (cutEndSec - cutStartSec < 0.01) {
-    throw new Error('请先拖选需要剪切的音频区间');
+    throw new Error(t('research.mixer.prep.errNoCutSelection'));
   }
   if (decoded.duration - (cutEndSec - cutStartSec) < MIN_AUDIO_SEC) {
-    throw new Error('剪切后剩余音频不得短于 0.04 秒');
+    throw new Error(t('research.mixer.prep.errRemainTooShort'));
   }
   const next = exciseAudioBufferRange(decoded, cutStartSec, cutEndSec);
   const baseName = (blob instanceof File ? blob.name : fallbackName).replace(/\.[^.]+$/, '') || 'audio';

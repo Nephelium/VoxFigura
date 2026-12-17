@@ -42,6 +42,7 @@ import {
   loadLabAssetManifest,
   resolveAppAssetsBase,
 } from './lab-assets';
+import { labT, setActiveLabLang, type LisaoLabLang } from './lab-i18n';
 
 const SPEAKER_WIDTH = 512;
 const VOCODER_SR_HZ = 24_000;
@@ -62,6 +63,7 @@ export type LabVocoderRequest =
       readonly op: 'init';
       readonly appBase?: string;
       readonly numThreads?: number;
+      readonly lang?: LisaoLabLang;
     }
   | {
       readonly id: number;
@@ -74,6 +76,7 @@ export type LabVocoderRequest =
       readonly m33Voiced: Float32Array;
       readonly embedding: Float32Array;
       readonly sampleRate?: number;
+      readonly lang?: LisaoLabLang;
     };
 
 export type LabVocoderResponse =
@@ -412,7 +415,7 @@ async function inferVocoderSlice(
         f0,
       );
       if (rendered.length !== count * HOP_24K || !rendered.every(Number.isFinite)) {
-        throw new Error('Tract2Vox-Lite 返回的音频长度或数值无效。');
+        throw new Error(labT('errVocoderOutput'));
       }
       return rendered;
     }
@@ -475,7 +478,7 @@ async function inferVocoderSlice(
       lowCreakProbeLm,
     );
     if (rendered.length !== count * HOP_24K || !rendered.every(Number.isFinite)) {
-      throw new Error('Tract2Vox-Lite 宽域合成返回的音频长度或数值无效。');
+      throw new Error(labT('errVocoderWideOutput'));
     }
     return rendered;
   } finally {
@@ -637,6 +640,7 @@ const workerScope = self as unknown as {
 workerScope.onmessage = ({ data }: MessageEvent<LabVocoderRequest>) => {
   queue = queue.then(async () => {
     try {
+      if (data.lang) setActiveLabLang(data.lang);
       const resources = await ensureVocoderResources(data.appBase, data.numThreads);
       if (data.op === 'init') {
         workerScope.postMessage({

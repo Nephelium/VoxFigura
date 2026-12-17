@@ -1,4 +1,5 @@
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
+import { t } from '@/i18n';
 
 const recentDownloads = new Set<string>();
 
@@ -12,7 +13,7 @@ export function requestDownload(key: string, label: string): boolean {
 
 export function handleDownloadLink(event: MouseEvent): void {
   const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[download]');
-  if (link && !event.defaultPrevented && !requestDownload(link.href, link.download || '文件')) event.preventDefault();
+  if (link && !event.defaultPrevented && !requestDownload(link.href, link.download || t('app.downloadDefaultFile'))) event.preventDefault();
 }
 
 export function triggerUrlDownload(url: string, filename: string): void {

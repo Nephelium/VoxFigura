@@ -10,6 +10,7 @@ import { parseWavDataDurationSmp } from '@/data/workspace-transfer';
 import { publicAssetUrl } from '@/utils/asset-url';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import { outputPoses, transferAnchors, transferOutputClip, transferRange, voiceTransferOperand, type TransferChoice, type VoiceTransferResult } from './voice-transfer';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{
   choices: TransferChoice[];
@@ -18,25 +19,30 @@ const props = defineProps<{
 }>();
 const panel = ref<HTMLDetailsElement>();
 const store = useWorkbenchStore();
-const groups = [
-  { id: 'speaker', label: '音色' },
-  { id: 'tract_all', label: '声道' },
-  { id: 'glottis', label: '声门' },
-  { id: 'f0_pr', label: '基频与气压' },
-] as const;
-type Group = typeof groups[number]['id'];
-const SOURCE_KIND_OPTIONS: ReadonlyArray<SelectOption<'clip' | 'voqs'>> = [
-  { value: 'clip', label: '时间线片段或素材' },
-  { value: 'voqs', label: 'VoQS 实录发声态' },
-];
-const VOQS_SYMBOL_OPTIONS: ReadonlyArray<SelectOption<string>> = VOQS_GROUPS.flatMap(group =>
-  group.profiles.map(profile => ({
-    value: profile.symbol,
-    label: `${profile.symbol} · ${profile.label}`,
-    group: group.label,
-    disabled: group.id === 'height',
-  })),
-);
+const { t, locale: currentLocale } = useI18n();
+const GROUP_IDS = ['speaker', 'tract_all', 'glottis', 'f0_pr'] as const;
+type Group = typeof GROUP_IDS[number];
+const groups = computed(() => [
+  { id: 'speaker' as const, label: t('studio.vt.group.speaker') },
+  { id: 'tract_all' as const, label: t('studio.vt.group.tractAll') },
+  { id: 'glottis' as const, label: t('studio.vt.group.glottis') },
+  { id: 'f0_pr' as const, label: t('studio.vt.group.f0Pr') },
+]);
+const SOURCE_KIND_OPTIONS = computed<ReadonlyArray<SelectOption<'clip' | 'voqs'>>>(() => [
+  { value: 'clip', label: t('studio.vt.sourceKind.clip') },
+  { value: 'voqs', label: t('studio.vt.sourceKind.voqs') },
+]);
+const VOQS_SYMBOL_OPTIONS = computed<ReadonlyArray<SelectOption<string>>>(() => {
+  void currentLocale.value;
+  return VOQS_GROUPS.flatMap(group =>
+    group.profiles.map(profile => ({
+      value: profile.symbol,
+      label: `${profile.symbol} · ${profile.label}`,
+      group: group.label,
+      disabled: group.id === 'height',
+    })),
+  );
+});
 
 const reusable = (): MorphKnot[] => [{ t: 0, v: 0 }, { t: 1, v: 1 }];
 const curves = ref<Record<Group, MorphKnot[]>>({ speaker: reusable(), tract_all: reusable(), glottis: reusable(), f0_pr: reusable() });
@@ -75,17 +81,21 @@ const duration = (choice: TransferChoice | undefined) => (choice?.durationSmp ??
 const usable = computed(() => Boolean(target.value && (sourceKind.value === 'voqs' ? voqsTake.value : source.value &&
   (targetId.value !== sourceId.value || targetFrom.value !== sourceFrom.value || targetTo.value !== sourceTo.value))));
 const canBlendSpeaker = computed(() => Boolean(target.value?.audio && source.value?.audio));
-const visibleGroups = computed(() => sourceKind.value === 'voqs' ? groups.filter(group => group.id === 'glottis' || group.id === 'f0_pr') : groups);
+const visibleGroups = computed(() => sourceKind.value === 'voqs' ? groups.value.filter(group => group.id === 'glottis' || group.id === 'f0_pr') : groups.value);
 const resultSeconds = computed(() => Math.max(0, rhythm.value ? sourceTo.value - sourceFrom.value : targetTo.value - targetFrom.value));
 const allowRender = computed(() => usable.value && (rhythm.value || enabled.value.length > 0));
-const title = (choice: TransferChoice) => `${choice.label} · ${duration(choice).toFixed(2)} 秒 · ${choice.audio ? '音频' : '轨迹'}`;
+const title = (choice: TransferChoice) => t('studio.vt.choiceSummary', {
+  label: choice.label,
+  sec: duration(choice).toFixed(2),
+  kind: choice.audio ? t('studio.vt.choiceAudio') : t('studio.vt.choiceTract'),
+});
 
 const targetOptions = computed<SelectOption<string>[]>(() => [
-  { value: '', label: '选择目标' },
+  { value: '', label: t('studio.vt.pickTarget') },
   ...props.choices.map(choice => ({ value: choice.id, label: title(choice) })),
 ]);
 const sourceOptions = computed<SelectOption<string>[]>(() => [
-  { value: '', label: '选择来源' },
+  { value: '', label: t('studio.vt.pickSource') },
   ...props.choices.map(choice => ({ value: choice.id, label: title(choice) })),
 ]);
 const voqsTakeOptions = computed<SelectOption<string>[]>(() =>
@@ -176,7 +186,7 @@ function cancelRender() {
   cancel?.abort();
   busy.value = false;
   statusKind.value = 'info';
-  status.value = '已取消重合成';
+  status.value = t('studio.vt.cancelled');
 }
 
 function updateEditor() {
@@ -221,7 +231,7 @@ async function render() {
     const [operandA, operandB] = await Promise.all([voiceTransferOperand(targetRange, project), sourceRange ? voiceTransferOperand(sourceRange, project) : null]);
     if (version !== renderVersion) return;
     if (__APP_STATIC_WEB__) {
-      throw new Error('剪辑面板属性迁移请使用桌面版，或在「发声调音台」中完成浏览器端发声与音色混合');
+      throw new Error(t('studio.vt.staticWebLimit'));
     }
     const response = await fetch(publicAssetUrl('/api/models/voice-transfer'), {
       method: 'POST',
@@ -233,9 +243,9 @@ async function render() {
     });
     const data = await response.json().catch(() => null);
     if (version !== renderVersion) return;
-    if (!response.ok || !data?.ok) throw new Error(data?.hint || data?.error?.hint || `声音属性迁移失败（HTTP ${response.status}）`);
+    if (!response.ok || !data?.ok) throw new Error(data?.hint || data?.error?.hint || t('studio.vt.errHttp', { status: response.status }));
     const bytes = Uint8Array.from(atob(data.audio_base64), character => character.charCodeAt(0));
-    const title = `${targetRange.choice.label.replace(/\.[^./\\]+$/, '')} · 属性迁移`;
+    const title = t('studio.vt.resultTitle', { base: targetRange.choice.label.replace(/\.[^./\\]+$/, '') });
     const file = new File([bytes], title + '.wav', { type: 'audio/wav' });
     const durationSmp = parseWavDataDurationSmp(bytes, data.rate_hz) || Math.round((data.rows_pa?.length ?? 0) / 50 * SAMPLE_RATE_HZ);
     const frames = outputPoses(data.rows_pa);
@@ -246,13 +256,17 @@ async function render() {
     if (destination.stageClip && targetRange.startSmp === destination.startSmp &&
         targetRange.endSmp - targetRange.startSmp === destination.stageClip.lengthSmp) replacementTarget.value = destination;
     previewUrl.value = URL.createObjectURL(file);
-    const alignment = data.align_mode === 'voqs' ? `VoQS 实录 ${voqsSymbol.value} · ${voqsTake.value?.id}` : data.align_mode === 'textgrid' ? '已有标注锚点' : 'DTW';
+    const alignment = data.align_mode === 'voqs'
+      ? t('studio.vt.alignVoqs', { symbol: voqsSymbol.value, take: voqsTake.value?.id ?? '' })
+      : data.align_mode === 'textgrid'
+        ? t('studio.vt.alignTextGrid')
+        : 'DTW';
     statusKind.value = 'info';
-    status.value = `${alignment} · ${data.label} · ${(durationSmp / SAMPLE_RATE_HZ).toFixed(2)} 秒`;
+    status.value = t('studio.vt.statusSummary', { align: alignment, label: data.label, sec: (durationSmp / SAMPLE_RATE_HZ).toFixed(2) });
   } catch (error) {
     if (version === renderVersion) {
       statusKind.value = 'error';
-      status.value = error instanceof Error ? error.message : '声音属性迁移失败';
+      status.value = error instanceof Error ? error.message : t('studio.vt.errGeneric');
     }
   } finally { if (version === renderVersion) busy.value = false; }
 }
@@ -271,7 +285,7 @@ async function savePreview(replace = false) {
     }
   } catch (error) {
     statusKind.value = 'error';
-    status.value = error instanceof Error ? error.message : '无法保存迁移结果';
+    status.value = error instanceof Error ? error.message : t('studio.vt.errSaveFailed');
   } finally { saving.value = false; }
 }
 
@@ -285,118 +299,118 @@ onBeforeUnmount(() => {
 
 <template>
   <details ref="panel" class="voice-transfer">
-    <summary>声音属性迁移</summary>
+    <summary>{{ t('studio.vt.title') }}</summary>
     <fieldset :disabled="busy || saving" class="transfer-body">
       <section class="transfer-pair">
         <div class="transfer-field">
-          <span class="transfer-field-label">目标片段</span>
+          <span class="transfer-field-label">{{ t('studio.vt.targetClip') }}</span>
           <CustomSelect
             :model-value="targetId"
             :options="targetOptions"
             :disabled="busy || saving"
             size="sm"
-            aria-label="声音属性迁移目标片段"
+            :aria-label="t('studio.vt.targetClipAria')"
             @update:model-value="v => { targetId = String(v); }"
           />
         </div>
         <div v-if="target" class="transfer-range">
-          <label>目标入点 (s)<input v-model.number="targetFrom" class="inp mono" type="number" min="0" :max="duration(target)" step="0.001" /></label>
-          <label>目标出点 (s)<input v-model.number="targetTo" class="inp mono" type="number" min="0" :max="duration(target)" step="0.001" /></label>
+          <label>{{ t('studio.vt.targetIn') }}<input v-model.number="targetFrom" class="inp mono" type="number" min="0" :max="duration(target)" step="0.001" /></label>
+          <label>{{ t('studio.vt.targetOut') }}<input v-model.number="targetTo" class="inp mono" type="number" min="0" :max="duration(target)" step="0.001" /></label>
         </div>
         <div class="transfer-field">
-          <span class="transfer-field-label">属性来源</span>
+          <span class="transfer-field-label">{{ t('studio.vt.attrSource') }}</span>
           <CustomSelect
             :model-value="sourceKind"
             :options="SOURCE_KIND_OPTIONS"
             :disabled="busy || saving"
             size="sm"
-            aria-label="声音属性迁移来源类型"
+            :aria-label="t('studio.vt.attrSourceAria')"
             @update:model-value="v => { sourceKind = v as 'clip' | 'voqs'; }"
           />
         </div>
         <div v-if="sourceKind === 'clip'" class="transfer-field">
-          <span class="transfer-field-label">来源片段</span>
+          <span class="transfer-field-label">{{ t('studio.vt.sourceClip') }}</span>
           <CustomSelect
             :model-value="sourceId"
             :options="sourceOptions"
             :disabled="busy || saving"
             size="sm"
-            aria-label="声音属性迁移来源片段"
+            :aria-label="t('studio.vt.sourceClipAria')"
             @update:model-value="v => { sourceId = String(v); }"
           />
         </div>
         <div v-if="sourceKind === 'clip' && source" class="transfer-range">
-          <label>来源入点 (s)<input v-model.number="sourceFrom" class="inp mono" type="number" min="0" :max="duration(source)" step="0.001" /></label>
-          <label>来源出点 (s)<input v-model.number="sourceTo" class="inp mono" type="number" min="0" :max="duration(source)" step="0.001" /></label>
+          <label>{{ t('studio.vt.sourceIn') }}<input v-model.number="sourceFrom" class="inp mono" type="number" min="0" :max="duration(source)" step="0.001" /></label>
+          <label>{{ t('studio.vt.sourceOut') }}<input v-model.number="sourceTo" class="inp mono" type="number" min="0" :max="duration(source)" step="0.001" /></label>
         </div>
         <template v-if="sourceKind === 'voqs'">
           <div class="transfer-field">
-            <span class="transfer-field-label">VoQS 实录类型</span>
+            <span class="transfer-field-label">{{ t('studio.vt.voqsType') }}</span>
             <CustomSelect
               :model-value="voqsSymbol"
               :options="VOQS_SYMBOL_OPTIONS"
               :disabled="busy || saving"
               size="sm"
-              aria-label="VoQS 实录类型"
+              :aria-label="t('studio.vt.voqsType')"
               @update:model-value="v => { voqsSymbol = String(v); }"
             />
           </div>
           <div v-if="voqs && voqs.takes.length > 1" class="transfer-field">
-            <span class="transfer-field-label">VoQS 实录样本</span>
+            <span class="transfer-field-label">{{ t('studio.vt.voqsSample') }}</span>
             <CustomSelect
               :model-value="voqsTake?.id ?? ''"
               :options="voqsTakeOptions"
               :disabled="busy || saving"
               size="sm"
-              aria-label="VoQS 实录样本"
+              :aria-label="t('studio.vt.voqsSample')"
               @update:model-value="v => { voqsTakeId = String(v); }"
             />
           </div>
-          <p>L̝ / L̞ 为超喉部喉位设置（需独立喉位控制），当前声道迁移支持其余发声态。</p>
+          <p>{{ t('studio.vt.voqsHeightNote') }}</p>
         </template>
       </section>
-      <p v-if="!usable">选择两个片段，或从同一素材选取两个不同区间。</p>
+      <p v-if="!usable">{{ t('studio.vt.pickTwoHint') }}</p>
       <template v-else>
-        <div class="transfer-checks" aria-label="要迁移的属性">
+        <div class="transfer-checks" :aria-label="t('studio.vt.attrsAria')">
           <label v-for="group in visibleGroups" :key="group.id"><input v-model="enabled" type="checkbox" :value="group.id" :disabled="group.id === 'speaker' && !canBlendSpeaker" />{{ group.label }}</label>
-          <label v-if="sourceKind === 'clip'"><input v-model="rhythm" type="checkbox" />节奏<span v-if="rhythm"> · 用来源的时间轴</span></label>
+          <label v-if="sourceKind === 'clip'"><input v-model="rhythm" type="checkbox" />{{ t('studio.vt.rhythm') }}<span v-if="rhythm">{{ t('studio.vt.rhythmTimeline') }}</span></label>
         </div>
-        <p v-if="sourceKind === 'clip' && !canBlendSpeaker">音色需同时提供两条参考音频。纯轨迹可用物理声道合成。</p>
+        <p v-if="sourceKind === 'clip' && !canBlendSpeaker">{{ t('studio.vt.speakerNeedTwo') }}</p>
         <div class="transfer-field">
-          <span class="transfer-field-label">编辑混合曲线</span>
+          <span class="transfer-field-label">{{ t('studio.vt.editCurve') }}</span>
           <CustomSelect
             :model-value="drawing"
             :options="drawingOptions"
             :disabled="busy || saving"
             size="sm"
-            aria-label="编辑混合曲线"
+            :aria-label="t('studio.vt.editCurve')"
             @update:model-value="v => { drawing = v as Group; }"
           />
         </div>
-        <canvas ref="canvas" aria-label="混合曲线，点击新增节点，拖动节点修改权重" />
+        <canvas ref="canvas" :aria-label="t('studio.vt.curveAria')" />
         <div class="transfer-actions">
-          <button type="button" class="btn xs" @click="resetDrawing(null)">渐变</button>
-          <button type="button" class="btn xs" @click="resetDrawing(1)">全量</button>
-          <button type="button" class="btn xs" @click="resetDrawing(0)">清零</button>
+          <button type="button" class="btn xs" @click="resetDrawing(null)">{{ t('studio.vt.curveRamp') }}</button>
+          <button type="button" class="btn xs" @click="resetDrawing(1)">{{ t('studio.vt.curveFull') }}</button>
+          <button type="button" class="btn xs" @click="resetDrawing(0)">{{ t('studio.vt.curveZero') }}</button>
         </div>
-        <p>0% 保留目标，100% 使用来源。每段选区最长 15 秒。</p>
-        <div class="transfer-checks"><label><input v-model="voicingGate" type="checkbox" />保护清音和静音</label></div>
-        <p>{{ sourceKind === 'voqs' ? '保留目标的时间轴与声道构型。' : alignedBoundaries.length ? `已匹配 ${alignedBoundaries.length} 个标注边界` : '将按声道轨迹 DTW 对齐' }}</p>
+        <p>{{ t('studio.vt.curveHint') }}</p>
+        <div class="transfer-checks"><label><input v-model="voicingGate" type="checkbox" />{{ t('studio.vt.voicingGate') }}</label></div>
+        <p>{{ sourceKind === 'voqs' ? t('studio.vt.voqsPreserveHint') : alignedBoundaries.length ? t('studio.vt.alignedAnchors', { count: alignedBoundaries.length }) : t('studio.vt.dtwAlignHint') }}</p>
       </template>
-      <button type="button" class="btn sm primary" :disabled="!allowRender" @click="render">{{ busy ? '正在重合成…' : '生成试听' }}</button>
+      <button type="button" class="btn sm primary" :disabled="!allowRender" @click="render">{{ busy ? t('studio.vt.rendering') : t('studio.vt.renderBtn') }}</button>
     </fieldset>
     <div v-if="busy" class="transfer-actions">
-      <button type="button" class="btn xs danger" @click="cancelRender">取消重合成</button>
+      <button type="button" class="btn xs danger" @click="cancelRender">{{ t('studio.vt.cancelBtn') }}</button>
     </div>
     <div v-if="status || previewUrl" class="transfer-results" aria-live="polite">
       <p v-if="status" :class="{ 'transfer-status-error': statusKind === 'error' }">{{ status }}</p>
       <audio v-if="previewUrl" :src="previewUrl" controls preload="metadata" />
       <div v-if="previewUrl" class="transfer-actions">
-        <button type="button" class="btn xs" :disabled="saved || saving" @click="savePreview()">{{ saved ? '已保存为新素材' : '保存为新素材' }}</button>
+        <button type="button" class="btn xs" :disabled="saved || saving" @click="savePreview()">{{ saved ? t('studio.vt.savedAsset') : t('studio.vt.saveAsset') }}</button>
         <button v-if="replacementTarget" type="button" class="btn xs primary" :disabled="replaced || saving"
-          @click="savePreview(true)">{{ replaced ? '已替换原片段' : '替换原片段' }}</button>
+          @click="savePreview(true)">{{ replaced ? t('studio.vt.replacedClip') : t('studio.vt.replaceClip') }}</button>
       </div>
-      <p v-if="previewUrl && target?.stageClip && !replacementTarget">若要回写此选区，可先在时间线上切分，再迁移整个片段。</p>
+      <p v-if="previewUrl && target?.stageClip && !replacementTarget">{{ t('studio.vt.splitWritebackHint') }}</p>
     </div>
   </details>
 </template>

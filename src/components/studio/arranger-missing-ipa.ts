@@ -2,6 +2,7 @@ import type { LyricsLanguage } from '@vocalcut/g2p';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
 import { arrangerDictionaryFullName } from './arranger-dictionaries';
 import { analyzeLyrics, type LyricRow } from './arranger-edit';
+import { t } from '@/i18n';
 
 export interface MissingIpaOccurrence {
   rowId: string;
@@ -92,7 +93,7 @@ export function formatMissingCharsPreview(groups: readonly MissingIpaGroup[], li
   const shown = groups.slice(0, Math.max(1, limit)).map((g) => g.char).join('、');
   const totalCount = groups.reduce((sum, g) => sum + g.count, 0);
   if (groups.length > limit) {
-    return `${shown} 等 ${groups.length} 字 (${totalCount} 处)`;
+    return t('studio.missing.previewMore', { shown, chars: groups.length, count: totalCount });
   }
   return shown;
 }
@@ -116,7 +117,7 @@ export async function lookupHomophoneReadingsInDictionary(
       queryChar: '',
       readings: [],
       dictionaryName,
-      message: '请输入一个同音字',
+      message: t('studio.missing.enterHomophone'),
     };
   }
 
@@ -150,7 +151,7 @@ export async function lookupHomophoneReadingsInDictionary(
     queryChar,
     readings: [],
     dictionaryName,
-    message: `当前词典「${dictionaryName}」未收录「${queryChar}」，可换其他同音字或直接输入音标`,
+    message: t('studio.missing.homophoneNotFound', { dict: dictionaryName, char: queryChar }),
   };
 }
 
@@ -164,11 +165,11 @@ export function applyMissingIpaFix(
   const cleaned = rawIpa.trim().replace(/^[\[［]|[\]］]$/gu, '').trim();
   const phones = cleaned ? splitIpaToPhonemes(cleaned) : [];
   if (!cleaned || phones.length === 0) {
-    return { ok: false, error: '请输入有效的国际音标（IPA）' };
+    return { ok: false, error: t('studio.missing.invalidIpa') };
   }
   const target = rows.find((r) => r.id === targetRowId);
   if (!target) {
-    return { ok: false, error: '未找到目标歌词行' };
+    return { ok: false, error: t('studio.missing.rowNotFound') };
   }
 
   const applyAllSameChar = options?.applyAllSameChar !== false;

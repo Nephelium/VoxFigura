@@ -1,6 +1,8 @@
 # VoxFigura Local Engine (`engine/`)
 
-Python 3.11+ local acoustic physics & neural speech inference server powering **VoxFigura Core 1.0.0 (M33)** and **VocalTractLab 2.4**. Runs in pure **ONNX Runtime** on CPU or CUDA with zero runtime PyTorch dependency.
+> Part of **VoxFigura v1.1.2 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+
+Python 3.11+ local acoustic physics & neural speech inference server powering **VoxFigura Core 2.2 (M33)** and **VocalTractLab 2.4**. Runs in pure **ONNX Runtime** on CPU or CUDA with zero runtime PyTorch dependency.
 
 ---
 
@@ -26,9 +28,9 @@ Python 3.11+ local acoustic physics & neural speech inference server powering **
 
 ---
 
-## VoxFigura Core 1.0.0 (M33) — 9 Runtime ONNX Slots
+## VoxFigura Core 2.2 (M33) — 9 Runtime ONNX Slots
 
-Self-trained M33 weights (`77.67 M` params / `149.20 MiB` FP16s) plus 2 open-source frontends (`80.27 M` / `159.34 MiB` total), anchored in `engine/model_bundle/models/manifest.json`:
+Self-trained M33 weights (`77.67 M` params / `149.20 MiB` FP16s) plus 2 open-source frontends (`80.28 M` / `159.34 MiB` total), anchored in `engine/model_bundle/models/manifest.json`:
 
 | Slot | Role | Format / Rate | Weight Path (under `engine/model_bundle/`) |
 | --- | --- | --- | --- |
@@ -55,8 +57,8 @@ npm run engine
 `scripts/start-engine.mjs` automatically discovers `VOCALCUT_PYTHON`, `.venv`, or system Python 3.11+, launches `python -B engine/server.py`, and generates `.cache/local-engine.token` (`0o600`).
 
 ### Run Unit Tests
-```powershell
-& 'F:/TensorTract3_Train/.venv/Scripts/python.exe' -B -m unittest discover -s engine/tests
+```bash
+python -B -m unittest discover -s engine/tests
 ```
 
 ### Selected HTTP Endpoints

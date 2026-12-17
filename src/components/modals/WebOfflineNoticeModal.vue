@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { APP_BRAND_NAME, APP_REPO_URL } from '@/data/app-branding';
 import { resolveAlternateWebMirror } from '@/data/web-mirrors';
-import { webNoticeSubtitle } from '@vocalcut/edition';
+import { getWebNoticeSubtitle } from '@vocalcut/edition';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { startupBootCompleted } from '@/data/startup-splash';
 import { browserModelPreloadState, isBrowserModelBusy } from '@/data/browser-model-activity';
+import { t } from '@/i18n';
 import IconSvg from '@/components/common/IconSvg.vue';
 
 const SESSION_DISMISS_KEY = 'vf.webOfflineNotice.dismissed.v2';
@@ -19,7 +20,7 @@ const alternateMirror = computed(() => resolveAlternateWebMirror());
 const preload = browserModelPreloadState;
 
 const totalMb = computed(() =>
-  preload.value.totalBytes > 0 ? `${(preload.value.totalBytes / 1048576).toFixed(1)} MiB` : '检测中…',
+  preload.value.totalBytes > 0 ? `${(preload.value.totalBytes / 1048576).toFixed(1)} MiB` : t('modal.webNotice.detecting'),
 );
 const loadedMb = computed(() =>
   preload.value.planned ? `${(preload.value.loadedBytes / 1048576).toFixed(1)} MiB` : '0.0 MiB',
@@ -84,7 +85,7 @@ onBeforeUnmount(() => {
       class="export-modal-mask"
       role="dialog"
       aria-modal="true"
-      aria-label="模型预加载与网页版说明"
+      :aria-label="t('modal.webNotice.aria')"
       @click.self="dismiss"
       @keydown.esc.stop.prevent="dismiss"
     >
@@ -92,9 +93,9 @@ onBeforeUnmount(() => {
         <div class="p-head">
           <span class="web-offline-head">
             <img :src="workspaceIconUrl" width="22" height="22" alt="" class="web-offline-icon" />
-            <strong>{{ APP_BRAND_NAME }} · {{ webNoticeSubtitle }}</strong>
+            <strong>{{ APP_BRAND_NAME }} · {{ getWebNoticeSubtitle() }}</strong>
           </span>
-          <button type="button" class="btn xs icon-only" title="关闭" @click="dismiss">
+          <button type="button" class="btn xs icon-only" :title="t('common.close')" @click="dismiss">
             <IconSvg name="close" :size="13" />
           </button>
         </div>
@@ -102,7 +103,7 @@ onBeforeUnmount(() => {
         <div class="p-body web-offline-body">
           <div class="web-preload-header">
             <h3 class="web-offline-title">
-              {{ modelReady ? '浏览器端语音模型已准备就绪' : '正在双路拉取浏览器端语音模型' }}
+              {{ modelReady ? t('modal.webNotice.readyTitle') : t('modal.webNotice.loadingTitle') }}
             </h3>
             <span class="tree-tag mono web-route-tag">
               {{ preload.mirrorLabel }}
@@ -119,25 +120,25 @@ onBeforeUnmount(() => {
 
           <div class="web-stats-grid mono">
             <div class="web-stat-cell">
-              <span class="muted">模型总计</span>
+              <span class="muted">{{ t('modal.webNotice.statTotal') }}</span>
               <strong>{{ totalMb }}</strong>
             </div>
             <div class="web-stat-cell">
-              <span class="muted">已缓存</span>
+              <span class="muted">{{ t('modal.webNotice.statCached') }}</span>
               <strong>{{ loadedMb }}</strong>
             </div>
             <div class="web-stat-cell">
-              <span class="muted">实时网速</span>
+              <span class="muted">{{ t('modal.webNotice.statSpeed') }}</span>
               <strong>{{ preload.speedLabel }}</strong>
             </div>
             <div class="web-stat-cell">
-              <span class="muted">预计剩余</span>
+              <span class="muted">{{ t('modal.webNotice.statEta') }}</span>
               <strong>{{ preload.etaLabel }}</strong>
             </div>
           </div>
 
           <p class="web-offline-desc">
-            音频计算全部在本地浏览器内完成。首次打开会自动同时探测国内镜像与 GitHub CDN 速度并择优下载写入本地缓存，下载完成后点选任意音标即可瞬时发声。
+            {{ t('modal.webNotice.descLocal') }}
           </p>
           <p class="web-offline-desc muted">
             {{ alternateMirror.slowHint }}
@@ -146,12 +147,12 @@ onBeforeUnmount(() => {
             {{ preload.error }}
           </p>
           <p v-else class="web-offline-desc muted">
-            浏览器端已内置同源 24 kHz 神经合成与声道反演；如需免首启下载、原生多线程加速或高频批处理，也可下载 Windows 桌面版或按 GitHub 说明本地运行。
+            {{ t('modal.webNotice.descDesktop') }}
           </p>
 
           <div class="web-offline-actions">
             <button type="button" class="btn sm primary" @click="dismiss">
-              <span>{{ modelReady ? '进入工作台' : '先进入浏览（后台继续下载）' }}</span>
+              <span>{{ modelReady ? t('modal.webNotice.enterReady') : t('modal.webNotice.enterBackground') }}</span>
             </button>
             <a
               :href="alternateMirror.targetUrl"
@@ -159,7 +160,7 @@ onBeforeUnmount(() => {
               :title="alternateMirror.slowHint"
             >
               <IconSvg name="external-link" :size="12" />
-              <span>切换至{{ alternateMirror.targetLabel }}</span>
+              <span>{{ t('mirror.switchTo', { target: alternateMirror.targetLabel }) }}</span>
             </a>
             <a
               :href="releasesUrl"
@@ -168,7 +169,7 @@ onBeforeUnmount(() => {
               class="btn sm"
             >
               <IconSvg name="download" :size="13" />
-              <span>下载桌面版</span>
+              <span>{{ t('modal.webNotice.downloadDesktop') }}</span>
             </a>
             <a
               :href="APP_REPO_URL"
@@ -177,7 +178,7 @@ onBeforeUnmount(() => {
               class="btn sm"
             >
               <IconSvg name="external-link" :size="12" />
-              <span>GitHub 仓库</span>
+              <span>{{ t('common.githubRepo') }}</span>
             </a>
           </div>
         </div>

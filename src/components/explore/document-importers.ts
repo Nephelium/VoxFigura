@@ -1,4 +1,5 @@
 import { unzipSync, type UnzipFileFilter } from 'fflate';
+import { t } from '@/i18n';
 import {
   asPlainText,
   isDirectMarkIpa,
@@ -18,8 +19,8 @@ const MAX_TOTAL_CELL_CHARS = 500_000;
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
-const IPA_HEADER_RE = /ipa|音标|读音|拟音|严式|宽式|pronunciation|phonetic|transcription|方言|发音|声母|韵母|切韵|上古|中古/iu;
-const NON_IPA_HEADER_RE = /^(?:词目|词条|例词|字头|汉字|词形|释义|词义|义项|备注|注释|说明|语种|语言|时代|出处|来源|编号|序号|id|no\.?|word|lemma|orthography|spelling|gloss|meaning|note|notes|comment|comments|language|source|ref)$/iu;
+const IPA_HEADER_RE = /ipa|音标|音標|读音|拟音|擬音|严式|厳密|宽式|広義|pronunciation|phonetic|transcription|方言|发音|発音|声母|韵母|切韵|上古|中古/iu;
+const NON_IPA_HEADER_RE = /^(?:词目|词条|例词|字头|汉字|词形|释义|词义|义项|备注|注释|说明|语种|语言|时代|出处|来源|编号|序号|見出し語|言語|時代|備考|注釈|id|no\.?|word|lemma|orthography|spelling|gloss|meaning|note|notes|comment|comments|language|source|ref)$/iu;
 const DISTINCTIVE_IPA_RE = /[ɑɐɒæɓʙβɔɕçɗɖðəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃʰʱʲʷˠˤˡⁿ̚ːˑˈˌ˥˦˧˨˩]/u;
 
 export function isOle2Binary(bytes: Uint8Array): boolean {
@@ -29,7 +30,7 @@ export function isOle2Binary(bytes: Uint8Array): boolean {
 
 export function assertSafeXmlContent(xml: string, label = 'XML'): void {
   if (/<!(?:DOCTYPE|ENTITY)\b/iu.test(xml)) {
-    throw new Error(`${label} 包含不受支持的 DOCTYPE 或实体声明，已拦截以保障安全。`);
+    throw new Error(t('explore.importer.xmlUnsafe', { label }));
   }
 }
 
@@ -46,18 +47,18 @@ export function safeUnzipExplore(
     if (lower.includes('..') || lower.startsWith('/')) return false;
     entryCount++;
     if (entryCount > MAX_ZIP_ENTRIES) {
-      rejectedReason = `压缩包条目数量超过 ${MAX_ZIP_ENTRIES} 个安全上限，已拦截。`;
+      rejectedReason = t('explore.importer.zipTooManyEntries', { max: MAX_ZIP_ENTRIES });
       return false;
     }
     if (!allowFile(lower)) return false;
     const size = file.originalSize ?? 0;
     if (size > MAX_ZIP_ENTRY_BYTES) {
-      rejectedReason = `压缩包单文件（${file.name}）超过 25 MiB 上限，已拦截。`;
+      rejectedReason = t('explore.importer.zipEntryTooLarge', { name: file.name });
       return false;
     }
     cumulativeBytes += size;
     if (cumulativeBytes > MAX_ZIP_TOTAL_BYTES) {
-      rejectedReason = '压缩包解压总体积超过 30 MiB 安全上限，已拦截。';
+      rejectedReason = t('explore.importer.zipTotalTooLarge');
       return false;
     }
     return true;
@@ -67,13 +68,13 @@ export function safeUnzipExplore(
   try {
     files = unzipSync(bytes, { filter });
   } catch {
-    throw new Error('压缩包解析失败（.docx / .xlsx），请确认文件未损坏且未加密。');
+    throw new Error(t('explore.importer.zipParseFailed'));
   }
   if (rejectedReason) throw new Error(rejectedReason);
 
   for (const data of Object.values(files)) {
     if (data.byteLength > MAX_ZIP_ENTRY_BYTES) {
-      throw new Error('压缩包内单文件解压后超过 25 MiB 安全上限，已拦截。');
+      throw new Error(t('explore.importer.zipUnpackedEntryTooLarge'));
     }
   }
   return files;
@@ -341,7 +342,7 @@ function parseDocxXmlToHtml(docXml: string, footnotesXml: string | null): string
       }
     }
     if (notes.length) {
-      blocks.push(`<h3>脚注与注释</h3><ol>${notes.join('')}</ol>`);
+      blocks.push(`<h3>${escapeHtml(t('explore.importer.docxFootnotesHeading'))}</h3><ol>${notes.join('')}</ol>`);
     }
   }
 
@@ -350,7 +351,7 @@ function parseDocxXmlToHtml(docXml: string, footnotesXml: string | null): string
 
 export function parseDocxBytes(bytes: Uint8Array, fileName = 'document.docx'): ExploreDocument {
   if (isOle2Binary(bytes)) {
-    throw new Error('检测到旧版二进制 .doc 格式，请先在 Word / WPS 中另存为 .docx，或全选复制正文后按 Ctrl+V 粘贴到阅读区。');
+    throw new Error(t('explore.importer.legacyDocError'));
   }
   const files = safeUnzipExplore(
     bytes,
@@ -358,7 +359,7 @@ export function parseDocxBytes(bytes: Uint8Array, fileName = 'document.docx'): E
   );
   const docXml = findZipText(files, 'word/document.xml');
   if (!docXml) {
-    throw new Error('未在 .docx 中找到 word/document.xml，请确认文件格式有效。');
+    throw new Error(t('explore.importer.docxMissingDocumentXml'));
   }
   const footnotesXml = findZipText(files, 'word/footnotes.xml');
   const rawHtml = parseDocxXmlToHtml(docXml, footnotesXml);
@@ -366,15 +367,15 @@ export function parseDocxBytes(bytes: Uint8Array, fileName = 'document.docx'): E
     ? sanitizeExploreHtml(rawHtml, { annotate: true })
     : rawHtml;
 
-  const title = fileName.replace(/\.docx$/iu, '') || 'Word 文档';
+  const title = fileName.replace(/\.docx$/iu, '') || t('explore.importer.docxDefaultTitle');
   return {
     id: `file-docx:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
     title,
-    subtitle: 'Word (.docx) 本地解析导入',
+    subtitle: t('explore.importer.docxSubtitle'),
     source: 'file',
-    sourceLabel: 'DOCX 文档',
+    sourceLabel: t('explore.importer.docxSourceLabel'),
     format: 'article',
-    html: annotatedHtml || '<p>文档正文为空。</p>',
+    html: annotatedHtml || `<p>${escapeHtml(t('explore.importer.emptyDocumentText'))}</p>`,
     plainText: asPlainText(rawHtml),
     customMarks: [],
     createdAt: Date.now(),
@@ -452,7 +453,7 @@ function parseWorksheetXml(
   });
 
   const headers = normalized.length > 0
-    ? normalized[0].map((h, i) => h || `列 ${i + 1}`)
+    ? normalized[0].map((h, i) => h || t('explore.importer.colDefault', { index: i + 1 }))
     : [];
   const dataRows = normalized.length > 1 ? normalized.slice(1) : [];
   const ipaColumnIndices = detectIpaColumns(headers, dataRows);
@@ -469,7 +470,7 @@ function parseWorksheetXml(
 
 export function parseXlsxBytes(bytes: Uint8Array, fileName = 'spreadsheet.xlsx'): ExploreDocument {
   if (isOle2Binary(bytes)) {
-    throw new Error('检测到旧版二进制 .xls 格式，请先另存为 .xlsx 或 .csv 后再导入。');
+    throw new Error(t('explore.importer.legacyXlsError'));
   }
   const files = safeUnzipExplore(
     bytes,
@@ -524,7 +525,7 @@ export function parseXlsxBytes(bytes: Uint8Array, fileName = 'spreadsheet.xlsx')
     const sheetRe = /<sheet\b([^>]+)\/?>/giu;
     for (let m = sheetRe.exec(workbookXml); m; m = sheetRe.exec(workbookXml)) {
       const attrs = parseXmlAttributes(m[1] ?? '');
-      const name = attrs.name || `工作表 ${orderedTargets.length + 1}`;
+      const name = attrs.name || t('explore.importer.sheetDefault', { index: orderedTargets.length + 1 });
       const rId = attrs['r:id'] ?? '';
       const mapped = relMap.get(rId);
       if (mapped) orderedTargets.push({ name, path: mapped });
@@ -535,17 +536,19 @@ export function parseXlsxBytes(bytes: Uint8Array, fileName = 'spreadsheet.xlsx')
     const fallbackPaths = Object.keys(files)
       .filter((k) => /^xl\/worksheets\/[^/]+\.xml$/iu.test(k))
       .sort((a, b) => a.localeCompare(b));
-    fallbackPaths.forEach((p, idx) => orderedTargets.push({ name: `工作表 ${idx + 1}`, path: p.toLowerCase() }));
+    fallbackPaths.forEach((p, idx) =>
+      orderedTargets.push({ name: t('explore.importer.sheetDefault', { index: idx + 1 }), path: p.toLowerCase() }),
+    );
   }
 
   if (!orderedTargets.length) {
-    throw new Error('未在 .xlsx 中找到任何有效工作表。');
+    throw new Error(t('explore.importer.xlsxNoSheets'));
   }
 
   const warnings: string[] = [];
   const targetsToRead = orderedTargets.slice(0, MAX_XLSX_SHEETS);
   if (orderedTargets.length > MAX_XLSX_SHEETS) {
-    warnings.push(`工作簿包含 ${orderedTargets.length} 张工作表，已安全载入前 ${MAX_XLSX_SHEETS} 张。`);
+    warnings.push(t('explore.importer.xlsxTooManySheets', { total: orderedTargets.length, max: MAX_XLSX_SHEETS }));
   }
 
   const sheets: ExploreTableSheet[] = [];
@@ -555,13 +558,15 @@ export function parseXlsxBytes(bytes: Uint8Array, fileName = 'spreadsheet.xlsx')
     if (!xml) continue;
     const sheet = parseWorksheetXml(target.name, xml, sharedStrings, budgetChars);
     if (sheet.truncated) {
-      warnings.push(`工作表「${sheet.name}」超出展示容量上限（单表最多 ${MAX_SHEET_ROWS} 行 × ${MAX_SHEET_COLS} 列 / 50 万字符），已截取前部内容。`);
+      warnings.push(
+        t('explore.importer.xlsxSheetTruncated', { name: sheet.name, rows: MAX_SHEET_ROWS, cols: MAX_SHEET_COLS }),
+      );
     }
     sheets.push(sheet);
   }
 
   if (!sheets.length) {
-    throw new Error('工作表内容为空或无法读取。');
+    throw new Error(t('explore.importer.xlsxEmptySheets'));
   }
 
   const first = sheets[0];
@@ -572,10 +577,10 @@ export function parseXlsxBytes(bytes: Uint8Array, fileName = 'spreadsheet.xlsx')
 
   return {
     id: `file-xlsx:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
-    title: fileName.replace(/\.xlsx$/iu, '') || 'Excel 表格',
-    subtitle: `共 ${sheets.length} 张工作表 · 可点按列头「音标列」开关批量转按钮`,
+    title: fileName.replace(/\.xlsx$/iu, '') || t('explore.importer.xlsxDefaultTitle'),
+    subtitle: t('explore.importer.xlsxSubtitle', { count: sheets.length }),
     source: 'file',
-    sourceLabel: 'XLSX 表格',
+    sourceLabel: t('explore.importer.xlsxSourceLabel'),
     format: 'table',
     html: '',
     plainText: plainLines.join('\n'),
@@ -663,7 +668,7 @@ export function parseCsvTsvBytes(bytes: Uint8Array, fileName: string, delimiter?
   if (parsedRows.length > MAX_SHEET_ROWS + 1) {
     limited = parsedRows.slice(0, MAX_SHEET_ROWS + 1);
     truncated = true;
-    warnings.push(`表格包含 ${parsedRows.length - 1} 行，已截取前 ${MAX_SHEET_ROWS} 行显示。`);
+    warnings.push(t('explore.importer.csvTruncated', { total: parsedRows.length - 1, max: MAX_SHEET_ROWS }));
   }
   const maxCols = Math.min(MAX_SHEET_COLS, Math.max(...limited.map((r) => r.length), 0));
   const padded = limited.map((r) => {
@@ -671,10 +676,10 @@ export function parseCsvTsvBytes(bytes: Uint8Array, fileName: string, delimiter?
     while (row.length < maxCols) row.push('');
     return row;
   });
-  const headers = padded[0] ? padded[0].map((h, i) => h || `列 ${i + 1}`) : [];
+  const headers = padded[0] ? padded[0].map((h, i) => h || t('explore.importer.colDefault', { index: i + 1 })) : [];
   const dataRows = padded.slice(1);
   const sheet: ExploreTableSheet = {
-    name: fileName.replace(/\.(?:csv|tsv)$/iu, '') || '数据表',
+    name: fileName.replace(/\.(?:csv|tsv)$/iu, '') || t('explore.importer.csvDefaultSheetName'),
     headers,
     rows: dataRows,
     ipaColumnIndices: detectIpaColumns(headers, dataRows),
@@ -683,10 +688,10 @@ export function parseCsvTsvBytes(bytes: Uint8Array, fileName: string, delimiter?
   };
   return {
     id: `file-table:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
-    title: fileName.replace(/\.(?:csv|tsv)$/iu, '') || 'CSV / TSV 表格',
-    subtitle: `${sheet.rows.length} 行 · ${sheet.headers.length} 列 · 可点按列头「音标列」批量转按钮`,
+    title: fileName.replace(/\.(?:csv|tsv)$/iu, '') || t('explore.importer.csvDefaultTitle'),
+    subtitle: t('explore.importer.csvSubtitle', { rows: sheet.rows.length, cols: sheet.headers.length }),
     source: 'file',
-    sourceLabel: guessedDelimiter === '\t' ? 'TSV 表格' : 'CSV 表格',
+    sourceLabel: guessedDelimiter === '\t' ? t('explore.importer.tsvSourceLabel') : t('explore.importer.csvSourceLabel'),
     format: 'table',
     html: '',
     plainText: text.slice(0, 50_000),
@@ -819,19 +824,19 @@ export function markdownToSafeHtml(md: string): string {
   return out.join('\n');
 }
 
-export function parseMarkdownDocument(text: string, title = 'Markdown 文档'): ExploreDocument {
+export function parseMarkdownDocument(text: string, title?: string): ExploreDocument {
   const rawHtml = markdownToSafeHtml(text);
   const annotatedHtml = typeof document !== 'undefined'
     ? sanitizeExploreHtml(rawHtml, { annotate: true })
     : rawHtml;
   return {
     id: `doc-md:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
-    title,
-    subtitle: 'Markdown 本地渲染（已保护历史构拟 * 星号与数学公式）',
+    title: title || t('explore.importer.mdDefaultTitle'),
+    subtitle: t('explore.importer.mdSubtitle'),
     source: 'file',
-    sourceLabel: 'Markdown',
+    sourceLabel: t('explore.importer.mdSourceLabel'),
     format: 'markdown',
-    html: annotatedHtml || '<p>内容为空。</p>',
+    html: annotatedHtml || `<p>${escapeHtml(t('explore.importer.emptyContentText'))}</p>`,
     plainText: text,
     customMarks: [],
     createdAt: Date.now(),
@@ -857,7 +862,7 @@ export function parsePlainOrHtmlDocument(
     sourceLabel: opts.sourceLabel,
     format: opts.isHtml ? 'html' : 'text',
     url: opts.url,
-    html: cleanHtml || '<p>内容为空。</p>',
+    html: cleanHtml || `<p>${escapeHtml(t('explore.importer.emptyContentText'))}</p>`,
     plainText: opts.isHtml ? asPlainText(cleanHtml) : rawText,
     customMarks: [],
     createdAt: Date.now(),
@@ -870,7 +875,7 @@ export async function importExploreFile(
   signal?: AbortSignal,
 ): Promise<ExploreDocument> {
   if (file.size > MAX_FILE_BYTES) {
-    throw new Error(`文件体积超过 ${(MAX_FILE_BYTES / (1024 * 1024)).toFixed(0)} MiB 上限，请拆分后导入。`);
+    throw new Error(t('explore.importer.fileTooLarge', { maxMb: (MAX_FILE_BYTES / (1024 * 1024)).toFixed(0) }));
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   signal?.throwIfAborted();
@@ -878,19 +883,19 @@ export async function importExploreFile(
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
 
   if (ext === 'pdf') {
-    onProgress?.('正在加载 PDF 解析引擎…', 0.05);
+    onProgress?.(t('explore.importer.loadingPdfEngine'), 0.05);
     const { importPdfBytes } = await import('./pdf-import');
     return await importPdfBytes(bytes, name, { onProgress, signal });
   }
   if (ext === 'doc' || ext === 'xls') {
-    throw new Error(`检测到旧版二进制 .${ext} 格式，请先另存为 .${ext}x 或复制正文按 Ctrl+V 粘贴到阅读区。`);
+    throw new Error(t('explore.importer.legacyOfficeError', { ext }));
   }
   if (ext === 'docx') {
-    onProgress?.('正在解析 Word (.docx) 文档…', 0.4);
+    onProgress?.(t('explore.importer.parsingDocx'), 0.4);
     return parseDocxBytes(bytes, name);
   }
   if (ext === 'xlsx') {
-    onProgress?.('正在解析 Excel (.xlsx) 工作簿…', 0.4);
+    onProgress?.(t('explore.importer.parsingXlsx'), 0.4);
     return parseXlsxBytes(bytes, name);
   }
   if (ext === 'csv' || ext === 'tsv') {
@@ -899,7 +904,7 @@ export async function importExploreFile(
   if (ext === 'md' || ext === 'markdown') {
     return {
       ...parseMarkdownDocument(decodeTextWithFallback(bytes), name.replace(/\.(?:md|markdown)$/iu, '')),
-      sourceLabel: 'Markdown 文件',
+      sourceLabel: t('explore.importer.mdFileSourceLabel'),
     };
   }
   if (ext === 'html' || ext === 'htm') {
@@ -909,7 +914,7 @@ export async function importExploreFile(
     return parsePlainOrHtmlDocument(html, {
       title: title || name,
       source: 'file',
-      sourceLabel: 'HTML 网页文件',
+      sourceLabel: t('explore.importer.htmlFileSourceLabel'),
       isHtml: true,
     });
   }
@@ -918,9 +923,9 @@ export async function importExploreFile(
     return parsePlainOrHtmlDocument(text, {
       title: name.replace(/\.txt$/iu, ''),
       source: 'file',
-      sourceLabel: 'TXT 文本',
+      sourceLabel: t('explore.importer.txtFileSourceLabel'),
       isHtml: false,
     });
   }
-  throw new Error(`暂不支持 .${ext} 文件格式。当前支持 PDF、Word (.docx)、Excel (.xlsx/.csv/.tsv)、Markdown (.md)、HTML 与 TXT。`);
+  throw new Error(t('explore.importer.unsupportedFileExt', { ext }));
 }

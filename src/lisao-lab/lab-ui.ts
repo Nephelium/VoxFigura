@@ -29,6 +29,15 @@ import {
   type ScreeningSummary,
 } from './lexicon-hub';
 import { resolveAppAssetsBase } from './lab-assets';
+import {
+  getActiveLabLang,
+  labT,
+  localizeLabFootnote,
+  localizeLabPartition,
+  localizeLabProvince,
+  setActiveLabLang,
+  type LisaoLabLang,
+} from './lab-i18n';
 import type { LabVoiceId } from './speech-plan';
 import type { OpenLocalMcpDictProgress } from './sqlite3-fts5-reader';
 
@@ -67,6 +76,7 @@ export interface LisaoLabHostApi {
   readonly appBase?: string;
   readonly container?: HTMLElement | null;
   readonly initialVoice?: LabVoiceId;
+  readonly lang?: string;
   readonly setMode?: (mode: LisaoPageMode) => void;
   readonly onCustomPlaylistUpdated?: (
     items: readonly CustomPlaylistItem[],
@@ -1068,13 +1078,13 @@ function candidateSynthIpa(cand: FlexibleCandidate): string {
   return (cand.synthIpa ?? cand.ipa ?? '').trim();
 }
 
-function formatEta(etaSec: number | null): string {
-  if (etaSec === null || !Number.isFinite(etaSec)) return '计算中';
-  if (etaSec <= 0) return '即将完成';
-  if (etaSec < 60) return `${Math.round(etaSec)} 秒`;
+function formatEta(etaSec: number | null, lang: LisaoLabLang): string {
+  if (etaSec === null || !Number.isFinite(etaSec)) return labT('etaCalc', undefined, lang);
+  if (etaSec <= 0) return labT('etaSoon', undefined, lang);
+  if (etaSec < 60) return labT('etaSec', { s: Math.round(etaSec) }, lang);
   const m = Math.floor(etaSec / 60);
   const s = Math.round(etaSec % 60);
-  return `${m} 分 ${s} 秒`;
+  return labT('etaMinSec', { m, s }, lang);
 }
 
 function sanitizeFilenamePart(raw: string): string {
@@ -1179,6 +1189,7 @@ function toPlaylistItem(
   res: SynthesizedCustomItem,
   oneBasedIndex: number,
   sentenceText: string,
+  lang: LisaoLabLang,
 ): CustomPlaylistItem {
   const v = res.item;
   return {
@@ -1197,7 +1208,7 @@ function toPlaylistItem(
     isIsland: v.isIsland,
     isNaturalIntonation: v.isNaturalIntonation,
     toneNote: v.toneNote,
-    footnoteText: v.footnoteText,
+    footnoteText: localizeLabFootnote(v.source, lang),
     wordCount: v.wordCount,
     previewIpa: v.previewIpa,
     voice: res.voice,
@@ -1219,6 +1230,7 @@ export class LisaoLabController {
   private mounted = false;
 
   // UI & Mode State
+  private lang: LisaoLabLang = getActiveLabLang();
   private mode: LisaoPageMode = 'preset';
   private panelOpen = false;
   private hasInitialScreened = false;
@@ -1257,11 +1269,16 @@ export class LisaoLabController {
   // DOM References
   private backdropEl: HTMLDivElement | null = null;
   private overlayEl: HTMLElement | null = null;
+  private titleEl: HTMLHeadingElement | null = null;
+  private subtitleEl: HTMLSpanElement | null = null;
+  private closeBtnEl: HTMLButtonElement | null = null;
   private miniPillEl: HTMLDivElement | null = null;
   private popoverEl: HTMLDivElement | null = null;
   private textInputEl: HTMLInputElement | null = null;
   private charCounterEl: HTMLSpanElement | null = null;
   private screenBtnEl: HTMLButtonElement | null = null;
+  private screenBtnLabelEl: Text | null = null;
+  private presetsLabelEl: HTMLSpanElement | null = null;
   private dropzoneEl: HTMLDivElement | null = null;
   private fileInputEl: HTMLInputElement | null = null;
   private dropTextEl: HTMLSpanElement | null = null;
@@ -1269,16 +1286,24 @@ export class LisaoLabController {
   private dropProgressFillEl: HTMLDivElement | null = null;
   private dropBrowseBtnEl: HTMLButtonElement | null = null;
   private dropUnloadBtnEl: HTMLButtonElement | null = null;
+  private voiceSegEl: HTMLDivElement | null = null;
   private voiceMaleBtnEl: HTMLButtonElement | null = null;
   private voiceFemaleBtnEl: HTMLButtonElement | null = null;
   private equalToggleEl: HTMLButtonElement | null = null;
+  private equalToggleLabelEl: Text | null = null;
   private equalMsWrapEl: HTMLDivElement | null = null;
   private aspToggleEl: HTMLButtonElement | null = null;
+  private aspToggleLabelEl: Text | null = null;
   private cpuSliderEl: HTMLInputElement | null = null;
   private cpuLabelEl: HTMLSpanElement | null = null;
   private polyStripEl: HTMLDivElement | null = null;
   private summaryTextEl: HTMLDivElement | null = null;
+  private batchAllHistBtnEl: HTMLButtonElement | null = null;
+  private batchTop12BtnEl: HTMLButtonElement | null = null;
+  private batchSelectFilteredBtnEl: HTMLButtonElement | null = null;
+  private batchClearBtnEl: HTMLButtonElement | null = null;
   private selectedBadgeEl: HTMLSpanElement | null = null;
+  private readonly kindTabEls = new Map<'all' | 'historical' | 'dialect', HTMLButtonElement>();
   private provBtnEl: HTMLButtonElement | null = null;
   private provPanelEl: HTMLDivElement | null = null;
   private searchInputEl: HTMLInputElement | null = null;
@@ -1295,6 +1320,7 @@ export class LisaoLabController {
   private modePresetBtnEl: HTMLButtonElement | null = null;
   private miniDotEl: HTMLSpanElement | null = null;
   private miniTextEl: HTMLSpanElement | null = null;
+  private miniOpenBtnEl: HTMLButtonElement | null = null;
   private miniPauseBtnEl: HTMLButtonElement | null = null;
   private miniWavBtnEl: HTMLButtonElement | null = null;
   private miniPresetBtnEl: HTMLButtonElement | null = null;
@@ -1316,9 +1342,17 @@ export class LisaoLabController {
     if (hostApi.initialVoice) {
       this.voice = hostApi.initialVoice;
     }
+    if (hostApi.lang) {
+      this.lang = setActiveLabLang(hostApi.lang);
+      this.hub.setLang(this.lang);
+    }
     if (this.mounted) {
-      this.syncSettingsUI();
-      this.syncMiniPill();
+      if (hostApi.lang) {
+        this.setLang(hostApi.lang);
+      } else {
+        this.syncSettingsUI();
+        this.syncMiniPill();
+      }
       return;
     }
 
@@ -1331,6 +1365,7 @@ export class LisaoLabController {
     this.buildDom(targetParent);
     document.addEventListener('pointerdown', this.onDocPointerDown);
     this.mounted = true;
+    this.applyStaticTexts();
     this.syncSettingsUI();
     this.syncDropzoneUI(this.hub.getMcpDictState());
     this.syncFooterUI();
@@ -1348,8 +1383,89 @@ export class LisaoLabController {
     this.backdropEl = null;
     this.overlayEl = null;
     this.miniPillEl = null;
+    this.kindTabEls.clear();
     this.mountParent = null;
     this.mounted = false;
+  }
+
+  getLang(): LisaoLabLang {
+    return this.lang;
+  }
+
+  setLang(lang: string): void {
+    const next = setActiveLabLang(lang);
+    this.lang = next;
+    this.hub.setLang(next);
+    for (const [id, item] of this.readyMap.entries()) {
+      this.readyMap.set(id, {
+        ...item,
+        footnoteText: localizeLabFootnote(item.source, next),
+      });
+    }
+    if (!this.mounted) return;
+    this.closePopover();
+    this.applyStaticTexts();
+    this.updateCharCounter();
+    this.syncDropzoneUI(this.hub.getMcpDictState());
+    this.syncSettingsUI();
+    this.renderFocusPolyphoneStrip();
+    this.renderProvincePanel();
+    if (this.summary || this.hasInitialScreened) {
+      this.renderVarietySelector();
+    } else {
+      if (this.summaryTextEl) {
+        this.summaryTextEl.textContent = labT('summaryInitial', undefined, next);
+      }
+      this.syncSelectionCounters();
+    }
+    this.syncFooterUI();
+    this.syncMiniPill();
+    if (this.mode === 'custom' && this.readyMap.size > 0) {
+      const ordered = this.buildOrderedPlaylist();
+      const currentIdx = this.hostApi.getActiveCustomIndex?.() ?? 0;
+      this.hostApi.onCustomPlaylistUpdated?.(ordered, Math.min(currentIdx, ordered.length - 1), false);
+    }
+  }
+
+  private applyStaticTexts(): void {
+    const l = this.lang;
+    this.overlayEl?.setAttribute('aria-label', labT('dialogAria', undefined, l));
+    if (this.titleEl) this.titleEl.textContent = labT('title', undefined, l);
+    if (this.subtitleEl) this.subtitleEl.textContent = labT('subtitle', undefined, l);
+    if (this.modePresetBtnEl) this.modePresetBtnEl.textContent = labT('backToPreset', undefined, l);
+    this.closeBtnEl?.setAttribute('aria-label', labT('closeDialogAria', undefined, l));
+    this.railEl?.setAttribute('aria-label', labT('railAria', undefined, l));
+    if (this.textInputEl) this.textInputEl.placeholder = labT('inputPlaceholder', undefined, l);
+    if (this.screenBtnLabelEl) this.screenBtnLabelEl.nodeValue = labT('screenBtn', undefined, l);
+    if (this.presetsLabelEl) this.presetsLabelEl.textContent = labT('presetsLabel', undefined, l);
+    if (this.dropUnloadBtnEl) this.dropUnloadBtnEl.textContent = labT('dropUnload', undefined, l);
+    this.voiceSegEl?.setAttribute('aria-label', labT('voiceAria', undefined, l));
+    if (this.voiceMaleBtnEl) this.voiceMaleBtnEl.textContent = labT('voiceMale', undefined, l);
+    if (this.voiceFemaleBtnEl) this.voiceFemaleBtnEl.textContent = labT('voiceFemale', undefined, l);
+    if (this.equalToggleLabelEl) this.equalToggleLabelEl.nodeValue = labT('equalDur', undefined, l);
+    if (this.aspToggleLabelEl) this.aspToggleLabelEl.nodeValue = labT('aspFloor', undefined, l);
+    this.cpuSliderEl?.setAttribute('aria-label', labT('cpuAria', undefined, l));
+    if (this.batchAllHistBtnEl) this.batchAllHistBtnEl.textContent = labT('batchAllHist', undefined, l);
+    if (this.batchTop12BtnEl) this.batchTop12BtnEl.textContent = labT('batchTop12', undefined, l);
+    if (this.batchSelectFilteredBtnEl) this.batchSelectFilteredBtnEl.textContent = labT('batchSelectFiltered', undefined, l);
+    if (this.batchClearBtnEl) this.batchClearBtnEl.textContent = labT('batchClear', undefined, l);
+    const tabAll = this.kindTabEls.get('all');
+    const tabHist = this.kindTabEls.get('historical');
+    const tabDia = this.kindTabEls.get('dialect');
+    if (tabAll) tabAll.textContent = labT('kindAll', undefined, l);
+    if (tabHist) tabHist.textContent = labT('kindHist', undefined, l);
+    if (tabDia) tabDia.textContent = labT('kindDia', undefined, l);
+    if (this.provBtnEl) {
+      this.provBtnEl.textContent =
+        this.filterProvince === 'all'
+          ? labT('allProvinces', undefined, l)
+          : labT('provinceSelected', { prov: localizeLabProvince(this.filterProvince, l) }, l);
+    }
+    if (this.searchInputEl) this.searchInputEl.placeholder = labT('searchPlaceholder', undefined, l);
+    if (this.cancelBtnEl) this.cancelBtnEl.textContent = labT('btnCancel', undefined, l);
+    if (this.miniOpenBtnEl) this.miniOpenBtnEl.textContent = labT('miniOpenLab', undefined, l);
+    if (this.miniWavBtnEl) this.miniWavBtnEl.textContent = labT('miniDownloadWav', undefined, l);
+    if (this.miniPresetBtnEl) this.miniPresetBtnEl.textContent = labT('miniBackPreset', undefined, l);
   }
 
   openCustomPanel(): void {
@@ -1488,7 +1604,7 @@ export class LisaoLabController {
     overlay.className = 'lisao-lab-overlay';
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
-    overlay.setAttribute('aria-label', '自定义多方言批量声道合成工作台');
+    overlay.setAttribute('aria-label', labT('dialogAria', undefined, this.lang));
     overlay.setAttribute('aria-hidden', 'true');
     overlay.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -1510,10 +1626,12 @@ export class LisaoLabController {
     titleGroup.className = 'lisao-lab-title-group';
     const h2 = document.createElement('h2');
     h2.className = 'lisao-lab-title';
-    h2.textContent = '自定义多方言批量声道合成';
+    h2.textContent = labT('title', undefined, this.lang);
+    this.titleEl = h2;
     const sub = document.createElement('span');
     sub.className = 'lisao-lab-subtitle';
-    sub.textContent = '纯浏览器 WASM 本地推理 · 支持古今 40+ 内置音系与本地离线《汉字音典》解锁 3000+ 方言';
+    sub.textContent = labT('subtitle', undefined, this.lang);
+    this.subtitleEl = sub;
     titleGroup.append(h2, sub);
 
     const headerActions = document.createElement('div');
@@ -1522,7 +1640,7 @@ export class LisaoLabController {
     const modePresetBtn = document.createElement('button');
     modePresetBtn.type = 'button';
     modePresetBtn.className = 'lisao-lab-btn is-sm';
-    modePresetBtn.textContent = '返回《离骚》822 音';
+    modePresetBtn.textContent = labT('backToPreset', undefined, this.lang);
     modePresetBtn.addEventListener('click', () => {
       this.setMode('preset');
       this.closeCustomPanel();
@@ -1532,9 +1650,10 @@ export class LisaoLabController {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'lisao-lab-btn is-icon';
-    closeBtn.setAttribute('aria-label', '关闭工作台');
+    closeBtn.setAttribute('aria-label', labT('closeDialogAria', undefined, this.lang));
     closeBtn.appendChild(makeSvgIcon('M4 4l8 8M12 4l-8 8', 15));
     closeBtn.addEventListener('click', () => this.closeCustomPanel());
+    this.closeBtnEl = closeBtn;
 
     headerActions.append(modePresetBtn, closeBtn);
     header.append(titleGroup, headerActions);
@@ -1555,7 +1674,7 @@ export class LisaoLabController {
     split.className = 'lisao-lab-split';
     const rail = document.createElement('nav');
     rail.className = 'lisao-lab-rail';
-    rail.setAttribute('aria-label', '按历史时期与方言分区筛选');
+    rail.setAttribute('aria-label', labT('railAria', undefined, this.lang));
     this.railEl = rail;
 
     const list = document.createElement('div');
@@ -1590,7 +1709,7 @@ export class LisaoLabController {
     input.className = 'lisao-lab-text-input';
     input.maxLength = 40;
     input.value = this.sentenceInputText;
-    input.placeholder = '输入任意古诗或中文句子（最多提取 28 个汉字与标点停顿）…';
+    input.placeholder = labT('inputPlaceholder', undefined, this.lang);
     input.autocomplete = 'off';
     input.addEventListener('input', () => {
       this.sentenceInputText = input.value;
@@ -1613,7 +1732,9 @@ export class LisaoLabController {
     const screenBtn = document.createElement('button');
     screenBtn.type = 'button';
     screenBtn.className = 'lisao-lab-btn is-primary';
-    screenBtn.append(makeSvgIcon('M7 2.5a4.5 4.5 0 1 0 2.9 7.9l3.1 3.1', 14), document.createTextNode('筛选可用方言'));
+    const screenBtnLabel = document.createTextNode(labT('screenBtn', undefined, this.lang));
+    this.screenBtnLabelEl = screenBtnLabel;
+    screenBtn.append(makeSvgIcon('M7 2.5a4.5 4.5 0 1 0 2.9 7.9l3.1 3.1', 14), screenBtnLabel);
     screenBtn.addEventListener('click', () => {
       void this.runScreening(this.textInputEl?.value ?? this.sentenceInputText);
     });
@@ -1625,7 +1746,8 @@ export class LisaoLabController {
     presets.className = 'lisao-lab-presets';
     const label = document.createElement('span');
     label.className = 'lisao-lab-presets-label';
-    label.textContent = '示例诗句：';
+    label.textContent = labT('presetsLabel', undefined, this.lang);
+    this.presetsLabelEl = label;
     presets.appendChild(label);
 
     for (const poem of PRESET_POEMS) {
@@ -1688,14 +1810,14 @@ export class LisaoLabController {
     const browseBtn = document.createElement('button');
     browseBtn.type = 'button';
     browseBtn.className = 'lisao-lab-btn is-sm is-cyan';
-    browseBtn.textContent = '选择本地 .apk / .db';
+    browseBtn.textContent = labT('dropBrowse', undefined, this.lang);
     browseBtn.addEventListener('click', () => fileInput.click());
     this.dropBrowseBtnEl = browseBtn;
 
     const unloadBtn = document.createElement('button');
     unloadBtn.type = 'button';
     unloadBtn.className = 'lisao-lab-btn is-sm is-danger';
-    unloadBtn.textContent = '卸载';
+    unloadBtn.textContent = labT('dropUnload', undefined, this.lang);
     unloadBtn.hidden = true;
     unloadBtn.addEventListener('click', () => {
       void this.handleUnloadMcpDict();
@@ -1735,12 +1857,13 @@ export class LisaoLabController {
     const voiceSeg = document.createElement('div');
     voiceSeg.className = 'lisao-lab-seg';
     voiceSeg.setAttribute('role', 'group');
-    voiceSeg.setAttribute('aria-label', '合成声线选择');
+    voiceSeg.setAttribute('aria-label', labT('voiceAria', undefined, this.lang));
+    this.voiceSegEl = voiceSeg;
 
     const maleBtn = document.createElement('button');
     maleBtn.type = 'button';
     maleBtn.className = 'lisao-lab-seg-btn';
-    maleBtn.textContent = '默认男声';
+    maleBtn.textContent = labT('voiceMale', undefined, this.lang);
     maleBtn.addEventListener('click', () => {
       this.voice = 'male';
       this.syncSettingsUI();
@@ -1750,7 +1873,7 @@ export class LisaoLabController {
     const femaleBtn = document.createElement('button');
     femaleBtn.type = 'button';
     femaleBtn.className = 'lisao-lab-seg-btn';
-    femaleBtn.textContent = '默认女声';
+    femaleBtn.textContent = labT('voiceFemale', undefined, this.lang);
     femaleBtn.addEventListener('click', () => {
       this.voice = 'female';
       this.syncSettingsUI();
@@ -1764,7 +1887,9 @@ export class LisaoLabController {
     equalToggle.className = 'lisao-lab-toggle-pill';
     const eqDot = document.createElement('span');
     eqDot.className = 'lisao-lab-toggle-dot';
-    equalToggle.append(eqDot, document.createTextNode('等时长'));
+    const equalToggleLabel = document.createTextNode(labT('equalDur', undefined, this.lang));
+    this.equalToggleLabelEl = equalToggleLabel;
+    equalToggle.append(eqDot, equalToggleLabel);
     equalToggle.addEventListener('click', () => {
       this.equalEnabled = !this.equalEnabled;
       this.syncSettingsUI();
@@ -1794,7 +1919,9 @@ export class LisaoLabController {
     aspToggle.className = 'lisao-lab-toggle-pill';
     const aspDot = document.createElement('span');
     aspDot.className = 'lisao-lab-toggle-dot';
-    aspToggle.append(aspDot, document.createTextNode('送气/擦音 ≥25%'));
+    const aspToggleLabel = document.createTextNode(labT('aspFloor', undefined, this.lang));
+    this.aspToggleLabelEl = aspToggleLabel;
+    aspToggle.append(aspDot, aspToggleLabel);
     aspToggle.addEventListener('click', () => {
       this.minConsonantEnabled = !this.minConsonantEnabled;
       this.syncSettingsUI();
@@ -1815,7 +1942,7 @@ export class LisaoLabController {
     cpuSlider.max = '90';
     cpuSlider.step = '5';
     cpuSlider.value = String(this.cpuPct);
-    cpuSlider.setAttribute('aria-label', '目标 CPU 并发占比');
+    cpuSlider.setAttribute('aria-label', labT('cpuAria', undefined, this.lang));
     cpuSlider.addEventListener('input', () => {
       this.cpuPct = Number(cpuSlider.value) || 80;
       this.syncSettingsUI();
@@ -1844,7 +1971,7 @@ export class LisaoLabController {
 
     const summaryText = document.createElement('div');
     summaryText.className = 'lisao-lab-summary-text';
-    summaryText.textContent = '准备载入内置开源古今字库…';
+    summaryText.textContent = labT('summaryInitial', undefined, this.lang);
     this.summaryTextEl = summaryText;
 
     const batchChips = document.createElement('div');
@@ -1859,14 +1986,18 @@ export class LisaoLabController {
       return b;
     };
 
-    const btnAllHist = mkBatchBtn('全选历史拟音', () => this.selectAllHistorical());
-    const btnTop12 = mkBatchBtn('精选代表方言 (12)', () => this.selectCuratedDialects(12), 'is-gold');
-    const btnSelectFiltered = mkBatchBtn('当前筛选全选', () => this.selectAllCurrentlyFiltered());
-    const btnClear = mkBatchBtn('清空已选', () => this.clearSelection());
+    const btnAllHist = mkBatchBtn(labT('batchAllHist', undefined, this.lang), () => this.selectAllHistorical());
+    const btnTop12 = mkBatchBtn(labT('batchTop12', undefined, this.lang), () => this.selectCuratedDialects(12), 'is-gold');
+    const btnSelectFiltered = mkBatchBtn(labT('batchSelectFiltered', undefined, this.lang), () => this.selectAllCurrentlyFiltered());
+    const btnClear = mkBatchBtn(labT('batchClear', undefined, this.lang), () => this.clearSelection());
+    this.batchAllHistBtnEl = btnAllHist;
+    this.batchTop12BtnEl = btnTop12;
+    this.batchSelectFilteredBtnEl = btnSelectFiltered;
+    this.batchClearBtnEl = btnClear;
 
     const selBadge = document.createElement('span');
     selBadge.className = 'lisao-lab-selected-badge';
-    selBadge.textContent = '已选 0 项';
+    selBadge.textContent = labT('selectedBadge', { n: 0 }, this.lang);
     this.selectedBadgeEl = selBadge;
 
     batchChips.append(btnAllHist, btnTop12, btnSelectFiltered, btnClear, selBadge);
@@ -1877,10 +2008,11 @@ export class LisaoLabController {
 
     const kindTabs = document.createElement('div');
     kindTabs.className = 'lisao-lab-kind-tabs';
+    this.kindTabEls.clear();
     const kinds: Array<{ key: 'all' | 'historical' | 'dialect'; label: string }> = [
-      { key: 'all', label: '全部' },
-      { key: 'historical', label: '历史拟音' },
-      { key: 'dialect', label: '现代方言' },
+      { key: 'all', label: labT('kindAll', undefined, this.lang) },
+      { key: 'historical', label: labT('kindHist', undefined, this.lang) },
+      { key: 'dialect', label: labT('kindDia', undefined, this.lang) },
     ];
     for (const k of kinds) {
       const tab = document.createElement('button');
@@ -1897,13 +2029,14 @@ export class LisaoLabController {
         }
         this.renderVarietySelector();
       });
+      this.kindTabEls.set(k.key, tab);
       kindTabs.appendChild(tab);
     }
 
     const provBtn = document.createElement('button');
     provBtn.type = 'button';
     provBtn.className = 'lisao-lab-btn is-sm';
-    provBtn.textContent = '全部省份';
+    provBtn.textContent = labT('allProvinces', undefined, this.lang);
     provBtn.addEventListener('click', () => {
       this.provincePanelOpen = !this.provincePanelOpen;
       if (this.provPanelEl) this.provPanelEl.hidden = !this.provincePanelOpen;
@@ -1913,7 +2046,7 @@ export class LisaoLabController {
     const search = document.createElement('input');
     search.type = 'search';
     search.className = 'lisao-lab-search';
-    search.placeholder = '搜索方言、省份、片区、拟音或 IPA（如：广韵、粤语、广东、太湖片）…';
+    search.placeholder = labT('searchPlaceholder', undefined, this.lang);
     search.autocomplete = 'off';
     search.addEventListener('input', () => {
       this.filterSearch = search.value.trim();
@@ -1969,7 +2102,7 @@ export class LisaoLabController {
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'lisao-lab-btn is-primary';
-    startBtn.textContent = '开始批量合成（已选 0 项）';
+    startBtn.textContent = labT('startBatch', { n: 0 }, this.lang);
     startBtn.addEventListener('click', () => {
       void this.handleStartBatch();
     });
@@ -1978,7 +2111,7 @@ export class LisaoLabController {
     const pauseBtn = document.createElement('button');
     pauseBtn.type = 'button';
     pauseBtn.className = 'lisao-lab-btn is-gold';
-    pauseBtn.textContent = '暂停';
+    pauseBtn.textContent = labT('btnPause', undefined, this.lang);
     pauseBtn.hidden = true;
     pauseBtn.addEventListener('click', () => {
       if (this.engine.isPaused) this.resumeBatch();
@@ -1989,7 +2122,7 @@ export class LisaoLabController {
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'lisao-lab-btn is-danger';
-    cancelBtn.textContent = '取消';
+    cancelBtn.textContent = labT('btnCancel', undefined, this.lang);
     cancelBtn.hidden = true;
     cancelBtn.addEventListener('click', () => this.cancelBatch());
     this.cancelBtnEl = cancelBtn;
@@ -2028,13 +2161,14 @@ export class LisaoLabController {
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'lisao-lab-btn is-sm is-gold';
-    openBtn.textContent = '合成工作台';
+    openBtn.textContent = labT('miniOpenLab', undefined, this.lang);
     openBtn.addEventListener('click', () => this.openCustomPanel());
+    this.miniOpenBtnEl = openBtn;
 
     const pauseBtn = document.createElement('button');
     pauseBtn.type = 'button';
     pauseBtn.className = 'lisao-lab-btn is-sm';
-    pauseBtn.textContent = '暂停';
+    pauseBtn.textContent = labT('btnPause', undefined, this.lang);
     pauseBtn.hidden = true;
     pauseBtn.addEventListener('click', () => {
       if (this.engine.isPaused) this.resumeBatch();
@@ -2045,7 +2179,7 @@ export class LisaoLabController {
     const wavBtn = document.createElement('button');
     wavBtn.type = 'button';
     wavBtn.className = 'lisao-lab-btn is-sm is-cyan';
-    wavBtn.textContent = '下载当前 WAV';
+    wavBtn.textContent = labT('miniDownloadWav', undefined, this.lang);
     wavBtn.hidden = true;
     wavBtn.addEventListener('click', () => {
       const idx = this.hostApi.getActiveCustomIndex?.() ?? 0;
@@ -2056,7 +2190,7 @@ export class LisaoLabController {
     const presetBtn = document.createElement('button');
     presetBtn.type = 'button';
     presetBtn.className = 'lisao-lab-btn is-sm';
-    presetBtn.textContent = '返回《离骚》';
+    presetBtn.textContent = labT('miniBackPreset', undefined, this.lang);
     presetBtn.hidden = true;
     presetBtn.addEventListener('click', () => this.setMode('preset'));
     this.miniPresetBtnEl = presetBtn;
@@ -2072,7 +2206,9 @@ export class LisaoLabController {
     if (!this.charCounterEl) return;
     const han = this.currentSentence.hanChars.length;
     const punct = this.currentSentence.tokens.filter((t) => t.type === 'punct').length;
-    this.charCounterEl.textContent = punct > 0 ? `${han}/28 字 · ${punct} 停顿` : `${han}/28 字`;
+    this.charCounterEl.textContent = punct > 0
+      ? labT('charCounterPunct', { han, punct }, this.lang)
+      : labT('charCounter', { han }, this.lang);
   }
 
   private async runScreening(rawText: string): Promise<void> {
@@ -2083,7 +2219,7 @@ export class LisaoLabController {
 
     if (this.currentSentence.hanChars.length === 0) {
       if (this.summaryTextEl) {
-        this.summaryTextEl.textContent = '请至少输入 1 个汉字后再筛选可用方言。';
+        this.summaryTextEl.textContent = labT('summaryNeedHan', undefined, this.lang);
       }
       return;
     }
@@ -2091,7 +2227,7 @@ export class LisaoLabController {
     this.isScreening = true;
     if (this.screenBtnEl) this.screenBtnEl.disabled = true;
     if (this.summaryTextEl) {
-      this.summaryTextEl.textContent = '正在检索内置字库与离线音典…';
+      this.summaryTextEl.textContent = labT('summaryScreening', undefined, this.lang);
     }
 
     try {
@@ -2129,7 +2265,7 @@ export class LisaoLabController {
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (this.summaryTextEl) {
-        this.summaryTextEl.textContent = `筛选失败：${msg}`;
+        this.summaryTextEl.textContent = labT('summaryScreenFail', { msg }, this.lang);
       }
     } finally {
       this.isScreening = false;
@@ -2158,7 +2294,7 @@ export class LisaoLabController {
     if (this.dropProgressWrapEl) this.dropProgressWrapEl.hidden = false;
     if (this.dropProgressFillEl) this.dropProgressFillEl.style.width = '4%';
     if (this.dropTextEl) {
-      this.dropTextEl.textContent = `正在浏览器本地解析 ${file.name}（0 字节上传）…`;
+      this.dropTextEl.textContent = labT('dropParsing', { fileName: file.name }, this.lang);
     }
 
     try {
@@ -2168,7 +2304,7 @@ export class LisaoLabController {
           this.dropProgressFillEl.style.width = `${pct}%`;
         }
         if (this.dropTextEl) {
-          this.dropTextEl.textContent = `${p.message}（${pct}%）`;
+          this.dropTextEl.textContent = labT('dropProgressFmt', { message: p.message, pct }, this.lang);
         }
       });
       this.syncDropzoneUI(state);
@@ -2177,7 +2313,7 @@ export class LisaoLabController {
       const msg = error instanceof Error ? error.message : String(error);
       this.syncDropzoneUI(this.hub.getMcpDictState());
       if (this.dropTextEl) {
-        this.dropTextEl.textContent = `解析失败：${msg}`;
+        this.dropTextEl.textContent = labT('dropParseFail', { msg }, this.lang);
       }
     } finally {
       if (this.dropBrowseBtnEl) this.dropBrowseBtnEl.disabled = false;
@@ -2197,24 +2333,25 @@ export class LisaoLabController {
     if (state.loaded) {
       this.dropTextEl.textContent = '';
       const main = document.createTextNode(
-        `已离线挂载：${state.fileName} · ${state.totalVarieties.toLocaleString()} 个语言点`,
+        labT('dropLoadedMain', {
+          fileName: state.fileName,
+          count: state.totalVarieties.toLocaleString(),
+        }, this.lang),
       );
       const sub = document.createElement('span');
       sub.className = 'lisao-lab-drop-sub';
-      sub.textContent = state.cachedInOpfs ? '纯本地 OPFS 缓存 · 0 字节上传' : '纯本地解析 · 0 字节上传';
+      sub.textContent = labT(state.cachedInOpfs ? 'dropLoadedOpfs' : 'dropLoadedMem', undefined, this.lang);
       this.dropTextEl.append(main, sub);
-      this.dropBrowseBtnEl.textContent = '更换文件';
+      this.dropBrowseBtnEl.textContent = labT('dropChange', undefined, this.lang);
       this.dropUnloadBtnEl.hidden = false;
     } else {
       this.dropTextEl.textContent = '';
-      const main = document.createTextNode(
-        '拖入本地《汉字音典》.apk 或 mcpdict.db 离线解锁 3000+ 方言（纯浏览器本地解析 · 0 字节上传）',
-      );
+      const main = document.createTextNode(labT('dropIdleMain', undefined, this.lang));
       const sub = document.createElement('span');
       sub.className = 'lisao-lab-drop-sub';
-      sub.textContent = '内置 40+ 开源古今音系即开即用';
+      sub.textContent = labT('dropIdleSub', undefined, this.lang);
       this.dropTextEl.append(main, sub);
-      this.dropBrowseBtnEl.textContent = '选择本地 .apk / .db';
+      this.dropBrowseBtnEl.textContent = labT('dropBrowse', undefined, this.lang);
       this.dropUnloadBtnEl.hidden = true;
     }
   }
@@ -2238,7 +2375,9 @@ export class LisaoLabController {
       if (this.filterProvince !== 'all' && it.province !== this.filterProvince) return false;
       if (this.filterPartition !== 'all' && groupKeyOf(it) !== this.filterPartition) return false;
       if (q) {
-        const hay = `${it.title} ${it.subtitle} ${it.partition} ${it.subPartition} ${it.province} ${it.seal} ${it.previewIpa}`.toLowerCase();
+        const locPart = localizeLabPartition(it.partition, this.lang);
+        const locProv = localizeLabProvince(it.province, this.lang);
+        const hay = `${it.title} ${it.subtitle} ${it.partition} ${locPart} ${it.subPartition} ${it.province} ${locProv} ${it.seal} ${it.previewIpa}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -2315,8 +2454,8 @@ export class LisaoLabController {
     btn.type = 'button';
     btn.className = `lisao-lab-char-pill${isPoly ? ' is-poly' : ''}${selectedCandIdx > 0 ? ' is-overridden' : ''}`;
     btn.title = isPoly
-      ? `「${syl.char}」有 ${syl.candidates.length} 个候选读音，点击切换`
-      : `「${syl.char}」[${syl.displayIpa}]`;
+      ? labT('polyPillMultiTitle', { char: syl.char, count: syl.candidates.length }, this.lang)
+      : labT('polyPillSingleTitle', { char: syl.char, ipa: syl.displayIpa }, this.lang);
 
     const hanSpan = document.createElement('span');
     hanSpan.className = 'lisao-lab-char-han';
@@ -2346,7 +2485,7 @@ export class LisaoLabController {
       this.polyStripEl.replaceChildren();
       const empty = document.createElement('div');
       empty.className = 'lisao-lab-poly-hint';
-      empty.textContent = '多音字校订：点击下方任意方言条目即可逐字查看并切换候选读音。';
+      empty.textContent = labT('polyEmptyHint', undefined, this.lang);
       this.polyStripEl.appendChild(empty);
       return;
     }
@@ -2357,13 +2496,13 @@ export class LisaoLabController {
 
     const title = document.createElement('span');
     title.className = 'lisao-lab-poly-title';
-    title.textContent = `当前焦点多音字校订 · ${variety.title}（${variety.subtitle}）`;
+    title.textContent = labT('polyFocusTitle', { title: variety.title, subtitle: variety.subtitle }, this.lang);
 
     const hint = document.createElement('span');
     hint.className = 'lisao-lab-poly-hint';
     hint.textContent = polyCount > 0
-      ? `金点标记 ${polyCount} 个多音字，点击字块切换候选音与文白读`
-      : '本句全部汉字在该方言中均为单一读音';
+      ? labT('polyFocusMulti', { count: polyCount }, this.lang)
+      : labT('polyFocusSingle', undefined, this.lang);
     head.append(title, hint);
 
     const pills = document.createElement('div');
@@ -2392,11 +2531,15 @@ export class LisaoLabController {
     const hdr = document.createElement('div');
     hdr.className = 'lisao-lab-popover-hdr';
     const hdrTitle = document.createElement('span');
-    hdrTitle.textContent = `${variety.title} · 「${syl.char}」候选读音（${syl.candidates.length}）`;
+    hdrTitle.textContent = labT('polyPopHeader', {
+      title: variety.title,
+      char: syl.char,
+      count: syl.candidates.length,
+    }, this.lang);
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'lisao-lab-btn is-sm';
-    closeBtn.textContent = '关闭';
+    closeBtn.textContent = labT('polyPopClose', undefined, this.lang);
     closeBtn.addEventListener('click', () => this.closePopover());
     hdr.append(hdrTitle, closeBtn);
     pop.appendChild(hdr);
@@ -2438,7 +2581,7 @@ export class LisaoLabController {
       if (cand.toneLevels) {
         const tone = document.createElement('span');
         tone.className = 'lisao-lab-src-pill';
-        tone.textContent = `调值 ${cand.toneLevels}`;
+        tone.textContent = labT('polyPopTone', { val: cand.toneLevels }, this.lang);
         ipaLine.appendChild(tone);
       }
 
@@ -2506,6 +2649,12 @@ export class LisaoLabController {
     const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
 
     const frag = document.createDocumentFragment();
+    this.provBtnEl.textContent =
+      this.filterProvince === 'all'
+        ? labT('allProvinces', undefined, this.lang)
+        : labT('provinceSelected', { prov: localizeLabProvince(this.filterProvince, this.lang) }, this.lang);
+    this.provBtnEl.classList.toggle('is-gold', this.filterProvince !== 'all');
+
     const mkChip = (prov: string, label: string) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -2516,7 +2665,10 @@ export class LisaoLabController {
         this.provincePanelOpen = false;
         if (this.provPanelEl) this.provPanelEl.hidden = true;
         if (this.provBtnEl) {
-          this.provBtnEl.textContent = prov === 'all' ? '全部省份' : `省份：${prov}`;
+          this.provBtnEl.textContent =
+            prov === 'all'
+              ? labT('allProvinces', undefined, this.lang)
+              : labT('provinceSelected', { prov: localizeLabProvince(prov, this.lang) }, this.lang);
           this.provBtnEl.classList.toggle('is-gold', prov !== 'all');
         }
         this.listDisplayLimit = LIST_PAGE_SIZE;
@@ -2525,9 +2677,9 @@ export class LisaoLabController {
       });
       return b;
     };
-    frag.appendChild(mkChip('all', `全部省份 (${items.length})`));
+    frag.appendChild(mkChip('all', labT('allProvincesCount', { n: items.length }, this.lang)));
     for (const [prov, cnt] of sorted) {
-      frag.appendChild(mkChip(prov, `${prov} (${cnt})`));
+      frag.appendChild(mkChip(prov, `${localizeLabProvince(prov, this.lang)} (${cnt})`));
     }
     this.provPanelEl.replaceChildren(frag);
   }
@@ -2542,7 +2694,7 @@ export class LisaoLabController {
   private renderSummaryLine(): void {
     if (!this.summaryTextEl) return;
     if (!this.summary) {
-      this.summaryTextEl.textContent = '请输入汉字并点击「筛选可用方言」。';
+      this.summaryTextEl.textContent = labT('summaryPrompt', undefined, this.lang);
       return;
     }
     const s = this.summary;
@@ -2552,15 +2704,15 @@ export class LisaoLabController {
       strong.textContent = String(val);
       this.summaryTextEl!.appendChild(strong);
     };
-    this.summaryTextEl.append('匹配可用：');
+    this.summaryTextEl.append(labT('summaryPrefix', undefined, this.lang));
     appendStrong(s.historicalCount);
-    this.summaryTextEl.append(' 套历史拟音 + ');
+    this.summaryTextEl.append(labT('summaryHistUnit', undefined, this.lang));
     appendStrong(s.dialectCount);
-    this.summaryTextEl.append(' 个现代方言（已自动排除 ');
+    this.summaryTextEl.append(labT('summaryDiaUnit', undefined, this.lang));
     appendStrong(s.excludedMissingCharOrTone);
-    this.summaryTextEl.append(' 项缺字/缺调、');
+    this.summaryTextEl.append(labT('summaryExclMissing', undefined, this.lang));
     appendStrong(s.excludedNonPulmonic);
-    this.summaryTextEl.append(' 项内爆音等）');
+    this.summaryTextEl.append(labT('summaryExclNonPulm', undefined, this.lang));
   }
 
   private renderPartitionRail(): void {
@@ -2571,7 +2723,9 @@ export class LisaoLabController {
       if (this.filterKind !== 'all' && it.kind !== this.filterKind) return false;
       if (this.filterProvince !== 'all' && it.province !== this.filterProvince) return false;
       if (q) {
-        const hay = `${it.title} ${it.subtitle} ${it.partition} ${it.subPartition} ${it.province} ${it.seal} ${it.previewIpa}`.toLowerCase();
+        const locPart = localizeLabPartition(it.partition, this.lang);
+        const locProv = localizeLabProvince(it.province, this.lang);
+        const hay = `${it.title} ${it.subtitle} ${it.partition} ${locPart} ${it.subPartition} ${it.province} ${locProv} ${it.seal} ${it.previewIpa}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -2610,24 +2764,24 @@ export class LisaoLabController {
       return b;
     };
 
-    frag.appendChild(mkBtn('all', '全部显示', base.length));
+    frag.appendChild(mkBtn('all', labT('railAll', undefined, this.lang), base.length));
 
     const ordered = Array.from(groupMeta.values());
     const sections = [
-      { title: '历史音系', list: ordered.filter((g) => g.kind === 'historical') },
-      { title: '官话方言', list: ordered.filter((g) => g.kind === 'dialect' && MANDARIN_PARTITIONS.has(g.label)) },
-      { title: '晋语与南方', list: ordered.filter((g) => g.kind === 'dialect' && !MANDARIN_PARTITIONS.has(g.label)) },
+      { id: 'historical', title: labT('secHist', undefined, this.lang), list: ordered.filter((g) => g.kind === 'historical') },
+      { id: 'mandarin', title: labT('secMandarin', undefined, this.lang), list: ordered.filter((g) => g.kind === 'dialect' && MANDARIN_PARTITIONS.has(g.label)) },
+      { id: 'south', title: labT('secSouth', undefined, this.lang), list: ordered.filter((g) => g.kind === 'dialect' && !MANDARIN_PARTITIONS.has(g.label)) },
     ];
     for (const sec of sections) {
-      if (this.filterKind === 'historical' && sec.title !== '历史音系') continue;
-      if (this.filterKind === 'dialect' && sec.title === '历史音系') continue;
+      if (this.filterKind === 'historical' && sec.id !== 'historical') continue;
+      if (this.filterKind === 'dialect' && sec.id === 'historical') continue;
       if (sec.list.length === 0) continue;
       const hdr = document.createElement('div');
       hdr.className = 'rail-section-label';
       hdr.textContent = sec.title;
       frag.appendChild(hdr);
       for (const g of sec.list) {
-        frag.appendChild(mkBtn(g.key, g.label, counts.get(g.key) ?? 0));
+        frag.appendChild(mkBtn(g.key, localizeLabPartition(g.label, this.lang), counts.get(g.key) ?? 0));
       }
     }
 
@@ -2641,8 +2795,8 @@ export class LisaoLabController {
       const empty = document.createElement('div');
       empty.className = 'lisao-lab-empty';
       empty.textContent = this.summary
-        ? '当前筛选条件下暂无可用方言，可调整搜索词、省份或分区。'
-        : '正在载入字库…';
+        ? labT('listEmptyFiltered', undefined, this.lang)
+        : labT('listEmptyLoading', undefined, this.lang);
       this.listEl.replaceChildren(empty);
       return;
     }
@@ -2671,7 +2825,7 @@ export class LisaoLabController {
       cb.type = 'checkbox';
       cb.className = 'lisao-lab-checkbox';
       cb.checked = checked;
-      cb.setAttribute('aria-label', `勾选 ${item.title}`);
+      cb.setAttribute('aria-label', labT('checkboxAria', { title: item.title }, this.lang));
       cb.addEventListener('click', (e) => e.stopPropagation());
       cb.addEventListener('change', () => {
         if (cb.checked) this.selectedIds.add(item.id);
@@ -2695,18 +2849,22 @@ export class LisaoLabController {
       const sub = document.createElement('span');
       sub.className = 'lisao-lab-row-sub';
       sub.textContent = item.kind === 'historical'
-        ? item.partition
-        : [item.partition, item.province, item.subPartition].filter(Boolean).join(' · ');
+        ? localizeLabPartition(item.partition, this.lang)
+        : [
+            localizeLabPartition(item.partition, this.lang),
+            localizeLabProvince(item.province, this.lang),
+            item.subPartition,
+          ].filter(Boolean).join(' · ');
 
       const srcPill = document.createElement('span');
       srcPill.className = `lisao-lab-src-pill${item.source === 'mcpdict' ? ' is-mcp' : ''}`;
-      srcPill.textContent = item.source === 'mcpdict' ? '音典' : '内置';
+      srcPill.textContent = labT(item.source === 'mcpdict' ? 'srcMcp' : 'srcBuiltin', undefined, this.lang);
 
       top.append(name, sub, srcPill);
       if (item.isIsland) {
         const isl = document.createElement('span');
         isl.className = 'drawer-island-pill';
-        isl.textContent = '方言岛';
+        isl.textContent = labT('islandPill', undefined, this.lang);
         top.appendChild(isl);
       }
 
@@ -2725,7 +2883,9 @@ export class LisaoLabController {
         polyBtn.type = 'button';
         polyBtn.className = 'lisao-lab-btn is-sm is-gold';
         const expanded = this.expandedInlinePolyIds.has(item.id);
-        polyBtn.textContent = expanded ? `收起多音字` : `多音字 (${polyCount})`;
+        polyBtn.textContent = expanded
+          ? labT('polyHide', undefined, this.lang)
+          : labT('polyShow', { count: polyCount }, this.lang);
         polyBtn.addEventListener('click', () => {
           if (this.expandedInlinePolyIds.has(item.id)) this.expandedInlinePolyIds.delete(item.id);
           else this.expandedInlinePolyIds.add(item.id);
@@ -2739,13 +2899,13 @@ export class LisaoLabController {
       const statusPill = document.createElement('span');
       statusPill.className = `lisao-lab-status-pill is-${st}`;
       statusPill.textContent =
-        st === 'ready' ? '已就绪'
-        : st === 'running' ? '合成中'
-        : st === 'stale' ? '待重算'
-        : st === 'error' ? '失败'
-        : '待合成';
+        st === 'ready' ? labT('statusReady', undefined, this.lang)
+        : st === 'running' ? labT('statusRunning', undefined, this.lang)
+        : st === 'stale' ? labT('statusStale', undefined, this.lang)
+        : st === 'error' ? labT('statusError', undefined, this.lang)
+        : labT('statusPending', undefined, this.lang);
       if (st === 'error') {
-        statusPill.title = this.itemErrors.get(item.id) ?? '合成失败';
+        statusPill.title = this.itemErrors.get(item.id) ?? labT('statusErrorDefault', undefined, this.lang);
       }
       actions.appendChild(statusPill);
 
@@ -2753,7 +2913,7 @@ export class LisaoLabController {
         const playBtn = document.createElement('button');
         playBtn.type = 'button';
         playBtn.className = 'lisao-lab-btn is-sm is-primary';
-        playBtn.textContent = '试听';
+        playBtn.textContent = labT('btnAudition', undefined, this.lang);
         playBtn.addEventListener('click', () => {
           const ordered = this.buildOrderedPlaylist();
           const idx = Math.max(0, ordered.findIndex((p) => p.id === item.id));
@@ -2763,7 +2923,7 @@ export class LisaoLabController {
         const wavBtn = document.createElement('button');
         wavBtn.type = 'button';
         wavBtn.className = 'lisao-lab-btn is-sm is-cyan';
-        wavBtn.textContent = '下载 WAV';
+        wavBtn.textContent = labT('btnDownloadWav', undefined, this.lang);
         wavBtn.addEventListener('click', () => this.downloadItemWav(item.id));
         actions.append(playBtn, wavBtn);
       }
@@ -2787,7 +2947,7 @@ export class LisaoLabController {
       const moreBtn = document.createElement('button');
       moreBtn.type = 'button';
       moreBtn.className = 'lisao-lab-btn lisao-lab-load-more';
-      moreBtn.textContent = `展开更多条目（已显示 ${visible.length} / ${filtered.length}）`;
+      moreBtn.textContent = labT('btnLoadMore', { shown: visible.length, total: filtered.length }, this.lang);
       moreBtn.addEventListener('click', () => {
         this.listDisplayLimit += LIST_PAGE_SIZE;
         this.renderVarietyList();
@@ -2819,16 +2979,21 @@ export class LisaoLabController {
       const plan = computeCpuWorkerPlan(this.cpuPct, Math.max(1, this.selectedIds.size || 8));
       const totalThreads = plan.vocoderWorkers * plan.threadsPerWorker;
       const modeDetail = plan.crossOriginIsolated
-        ? `${plan.vocoderWorkers} 进程 × ${plan.threadsPerWorker} 线程`
-        : `${plan.vocoderWorkers} 并行声码器`;
-      this.cpuLabelEl.textContent = `目标 CPU：${this.cpuPct}% · ${totalThreads} 并发线程 / ${plan.logicalCores} 逻辑核心（${modeDetail}）`;
+        ? labT('cpuModeIsolated', { workers: plan.vocoderWorkers, threads: plan.threadsPerWorker }, this.lang)
+        : labT('cpuModeSingle', { workers: plan.vocoderWorkers }, this.lang);
+      this.cpuLabelEl.textContent = labT('cpuLabel', {
+        pct: this.cpuPct,
+        totalThreads,
+        cores: plan.logicalCores,
+        detail: modeDetail,
+      }, this.lang);
     }
   }
 
   private syncSelectionCounters(): void {
     const n = this.selectedIds.size;
     if (this.selectedBadgeEl) {
-      this.selectedBadgeEl.textContent = `已选 ${n} 项`;
+      this.selectedBadgeEl.textContent = labT('selectedBadge', { n }, this.lang);
     }
     this.syncSettingsUI();
     this.syncFooterUI();
@@ -2844,12 +3009,12 @@ export class LisaoLabController {
     if (this.startBtnEl) {
       this.startBtnEl.disabled = active || selCount === 0 || this.isScreening;
       this.startBtnEl.textContent = active
-        ? `批量合成进行中…`
-        : `开始批量合成（已选 ${selCount} 项）`;
+        ? labT('startBatchRunning', undefined, this.lang)
+        : labT('startBatch', { n: selCount }, this.lang);
     }
     if (this.pauseBtnEl) {
       this.pauseBtnEl.hidden = !active;
-      this.pauseBtnEl.textContent = paused ? '继续' : '暂停';
+      this.pauseBtnEl.textContent = labT(paused ? 'btnResume' : 'btnPause', undefined, this.lang);
     }
     if (this.cancelBtnEl) {
       this.cancelBtnEl.hidden = !active;
@@ -2857,8 +3022,8 @@ export class LisaoLabController {
     if (this.streamPlayBtnEl) {
       this.streamPlayBtnEl.hidden = readyCount === 0;
       this.streamPlayBtnEl.textContent = active
-        ? `边算边播（已就绪 ${readyCount} 项）`
-        : `进入展演舞台播放（共 ${readyCount} 项）`;
+        ? labT('streamLive', { n: readyCount }, this.lang)
+        : labT('streamDone', { n: readyCount }, this.lang);
     }
     if (this.modePresetBtnEl) {
       this.modePresetBtnEl.hidden = this.mode !== 'custom';
@@ -2877,31 +3042,45 @@ export class LisaoLabController {
 
         if (p.phase === 'models') {
           pct = Math.round((p.assetProgress?.overallFraction ?? 0.08) * 100);
-          const assetLabel = p.assetProgress?.assetId ?? '模型与声纹';
-          leftMsg = `下载/校验模型：${assetLabel}`;
+          const assetLabel = p.assetProgress?.assetId ?? labT('progModelsDefault', undefined, this.lang);
+          leftMsg = labT('progModels', { asset: assetLabel }, this.lang);
           rightMsg = `${pct}%`;
         } else if (p.phase === 'warmup') {
           pct = 15;
-          leftMsg = `初始化声道与并行声码器（1 声道规划 + ${plan.vocoderWorkers} 声码器）…`;
-          rightMsg = `${threadCount} 线程`;
+          leftMsg = labT('progWarmup', { workers: plan.vocoderWorkers }, this.lang);
+          rightMsg = labT('progThreads', { n: threadCount }, this.lang);
         } else if (p.phase === 'synthesizing' || p.phase === 'paused') {
           pct = p.total > 0 ? Math.round(((p.done + p.failed) / p.total) * 100) : 0;
-          const prefix = p.phase === 'paused' ? '已暂停' : '并行合成中';
-          const failTxt = p.failed > 0 ? ` · 失败 ${p.failed}` : '';
-          const curTxt = p.currentTitle ? ` · 当前：${p.currentTitle}` : '';
-          leftMsg = `${prefix}：已完成 ${p.done} / ${p.total}${failTxt}${curTxt}`;
-          rightMsg = `速率 ${p.itemsPerMin} 项/分 · 预计剩余 ${formatEta(p.etaSec)} · ${threadCount} 线程并行`;
+          const prefix = labT(p.phase === 'paused' ? 'progPausedPrefix' : 'progRunningPrefix', undefined, this.lang);
+          const failTxt = p.failed > 0 ? labT('progFailedPart', { n: p.failed }, this.lang) : '';
+          const curTxt = p.currentTitle ? labT('progCurrentPart', { title: p.currentTitle }, this.lang) : '';
+          leftMsg = labT('progSynthLeft', {
+            prefix,
+            done: p.done,
+            total: p.total,
+            failed: failTxt,
+            current: curTxt,
+          }, this.lang);
+          rightMsg = labT('progSynthRight', {
+            rate: p.itemsPerMin,
+            eta: formatEta(p.etaSec, this.lang),
+            threads: threadCount,
+          }, this.lang);
         } else if (p.phase === 'done') {
           pct = 100;
-          leftMsg = `批量合成完成：共就绪 ${p.done} / ${p.total} 项${p.failed > 0 ? `（失败 ${p.failed} 项）` : ''}`;
-          rightMsg = p.itemsPerMin > 0 ? `均速 ${p.itemsPerMin} 项/分` : '100%';
+          leftMsg = labT('progDoneLeft', {
+            done: p.done,
+            total: p.total,
+            failed: p.failed > 0 ? labT('progDoneFailed', { n: p.failed }, this.lang) : '',
+          }, this.lang);
+          rightMsg = p.itemsPerMin > 0 ? labT('progDoneRight', { rate: p.itemsPerMin }, this.lang) : '100%';
         } else if (p.phase === 'cancelled') {
           pct = p.total > 0 ? Math.round((p.done / p.total) * 100) : 0;
-          leftMsg = `已取消批量合成（已保留 ${this.readyMap.size} 项成品）`;
+          leftMsg = labT('progCancelledLeft', { ready: this.readyMap.size }, this.lang);
           rightMsg = `${pct}%`;
         } else if (p.phase === 'error') {
-          leftMsg = `合成异常：${p.message || '请重试'}`;
-          rightMsg = '错误';
+          leftMsg = labT('progErrorLeft', { msg: p.message || labT('progErrorFallback', undefined, this.lang) }, this.lang);
+          rightMsg = labT('progErrorRight', undefined, this.lang);
         }
 
         this.progFillEl.style.width = `${Math.max(0, Math.min(100, pct))}%`;
@@ -2929,22 +3108,22 @@ export class LisaoLabController {
     if (active && p) {
       if (p.phase === 'models') {
         const pct = Math.round((p.assetProgress?.overallFraction ?? 0) * 100);
-        this.miniTextEl.textContent = `校验模型 ${pct}%`;
+        this.miniTextEl.textContent = labT('miniModels', { pct }, this.lang);
       } else if (p.phase === 'warmup') {
-        this.miniTextEl.textContent = `预热并行引擎…`;
+        this.miniTextEl.textContent = labT('miniWarmup', undefined, this.lang);
       } else {
-        const eta = formatEta(p.etaSec);
+        const eta = formatEta(p.etaSec, this.lang);
         this.miniTextEl.textContent = paused
-          ? `已暂停 ${p.done}/${p.total}`
-          : `后台合成 ${p.done}/${p.total} · 剩余 ${eta}`;
+          ? labT('miniPaused', { done: p.done, total: p.total }, this.lang)
+          : labT('miniRunning', { done: p.done, total: p.total, eta }, this.lang);
       }
     } else {
-      this.miniTextEl.textContent = `自定义合成 · ${readyCount} 项`;
+      this.miniTextEl.textContent = labT('miniCustomReady', { n: readyCount }, this.lang);
     }
 
     if (this.miniPauseBtnEl) {
       this.miniPauseBtnEl.hidden = !active;
-      this.miniPauseBtnEl.textContent = paused ? '继续' : '暂停';
+      this.miniPauseBtnEl.textContent = labT(paused ? 'btnResume' : 'btnPause', undefined, this.lang);
     }
     if (this.miniWavBtnEl) {
       this.miniWavBtnEl.hidden = readyCount === 0 || this.mode !== 'custom';
@@ -3022,7 +3201,7 @@ export class LisaoLabController {
         },
         onItemReady: (res) => {
           if (myRunSeq !== this.batchRunSeq) return;
-          const playlistItem = toPlaylistItem(res, this.readyMap.size + 1, sentenceText);
+          const playlistItem = toPlaylistItem(res, this.readyMap.size + 1, sentenceText, this.lang);
           this.readyMap.set(res.item.id, playlistItem);
           this.itemStates.set(res.item.id, 'ready');
           this.renderVarietyList();

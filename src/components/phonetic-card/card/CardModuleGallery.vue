@@ -11,7 +11,9 @@ import {
   type CardModuleCategory,
   type CardModuleId,
   type CardModuleMeta,
+  type CardModuleSourceId,
 } from './layout-tree';
+import { currentLocale, t } from '@/i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -34,55 +36,47 @@ const wb = useWorkbenchStore();
 type GalleryFilter = CardModuleCategory | 'selected';
 const category = ref<GalleryFilter>('all');
 
-const categories: ReadonlyArray<{ id: GalleryFilter; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'selected', label: '已选' },
-  { id: 'explore', label: '声道声学' },
-  { id: 'ipa-synth', label: '音标合成' },
-  { id: 'reconstruct-mixer', label: '重建调音' },
-  { id: 'continuum-dialect', label: '连续统方言' },
-  { id: 'studio', label: '编曲剪辑' },
-];
+const categories = computed<ReadonlyArray<{ id: GalleryFilter; label: string }>>(() => [
+  { id: 'all', label: t('card.gallery.cat.all') },
+  { id: 'selected', label: t('card.gallery.cat.selected') },
+  { id: 'explore', label: t('card.gallery.cat.explore') },
+  { id: 'ipa-synth', label: t('card.gallery.cat.ipa-synth') },
+  { id: 'reconstruct-mixer', label: t('card.gallery.cat.reconstruct-mixer') },
+  { id: 'continuum-dialect', label: t('card.gallery.cat.continuum-dialect') },
+  { id: 'studio', label: t('card.gallery.cat.studio') },
+]);
 
-const presets: ReadonlyArray<{ id: string; label: string; modules: CardModuleId[]; source?: CardPlaybackSourceId }> = [
+const presets = computed<ReadonlyArray<{ id: string; label: string; modules: CardModuleId[]; source?: CardPlaybackSourceId }>>(() => [
   {
     id: 'quad-acoustic',
-    label: '声道四联',
+    label: t('card.gallery.preset.quad-acoustic'),
     modules: ['tract-profile', 'cross-lip', 'transfer-fn', 'vowel-space'],
   },
   {
     id: 'synth-demo',
-    label: '合成演播',
+    label: t('card.gallery.preset.synth-demo'),
     modules: ['tract-profile', 'synth-timeline', 'vowel-space', 'transfer-fn'],
     source: 'auto',
   },
   {
     id: 'ipa-recon',
-    label: '音标+重建',
+    label: t('card.gallery.preset.ipa-recon'),
     modules: ['ipa-wave-spec', 'ipa-lexicon', 'm27-reconstruct'],
   },
   {
     id: 'mixer-cont',
-    label: '调音连续统',
+    label: t('card.gallery.preset.mixer-cont'),
     modules: ['continuum-grid', 'voice-mixer', 'artic-metrics'],
   },
   {
     id: 'song-stage',
-    label: '编曲旋律',
+    label: t('card.gallery.preset.song-stage'),
     modules: ['arranger-roll', 'tract-profile', 'transfer-fn'],
   },
-];
+]);
 
-const SHORT_SOURCE_LABELS: Readonly<Record<string, string>> = {
-  '国际音标表 Plus': '音标表',
-  '声道动态重建': '声道重建',
-  '发声调音台': '调音台',
-  '声道连续统': '连续统',
-  '发音词典管理': '词典管理',
-};
-
-function shortSourceLabel(page: string): string {
-  return SHORT_SOURCE_LABELS[page] ?? page;
+function shortSourceLabel(sourceId: CardModuleSourceId): string {
+  return t(`card.sourceShort.${sourceId}`);
 }
 
 const visibleModules = computed<CardModuleMeta[]>(() => {
@@ -106,49 +100,58 @@ function moduleDataStatus(id: CardModuleId): { live: boolean; label: string; tip
     case 'ipa-wave-spec':
     case 'ipa-lexicon': {
       const ipa = panelSnapshots.ipa.value;
+      const ipaName = ipa ? (currentLocale.value === 'zh-CN' ? ipa.nameZh : (ipa.nameEn || ipa.nameZh)) : '';
       return ipa
-        ? { live: true, label: '实录就绪', tip: `当前音标 [${ipa.symbol}] ${ipa.nameZh}` }
-        : { live: false, label: '示范音标', tip: '尚未在音标表点选，将展示示范音标参考' };
+        ? { live: true, label: t('card.gallery.status.ipaLive'), tip: t('card.gallery.status.ipaLiveTip', { symbol: ipa.symbol, name: ipaName }) }
+        : { live: false, label: t('card.gallery.status.ipaDemo'), tip: t('card.gallery.status.ipaDemoTip') };
     }
     case 'synth-timeline': {
       const syn = panelSnapshots.synthesis.value;
       const clip = syn?.clip ?? wb.project.value.clips[wb.activeClipId.value];
       const hasData = Boolean(syn?.audioBuffer || clip?.syllable_order.length);
       return hasData
-        ? { live: true, label: '已有词句', tip: syn?.lyrics ? `当前词句：${syn.lyrics}` : '已加载当前合成标注轨道' }
-        : { live: false, label: '待录入', tip: '尚未输入合成词句，添加后将显示待录入占位' };
+        ? {
+            live: true,
+            label: t('card.gallery.status.synthLive'),
+            tip: syn?.lyrics ? t('card.gallery.status.synthLiveLyricsTip', { lyrics: syn.lyrics }) : t('card.gallery.status.synthLiveTrackTip'),
+          }
+        : { live: false, label: t('card.gallery.status.synthEmpty'), tip: t('card.gallery.status.synthEmptyTip') };
     }
     case 'm27-reconstruct':
       return m27Session.rows.value.length > 0
-        ? { live: true, label: '反演就绪', tip: `已反演 ${m27Session.rows.value.length} 帧 (50Hz)` }
-        : { live: false, label: '演示回退', tip: '尚未反演录音，将复用音标或当前声道轨迹' };
+        ? { live: true, label: t('card.gallery.status.reconLive'), tip: t('card.gallery.status.reconLiveTip', { frames: m27Session.rows.value.length }) }
+        : { live: false, label: t('card.gallery.status.reconDemo'), tip: t('card.gallery.status.reconDemoTip') };
     case 'voice-mixer': {
       const mix = panelSnapshots.mixer.value;
       const hasAudio = Boolean(mix?.outputBlob || mix?.inputBlob);
       return hasAudio
-        ? { live: true, label: '调音就绪', tip: `已加载：${mix?.presetLabel || '发声调制'}` }
-        : { live: false, label: '包络预览', tip: '尚未生成调音成品，将显示当前曲线预览' };
+        ? { live: true, label: t('card.gallery.status.mixerLive'), tip: t('card.gallery.status.mixerLiveTip', { preset: mix?.presetLabel || t('card.gallery.status.mixerFallbackPreset') }) }
+        : { live: false, label: t('card.gallery.status.mixerDemo'), tip: t('card.gallery.status.mixerDemoTip') };
     }
     case 'continuum-grid':
       return panelSnapshots.continuum.value?.cells.length
-        ? { live: true, label: '矩阵就绪', tip: `已生成 ${panelSnapshots.continuum.value.cells.length} 格连续统` }
-        : { live: false, label: '预设步进', tip: '将按默认元音端点生成 5 步连续统' };
+        ? { live: true, label: t('card.gallery.status.contLive'), tip: t('card.gallery.status.contLiveTip', { count: panelSnapshots.continuum.value.cells.length }) }
+        : { live: false, label: t('card.gallery.status.contDemo'), tip: t('card.gallery.status.contDemoTip') };
     case 'dialect-sandhi':
       return panelSnapshots.dialect.value?.tones.length
-        ? { live: true, label: '方言就绪', tip: `当前方言：${panelSnapshots.dialect.value.packName}` }
-        : { live: false, label: '示范调值', tip: '尚未配置方言沙盒，将显示内置方言调值' };
+        ? { live: true, label: t('card.gallery.status.dialectLive'), tip: t('card.gallery.status.dialectLiveTip', { pack: panelSnapshots.dialect.value.packName }) }
+        : { live: false, label: t('card.gallery.status.dialectDemo'), tip: t('card.gallery.status.dialectDemoTip') };
     case 'arranger-roll':
       return panelSnapshots.arranger.value?.notes.length
-        ? { live: true, label: '简谱就绪', tip: `${panelSnapshots.arranger.value.notes.length} 个音符 · ${panelSnapshots.arranger.value.bpm} BPM` }
-        : { live: false, label: '示范简谱', tip: '尚未编曲，将展示示范旋律片段' };
+        ? {
+            live: true,
+            label: t('card.gallery.status.arrangerLive'),
+            tip: t('card.gallery.status.arrangerLiveTip', { notes: panelSnapshots.arranger.value.notes.length, bpm: panelSnapshots.arranger.value.bpm }),
+          }
+        : { live: false, label: t('card.gallery.status.arrangerDemo'), tip: t('card.gallery.status.arrangerDemoTip') };
     case 'stage-nle': {
       const clips = readTimeline(wb.project.value, wb.activeClipId.value);
       return clips.length > 0
-        ? { live: true, label: '轨道就绪', tip: `当前工程含 ${clips.length} 个多轨片段` }
-        : { live: false, label: '工程示意', tip: '当前时间线无额外素材片段' };
+        ? { live: true, label: t('card.gallery.status.stageLive'), tip: t('card.gallery.status.stageLiveTip', { clips: clips.length }) }
+        : { live: false, label: t('card.gallery.status.stageDemo'), tip: t('card.gallery.status.stageDemoTip') };
     }
     default:
-      return { live: true, label: '实时联动', tip: '与当前声道与声学状态实时联动' };
+      return { live: true, label: t('card.gallery.status.realtimeLive'), tip: t('card.gallery.status.realtimeLiveTip') };
   }
 }
 
@@ -166,16 +169,16 @@ function onNativeDragEnd(): void {
 </script>
 
 <template>
-  <aside class="module-gallery" aria-label="发音卡可选模块库">
+  <aside class="module-gallery" :aria-label="t('card.gallery.aria')">
     <div class="gallery-top">
       <div class="gallery-title-row">
-        <strong>模块元素库</strong>
-        <span class="mono muted">已选 {{ selectedIds.length }} 项</span>
+        <strong>{{ t('card.gallery.title') }}</strong>
+        <span class="mono muted">{{ t('card.gallery.selectedCount', { count: selectedIds.length }) }}</span>
       </div>
-      <p class="gallery-sub muted">点选增删或拖入右侧卡面，支持自由嵌套分栏与留白排版。</p>
+      <p class="gallery-sub muted">{{ t('card.gallery.subtitle') }}</p>
 
-      <div class="preset-heading">推荐组合</div>
-      <div class="preset-strip" role="group" aria-label="推荐组合">
+      <div class="preset-heading">{{ t('card.gallery.presetsHeading') }}</div>
+      <div class="preset-strip" role="group" :aria-label="t('card.gallery.presetsHeading')">
         <button
           v-for="p in presets"
           :key="p.id"
@@ -191,11 +194,11 @@ function onNativeDragEnd(): void {
           :disabled="selectedIds.length === 0 && !hasAnySlots"
           @click="emit('apply-preset', [])"
         >
-          清空
+          {{ t('card.gallery.clear') }}
         </button>
       </div>
 
-      <div class="cat-tabs" role="tablist" aria-label="模块分类筛选">
+      <div class="cat-tabs" role="tablist" :aria-label="t('card.gallery.categoriesAria')">
         <button
           v-for="c in categories"
           :key="c.id"
@@ -213,7 +216,7 @@ function onNativeDragEnd(): void {
 
     <div class="gallery-list">
       <div v-if="visibleModules.length === 0" class="gallery-empty muted">
-        当前分类下暂无模块，可切换回全部或点击上方推荐组合。
+        {{ t('card.gallery.empty') }}
       </div>
       <button
         v-for="mod in visibleModules"
@@ -373,7 +376,7 @@ function onNativeDragEnd(): void {
             </span>
           </div>
           <span class="mod-desc muted">{{ mod.desc }}</span>
-          <span class="mod-source-meta muted">{{ shortSourceLabel(mod.sourcePage) }}</span>
+          <span class="mod-source-meta muted">{{ shortSourceLabel(mod.sourceId) }}</span>
         </div>
 
         <span class="mod-check" aria-hidden="true">

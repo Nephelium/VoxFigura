@@ -7,6 +7,7 @@
  */
 
 import { editionTourDefinition, exploreLabel } from '@vocalcut/edition';
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 
 export type TourPageId =
   | 'home'
@@ -921,8 +922,90 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
   },
 };
 
+function kebabToCamel(raw: string): string {
+  return raw.replace(/-([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
+}
+
+function tourProse(key: string, fallback: string): string {
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
+  return t(key, undefined, fallback);
+}
+
+function stepKeyPrefix(pageId: TourPageId, stepId: string): string {
+  if (stepId === 'continuum-endpoints') return 'specimen.tour.continuum.endpoints';
+  const stripped = stepId.startsWith(`${pageId}-`) ? stepId.slice(pageId.length + 1) : stepId;
+  return `tour.${pageId}.${kebabToCamel(stripped)}`;
+}
+
+function localizeTourDefinition(raw: TourDefinition): TourDefinition {
+  if (raw.pageId === 'explore') return raw;
+  const pageId = raw.pageId;
+  const localizedSteps: readonly TourStep[] = raw.steps.map((step) => {
+    const prefix = stepKeyPrefix(pageId, step.id);
+    const localizedAction: TourStepAction | undefined = step.action
+      ? {
+          id: step.action.id,
+          icon: step.action.icon,
+          get label() {
+            return tourProse(`${prefix}.action`, step.action!.label);
+          },
+        }
+      : undefined;
+    const baseStep: TourStep = {
+      id: step.id,
+      selector: step.selector,
+      extraSelectors: step.extraSelectors,
+      allowPageInteraction: step.allowPageInteraction,
+      onEnterActionId: step.onEnterActionId,
+      onLeaveActionId: step.onLeaveActionId,
+      placement: step.placement,
+      padding: step.padding,
+      widget: step.widget,
+      action: localizedAction,
+      get title() {
+        return tourProse(`${prefix}.title`, step.title);
+      },
+      get body() {
+        return tourProse(`${prefix}.body`, step.body);
+      },
+    };
+    if (step.tip !== undefined) {
+      Object.defineProperty(baseStep, 'tip', {
+        enumerable: true,
+        get: () => tourProse(`${prefix}.tip`, step.tip!),
+      });
+    }
+    if (step.nextLabel !== undefined) {
+      Object.defineProperty(baseStep, 'nextLabel', {
+        enumerable: true,
+        get: () => tourProse(`${prefix}.next`, step.nextLabel!),
+      });
+    }
+    return baseStep;
+  });
+
+  return {
+    pageId: raw.pageId,
+    icon: raw.icon,
+    navId: raw.navId,
+    get title() {
+      return tourProse(`tour.${pageId}.title`, raw.title);
+    },
+    get shortDesc() {
+      return tourProse(`tour.${pageId}.shortDesc`, raw.shortDesc);
+    },
+    steps: localizedSteps,
+  };
+}
+
+const LOCALIZED_BASE_TOURS = Object.fromEntries(
+  Object.entries(BASE_TOUR_DEFINITIONS).map(([k, v]) => [k, localizeTourDefinition(v)]),
+) as Record<Exclude<TourPageId, 'explore'>, TourDefinition>;
+
 export const TOUR_DEFINITIONS: Partial<Record<TourPageId, TourDefinition>> = {
-  ...BASE_TOUR_DEFINITIONS,
+  ...LOCALIZED_BASE_TOURS,
   ...(editionTourDefinition ? { explore: editionTourDefinition } : {}),
 };
 
@@ -954,10 +1037,20 @@ export const TOUR_ORDER_HACKATHON: readonly TourPageId[] = [
 ];
 
 export function getTourDefinition(pageId: TourPageId): TourDefinition | null {
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
   return TOUR_DEFINITIONS[pageId] ?? null;
 }
 
+export function getLocalizedTour(pageId: TourPageId): TourDefinition | null {
+  return getTourDefinition(pageId);
+}
+
 export function getAvailableTourList(hasExplore = Boolean(exploreLabel)): TourDefinition[] {
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
   const order = hasExplore ? TOUR_ORDER_HACKATHON : TOUR_ORDER_PUBLIC;
   return order.map((id) => TOUR_DEFINITIONS[id]).filter((d): d is TourDefinition => Boolean(d));
 }

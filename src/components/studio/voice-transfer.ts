@@ -5,6 +5,7 @@ import { buildAnnotationSynthesis } from '@/components/research/annotation-audio
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { trackFrameAt } from '@/components/research/annotation-edit';
 import { blobToBase64 } from '@/components/research/research-utils';
+import { t } from '@/i18n';
 
 const TRACT_INDEXES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18];
 const FRAME_SMP = SAMPLE_RATE_HZ / 50;
@@ -28,7 +29,7 @@ export function transferRange(choice: TransferChoice, from: number, to: number):
   const start = Math.round(from * SAMPLE_RATE_HZ);
   const end = Math.round(to * SAMPLE_RATE_HZ);
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > choice.durationSmp || end - start < 2 * FRAME_SMP || end - start > 15 * SAMPLE_RATE_HZ) {
-    throw new Error(`${choice.label} 的入点和出点必须位于片段内，选区时长须为 0.04–15 秒`);
+    throw new Error(t('studio.vt.errRange', { label: choice.label }));
   }
   return { choice, startSmp: choice.startSmp + start, endSmp: choice.startSmp + end };
 }
@@ -39,7 +40,7 @@ export async function voiceTransferOperand(range: TransferRange, project: VcProj
   let wav_base64: string | undefined;
   if (choice.audio) {
     if (choice.audio.sampleRate !== SAMPLE_RATE_HZ) {
-      throw new Error(`${choice.label} 采样率为 ${choice.audio.sampleRate} Hz，请先转换为 48 kHz 工程时基`);
+      throw new Error(t('studio.vt.errSampleRate', { label: choice.label, rate: choice.audio.sampleRate }));
     }
     const mono = new AudioBuffer({ length: count * FRAME_SMP, sampleRate: SAMPLE_RATE_HZ, numberOfChannels: 1 });
     const dest = mono.getChannelData(0);
@@ -144,7 +145,7 @@ export function transferOutputClip(range: TransferRange, durationSmp: number, ta
       const timing = mappedSegment.stop_timing;
       const availableMs = (mappedSegment.end_smp - mappedSegment.start_smp) * 1000 / SAMPLE_RATE_HZ;
       if (timing && availableMs > 0 && availableMs < timing.closure_ms + timing.release_ms) {
-        throw new Error(`节奏和选区会缩短 [${segment.ipa}] 的闭塞与释放。请调整选区或关闭节奏迁移。`);
+        throw new Error(t('studio.vt.errStopShort', { ipa: segment.ipa }));
       }
       return mappedSegment;
     }).filter(segment => segment.end_smp > segment.start_smp);

@@ -1,6 +1,7 @@
 import { PRESSURE_LIMIT_PA } from '../../../packages/core-ts/src/types';
 import { tonicMidi } from '@vocalcut/g2p';
 import { VTL_PARAM_META, type WorkbenchCommand } from '@/stores/workbench';
+import { t } from '@/i18n';
 import { readTimeline } from '@/components/studio/nle-timeline';
 import {
   compileScore, copyPhonation, placeMedia, readAssets, readPhones, readScore, readVoqs,
@@ -131,7 +132,7 @@ const tools: Record<string, EditorTool> = {
     command: ({ parameter, value }, { project, store }) => {
       const clip = project.clips[resolveActiveClipId(store, project)];
       const syllable_id = store.selectedSyllableId.value;
-      if (!clip?.syllables[syllable_id]) throw new Error('请先在声道工作台选中音节');
+      if (!clip?.syllables[syllable_id]) throw new Error(t('ai.tool.selectSyllableFirst'));
       return { type: 'artic.set_pose', payload: { clip_id: clip.id, syllable_id, params: { [String(parameter)]: value } } };
     },
   },
@@ -144,7 +145,7 @@ const tools: Record<string, EditorTool> = {
     description: '设置剪辑图层的可见性。用 project_summary 获取图层 ID。',
     fields: { layer_id: { type: 'string' }, visible: { type: 'boolean' } },
     command: ({ layer_id, visible }, { project }) => {
-      if (!Object.hasOwn(project.layers, String(layer_id))) throw new Error('指定图层不存在');
+      if (!Object.hasOwn(project.layers, String(layer_id))) throw new Error(t('ai.tool.layerNotFound'));
       return { type: 'visual.set_keys', payload: { layer_id, visible } };
     },
   },
@@ -214,12 +215,12 @@ async function readProjectSummary({ store, project: p, playheadSmp }: ToolContex
 }
 
 export async function prepareToolCall(name: string, json: string, context: ToolContext) {
-  if (!Object.hasOwn(tools, name)) throw new Error('模型请求了未接入的工具');
+  if (!Object.hasOwn(tools, name)) throw new Error(t('ai.tool.unknownTool'));
   const tool = tools[name];
-  if (typeof json !== 'string' || json.length > 16000) throw new Error('工具参数超过大小限制');
+  if (typeof json !== 'string' || json.length > 16000) throw new Error(t('ai.tool.argsTooLarge'));
   const args = JSON.parse(json) as ToolArgs;
   if (!args || typeof args !== 'object' || Array.isArray(args) ||
-      Object.keys(args).some(key => !Object.hasOwn(tool.fields, key))) throw new Error('工具参数格式无效');
+      Object.keys(args).some(key => !Object.hasOwn(tool.fields, key))) throw new Error(t('ai.tool.argsInvalidFormat'));
   for (const [key, field] of Object.entries(tool.fields)) {
     const value = args[key];
     if (value === undefined && tool.optional?.includes(key)) continue;
@@ -229,7 +230,7 @@ export async function prepareToolCall(name: string, json: string, context: ToolC
       (field.minimum !== undefined && value < field.minimum) ||
       (field.exclusiveMinimum !== undefined && value <= field.exclusiveMinimum) ||
       (field.maximum !== undefined && value > field.maximum));
-    if (typeof value !== field.type || invalidString || invalidNumber) throw new Error('工具参数无效：' + key);
+    if (typeof value !== field.type || invalidString || invalidNumber) throw new Error(t('ai.tool.argInvalid', { key }));
   }
   return tool.command ? { command: await tool.command(args, context) } : { data: await tool.read?.(args, context) };
 }

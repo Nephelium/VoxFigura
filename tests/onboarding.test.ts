@@ -371,10 +371,18 @@ describe('onboarding store lifecycle & persistence', () => {
     expect(overlaySrc).toContain('onboarding.disableAllAutoAndClose()');
     expect(overlaySrc).toContain('TourDisableAllModal');
 
-    expect(modalSrc).toContain('全站所有模块');
-    expect(modalSrc).toContain('帮助与关于');
-    expect(modalSrc).toContain('重播本页操作指引');
-    expect(modalSrc).toContain('确认关闭全站指引');
+    const zhProse = readFileSync(
+      resolve(__dirname, '../src/i18n/locales/zh-CN/prose.ts'),
+      'utf8',
+    );
+    expect(modalSrc).toContain("t('tour.disableAll.leadStrong')");
+    expect(modalSrc).toContain("t('tour.disableAll.hintHelp')");
+    expect(modalSrc).toContain("t('tour.disableAll.hintReplay')");
+    expect(modalSrc).toContain("t('tour.disableAll.confirmBtn')");
+    expect(zhProse).toContain('全站所有模块');
+    expect(zhProse).toContain('帮助与关于');
+    expect(zhProse).toContain('重播本页操作指引');
+    expect(zhProse).toContain('确认关闭全站指引');
   });
 
   it('auto-triggers phonetic card tour once on first open and tracks completion', () => {

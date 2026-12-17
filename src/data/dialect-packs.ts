@@ -1,4 +1,5 @@
 import type { ArticulatoryPose } from './ptb-ipa-presets';
+import { t } from '@/i18n';
 
 export interface DialectTone {
   id?: string;
@@ -29,9 +30,9 @@ export interface DialectPack {
 
 export const DIALECT_PACKS: Record<string, DialectPack> = {
   "yue": {
-    "name": "广州粤语 (yue-GZ) · 测试示例",
-    "summary": "测试示例词表（当前词条覆盖不全，仅供方言演示与自定义扩充参考）：9 声 6 调，-p/-t/-k 塞音韵尾呈无闻除阻 [◌̚]。",
-    "closureNote": "粤语入声：结尾截面积归零并关闭除阻脉冲。",
+    get name() { return t('dialect.pack.yue.name'); },
+    get summary() { return t('dialect.pack.yue.summary'); },
+    get closureNote() { return t('dialect.pack.yue.closureNote'); },
     "pose": {
       "TCX": 0.35,
       "TCY": 0.15,
@@ -63,7 +64,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
     },
     "tones": [
       {
-        "name": "阴平",
+        get name() { return t('dialect.tone.yinping'); },
         "chao": "55",
         "pts": [
           22,
@@ -73,7 +74,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴上",
+        get name() { return t('dialect.tone.yinshang'); },
         "chao": "35",
         "pts": [
           62,
@@ -83,7 +84,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴去",
+        get name() { return t('dialect.tone.yinqu'); },
         "chao": "33",
         "pts": [
           62,
@@ -93,7 +94,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳平",
+        get name() { return t('dialect.tone.yangping'); },
         "chao": "21",
         "pts": [
           82,
@@ -103,7 +104,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳上",
+        get name() { return t('dialect.tone.yangshang'); },
         "chao": "23",
         "pts": [
           82,
@@ -113,7 +114,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳去",
+        get name() { return t('dialect.tone.yangqu'); },
         "chao": "22",
         "pts": [
           82,
@@ -123,7 +124,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "上阴入",
+        get name() { return t('dialect.tone.shangyinru'); },
         "chao": "5",
         "pts": [
           22,
@@ -133,7 +134,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": true
       },
       {
-        "name": "下阴入",
+        get name() { return t('dialect.tone.xiayinru'); },
         "chao": "3",
         "pts": [
           62,
@@ -143,7 +144,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": true
       },
       {
-        "name": "阳入",
+        get name() { return t('dialect.tone.yangru'); },
         "chao": "2",
         "pts": [
           82,
@@ -159,35 +160,28 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "type": "pair",
         "trig": "53 + 55",
         "out": "55 + 55",
-        "note": "老派高降 53 在高平 55 前并入高平连读"
+        get note() { return t('dialect.pack.yue.sandhi0'); }
       },
       {
         "en": true,
         "type": "lexical",
         "trig": "袋/盒/妹",
         "out": "35",
-        "note": "口语常见单字小称变 35 升调（按单字字面匹配，复制后可按需增删字表）"
+        get note() { return t('dialect.pack.yue.sandhi1'); }
       }
     ],
-    "phrases": {
-      "一杯白水": [
-        "[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]",
-        "入声 5/2 无闻除阻"
-      ],
-      "粤语研究": [
-        "[jyːt̚² jyː²³ jiːn²¹ kɐu³³]",
-        "阳入+阳上"
-      ],
-      "胶袋": [
-        "[kaːu⁵⁵ tɔːi²²]",
-        "单字小称变调示范（袋 22→35）"
-      ]
+    get phrases(): Record<string, [string, string]> {
+      return {
+        "一杯白水": ["[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]", t('dialect.pack.yue.phrase0')],
+        "粤语研究": ["[jyːt̚² jyː²³ jiːn²¹ kɐu³³]", t('dialect.pack.yue.phrase1')],
+        "胶袋": ["[kaːu⁵⁵ tɔːi²²]", t('dialect.pack.yue.phrase2')],
+      };
     }
   },
   "nan": {
-    "name": "潮汕闽南 (nan-ST)",
-    "summary": "8 调广泛前字连读变调 + 鼻化元音与三套塞音韵尾。",
-    "closureNote": "前字变调规则自动重写 qTA 目标靶点。",
+    get name() { return t('dialect.pack.nan.name'); },
+    get summary() { return t('dialect.pack.nan.summary'); },
+    get closureNote() { return t('dialect.pack.nan.closureNote'); },
     "pose": {
       "TCX": -0.3,
       "TCY": -0.6,
@@ -219,7 +213,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
     },
     "tones": [
       {
-        "name": "阴平",
+        get name() { return t('dialect.tone.yinping'); },
         "chao": "33",
         "pts": [
           62,
@@ -229,7 +223,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳平",
+        get name() { return t('dialect.tone.yangping'); },
         "chao": "55",
         "pts": [
           22,
@@ -239,7 +233,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴上",
+        get name() { return t('dialect.tone.yinshang'); },
         "chao": "53",
         "pts": [
           22,
@@ -249,7 +243,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳上",
+        get name() { return t('dialect.tone.yangshang'); },
         "chao": "35",
         "pts": [
           62,
@@ -259,7 +253,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴去",
+        get name() { return t('dialect.tone.yinqu'); },
         "chao": "213",
         "pts": [
           82,
@@ -269,7 +263,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳去",
+        get name() { return t('dialect.tone.yangqu'); },
         "chao": "11",
         "pts": [
           102,
@@ -279,7 +273,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴入",
+        get name() { return t('dialect.tone.yinru'); },
         "chao": "2",
         "pts": [
           82,
@@ -289,7 +283,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": true
       },
       {
-        "name": "阳入",
+        get name() { return t('dialect.tone.yangru'); },
         "chao": "5",
         "pts": [
           22,
@@ -305,31 +299,27 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "type": "pair",
         "trig": "213 + X",
         "out": "53 + X",
-        "note": "阴去前字转高降"
+        get note() { return t('dialect.pack.nan.sandhi0'); }
       },
       {
         "en": true,
         "type": "pair",
         "trig": "53 + X",
         "out": "35 + X",
-        "note": "阴上前字转中升"
+        get note() { return t('dialect.pack.nan.sandhi1'); }
       }
     ],
-    "phrases": {
-      "食饱未": [
-        "[tsiaʔ⁵⁻² pa⁵³ bue¹¹]",
-        "前字阳入 5→2 连读"
-      ],
-      "潮汕话": [
-        "[tio⁵⁵⁻¹¹ swã³³ ue¹¹]",
-        "鼻化 VO=0.72"
-      ]
+    get phrases(): Record<string, [string, string]> {
+      return {
+        "食饱未": ["[tsiaʔ⁵⁻² pa⁵³ bue¹¹]", t('dialect.pack.nan.phrase0')],
+        "潮汕话": ["[tio⁵⁵⁻¹¹ swã³³ ue¹¹]", t('dialect.pack.nan.phrase1')],
+      };
     }
   },
   "wuu": {
-    "name": "苏州吴语 (wuu-SZ)",
-    "summary": "广用式连读变调（首字决定全词调型）与浊阻塞音（浊塞音、浊塞擦音与浊擦音）声母。",
-    "closureNote": "吴语多音节遵循 word_pattern 调型向后扩展。",
+    get name() { return t('dialect.pack.wuu.name'); },
+    get summary() { return t('dialect.pack.wuu.summary'); },
+    get closureNote() { return t('dialect.pack.wuu.closureNote'); },
     "pose": {
       "TCX": 0.55,
       "TCY": 0.15,
@@ -361,7 +351,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
     },
     "tones": [
       {
-        "name": "阴平",
+        get name() { return t('dialect.tone.yinping'); },
         "chao": "44",
         "pts": [
           42,
@@ -371,7 +361,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳平",
+        get name() { return t('dialect.tone.yangping'); },
         "chao": "223",
         "pts": [
           82,
@@ -381,7 +371,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴入",
+        get name() { return t('dialect.tone.yinru'); },
         "chao": "4",
         "pts": [
           42,
@@ -397,20 +387,19 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "type": "word_pattern",
         "trig": "44 + X + Y",
         "out": "44 + 33 + 21",
-        "note": "首字阴平展开整词调型"
+        get note() { return t('dialect.pack.wuu.sandhi0'); }
       }
     ],
-    "phrases": {
-      "苏州话": [
-        "[səu⁴⁴ tsøʏ³³ ɦo²¹]",
-        "word_pattern 首字主导展开"
-      ]
+    get phrases(): Record<string, [string, string]> {
+      return {
+        "苏州话": ["[səu⁴⁴ tsøʏ³³ ɦo²¹]", t('dialect.pack.wuu.phrase0')],
+      };
     }
   },
   "cmn": {
-    "name": "普通话 (cmn-BJ)",
-    "summary": "4 基本调 + 轻声/三声连读/一不变调规则。",
-    "closureNote": "标准官话无入声无闻除阻韵尾。",
+    get name() { return t('dialect.pack.cmn.name'); },
+    get summary() { return t('dialect.pack.cmn.summary'); },
+    get closureNote() { return t('dialect.pack.cmn.closureNote'); },
     "pose": {
       "TCX": 0.55,
       "TCY": 0.15,
@@ -442,7 +431,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
     },
     "tones": [
       {
-        "name": "阴平",
+        get name() { return t('dialect.tone.yinping'); },
         "chao": "55",
         "pts": [
           22,
@@ -452,7 +441,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳平",
+        get name() { return t('dialect.tone.yangping'); },
         "chao": "35",
         "pts": [
           62,
@@ -462,7 +451,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "上声",
+        get name() { return t('dialect.tone.shangsheng'); },
         "chao": "214",
         "pts": [
           82,
@@ -472,7 +461,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "去声",
+        get name() { return t('dialect.tone.qusheng'); },
         "chao": "51",
         "pts": [
           22,
@@ -488,21 +477,20 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "type": "pair",
         "trig": "214 + 214",
         "out": "35 + 214",
-        "note": "三声连读转阳平"
+        get note() { return t('dialect.pack.cmn.sandhi0'); }
       },
       {
         "en": true,
         "type": "lexical",
         "trig": "一/不 + 51",
         "out": "35 + 51",
-        "note": "特定词去声前变阳平"
+        get note() { return t('dialect.pack.cmn.sandhi1'); }
       }
     ],
-    "phrases": {
-      "你好": [
-        "[ni²¹⁴⁻³⁵ xau²¹⁴]",
-        "三声连读变调"
-      ]
+    get phrases(): Record<string, [string, string]> {
+      return {
+        "你好": ["[ni²¹⁴⁻³⁵ xau²¹⁴]", t('dialect.pack.cmn.phrase0')],
+      };
     }
   }
 };

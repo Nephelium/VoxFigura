@@ -2,6 +2,7 @@ import { buildConcertRoomImpulse, clamp } from './dsp-primitives';
 import { createPlaybackCeiling, createVoicePlaybackBus } from '@/data/voice-playback-gain';
 import { renderInstrumentNote, type Instrument, type InstrumentCue } from './instrument-voices';
 import { isWaveguideInstrument, renderWaveguidePhrase } from './stk-waveguides';
+import { t } from '@/i18n';
 
 // Yamaha C5 stereo recordings from Alexander Holm's Salamander Grand Piano v3.
 const BANK_URL = `${import.meta.env.BASE_URL}audio/salamander-piano/`;
@@ -117,7 +118,7 @@ function sample(context: BaseAudioContext, name: string): Promise<AudioBuffer> {
   let entry = bank.get(name);
   if (!entry) {
     entry = fetch(`${BANK_URL}${name}.mp3`).then(async (response) => {
-      if (!response.ok) throw new Error('未能载入本地钢琴采样');
+      if (!response.ok) throw new Error(t('studio.piano.loadFailed'));
       return context.decodeAudioData(await response.arrayBuffer());
     }).catch((error) => {
       bank.delete(name);

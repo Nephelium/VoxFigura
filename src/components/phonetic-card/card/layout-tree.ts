@@ -1,3 +1,5 @@
+import { t } from '@/i18n';
+
 export type CardModuleId =
   | 'tract-profile'
   | 'glottis-model'
@@ -24,152 +26,70 @@ export type CardModuleCategory =
   | 'continuum-dialect'
   | 'studio';
 
+export type CardModuleSourceId =
+  | 'tract-anatomy'
+  | 'glottis-physiology'
+  | 'acoustic-analysis'
+  | 'artic-tuning'
+  | 'ipa-plus'
+  | 'synthesis'
+  | 'reconstruct'
+  | 'mixer'
+  | 'continuum'
+  | 'dictionaries'
+  | 'arranger'
+  | 'stage';
+
 export interface CardModuleMeta {
   id: CardModuleId;
   title: string;
   shortTitle: string;
   category: Exclude<CardModuleCategory, 'all'>;
+  sourceId: CardModuleSourceId;
   sourcePage: string;
   desc: string;
   preferWide?: boolean;
   preferHero?: boolean;
 }
 
-export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = [
-  {
-    id: 'tract-profile',
-    title: '声道几何剖面',
-    shortTitle: '声道剖面',
-    category: 'explore',
-    sourcePage: '声道解剖',
-    desc: '2D 矢状面（默认聚焦口腔与声带，支持滚轮缩放）或 3D 空间声道',
-    preferHero: true,
-  },
-  {
-    id: 'glottis-model',
-    title: '声门与声带振动模型',
-    shortTitle: '声门与声带',
-    category: 'explore',
-    sourcePage: '声门生理',
-    desc: '俯视喉镜声门裂隙 (CA) 与冠状面 Cover-Body 声带黏膜波，支持横竖切换',
-  },
-  {
-    id: 'cross-lip',
-    title: '横截面 & 正面唇形',
-    shortTitle: '截面与唇形',
-    category: 'explore',
-    sourcePage: '声学分析',
-    desc: '最窄收缩横截面、软腭闭合状态与正面唇形开度，支持横竖切换',
-  },
-  {
-    id: 'area-fn',
-    title: 'A(x) 声道面积函数',
-    shortTitle: '面积函数 A(x)',
-    category: 'explore',
-    sourcePage: '声学分析',
-    desc: '几何面积曲线填充、声学管阶梯与 Amin 位置',
-  },
-  {
-    id: 'transfer-fn',
-    title: 'H(f) 声道传递函数',
-    shortTitle: '传递函数 H(f)',
-    category: 'explore',
-    sourcePage: '声学分析',
-    desc: '共振峰传递谱与 F1–F5 峰值胶囊标签',
-  },
-  {
-    id: 'vowel-space',
-    title: 'F1–F2 声学元音图',
-    shortTitle: '声学元音图',
-    category: 'explore',
-    sourcePage: '声学分析',
-    desc: 'F1/F2 双对数轴、全元音半透明底层点位与实时播放音标跟随',
-  },
-  {
-    id: 'artic-metrics',
-    title: '构音与声门关键参数',
-    shortTitle: '构音参数表',
-    category: 'explore',
-    sourcePage: '构音微调',
-    desc: '基频 F0、声门下压 Pa、共振峰与核心发音器官位移条',
-  },
-  {
-    id: 'ipa-wave-spec',
-    title: '波形与语谱图（上下排布）',
-    shortTitle: '波形与语谱图',
-    category: 'ipa-synth',
-    sourcePage: '国际音标表 Plus',
-    desc: '实录/重建音频高密度波形与 0–6 kHz 语谱图上下排布，含目标音素高亮与同步指针',
-  },
-  {
-    id: 'ipa-lexicon',
-    title: '国际音标与声道重建卡',
-    shortTitle: '国际音标 Plus',
-    category: 'ipa-synth',
-    sourcePage: '国际音标表 Plus',
-    desc: '音标符号、中英文学名、内置声道重建构音与完整发音阐释、例示及码位',
-  },
-  {
-    id: 'synth-timeline',
-    title: '语音合成 · 标注与韵律时间轴',
-    shortTitle: '语音合成时间轴',
-    category: 'ipa-synth',
-    sourcePage: '语音合成',
-    desc: '可选勾选音节、IPA 音素、发声态 VoQS、基频 F0、声门下压 Pa 与波形',
-    preferWide: true,
-  },
-  {
-    id: 'm27-reconstruct',
-    title: '声道动态重建 · 多通道轨迹与声带',
-    shortTitle: '声道动态重建',
-    category: 'reconstruct-mixer',
-    sourcePage: '声道动态重建',
-    desc: 'Vox2Tract-Lite 50Hz 器官反演轨迹、波形谱图与声门声带模型',
-    preferWide: true,
-  },
-  {
-    id: 'voice-mixer',
-    title: '发声调音台 · 发声态与混合包络',
-    shortTitle: '发声调音台',
-    category: 'reconstruct-mixer',
-    sourcePage: '发声调音台',
-    desc: '发声六档说明及双人发声器官混合时间包络曲线',
-  },
-  {
-    id: 'continuum-grid',
-    title: '声道连续统 · 步进矩阵',
-    shortTitle: '声道连续统',
-    category: 'continuum-dialect',
-    sourcePage: '声道连续统',
-    desc: '1D 步进或 2D 网格声学共振峰连续过渡矩阵',
-  },
-  {
-    id: 'dialect-sandhi',
-    title: '方言音系 · 五度调值与连读变调',
-    shortTitle: '方言与变调',
-    category: 'continuum-dialect',
-    sourcePage: '发音词典管理',
-    desc: '赵元任五度标调曲线与本调→变调推导链路',
-  },
-  {
-    id: 'arranger-roll',
-    title: '编曲 · 逐字简谱与钢琴卷帘',
-    shortTitle: '编曲钢琴卷帘',
-    category: 'studio',
-    sourcePage: '编曲',
-    desc: '调号速度、歌词配简谱记号、钢琴卷帘音高块与合成 F0',
-    preferWide: true,
-  },
-  {
-    id: 'stage-nle',
-    title: '剪辑 · 多轨时间线排布',
-    shortTitle: '多轨剪辑概览',
-    category: 'studio',
-    sourcePage: '剪辑',
-    desc: '人声/伴奏/字幕多轨切片分布与同步时间轴监看',
-    preferWide: true,
-  },
+interface CardModuleSpec {
+  id: CardModuleId;
+  category: Exclude<CardModuleCategory, 'all'>;
+  sourceId: CardModuleSourceId;
+  preferWide?: boolean;
+  preferHero?: boolean;
+}
+
+const CARD_MODULE_SPECS: ReadonlyArray<CardModuleSpec> = [
+  { id: 'tract-profile', category: 'explore', sourceId: 'tract-anatomy', preferHero: true },
+  { id: 'glottis-model', category: 'explore', sourceId: 'glottis-physiology' },
+  { id: 'cross-lip', category: 'explore', sourceId: 'acoustic-analysis' },
+  { id: 'area-fn', category: 'explore', sourceId: 'acoustic-analysis' },
+  { id: 'transfer-fn', category: 'explore', sourceId: 'acoustic-analysis' },
+  { id: 'vowel-space', category: 'explore', sourceId: 'acoustic-analysis' },
+  { id: 'artic-metrics', category: 'explore', sourceId: 'artic-tuning' },
+  { id: 'ipa-wave-spec', category: 'ipa-synth', sourceId: 'ipa-plus' },
+  { id: 'ipa-lexicon', category: 'ipa-synth', sourceId: 'ipa-plus' },
+  { id: 'synth-timeline', category: 'ipa-synth', sourceId: 'synthesis', preferWide: true },
+  { id: 'm27-reconstruct', category: 'reconstruct-mixer', sourceId: 'reconstruct', preferWide: true },
+  { id: 'voice-mixer', category: 'reconstruct-mixer', sourceId: 'mixer' },
+  { id: 'continuum-grid', category: 'continuum-dialect', sourceId: 'continuum' },
+  { id: 'dialect-sandhi', category: 'continuum-dialect', sourceId: 'dictionaries' },
+  { id: 'arranger-roll', category: 'studio', sourceId: 'arranger', preferWide: true },
+  { id: 'stage-nle', category: 'studio', sourceId: 'stage', preferWide: true },
 ];
+
+export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = CARD_MODULE_SPECS.map((spec) => ({
+  id: spec.id,
+  category: spec.category,
+  sourceId: spec.sourceId,
+  ...(spec.preferWide ? { preferWide: true } : {}),
+  ...(spec.preferHero ? { preferHero: true } : {}),
+  get title() { return t(`card.mod.${spec.id}.title`); },
+  get shortTitle() { return t(`card.mod.${spec.id}.short`); },
+  get sourcePage() { return t(`card.source.${spec.sourceId}`); },
+  get desc() { return t(`card.mod.${spec.id}.desc`); },
+}));
 
 export const CARD_MODULE_MAP: ReadonlyMap<CardModuleId, CardModuleMeta> = new Map(
   CARD_MODULES.map((m) => [m.id, m]),

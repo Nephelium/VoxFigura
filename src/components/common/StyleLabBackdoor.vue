@@ -11,6 +11,7 @@ import {
   registerSkin,
 } from '@/styles/skin-registry';
 import { activeWorkspaceBackground } from '@/data/workspace-images';
+import { t } from '@/i18n';
 import { paletteDefinition } from '@/styles/themes';
 import { useWorkbenchStore } from '@/stores/workbench';
 import CompactSlider from './CompactSlider.vue';
@@ -81,7 +82,7 @@ const skinOptions = computed(() =>
   skins.value.map((s) => ({
     value: s.id,
     label: s.shortName || s.label,
-    badge: s.builtin ? undefined : '热插拔',
+    badge: s.builtin ? undefined : t('styleLab.hotPlugBadge'),
   })),
 );
 
@@ -167,7 +168,7 @@ function onExportJson(): void {
   showJsonBox.value = true;
   if (navigator.clipboard) {
     void navigator.clipboard.writeText(jsonText.value);
-    store.pushToast('已复制当前风格 JSON 到剪贴板', 'success', 2200);
+    store.pushToast(t('styleLab.copiedJson'), 'success', 2200);
   }
 }
 
@@ -177,14 +178,14 @@ function onImportJson(): void {
     return;
   }
   const ok = store.importAppearanceJson(jsonText.value);
-  store.pushToast(ok ? '已应用自定义风格 JSON' : 'JSON 格式无效，应用失败', ok ? 'success' : 'danger');
+  store.pushToast(ok ? t('styleLab.appliedJson') : t('styleLab.invalidJson'), ok ? 'success' : 'danger');
 }
 
 function registerDemoHotSkin(): void {
   const id = `lab_custom_${Date.now().toString(36).slice(-3)}`;
   registerSkin(
     id,
-    `实验皮肤 ${id.slice(-3)}`,
+    t('styleLab.demoSkinName', { id: id.slice(-3) }),
     {
       '--r-panel': '16px',
       '--r-ctrl': '10px',
@@ -193,11 +194,11 @@ function registerDemoHotSkin(): void {
       '--glass-alpha': '58%',
       '--panel-shadow': '0 14px 36px -8px color-mix(in srgb, var(--accent) 26%, rgba(0,0,0,0.18))',
     },
-    '通过 Style Lab 运行时热插拔注册',
+    t('styleLab.demoSkinDesc'),
   );
   store.customSkinCounter.value += 1;
   store.setSurfaceStyle(id);
-  store.pushToast(`已热插拔注册并启用皮肤：${id}`, 'success');
+  store.pushToast(t('styleLab.hotSkinRegistered', { id }), 'success');
 }
 </script>
 
@@ -207,15 +208,15 @@ function registerDemoHotSkin(): void {
       v-if="store.styleLabOpen.value"
       class="style-lab-float panel"
       :style="{ left: `${posX}px`, top: `${posY}px` }"
-      aria-label="风格实验室"
+      :aria-label="t('styleLab.title')"
     >
       <div class="p-head lab-head" @pointerdown="onHeadPointerDown">
         <span class="lab-head-title">
           <IconSvg name="palette" :size="14" />
-          <strong>风格实验室</strong>
+          <strong>{{ t('styleLab.title') }}</strong>
           <span class="tree-tag">Alt+Shift+S</span>
         </span>
-        <button type="button" class="btn xs icon-only lab-close" title="关闭风格实验室" @click="store.styleLabOpen.value = false">
+        <button type="button" class="btn xs icon-only lab-close" :title="t('styleLab.closeTitle')" @click="store.styleLabOpen.value = false">
           <IconSvg name="close" :size="12" />
         </button>
       </div>
@@ -223,20 +224,20 @@ function registerDemoHotSkin(): void {
       <div class="p-body lab-body">
         <!-- Theme & Palette -->
         <div class="lab-row">
-          <span class="lab-lbl">明暗态</span>
+          <span class="lab-lbl">{{ t('styleLab.themeMode') }}</span>
           <div class="seg lab-mode-seg">
-            <button type="button" :class="{ active: store.themeMode.value === 'light' }" @click="store.setThemeMode('light')">浅色</button>
-            <button type="button" :class="{ active: store.themeMode.value === 'dark' }" @click="store.setThemeMode('dark')">深色</button>
-            <button type="button" :class="{ active: store.themeMode.value === 'system' }" @click="store.setThemeMode('system')">系统</button>
+            <button type="button" :class="{ active: store.themeMode.value === 'light' }" @click="store.setThemeMode('light')">{{ t('topbar.modeLight') }}</button>
+            <button type="button" :class="{ active: store.themeMode.value === 'dark' }" @click="store.setThemeMode('dark')">{{ t('topbar.modeDark') }}</button>
+            <button type="button" :class="{ active: store.themeMode.value === 'system' }" @click="store.setThemeMode('system')">{{ t('styleLab.modeSystemShort') }}</button>
           </div>
         </div>
 
         <div class="lab-row">
-          <span class="lab-lbl">主题色板 ({{ palettes.length }}+1)</span>
+          <span class="lab-lbl">{{ t('styleLab.paletteCount', { count: palettes.length }) }}</span>
           <CustomSelect
             size="sm"
             style="flex: 1"
-            aria-label="主题色板"
+            :aria-label="t('topbar.paletteGroupAria')"
             :model-value="store.paletteId.value"
             :options="paletteOptions"
             @update:model-value="(v) => store.setPalette(String(v))"
@@ -244,7 +245,7 @@ function registerDemoHotSkin(): void {
         </div>
 
         <div class="lab-row">
-          <span class="lab-lbl">表面风格 ({{ skins.length }})</span>
+          <span class="lab-lbl">{{ t('styleLab.skinCount', { count: skins.length }) }}</span>
           <CustomSelect
             size="sm"
             style="flex: 1"
@@ -256,10 +257,10 @@ function registerDemoHotSkin(): void {
 
         <div class="lab-block">
           <div class="param-sec-title">
-            <span>工作区背景（{{ backdrops.length }} 款）</span>
-            <span class="mono">{{ isMinimalSkin ? '极简仪器纯网格' : activeWorkspaceBackground ? '自定义背景' : store.backdropId.value }}</span>
+            <span>{{ t('styleLab.backdropCount', { count: backdrops.length }) }}</span>
+            <span class="mono">{{ isMinimalSkin ? t('styleLab.minimalGrid') : activeWorkspaceBackground ? t('app.customBackdrop') : store.backdropId.value }}</span>
           </div>
-          <span class="lab-sub-lbl">静谧底纹</span>
+          <span class="lab-sub-lbl">{{ t('topbar.backdropAmbient') }}</span>
           <div class="lab-bg-grid">
             <button
               v-for="b in ambientBackdrops"
@@ -273,7 +274,7 @@ function registerDemoHotSkin(): void {
               {{ b.label }}
             </button>
           </div>
-          <span class="lab-sub-lbl">柔雾壁纸</span>
+          <span class="lab-sub-lbl">{{ t('topbar.backdropPhoto') }}</span>
           <div class="lab-bg-grid">
             <button
               v-for="b in photoBackdrops"
@@ -291,41 +292,41 @@ function registerDemoHotSkin(): void {
 
         <!-- Real-time CSS Token Sliders -->
         <div class="lab-block">
-          <div class="param-sec-title"><span>实时 Token 覆写</span><span class="mono">window.__VC_STYLE__</span></div>
+          <div class="param-sec-title"><span>{{ t('styleLab.tokenOverrides') }}</span><span class="mono">window.__VC_STYLE__</span></div>
           <div class="param-grid-2">
-            <CompactSlider label="面板圆角" v-model="rPanelVal" :min="0" :max="24" :step="1" :decimals="0" unit="px" :default-value="9" />
-            <CompactSlider label="控件圆角" v-model="rCtrlVal" :min="0" :max="16" :step="1" :decimals="0" unit="px" :default-value="6" />
-            <CompactSlider label="玻璃模糊" :model-value="store.glassBlur.value" :min="0" :max="22" :step="1" :decimals="0" unit="px" :default-value="7" @update:model-value="store.setGlassBlur" />
-            <CompactSlider label="面板不透明" :model-value="store.glassAlpha.value" :min="16" :max="96" :step="2" :decimals="0" unit="%" :default-value="66" @update:model-value="store.setGlassAlpha" />
-            <CompactSlider label="边框粗细" v-model="borderWVal" :min="0" :max="3" :step="0.25" :decimals="2" unit="px" :default-value="1" />
+            <CompactSlider :label="t('styleLab.rPanel')" v-model="rPanelVal" :min="0" :max="24" :step="1" :decimals="0" unit="px" :default-value="9" />
+            <CompactSlider :label="t('styleLab.rCtrl')" v-model="rCtrlVal" :min="0" :max="16" :step="1" :decimals="0" unit="px" :default-value="6" />
+            <CompactSlider :label="t('styleLab.glassBlur')" :model-value="store.glassBlur.value" :min="0" :max="22" :step="1" :decimals="0" unit="px" :default-value="7" @update:model-value="store.setGlassBlur" />
+            <CompactSlider :label="t('styleLab.glassAlpha')" :model-value="store.glassAlpha.value" :min="16" :max="96" :step="2" :decimals="0" unit="%" :default-value="66" @update:model-value="store.setGlassAlpha" />
+            <CompactSlider :label="t('styleLab.borderW')" v-model="borderWVal" :min="0" :max="3" :step="0.25" :decimals="2" unit="px" :default-value="1" />
           </div>
         </div>
 
         <div class="lab-block">
           <div class="param-sec-title">
-            <span>背景处理</span>
+            <span>{{ t('styleLab.bgTreatment') }}</span>
             <button
               type="button"
               class="btn xs"
               :class="{ active: store.backdropTreatmentAutomatic.value }"
               :aria-pressed="store.backdropTreatmentAutomatic.value"
-              title="恢复当前壁纸的模糊和饱和度默认值"
+              :title="t('styleLab.bgTreatmentAutoTitle')"
               @click="store.resetBackdropTreatment()"
-            >自动</button>
+            >{{ t('common.auto') }}</button>
           </div>
           <div class="param-grid-2">
-            <CompactSlider label="背景遮罩" :model-value="store.backdropVeilPct.value" :min="0" :max="BACKDROP_VEIL_MAX_PCT" :step="2" :decimals="0" unit="%" @update:model-value="store.setBackdropVeil" />
-            <CompactSlider label="背景模糊" :model-value="store.backdropTreatment.value.blurPx" :min="0" :max="BACKDROP_BLUR_MAX_PX" :step="1" :decimals="0" unit="px" @update:model-value="store.setBackdropBlur" />
-            <CompactSlider label="背景饱和度" :model-value="store.backdropTreatment.value.saturationPct" :min="20" :max="220" :step="1" :decimals="0" unit="%" @update:model-value="store.setBgSat" />
+            <CompactSlider :label="t('styleLab.bgVeil')" :model-value="store.backdropVeilPct.value" :min="0" :max="BACKDROP_VEIL_MAX_PCT" :step="2" :decimals="0" unit="%" @update:model-value="store.setBackdropVeil" />
+            <CompactSlider :label="t('styleLab.bgBlur')" :model-value="store.backdropTreatment.value.blurPx" :min="0" :max="BACKDROP_BLUR_MAX_PX" :step="1" :decimals="0" unit="px" @update:model-value="store.setBackdropBlur" />
+            <CompactSlider :label="t('styleLab.bgSat')" :model-value="store.backdropTreatment.value.saturationPct" :min="20" :max="220" :step="1" :decimals="0" unit="%" @update:model-value="store.setBgSat" />
           </div>
         </div>
 
         <!-- JSON Export / Import + Hot-plug skin -->
         <div class="lab-actions">
-          <button type="button" class="btn xs" @click="onExportJson">导出 JSON</button>
-          <button type="button" class="btn xs" @click="showJsonBox = !showJsonBox">导入 JSON</button>
-          <button type="button" class="btn xs" @click="registerDemoHotSkin">+ 热插拔皮肤</button>
-          <button type="button" class="btn xs" @click="store.resetAppearance()">重置默认</button>
+          <button type="button" class="btn xs" @click="onExportJson">{{ t('styleLab.exportJson') }}</button>
+          <button type="button" class="btn xs" @click="showJsonBox = !showJsonBox">{{ t('styleLab.importJson') }}</button>
+          <button type="button" class="btn xs" @click="registerDemoHotSkin">{{ t('styleLab.addHotSkin') }}</button>
+          <button type="button" class="btn xs" @click="store.resetAppearance()">{{ t('styleLab.resetDefault') }}</button>
         </div>
 
         <div v-if="showJsonBox" class="lab-json-box">
@@ -333,12 +334,12 @@ function registerDemoHotSkin(): void {
             v-model="jsonText"
             class="inp mono selectable"
             rows="4"
-            placeholder="粘贴风格实验室 JSON 后点击应用"
+            :placeholder="t('styleLab.jsonPlaceholder')"
             style="width: 100%; font-size: 0.833333rem"
           />
           <div style="display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px">
-            <button type="button" class="btn xs" @click="showJsonBox = false">收起</button>
-            <button type="button" class="btn xs primary" @click="onImportJson">应用 JSON</button>
+            <button type="button" class="btn xs" @click="showJsonBox = false">{{ t('common.collapse') }}</button>
+            <button type="button" class="btn xs primary" @click="onImportJson">{{ t('styleLab.applyJson') }}</button>
           </div>
         </div>
       </div>

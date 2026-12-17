@@ -421,9 +421,15 @@ export async function handleCardJobRequest(req, res, url) {
       if (error instanceof CardBodyTooLargeError) {
         res.setHeader('Connection', 'close');
         req.resume();
-        return sendJson(res, 413, { hint: '动态发音卡请求体超过大小上限。' });
+        return sendJson(res, 413, { code: 'payload_too_large', hint: '动态发音卡请求体超过大小上限。' });
       }
       return sendJson(res, 503, {
+        code:
+          error?.code === 'ENOENT'
+            ? 'ENCODING_FFMPEG_MISSING'
+            : error?.name === 'AbortError'
+              ? 'ENCODING_ABORTED'
+              : 'ENCODING_FAILED',
         hint:
           error?.code === 'ENOENT'
             ? '本地编码器需要 FFmpeg。可将 FFmpeg 加入 PATH 或设置 VOCALCUT_FFMPEG。'

@@ -1,3 +1,5 @@
+import { currentLocale, t, withLocaleParam } from '@/i18n';
+
 export interface WebMirrorSwitchInfo {
   currentKind: 'github' | 'server';
   currentLabel: string;
@@ -17,27 +19,34 @@ export function isGitHubPagesHost(hostname?: string): boolean {
   return host === 'nephelium.github.io' || host.endsWith('.github.io');
 }
 
+function decorateMirrorUrl(baseUrl: string): string {
+  const loc = currentLocale.value;
+  const hasExplicitLangParam =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('lang');
+  return loc !== 'zh-CN' || hasExplicitLangParam ? withLocaleParam(baseUrl, loc) : baseUrl;
+}
+
 export function resolveAlternateWebMirror(hostname?: string): WebMirrorSwitchInfo {
   if (isGitHubPagesHost(hostname)) {
     return {
       currentKind: 'github',
-      currentLabel: 'GitHub Pages 镜像',
+      currentLabel: t('mirror.githubLabel'),
       targetKind: 'server',
-      targetLabel: '国内服务器版',
-      targetUrl: SERVER_WEB_APP_URL,
-      statusLabel: '网速慢？切国内服务器版',
-      compactStatusLabel: '切国内版',
-      slowHint: '当前为 GitHub Pages 镜像，若访问或拉取模型较慢，请切换到国内服务器版。',
+      targetLabel: t('mirror.serverLabel'),
+      targetUrl: decorateMirrorUrl(SERVER_WEB_APP_URL),
+      statusLabel: t('mirror.toServerStatus'),
+      compactStatusLabel: t('mirror.toServerCompact'),
+      slowHint: t('mirror.toServerHint'),
     };
   }
   return {
     currentKind: 'server',
-    currentLabel: '国内服务器版',
+    currentLabel: t('mirror.serverLabel'),
     targetKind: 'github',
-    targetLabel: 'GitHub Pages 镜像',
-    targetUrl: GITHUB_PAGES_APP_URL,
-    statusLabel: '网速慢？切 GitHub 镜像',
-    compactStatusLabel: '切 GitHub 端',
-    slowHint: '当前为国内服务器版，若访问或拉取模型较慢，请切换到 GitHub Pages 镜像。',
+    targetLabel: t('mirror.githubLabel'),
+    targetUrl: decorateMirrorUrl(GITHUB_PAGES_APP_URL),
+    statusLabel: t('mirror.toGithubStatus'),
+    compactStatusLabel: t('mirror.toGithubCompact'),
+    slowHint: t('mirror.toGithubHint'),
   };
 }

@@ -14,6 +14,7 @@ import {
   LANDMARK_NEIGHBORS,
   OUTER_LIP_INDICES,
 } from './face-mesh-topology';
+import { t } from '@/i18n';
 
 export interface CameraDeviceOption {
   deviceId: string;
@@ -143,7 +144,7 @@ export async function listCameraDevices(): Promise<CameraDeviceOption[]> {
     const cams = all.filter((d) => d.kind === 'videoinput');
     return cams.map((d, idx) => ({
       deviceId: d.deviceId,
-      label: d.label?.trim() || `摄像头 ${idx + 1}`,
+      label: d.label?.trim() || t('research.recon.face.cameraFallback', { n: idx + 1 }),
     }));
   } catch {
     return [];
@@ -752,12 +753,12 @@ export class WebcamFaceTracker {
     extra: Record<string, unknown> = {},
     transfer: Transferable[] = [],
   ): Promise<any> {
-    if (!this.worker) return Promise.reject(new Error('特征点推理线程未启动'));
+    if (!this.worker) return Promise.reject(new Error(t('research.recon.face.errNoWorker')));
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = window.setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error('面部特征点模型响应超时'));
+        reject(new Error(t('research.recon.face.errTimeout')));
       }, 45000);
       this.pending.set(id, { resolve, reject, timer });
       this.worker!.postMessage({ id, op, ...extra }, transfer);
@@ -768,7 +769,7 @@ export class WebcamFaceTracker {
     this.stop();
     const seq = ++this.startSeq;
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('当前浏览器不支持摄像头采集');
+      throw new Error(t('research.recon.face.errNoCameraApi'));
     }
 
     const videoConstraints: MediaTrackConstraints = {
@@ -807,10 +808,10 @@ export class WebcamFaceTracker {
         clearTimeout(item.timer);
         this.pending.delete(data.id);
         if (data.ok) item.resolve(data.value);
-        else item.reject(new Error(data.error || '特征点推理错误'));
+        else item.reject(new Error(data.error || t('research.recon.face.errInfer')));
       };
       worker.onerror = (ev) => {
-        this.onError(ev.message || '面部特征点后台线程异常');
+        this.onError(ev.message || t('research.recon.face.errWorkerCrash'));
       };
       this.worker = worker;
 
@@ -919,7 +920,7 @@ export class WebcamFaceTracker {
     } catch (err) {
       bmp?.close();
       if (this.active) {
-        this.onError(err instanceof Error ? err.message : '摄像头特征点提取失败');
+        this.onError(err instanceof Error ? err.message : t('research.recon.face.errExtract'));
       }
     } finally {
       this.inFlight = false;

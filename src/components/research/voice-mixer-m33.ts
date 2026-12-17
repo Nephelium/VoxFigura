@@ -5,6 +5,8 @@
  *   [PR(Pa), XB(cm), XT(cm), CA(cm²), LAG(rad), RA, FL(%), DP, SKEW, REG, ASP_G, ASP_TILT, SHIM(%), LH(cm)]
  */
 
+import { t } from '@/i18n';
+
 export type M33SourceGroupId = 'drive' | 'geometry' | 'vibration' | 'perturbation';
 
 export interface M33Source14Spec {
@@ -33,7 +35,7 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
   {
     index: 0,
     key: 'PR',
-    label_zh: '声门下压',
+    get label_zh() { return t('research.mixer.m33.PR.label'); },
     unit: 'Pa',
     min: 0,
     max: 1600,
@@ -41,13 +43,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 10,
     decimals: 0,
     group: 'drive',
-    group_label: '驱动与喉位',
-    hint: '肺部推动声带振动或产噪的气压（Pa）；越高越响亮紧实，过低趋于轻声或停振',
+    get group_label() { return t('research.mixer.m33.group.drive.label'); },
+    get hint() { return t('research.mixer.m33.PR.hint'); },
   },
   {
     index: 1,
     key: 'XB',
-    label_zh: '声带下缘位移',
+    get label_zh() { return t('research.mixer.m33.XB.label'); },
     unit: 'cm',
     min: -0.05,
     max: 0.3,
@@ -55,13 +57,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.002,
     decimals: 3,
     group: 'geometry',
-    group_label: '声门几何与闭合',
-    hint: '声带下缘静止开合度（cm）；负值内收挤压（紧声），增大张开漏气（气声/清化）',
+    get group_label() { return t('research.mixer.m33.group.geometry.label'); },
+    get hint() { return t('research.mixer.m33.XB.hint'); },
   },
   {
     index: 2,
     key: 'XT',
-    label_zh: '声带上缘位移',
+    get label_zh() { return t('research.mixer.m33.XT.label'); },
     unit: 'cm',
     min: -0.05,
     max: 0.3,
@@ -69,13 +71,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.002,
     decimals: 3,
     group: 'geometry',
-    group_label: '声门几何与闭合',
-    hint: '声带上缘静止开合度（cm）；与下缘差值决定声门收敛角与闭合锐度',
+    get group_label() { return t('research.mixer.m33.group.geometry.label'); },
+    get hint() { return t('research.mixer.m33.XT.hint'); },
   },
   {
     index: 3,
     key: 'CA',
-    label_zh: '后声门裂面积',
+    get label_zh() { return t('research.mixer.m33.CA.label'); },
     unit: 'cm²',
     min: -0.25,
     max: 0.25,
@@ -83,13 +85,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.005,
     decimals: 3,
     group: 'geometry',
-    group_label: '声门几何与闭合',
-    hint: '杓状软骨间后部裂隙面积（cm²）；增大产生持续后部漏气（气声/耳语声）',
+    get group_label() { return t('research.mixer.m33.group.geometry.label'); },
+    get hint() { return t('research.mixer.m33.CA.hint'); },
   },
   {
     index: 4,
     key: 'LAG',
-    label_zh: '上下缘相位滞后',
+    get label_zh() { return t('research.mixer.m33.LAG.label'); },
     unit: 'rad',
     min: 0,
     max: 3.1415,
@@ -97,13 +99,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.02,
     decimals: 2,
     group: 'geometry',
-    group_label: '声门几何与闭合',
-    hint: '声带黏膜波下缘领先上缘的相位差（rad）；假声较低，厚重胸声或嘎裂声较高',
+    get group_label() { return t('research.mixer.m33.group.geometry.label'); },
+    get hint() { return t('research.mixer.m33.LAG.hint'); },
   },
   {
     index: 5,
     key: 'RA',
-    label_zh: '周期振动振幅',
+    get label_zh() { return t('research.mixer.m33.RA.label'); },
     unit: '',
     min: -1,
     max: 1,
@@ -111,13 +113,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.01,
     decimals: 2,
     group: 'vibration',
-    group_label: '周期振动与声区',
-    hint: '声带周期振动相对振幅；1 为充分浊音，0 或负值关闭周期振动（耳语/清化）',
+    get group_label() { return t('research.mixer.m33.group.vibration.label'); },
+    get hint() { return t('research.mixer.m33.RA.hint'); },
   },
   {
     index: 6,
     key: 'FL',
-    label_zh: '低频自然微颤',
+    get label_zh() { return t('research.mixer.m33.FL.label'); },
     unit: '%',
     min: 0,
     max: 100,
@@ -125,13 +127,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 1,
     decimals: 0,
     group: 'perturbation',
-    group_label: '噪声与不规则微扰',
-    hint: '基频慢速自然微颤（Flutter，%）；适度增自然度，过高呈颤抖感',
+    get group_label() { return t('research.mixer.m33.group.perturbation.label'); },
+    get hint() { return t('research.mixer.m33.FL.hint'); },
   },
   {
     index: 7,
     key: 'DP',
-    label_zh: '周期倍增',
+    get label_zh() { return t('research.mixer.m33.DP.label'); },
     unit: '',
     min: 0,
     max: 1,
@@ -139,13 +141,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.01,
     decimals: 2,
     group: 'perturbation',
-    group_label: '噪声与不规则微扰',
-    hint: '奇偶周期交替振幅（周期倍增 / 0.5× 次谐波），决定真嘎裂声质感',
+    get group_label() { return t('research.mixer.m33.group.perturbation.label'); },
+    get hint() { return t('research.mixer.m33.DP.hint'); },
   },
   {
     index: 8,
     key: 'SKEW',
-    label_zh: '声门闭合偏度',
+    get label_zh() { return t('research.mixer.m33.SKEW.label'); },
     unit: '',
     min: -0.5,
     max: 0.5,
@@ -153,13 +155,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.01,
     decimals: 2,
     group: 'vibration',
-    group_label: '周期振动与声区',
-    hint: '声门气流脉冲倾斜偏度；正值闭合更陡峭明亮，负值更柔和暗沉',
+    get group_label() { return t('research.mixer.m33.group.vibration.label'); },
+    get hint() { return t('research.mixer.m33.SKEW.hint'); },
   },
   {
     index: 9,
     key: 'REG',
-    label_zh: '发声声区',
+    get label_zh() { return t('research.mixer.m33.REG.label'); },
     unit: '',
     min: 0,
     max: 1,
@@ -167,13 +169,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.01,
     decimals: 2,
     group: 'vibration',
-    group_label: '周期振动与声区',
-    hint: '声带有效振动厚度（0 为厚实胸声，1 为轻薄假声边缘振动）',
+    get group_label() { return t('research.mixer.m33.group.vibration.label'); },
+    get hint() { return t('research.mixer.m33.REG.hint'); },
   },
   {
     index: 10,
     key: 'ASP_G',
-    label_zh: '气声湍流噪声',
+    get label_zh() { return t('research.mixer.m33.ASP_G.label'); },
     unit: '',
     min: 0,
     max: 1,
@@ -181,13 +183,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.01,
     decimals: 2,
     group: 'perturbation',
-    group_label: '噪声与不规则微扰',
-    hint: '独立声门气声/耳语湍流噪声强度；增大后增强呼吸感与气擦感',
+    get group_label() { return t('research.mixer.m33.group.perturbation.label'); },
+    get hint() { return t('research.mixer.m33.ASP_G.hint'); },
   },
   {
     index: 11,
     key: 'ASP_TILT',
-    label_zh: '气声噪声频谱倾斜',
+    get label_zh() { return t('research.mixer.m33.ASP_TILT.label'); },
     unit: '',
     min: -1,
     max: 1,
@@ -195,13 +197,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.02,
     decimals: 2,
     group: 'perturbation',
-    group_label: '噪声与不规则微扰',
-    hint: '气声噪声频谱倾斜（负值低沉暗暖，正值明亮清脆；需配合气声噪声生效）',
+    get group_label() { return t('research.mixer.m33.group.perturbation.label'); },
+    get hint() { return t('research.mixer.m33.ASP_TILT.hint'); },
   },
   {
     index: 12,
     key: 'SHIM',
-    label_zh: '随机振幅微扰',
+    get label_zh() { return t('research.mixer.m33.SHIM.label'); },
     unit: '%',
     min: 0,
     max: 100,
@@ -209,13 +211,13 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 1,
     decimals: 0,
     group: 'perturbation',
-    group_label: '噪声与不规则微扰',
-    hint: '逐周期独立随机振幅抖动（Shimmer，%）；带来非规律沙哑微粗糙感，与双脉冲正交',
+    get group_label() { return t('research.mixer.m33.group.perturbation.label'); },
+    get hint() { return t('research.mixer.m33.SHIM.hint'); },
   },
   {
     index: 13,
     key: 'LH',
-    label_zh: '独立喉位高度',
+    get label_zh() { return t('research.mixer.m33.LH.label'); },
     unit: 'cm',
     min: -1,
     max: 1,
@@ -223,34 +225,34 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
     step: 0.02,
     decimals: 2,
     group: 'drive',
-    group_label: '驱动与喉位',
-    hint: '独立喉头垂直高度偏移（cm）；正值抬喉变明亮，负值降喉变浑厚',
+    get group_label() { return t('research.mixer.m33.group.drive.label'); },
+    get hint() { return t('research.mixer.m33.LH.hint'); },
   },
 ] as const;
 
 export const M33_SOURCE14_GROUPS: readonly M33SourceGroupMeta[] = [
   {
     id: 'drive',
-    label: '驱动与喉位',
-    desc: '声门下压与独立喉头高度',
+    get label() { return t('research.mixer.m33.group.drive.label'); },
+    get desc() { return t('research.mixer.m33.group.drive.desc'); },
     indices: [0, 13],
   },
   {
     id: 'geometry',
-    label: '声门几何与闭合',
-    desc: '声带上下缘开度、后裂隙与相位滞后',
+    get label() { return t('research.mixer.m33.group.geometry.label'); },
+    get desc() { return t('research.mixer.m33.group.geometry.desc'); },
     indices: [1, 2, 3, 4],
   },
   {
     id: 'vibration',
-    label: '周期振动与声区',
-    desc: '周期振幅、闭合偏度与声带厚薄',
+    get label() { return t('research.mixer.m33.group.vibration.label'); },
+    get desc() { return t('research.mixer.m33.group.vibration.desc'); },
     indices: [5, 8, 9],
   },
   {
     id: 'perturbation',
-    label: '噪声与不规则微扰',
-    desc: '气声湍流、双脉冲、振幅微扰与低频微颤',
+    get label() { return t('research.mixer.m33.group.perturbation.label'); },
+    get desc() { return t('research.mixer.m33.group.perturbation.desc'); },
     indices: [10, 11, 7, 12, 6],
   },
 ] as const;
@@ -305,11 +307,17 @@ export function formatSource14Specs(source14Pa: readonly number[] | undefined): 
 }
 
 export function validateSource14Pa(values: readonly number[]): string | null {
-  if (values.length !== 14) return '发声参数数组长度须为 14';
+  if (values.length !== 14) return t('research.mixer.m33.err.len');
   for (const spec of M33_SOURCE14_SPECS) {
     const v = values[spec.index];
     if (!Number.isFinite(v) || v < spec.min - 1e-6 || v > spec.max + 1e-6) {
-      return `${spec.label_zh} (${spec.key}) 须在 ${spec.min} 至 ${spec.max}${spec.unit ? ` ${spec.unit}` : ''} 之间`;
+      return t('research.mixer.m33.err.range', {
+        label: spec.label_zh,
+        key: spec.key,
+        min: spec.min,
+        max: spec.max,
+        unit: spec.unit ? ` ${spec.unit}` : '',
+      });
     }
   }
   return null;

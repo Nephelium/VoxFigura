@@ -4,6 +4,7 @@ import { renderMarkdown } from '@/components/ai/markdown-render';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { createModalBackdropGuard } from '@/components/research/modal-backdrop-guard';
 import { openExternalUrl } from '@/utils/desktop-window';
+import { t } from '@/i18n';
 import {
   closeWebReleaseNotesModal,
   currentBundledReleaseNotes,
@@ -63,8 +64,8 @@ function onNotesClick(event: MouseEvent): void {
               <button
                 type="button"
                 class="btn xs icon-only"
-                :title="isFullPage ? '还原窗口大小' : '展开整页'"
-                :aria-label="isFullPage ? '还原更新说明弹窗大小' : '展开更新说明整页'"
+                :title="isFullPage ? t('modal.rel.restoreSize') : t('modal.rel.expandPage')"
+                :aria-label="isFullPage ? t('modal.rel.restoreAria') : t('modal.rel.expandAria')"
                 :aria-pressed="isFullPage"
                 @click="isFullPage = !isFullPage"
               >
@@ -73,7 +74,7 @@ function onNotesClick(event: MouseEvent): void {
               <button
                 type="button"
                 class="btn xs icon-only"
-                aria-label="关闭更新说明弹窗"
+                :aria-label="t('modal.rel.closeAria')"
                 @click="closeWebReleaseNotesModal"
               >
                 <IconSvg name="close" :size="13" />
@@ -88,9 +89,9 @@ function onNotesClick(event: MouseEvent): void {
           </div>
 
           <footer class="vc-rel-footer">
-            <span class="muted vc-rel-hint">此版本更新说明仅自动弹出一次，后续可在右上角帮助菜单「检查更新与说明」中重新查看</span>
+            <span class="muted vc-rel-hint">{{ t('modal.rel.hint') }}</span>
             <button type="button" class="btn sm primary" @click="closeWebReleaseNotesModal">
-              知道了
+              {{ t('common.gotIt') }}
             </button>
           </footer>
         </section>

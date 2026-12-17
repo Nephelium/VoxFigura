@@ -57,6 +57,7 @@ import {
 import { triggerDownload } from '@/components/modals/download';
 import { studioAudioContext } from '@/components/studio/studio-media';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
+import { currentLocale, t } from '@/i18n';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { CONTINUUM_REAL_PAIR_SAMPLES, fetchOnboardingAudioFile } from '@/data/onboarding-samples';
 import { publishPanelSnapshot } from '@/data/panel-snapshots';
@@ -106,6 +107,7 @@ import {
   m27ImportedEndpointA,
   m27ImportedEndpointB,
 } from './research-utils';
+import { localizedQuickIpaName } from './quick-ipa';
 import { classifyContinuumPhone } from '@/data/ipa-segments';
 import {
   splitM27TractParts,
@@ -129,7 +131,6 @@ for (const side of ['A', 'B'] as const) {
 
 interface PresetEndpointDef {
   id: 'suan' | 'swan';
-  label: string;
   ipa: string;
   fallbackVowelIpa: string;
   f0Hz: number;
@@ -137,6 +138,7 @@ interface PresetEndpointDef {
 }
 
 interface PresetEndpoint extends PresetEndpointDef {
+  label: string;
   pose: Record<TractParamName, number>;
   extras: TractPoseExtras;
 }
@@ -144,7 +146,6 @@ interface PresetEndpoint extends PresetEndpointDef {
 const PRESET_ENDPOINT_DEFS: readonly PresetEndpointDef[] = [
   {
     id: 'suan',
-    label: '普通话「算」[swan⁵¹]',
     ipa: 'swan⁵¹',
     fallbackVowelIpa: 'a',
     f0Hz: 175,
@@ -152,7 +153,6 @@ const PRESET_ENDPOINT_DEFS: readonly PresetEndpointDef[] = [
   },
   {
     id: 'swan',
-    label: '英语「swan」[swɒn]',
     ipa: 'swɒn',
     fallbackVowelIpa: 'ɒ',
     f0Hz: 140,
@@ -167,42 +167,51 @@ const presetEndpoints = computed<PresetEndpoint[]>(() => {
   const spk = activeSpeaker.value;
   return PRESET_ENDPOINT_DEFS.map((def) => {
     const full = getFullPoseForIpa(def.fallbackVowelIpa, undefined, spk);
+    const label = def.id === 'suan'
+      ? t('research.cont.demoZh', { word: '算' })
+      : t('research.cont.demoEn', { word: 'swan' });
     return {
       ...def,
+      label,
       pose: full.params,
       extras: full.extras,
     };
   });
 });
 
-const sourceOptions: ReadonlyArray<SelectOption<EndpointSource>> = [
-  { value: 'preset', label: '预设实验端点' },
-  { value: 'phoneme', label: '自由音素构型' },
-  { value: 'm27', label: '声道重建导入帧' },
-  { value: 'audio', label: '标注或重建音段' },
-];
+const sourceOptions = computed<ReadonlyArray<SelectOption<EndpointSource>>>(() => [
+  { value: 'preset', label: t('research.cont.srcPreset') },
+  { value: 'phoneme', label: t('research.cont.srcPhoneme') },
+  { value: 'm27', label: t('research.cont.srcM27') },
+  { value: 'audio', label: t('research.cont.srcAudio') },
+]);
 
-const presetOptions: ReadonlyArray<SelectOption<string>> = PRESET_ENDPOINT_DEFS.map((p) => ({
-  value: p.id,
-  label: p.label,
-}));
+const presetOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
+  presetEndpoints.value.map((p) => ({
+    value: p.id,
+    label: p.label,
+  })),
+);
 
-const phonemeOptions: ReadonlyArray<SelectOption<string>> = QUICK_IPA_ITEMS.map((q) => ({
-  value: q.symbol,
-  label: `[${q.symbol}] ${q.nameZh}`,
-}));
+const phonemeOptions = computed<ReadonlyArray<SelectOption<string>>>(() => {
+  void currentLocale.value;
+  return QUICK_IPA_ITEMS.map((q) => ({
+    value: q.symbol,
+    label: `[${q.symbol}] ${localizedQuickIpaName(q)}`,
+  }));
+});
 
-const axisOptions: ReadonlyArray<SelectOption<AxisKind>> = [
-  { value: 'mix', label: '端点 A → B 混合' },
-  { value: 'f0', label: '基频 F0' },
-  { value: 'phonation', label: '发声态' },
-  { value: 'duration', label: '时长' },
-  { value: 'pressure', label: '声门下压' },
+const axisOptions = computed<ReadonlyArray<SelectOption<AxisKind>>>(() => [
+  { value: 'mix', label: t('research.cont.axisMix') },
+  { value: 'f0', label: t('research.cont.axisF0') },
+  { value: 'phonation', label: t('research.cont.axisPhonation') },
+  { value: 'duration', label: t('research.cont.axisDur') },
+  { value: 'pressure', label: t('research.cont.axisPr') },
   ...VTL_PARAM_META.filter((param) => param.key !== 'TRX' && param.key !== 'TRY').map((param) => ({
     value: param.key,
     label: param.label,
   })),
-];
+]);
 
 const TRACT_PARAM_KEYS = new Set<string>(VTL_PARAM_META.map((m) => m.key));
 
@@ -279,9 +288,12 @@ async function preloadPresetSyllableSamples(signal?: AbortSignal): Promise<void>
                 ? gf.glottis.slice(0, 8)
                 : [0, 0, 0.12, 0, 0, 0, 0, 0]),
             ]);
+          const presetLabel = def.id === 'suan'
+            ? t('research.cont.demoZh', { word: '算' })
+            : t('research.cont.demoEn', { word: 'swan' });
           presetAudioCache[def.id] = frames.length
-            ? { file: res.file, label: def.label, frames, ...(m27RowsPa.length ? { m27RowsPa } : {}) }
-            : { file: res.file, label: def.label };
+            ? { file: res.file, label: presetLabel, frames, ...(m27RowsPa.length ? { m27RowsPa } : {}) }
+            : { file: res.file, label: presetLabel };
         }
       }),
     );
@@ -358,11 +370,11 @@ async function toggleEndpointRecord(side: 'A' | 'B'): Promise<void> {
     mic.onerror = () => {
       if (gen !== endpointMicGen) return;
       stopEndpointMic();
-      store.pushToast('录音中断，请检查麦克风输入', 'warning');
+      store.pushToast(t('research.m27.stRecInterrupt'), 'warning');
     };
     mic.onstop = async () => {
       micMonitor.stop();
-      mic.stream.getTracks().forEach((t) => t.stop());
+      mic.stream.getTracks().forEach((tr) => tr.stop());
       recordingSide.value = null;
       endpointRecorder = null;
       let ctx: AudioContext | undefined;
@@ -376,12 +388,12 @@ async function toggleEndpointRecord(side: 'A' | 'B'): Promise<void> {
           (c) => c.charCodeAt(0),
         );
         if (gen !== endpointMicGen) return;
-        const file = new File([bytes], `端点${side}录音.wav`, { type: 'audio/wav' });
+        const file = new File([bytes], t('research.cont.recFile', { side }), { type: 'audio/wav' });
         prepDraft.value = {
           side,
           file,
           originalFile: file,
-          label: `端点 ${side} 录音`,
+          label: t('research.cont.recLabel', { side }),
           text: '',
           lang: 'auto',
           grid: null,
@@ -389,7 +401,7 @@ async function toggleEndpointRecord(side: 'A' | 'B'): Promise<void> {
         };
       } catch (err) {
         if (gen === endpointMicGen) {
-          store.pushToast(`录音解码失败：${err instanceof Error ? err.message : String(err)}`, 'warning');
+          store.pushToast(t('research.cont.toastRecDecode', { err: err instanceof Error ? err.message : String(err) }), 'warning');
         }
       } finally {
         if (ctx) void ctx.close();
@@ -401,7 +413,7 @@ async function toggleEndpointRecord(side: 'A' | 'B'): Promise<void> {
   } catch {
     if (gen === endpointMicGen) {
       stopEndpointMic();
-      store.pushToast('麦克风不可用，请检查浏览器录音权限', 'warning');
+      store.pushToast(t('research.m27.stMicUnavailable'), 'warning');
     }
     stream?.getTracks().forEach((t) => t.stop());
   } finally {
@@ -470,7 +482,7 @@ async function confirmEndpointPrep(result: AudioRecordPrepResult): Promise<void>
   if (side === 'A') srcA.value = 'audio';
   else srcB.value = 'audio';
   prepDraft.value = null;
-  store.pushToast(`已更新端点 ${side} 录音（${nextSource.label}）`, 'success', 2400);
+  store.pushToast(t('research.cont.toastEpUpdated', { side, label: nextSource.label }), 'success', 2400);
 }
 
 const endpointReadyA = computed(() => {
@@ -552,9 +564,9 @@ const STEP_HZ = 100;
 const synthesis = ref<'vtl' | 'neural'>(continuumPersisted.synthesis);
 const speakerRefMode = ref<ContinuumSpeakerRefMode>(continuumPersisted.speakerRefMode);
 const speakerRefOptions = computed<ReadonlyArray<SelectOption<ContinuumSpeakerRefMode>>>(() => [
-  { value: 'endpoint_a', label: '固定端点 A 声纹（无则回退 B）' },
-  { value: 'endpoint_b', label: '固定端点 B 声纹（无则回退 A）' },
-  { value: 'builtin', label: `固定全局默认声纹（${speakerReferenceName.value}）` },
+  { value: 'endpoint_a', label: t('research.cont.spkA') },
+  { value: 'endpoint_b', label: t('research.cont.spkB') },
+  { value: 'builtin', label: t('research.cont.spkBuiltin', { name: speakerReferenceName.value }) },
 ]);
 
 function resolveUniformSpeakerRef(
@@ -601,12 +613,13 @@ const axisSettings = ref<Record<string, ContinuumAxisRangeSetting>>(
 );
 
 const axes = computed(() => {
+  const opts = axisOptions.value;
   const first = {
     id: 'horizontal',
-    label: dualAxis.value ? '横轴' : '变化参数',
+    label: dualAxis.value ? t('research.cont.axisX') : t('research.cont.axisSingle'),
     kind: horizontal.value,
     setting: axisSettings.value[horizontal.value],
-    options: dualAxis.value ? axisOptions.filter((a) => a.value !== vertical.value) : axisOptions,
+    options: dualAxis.value ? opts.filter((a) => a.value !== vertical.value) : opts,
   };
   return !dualAxis.value
     ? [first]
@@ -614,10 +627,10 @@ const axes = computed(() => {
         first,
         {
           id: 'vertical',
-          label: `纵轴 · ${matrixRows.value} 格`,
+          label: t('research.cont.axisY', { rows: matrixRows.value }),
           kind: vertical.value,
           setting: axisSettings.value[vertical.value],
-          options: axisOptions.filter((a) => a.value !== horizontal.value),
+          options: opts.filter((a) => a.value !== horizontal.value),
         },
       ];
 });
@@ -628,7 +641,7 @@ function setStepCount(event: Event): void {
   const max = dualAxis.value ? 16 : 51;
   if (!Number.isInteger(steps) || steps < 2 || steps > max) {
     input.value = String(columns.value);
-    store.pushToast(`格数须为 2–${max} 之间的整数`, 'warning');
+    store.pushToast(t('research.cont.toastStepsRange', { max }), 'warning');
     return;
   }
   (dualAxis.value ? matrixColumns : sequenceSteps).value = steps;
@@ -640,7 +653,7 @@ function setRowCount(event: Event): void {
   const count = input.valueAsNumber;
   if (!Number.isInteger(count) || count < 2 || count > 8) {
     input.value = String(matrixRows.value);
-    store.pushToast('纵轴格数须为 2–8 之间的整数', 'warning');
+    store.pushToast(t('research.cont.toastRowsRange'), 'warning');
     return;
   }
   matrixRows.value = count;
@@ -656,7 +669,12 @@ const axisError = computed(() => {
       ),
   );
   return invalid
-    ? `${invalid.label}的端点须在 ${invalid.setting.min}–${invalid.setting.max} ${invalid.setting.unit} 内。`
+    ? t('research.cont.errAxisBounds', {
+        label: invalid.label,
+        min: invalid.setting.min,
+        max: invalid.setting.max,
+        unit: invalid.setting.unit,
+      })
     : '';
 });
 
@@ -727,11 +745,11 @@ const alignment = computed(() => alignEndpointTimings(audioA.value, audioB.value
 const lockAxisConflicts = computed<string[]>(() => {
   const activeKinds = new Set(axes.value.map((a) => a.kind));
   const out: string[] = [];
-  if (lockLips.value && (activeKinds.has('LP') || activeKinds.has('LD'))) out.push('唇部 (LP/LD)');
-  if (lockTongueBody.value && (activeKinds.has('TCX') || activeKinds.has('TCY'))) out.push('舌背 (TCX/TCY)');
-  if (lockTongueTip.value && (activeKinds.has('TTX') || activeKinds.has('TTY'))) out.push('舌尖 (TTX/TTY)');
-  if (lockVelum.value && (activeKinds.has('VO') || activeKinds.has('VS'))) out.push('软腭 (VO/VS)');
-  if (lockJaw.value && (activeKinds.has('JA') || activeKinds.has('JX'))) out.push('下颌 (JA/JX)');
+  if (lockLips.value && (activeKinds.has('LP') || activeKinds.has('LD'))) out.push(t('research.cont.lockLipsTag'));
+  if (lockTongueBody.value && (activeKinds.has('TCX') || activeKinds.has('TCY'))) out.push(t('research.cont.lockTbTag'));
+  if (lockTongueTip.value && (activeKinds.has('TTX') || activeKinds.has('TTY'))) out.push(t('research.cont.lockTtTag'));
+  if (lockVelum.value && (activeKinds.has('VO') || activeKinds.has('VS'))) out.push(t('research.cont.lockVelTag'));
+  if (lockJaw.value && (activeKinds.has('JA') || activeKinds.has('JX'))) out.push(t('research.cont.lockJawTag'));
   return out;
 });
 
@@ -929,7 +947,7 @@ function resolveEndpoint(
     const incoming = received[fallbackM27];
     if (!incoming) {
       return {
-        label: `未提供端点 ${fallbackM27} 音频`,
+        label: t('research.cont.noEpAudio', { side: fallbackM27 }),
         ipa: '',
         params: defaultTractParams(),
         extras: cloneTractExtras(DEFAULT_TRACT_EXTRAS),
@@ -951,7 +969,7 @@ function resolveEndpoint(
     const imp = fallbackM27 === 'A' ? m27ImportedEndpointA.value : m27ImportedEndpointB.value;
     if (!imp) {
       return {
-        label: `未导入端点 ${fallbackM27} 构型帧`,
+        label: t('research.cont.noEpFrame', { side: fallbackM27 }),
         ipa: '',
         params: defaultTractParams(),
         extras: cloneTractExtras(DEFAULT_TRACT_EXTRAS),
@@ -1458,11 +1476,11 @@ async function fetchBatchHdContours(): Promise<void> {
     );
     if (seq !== batchReqSeq || signal.aborted) return;
     if (!batchRes.ok) {
-      throw new Error(batchRes.error.hint || '未取得声道轮廓，请检查本地引擎连接。');
+      throw new Error(batchRes.error.hint || t('research.cont.errContour'));
     }
     const data = batchRes.value;
     if (!data.ok || !Array.isArray(data.parts) || !Array.isArray(data.part_sizes) || !Array.isArray(data.items)) {
-      throw new Error(data.error?.hint ?? '未取得声道轮廓，请检查本地引擎连接。');
+      throw new Error(data.error?.hint ?? t('research.cont.errContour'));
     }
     const nextMap: Record<string, BatchContourCellData> = {};
     cells.forEach((cell, idx) => {
@@ -1490,7 +1508,7 @@ async function fetchBatchHdContours(): Promise<void> {
     if (signal.aborted) return;
     if (seq === batchReqSeq) {
       contoursSource.value = 'fallback';
-      contoursError.value = error instanceof Error ? error.message : '未取得声道轮廓';
+      contoursError.value = error instanceof Error ? error.message : t('research.cont.errContourShort');
     }
   }
 }
@@ -1646,12 +1664,12 @@ function cancelBatch(): void {
   cellAbort = new AbortController();
   playback.stop();
   rendering.value = '';
-  store.pushToast('已取消当前批量处理', 'info', 2200);
+  store.pushToast(t('research.cont.toastCancelled'), 'info', 2200);
 }
 
 function checkEndpoint(mode: EndpointSource, data: typeof audioA.value, imp: typeof m27ImportedEndpointA.value, name: string): void {
-  if (mode === 'audio' && !data) throw new Error(`请提供端点 ${name} 的音频。`);
-  if (mode === 'm27' && !imp) throw new Error(`请先从声道重建发送端点 ${name} 的当前帧。`);
+  if (mode === 'audio' && !data) throw new Error(t('research.cont.errNeedAudio', { side: name }));
+  if (mode === 'm27' && !imp) throw new Error(t('research.cont.errNeedM27', { side: name }));
 }
 
 async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
@@ -1677,20 +1695,20 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
       endpointDuration(a),
       endpointDuration(b),
     ]);
-    if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
-    if (version !== renderVersion.value) throw new Error('端点配置已更新，请重新生成。');
+    if (signal.aborted) throw new DOMException(t('research.cont.errSynthAborted'), 'AbortError');
+    if (version !== renderVersion.value) throw new Error(t('research.cont.errConfigStale'));
     const selectedAlignment = alignEndpointTimings(resolvedA, resolvedB, equalize);
     const durationA = endpointEffectiveDuration(resolvedA, wholeA);
     const durationB = endpointEffectiveDuration(resolvedB, wholeB);
     const alpha = cell.blend;
     const duration = cell.durationS ?? (equalize ? Math.max(durationA, durationB) : mix(durationA, durationB, alpha));
-    if (!Number.isFinite(duration) || duration <= 0) throw new Error('端点时长无效。');
-    if (duration > 10) throw new Error('请选用 10 秒以内的端点，或使用时长轴指定输出时长。');
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error(t('research.cont.errDurInvalid'));
+    if (duration > 10) throw new Error(t('research.cont.errDurTooLong'));
     const stride = synth === 'neural' ? 2 : 1;
     const frameCount = Math.max(2, Math.round((duration * STEP_HZ) / stride)) * stride;
     const p = resolvedA ? sourceTrajectory(resolvedA, wholeA) : [{ u: 0, params: tractRecordToArray19(leftEndpoint.params) }];
     const q = resolvedB ? sourceTrajectory(resolvedB, wholeB) : [{ u: 0, params: tractRecordToArray19(rightEndpoint.params) }];
-    if (!p.length || !q.length) throw new Error('本地模型没有返回可用的端点轨迹。');
+    if (!p.length || !q.length) throw new Error(t('research.cont.errNoTraj'));
     const warp = timeWarp(selectedAlignment, alpha);
     const times = Array.from({ length: frameCount }, (_, i) => warp(i / frameCount));
     const staticPoseArr = !resolvedA && !resolvedB ? tractRecordToArray19(cell.params) : null;
@@ -1708,7 +1726,7 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
       takeB.value?.glottis ?? PHONATION_M27_ANCHORS.breathy,
       phonation ?? 0,
     );
-    if (!g.ok) throw new Error('发声态参数无效。');
+    if (!g.ok) throw new Error(t('research.cont.errBadPhonation'));
     const gl = g.value;
     const baseGlottis = [gl.xb_cm, gl.xt_cm, gl.ca_cm2, gl.lag_rad, gl.ra, gl.ps, gl.fl, gl.shim];
     const controls = times.map(([atA, atB], frameIndex) => {
@@ -1808,7 +1826,7 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
             : undefined,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '连续统音高参数无效';
+        const msg = err instanceof Error ? err.message : t('research.cont.errBadPitch');
         store.pushToast(msg, 'warning', 4500);
         throw err instanceof Error ? err : new Error(msg);
       }
@@ -1837,8 +1855,8 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
           studioAudioContext(),
           signal,
         );
-        if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
-        if (version !== renderVersion.value) throw new Error('端点配置已更新，请重新生成。');
+        if (signal.aborted) throw new DOMException(t('research.cont.errSynthAborted'), 'AbortError');
+        if (version !== renderVersion.value) throw new Error(t('research.cont.errConfigStale'));
         const wav = audioBufferFile(rendered.buffer, cell.filename);
         const wavBytes = new Uint8Array(await wav.arrayBuffer());
         const header = inspectWavHeader(wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength));
@@ -1851,7 +1869,7 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
         const batchSpk = normalizeFactorySpeaker(activeSpeaker.value);
         const stepIndices = rowsData.map((_, idx) => idx).filter((idx) => idx % 2 === 0 || idx === rowsData.length - 1);
         for (let offset = 0; offset < stepIndices.length; offset += 60) {
-          if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
+          if (signal.aborted) throw new DOMException(t('research.cont.errSynthAborted'), 'AbortError');
           const batchIndices = stepIndices.slice(offset, offset + 60);
           const batchPoses = batchIndices.map((idx) => {
             const r = rowsData[idx];
@@ -1920,12 +1938,12 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
               }),
         signal,
       });
-      if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
+      if (signal.aborted) throw new DOMException(t('research.cont.errSynthAborted'), 'AbortError');
       if (!result.ok) throw new Error(result.error.hint);
-      if (version !== renderVersion.value) throw new Error('端点配置已更新，请重新生成。');
+      if (version !== renderVersion.value) throw new Error(t('research.cont.errConfigStale'));
       const data = result.value;
       if (!data.neural_16k_wav_base64 || !data.tract_glottis_anim?.frames.length) {
-        throw new Error('神经声码器没有返回音频或构型帧。');
+        throw new Error(t('research.cont.errNoNeuralOut'));
       }
       const wavBytes = Uint8Array.from(atob(data.neural_16k_wav_base64), (c) => c.charCodeAt(0));
       const wav = new File([wavBytes], cell.filename, { type: 'audio/wav' });
@@ -1968,10 +1986,10 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
       },
       { signal, timeoutMs: 90_000 },
     );
-    if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
-    if (version !== renderVersion.value) throw new Error('端点配置已更新，请重新生成。');
+    if (signal.aborted) throw new DOMException(t('research.cont.errSynthAborted'), 'AbortError');
+    if (version !== renderVersion.value) throw new Error(t('research.cont.errConfigStale'));
     if (!synthRes.ok || synthRes.value.kind !== 'json') {
-      throw new Error(!synthRes.ok ? synthRes.error.hint : '声道引擎未生成音频和构型帧。');
+      throw new Error(!synthRes.ok ? synthRes.error.hint : t('research.cont.errNoEngineOut'));
     }
     const result = synthRes.value.data as {
       ok?: boolean;
@@ -1981,7 +1999,7 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
       error?: { hint?: string };
     };
     if (!result.wav_base64 || !result.geometry_frames?.length) {
-      throw new Error(result.error?.hint ?? '声道引擎未生成音频和构型帧。');
+      throw new Error(result.error?.hint ?? t('research.cont.errNoEngineOut'));
     }
     const wavBytes = Uint8Array.from(atob(result.wav_base64), (c) => c.charCodeAt(0));
     const wav = new File([wavBytes], cell.filename, { type: 'audio/wav' });
@@ -2035,7 +2053,7 @@ async function handleContinuumTourAction(e: Event): Promise<void> {
   ]);
   if (!mounted || signal.aborted) return;
   if (!resA.ok || !resB.ok) {
-    store.pushToast('未能读取内置「算 / swan」对比录音文件', 'warning', 2800);
+    store.pushToast(t('research.cont.toastDemoErr', { a: '算', b: 'swan' }), 'warning', 2800);
     detail?.done?.(false);
     return;
   }
@@ -2043,7 +2061,7 @@ async function handleContinuumTourAction(e: Event): Promise<void> {
   received.B = { file: resB.file, label: CONTINUUM_REAL_PAIR_SAMPLES.sideB.label };
   srcA.value = 'audio';
   srcB.value = 'audio';
-  store.pushToast('已载入真人对照端点：汉语「算」↔ 英语「swan」', 'success', 3000);
+  store.pushToast(t('research.cont.toastDemoLoaded', { a: '算', b: 'swan' }), 'success', 3000);
   detail?.done?.(true);
 }
 
@@ -2123,12 +2141,12 @@ type ContinuumSendDest = Extract<AudioDestination, 'annotation' | 'studio' | 'mi
 const continuumSendItems = computed<SendAudioMenuItem[]>(() => {
   const busy = controlsBusy.value || !selectedCell.value;
   return [
-    { id: 'annotation', label: '发送到标注页', icon: 'timeline', disabled: busy },
-    { id: 'studio', label: '发送到剪辑', icon: 'stage', disabled: busy },
-    { id: 'm27Align', label: '发送到声道重建', icon: 'reconstruct', disabled: busy },
-    { id: 'mixer', label: '发送到发声调音台（单人调制）', icon: 'sliders', dividerBefore: true, disabled: busy },
-    { id: 'mixerA', label: '发送到发声调音台 · 说话人 A', icon: 'sliders', badge: 'A', disabled: busy },
-    { id: 'mixerB', label: '发送到发声调音台 · 说话人 B', icon: 'sliders', badge: 'B', disabled: busy },
+    { id: 'annotation', label: t('research.cont.sendAnnot'), icon: 'timeline', disabled: busy },
+    { id: 'studio', label: t('research.m27.sendStage'), icon: 'stage', disabled: busy },
+    { id: 'm27Align', label: t('research.cont.sendM27'), icon: 'reconstruct', disabled: busy },
+    { id: 'mixer', label: t('research.m27.sendMixerSingle'), icon: 'sliders', dividerBefore: true, disabled: busy },
+    { id: 'mixerA', label: t('research.m27.sendMixerA'), icon: 'sliders', badge: 'A', disabled: busy },
+    { id: 'mixerB', label: t('research.m27.sendMixerB'), icon: 'sliders', badge: 'B', disabled: busy },
   ];
 });
 
@@ -2137,7 +2155,7 @@ async function cellAction(cell: GridCellView, dest: 'play' | 'wav' | 'video' | C
   const version = renderVersion.value;
   const isCurrent = () => mounted && version === renderVersion.value && selectedCellKey.value === cell.key;
   selectedCellKey.value = cell.key;
-  rendering.value = `第 ${cell.stepA}${dualAxis.value ? `·${cell.stepB}` : ''} 格`;
+  rendering.value = t('research.cont.cellStep', { a: cell.stepA, b: dualAxis.value ? `·${cell.stepB}` : '' });
   const peak = synthesisGainMode.value === 'peak';
   try {
     const ctx = dest === 'play' ? studioAudioContext() : null;
@@ -2165,7 +2183,7 @@ async function cellAction(cell: GridCellView, dest: 'play' | 'wav' | 'video' | C
       if (dest !== 'play' && dest !== 'wav' && dest !== 'video') {
         sendWorkspaceAudio(dest, {
           file: wav,
-          label: `连续统 ${cell.key}`,
+          label: t('research.cont.transferLbl', { key: cell.key }),
           clip: result.clip,
           frames: result.trajectory,
           m27RowsPa: result.m27RowsPa,
@@ -2209,7 +2227,7 @@ async function auditionCompareAB(): Promise<void> {
   const version = renderVersion.value;
   const current = () => mounted && version === renderVersion.value;
   const peak = synthesisGainMode.value === 'peak';
-  rendering.value = `对比 1 / ${compareCells.length}`;
+  rendering.value = t('research.cont.cmpProg', { cur: 1, total: compareCells.length });
   try {
     const ctx = studioAudioContext();
     playback.stop();
@@ -2217,7 +2235,7 @@ async function auditionCompareAB(): Promise<void> {
     const results: RenderedCell[] = [];
     for (const [idx, cell] of compareCells.entries()) {
       if (!current()) return;
-      rendering.value = `对比 ${idx + 1} / ${compareCells.length}`;
+      rendering.value = t('research.cont.cmpProg', { cur: idx + 1, total: compareCells.length });
       results.push(await prepareCell(cell));
     }
     if (!current()) return;
@@ -2270,7 +2288,7 @@ async function renderSequence(mode: 'synth' | 'play' | 'download-seq' | 'zip'): 
     }
     if (!current()) return;
     if (mode === 'zip') {
-      rendering.value = '打包 ZIP…';
+      rendering.value = t('research.cont.packingZip');
       const wavFiles = await Promise.all(
         cells.map(async (cell, idx) => {
           const wav = peak ? await peakContinuumWav(results[idx].wav) : results[idx].wav;
@@ -2288,7 +2306,7 @@ async function renderSequence(mode: 'synth' | 'play' | 'download-seq' | 'zip'): 
       });
       if (!current()) return;
       triggerDownload(zipBlob, `continuum_${cells.length}_${Date.now()}.zip`);
-      store.pushToast(`已导出 ${cells.length} 格完整刺激包 (ZIP)`, 'success');
+      store.pushToast(t('research.cont.toastZip', { count: cells.length }), 'success');
       return;
     }
     if (ctx) {
@@ -2299,7 +2317,7 @@ async function renderSequence(mode: 'synth' | 'play' | 'download-seq' | 'zip'): 
       if (mode === 'download-seq') {
         const seqFile = audioBufferFile(buffer, `continuum_sequence_${cells.length}_${Date.now()}`);
         triggerDownload(seqFile, seqFile.name);
-        store.pushToast(`已下载 ${cells.length} 格拼接序列音频`, 'success');
+        store.pushToast(t('research.cont.toastSeqWav', { count: cells.length }), 'success');
         return;
       }
       const gap = Math.round(ctx.sampleRate * CONTINUUM_GAP_S);
@@ -2318,7 +2336,7 @@ async function renderSequence(mode: 'synth' | 'play' | 'download-seq' | 'zip'): 
       playback.start(ctx, buffer, parts);
       playingSequence.value = true;
     } else {
-      store.pushToast(`已合成全部 ${cells.length} 格`, 'success');
+      store.pushToast(t('research.cont.toastAllDone', { count: cells.length }), 'success');
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') return;
@@ -2423,7 +2441,7 @@ function exportStimulusPackage(): void {
   const bundle = buildStimulusBundle();
   if (!bundle) return;
   downloadTextFile(`continuum_${bundle.manifest.cells.length}_${Date.now()}.json`, JSON.stringify(bundle, null, 2));
-  store.pushToast(`已导出 ${bundle.manifest.cells.length} 格连续统实验参数`, 'success');
+  store.pushToast(t('research.cont.toastJson', { count: bundle.manifest.cells.length }), 'success');
 }
 
 watchEffect(() => {
@@ -2465,25 +2483,25 @@ watchEffect(() => {
     <!-- Left Sidebar: Independent Endpoint A / B Sources + Parameter Locks + Synthesis -->
     <aside class="panel cont-left">
       <div class="p-head">
-        <span>生理连续统配置</span>
+        <span>{{ t('research.cont.ui.configHead') }}</span>
         <div class="cont-head-right" data-tour="continuum-guide-btn">
-          <span class="tree-tag">{{ dualAxis ? `${columns} × ${rows} 格` : `${columns} 格` }}</span>
+          <span class="tree-tag">{{ dualAxis ? t('research.cont.ui.gridDual', { cols: columns, rows }) : t('research.cont.ui.gridSingle', { cols: columns }) }}</span>
           <ModuleGuideButton module-id="continuum" size="xs" />
         </div>
       </div>
       <div class="p-body cont-left-body">
         <div class="cont-endpoints-group" data-tour="continuum-endpoints">
           <template v-for="(panel, idx) in endpointPanels" :key="panel.side">
-            <section class="cont-endpoint" :aria-label="`端点 ${panel.side}`">
+            <section class="cont-endpoint" :aria-label="t('research.cont.ui.epSide', { side: panel.side })">
               <div class="cont-endpoint-head">
-                <strong>端点 {{ panel.side }}</strong>
+                <strong>{{ t('research.cont.ui.epSide', { side: panel.side }) }}</strong>
                 <span v-if="panel.pose.value.ipa" class="ipa muted notranslate" translate="no" :title="panel.pose.value.ipa">{{ panel.pose.value.ipa }}</span>
               </div>
-              <CustomSelect v-model="panel.source.value" :aria-label="`端点 ${panel.side} 来源`" :options="sourceOptions" size="sm" style="width: 100%" />
+              <CustomSelect v-model="panel.source.value" :aria-label="t('research.cont.ui.epSourceAria', { side: panel.side })" :options="sourceOptions" size="sm" style="width: 100%" />
               <CustomSelect
                 v-if="panel.source.value === 'preset'"
                 v-model="panel.preset.value"
-                :aria-label="`端点 ${panel.side} 预设`"
+                :aria-label="t('research.cont.ui.epPresetAria', { side: panel.side })"
                 :options="presetOptions"
                 size="sm"
                 style="width: 100%"
@@ -2491,7 +2509,7 @@ watchEffect(() => {
               <CustomSelect
                 v-else-if="panel.source.value === 'phoneme'"
                 v-model="panel.phoneme.value"
-                :aria-label="`端点 ${panel.side} 音素`"
+                :aria-label="t('research.cont.ui.epPhoneAria', { side: panel.side })"
                 :options="phonemeOptions"
                 size="sm"
                 style="width: 100%"
@@ -2504,13 +2522,13 @@ watchEffect(() => {
                 {{ panel.pose.value.label }}
               </div>
               <small v-else class="cont-missing-hint">
-                请从标注/声道重建发送{{ panel.source.value === 'm27' ? '构型帧' : '音段' }}，或点击下方导入音频
+                {{ t('research.cont.ui.epWaitHint', { kind: panel.source.value === 'm27' ? t('research.cont.ui.kindFrame') : t('research.cont.ui.kindClip') }) }}
               </small>
               <div class="cont-endpoint-actions">
                 <ReconstructionMicControl
                   size="xs"
-                  idle-label="录音"
-                  active-label="停止"
+                  :idle-label="t('research.cont.ui.recBtn')"
+                  :active-label="t('common.stop')"
                   :acquiring="acquiringMicSide === panel.side"
                   :recording="recordingSide === panel.side"
                   :elapsed="micElapsed"
@@ -2523,21 +2541,21 @@ watchEffect(() => {
                     type="button"
                     class="btn xs"
                     :class="{ primary: panel.source.value === 'audio' && !panel.audio.value }"
-                    :aria-label="`导入端点 ${panel.side} 音频`"
+                    :aria-label="t('research.cont.ui.importEpAria', { side: panel.side })"
                     :disabled="Boolean(recordingSide)"
                     @click="audioInputs[panel.side]?.click()"
                   >
-                    <IconSvg name="upload" :size="11" />{{ panel.source.value === 'audio' ? '导入' : '导入音频' }}
+                    <IconSvg name="upload" :size="11" />{{ panel.source.value === 'audio' ? t('research.cont.ui.importShort') : t('research.m27.ui.importAudioBtn') }}
                   </button>
                   <button
                     v-if="panel.audio.value"
                     type="button"
                     class="btn xs"
                     :disabled="Boolean(recordingSide || cleaningSide)"
-                    title="裁剪、去首尾静音、降噪或填写原文自动音素对齐"
+                    :title="t('research.cont.ui.editAudioTitle')"
                     @click="openEndpointAudioEditor(panel.side)"
                   >
-                    <IconSvg name="trim" :size="11" />编辑
+                    <IconSvg name="trim" :size="11" />{{ t('research.cont.ui.editBtn') }}
                   </button>
                   <button
                     v-if="panel.audio.value"
@@ -2546,12 +2564,12 @@ watchEffect(() => {
                     :disabled="Boolean(cleaningSide || recordingSide)"
                     @click="toggleEndpointNoise(panel.side)"
                   >
-                    {{ cleaningSide === panel.side ? '降噪中…' : originalEndpointAudio.has(panel.audio.value.file) ? '恢复原音' : '降噪' }}
+                    {{ cleaningSide === panel.side ? t('research.arp.denoising') : originalEndpointAudio.has(panel.audio.value.file) ? t('research.dialect.ui.restoreOriginal') : t('research.arp.denoiseBtn') }}
                   </button>
                 </ReconstructionMicControl>
                 <input
                   :ref="(element) => (audioInputs[panel.side] = element as HTMLInputElement | null)"
-                  :aria-label="`端点 ${panel.side} 音频`"
+                  :aria-label="t('research.cont.ui.epAudioAria', { side: panel.side })"
                   type="file"
                   accept="audio/*"
                   hidden
@@ -2560,9 +2578,9 @@ watchEffect(() => {
               </div>
             </section>
             <div v-if="idx === 0" class="cont-swap-row">
-              <button type="button" class="btn xs" title="互换端点 A 与端点 B" @click="swapEndpoints">
+              <button type="button" class="btn xs" :title="t('research.cont.ui.swapTitle')" @click="swapEndpoints">
                 <IconSvg name="shuffle" :size="12" />
-                <span>互换 A ↔ B</span>
+                <span>{{ t('research.cont.ui.swapBtn') }}</span>
               </button>
             </div>
           </template>
@@ -2570,18 +2588,18 @@ watchEffect(() => {
 
         <div class="cont-config-section" data-tour="continuum-axes">
           <div class="cont-section-head">
-            <strong>变化参数</strong>
+            <strong>{{ t('research.cont.axisSingle') }}</strong>
             <label class="cont-check">
               <input type="checkbox" :checked="dualAxis" @change="setDualAxis(($event.target as HTMLInputElement).checked)" />
-              启用第二维度
+              {{ t('research.cont.ui.enable2D') }}
             </label>
           </div>
           <label class="cont-step-field">
-            {{ dualAxis ? '横轴格数' : '序列格数' }}
+            {{ dualAxis ? t('research.cont.ui.colsDual') : t('research.cont.ui.colsSingle') }}
             <input
               type="number"
               class="inp mono"
-              aria-label="连续统格数"
+              :aria-label="t('research.cont.ui.stepsAria')"
               min="2"
               :max="dualAxis ? 16 : 51"
               step="1"
@@ -2590,11 +2608,11 @@ watchEffect(() => {
             />
           </label>
           <label v-if="dualAxis" class="cont-step-field">
-            纵轴格数
+            {{ t('research.cont.ui.rowsLbl') }}
             <input
               type="number"
               class="inp mono"
-              aria-label="纵轴格数"
+              :aria-label="t('research.cont.ui.rowsLbl')"
               min="2"
               max="8"
               step="1"
@@ -2614,24 +2632,24 @@ watchEffect(() => {
             />
             <div v-if="axis.setting" class="axis-endpoints" :class="{ 'no-unit': !axis.setting.unit }">
               <label>
-                起点
+                {{ t('research.cont.ui.startLbl') }}
                 <input
                   v-model.number="axis.setting.values[0]"
                   type="number"
                   class="inp mono"
-                  :aria-label="axis.label + '起点'"
+                  :aria-label="t('research.cont.ui.startAria', { label: axis.label })"
                   :min="axis.setting.min"
                   :max="axis.setting.max"
                   :step="axis.setting.step ?? 1"
                 />
               </label>
               <label>
-                终点
+                {{ t('research.cont.ui.endLbl') }}
                 <input
                   v-model.number="axis.setting.values[1]"
                   type="number"
                   class="inp mono"
-                  :aria-label="axis.label + '终点'"
+                  :aria-label="t('research.cont.ui.endAria', { label: axis.label })"
                   :min="axis.setting.min"
                   :max="axis.setting.max"
                   :step="axis.setting.step ?? 1"
@@ -2641,11 +2659,11 @@ watchEffect(() => {
             </div>
             <div v-else-if="axis.kind === 'phonation'" class="axis-phonation">
               <label>
-                <span class="muted">起点发声态</span>
+                <span class="muted">{{ t('research.cont.ui.startPhon') }}</span>
                 <CustomSelect v-model="regimeA" :options="regimeOptions" size="sm" style="width: 100%" />
               </label>
               <label>
-                <span class="muted">终点发声态</span>
+                <span class="muted">{{ t('research.cont.ui.endPhon') }}</span>
                 <CustomSelect v-model="regimeB" :options="regimeOptions" size="sm" style="width: 100%" />
               </label>
             </div>
@@ -2653,7 +2671,7 @@ watchEffect(() => {
           <CompactSlider
             v-if="!axes.some((axis) => axis.kind === 'mix')"
             v-model="baseMix"
-            label="固定端点 B 权重"
+            :label="t('research.cont.ui.fixedMixB')"
             :min="0"
             :max="100"
             :step="1"
@@ -2666,31 +2684,31 @@ watchEffect(() => {
 
         <div class="cont-config-section" data-tour="continuum-locks">
           <div class="cont-section-head">
-            <strong>构音参数锁定</strong>
-            <span class="muted">保持端点 A</span>
+            <strong>{{ t('research.cont.ui.lockHead') }}</strong>
+            <span class="muted">{{ t('research.cont.ui.lockHint') }}</span>
           </div>
           <div class="cont-lock-list">
-            <label class="cont-check" title="LP / LD 与唇形"><input v-model="lockLips" type="checkbox" />唇部</label>
-            <label class="cont-check" title="TCX / TCY 与舌形"><input v-model="lockTongueBody" type="checkbox" />舌背</label>
-            <label class="cont-check" title="TTX / TTY"><input v-model="lockTongueTip" type="checkbox" />舌尖</label>
-            <label class="cont-check" title="VO / VS"><input v-model="lockVelum" type="checkbox" />软腭鼻化</label>
-            <label class="cont-check" title="JA / JX"><input v-model="lockJaw" type="checkbox" />下颌开口</label>
+            <label class="cont-check" :title="t('research.cont.ui.lockLipsTitle')"><input v-model="lockLips" type="checkbox" />{{ t('research.cont.ui.lockLips') }}</label>
+            <label class="cont-check" :title="t('research.cont.ui.lockTbTitle')"><input v-model="lockTongueBody" type="checkbox" />{{ t('research.cont.ui.lockTb') }}</label>
+            <label class="cont-check" title="TTX / TTY"><input v-model="lockTongueTip" type="checkbox" />{{ t('research.cont.ui.lockTt') }}</label>
+            <label class="cont-check" title="VO / VS"><input v-model="lockVelum" type="checkbox" />{{ t('research.cont.ui.lockVel') }}</label>
+            <label class="cont-check" title="JA / JX"><input v-model="lockJaw" type="checkbox" />{{ t('research.cont.ui.lockJaw') }}</label>
           </div>
           <p v-if="lockAxisConflicts.length" class="cont-warn">
-            变化轴与锁定项重合（{{ lockAxisConflicts.join('、') }}），变化轴将优先覆盖锁定值。
+            {{ t('research.cont.ui.lockConflict', { items: lockAxisConflicts.join('、') }) }}
           </p>
         </div>
 
         <div class="cont-config-section">
-          <label class="cont-check"><input v-model="equalizeDuration" type="checkbox" />端点等时长对齐</label>
+          <label class="cont-check"><input v-model="equalizeDuration" type="checkbox" />{{ t('research.cont.ui.equalDur') }}</label>
           <p class="cont-note">{{ alignment.message }}</p>
         </div>
 
         <div class="cont-config-section" data-tour="continuum-synth">
-          <div class="cont-section-head"><strong>合成与元数据</strong></div>
+          <div class="cont-section-head"><strong>{{ t('research.cont.ui.synthMetaHead') }}</strong></div>
           <CustomSelect
             v-model="synthesis"
-            aria-label="连续统合成方式"
+            :aria-label="t('research.cont.ui.synthModeAria')"
             size="sm"
             style="width: 100%"
             :options="[
@@ -2701,7 +2719,7 @@ watchEffect(() => {
           <CustomSelect
             v-if="synthesis === 'neural' && (audioA || audioB)"
             v-model="speakerRefMode"
-            aria-label="神经连续统参考声纹"
+            :aria-label="t('research.cont.ui.spkPolicyAria')"
             size="sm"
             style="width: 100%"
             :options="speakerRefOptions"
@@ -2714,7 +2732,7 @@ watchEffect(() => {
             @click="exportStimulusPackage"
           >
             <IconSvg name="file" :size="12" />
-            <span>仅导出实验参数 JSON</span>
+            <span>{{ t('research.cont.ui.exportJsonBtn') }}</span>
           </button>
         </div>
       </div>
@@ -2726,127 +2744,127 @@ watchEffect(() => {
       <div class="p-head">
         <span class="cont-head-title">
           <template v-if="endpointsReady">
-            {{ matrixCells.length }} 格生理连续统（<span class="cont-ep-lbl notranslate" translate="no">{{ endpointA.label }}</span> → <span class="cont-ep-lbl notranslate" translate="no">{{ endpointB.label }}</span>）
+            {{ t('research.cont.ui.matrixHeadPrefix', { count: matrixCells.length }) }}<span class="cont-ep-lbl notranslate" translate="no">{{ endpointA.label }}</span> → <span class="cont-ep-lbl notranslate" translate="no">{{ endpointB.label }}</span>{{ currentLocale === 'en' ? ')' : '）' }}
           </template>
-          <template v-else>生理连续统 · 等待端点输入</template>
+          <template v-else>{{ t('research.cont.ui.matrixHeadIdle') }}</template>
         </span>
         <div v-if="endpointsReady && selectedCell" class="cont-sel-info mono">
           <span class="tree-tag">
             {{
               recoveringEndpoints
-                ? '正在重新分析端点…'
+                ? t('research.cont.ui.reanalyzing')
                 : contoursSource === 'vtl-hd'
-                  ? activeSpeaker + ' 真实声道轮廓'
+                  ? t('research.cont.ui.realContour', { spk: activeSpeaker })
                   : contoursSource === 'loading'
-                    ? '轮廓加载中…'
-                    : '声道轮廓未就绪'
+                    ? t('research.cont.ui.loadingContour')
+                    : t('research.cont.ui.contourNotReady')
             }}
           </span>
-          <span v-if="measuredCell" class="metric-chip">{{ dualAxis ? `格 A${measuredCell.stepA}·B${measuredCell.stepB}` : `第 ${measuredCell.stepA} 格` }}</span>
-          <span class="metric-chip" title="代表构型的 VTL 传递函数峰">F1 {{ measuredCell?.metrics?.f1_hz || '—' }} · F2 {{ measuredCell?.metrics?.f2_hz || '—' }} Hz</span>
+          <span v-if="measuredCell" class="metric-chip">{{ dualAxis ? t('research.ci.cellMatrix', { a: measuredCell.stepA, b: measuredCell.stepB }) : t('research.ci.cellSingle', { a: measuredCell.stepA }) }}</span>
+          <span class="metric-chip" :title="t('research.cont.ui.f1f2Tip')">F1 {{ measuredCell?.metrics?.f1_hz || '—' }} · F2 {{ measuredCell?.metrics?.f2_hz || '—' }} Hz</span>
           <span class="metric-chip">Amin {{ measuredCell?.metrics?.amin_cm2.toFixed(2) ?? '—' }} cm²</span>
           <button type="button" class="btn xs primary" :disabled="controlsBusy" @click="auditionCell(selectedCell)">
             <IconSvg name="play" :size="11" />
-            <span>试听当前格</span>
+            <span>{{ t('research.cont.ui.auditionCellBtn') }}</span>
           </button>
         </div>
       </div>
 
       <div v-if="endpointsReady && selectedCell" class="cont-actions" data-tour="continuum-actions">
-        <div class="cont-action-group" role="group" aria-label="序列操作">
+        <div class="cont-action-group" role="group" :aria-label="t('research.cont.ui.seqGroupAria')">
           <button type="button" class="btn xs primary" :disabled="controlsBusy && !playingSequence" @click="renderSequence('play')">
             <IconSvg :name="playingSequence ? 'stop' : 'play'" :size="11" />
-            <span>{{ playingSequence ? '停止序列' : '试听序列' }}</span>
+            <span>{{ playingSequence ? t('research.cont.ui.stopSeq') : t('research.cont.ui.playSeq') }}</span>
           </button>
           <button type="button" class="btn xs" :disabled="controlsBusy" @click="renderSequence('synth')">
             <IconSvg name="cpu" :size="12" />
-            <span>合成全部</span>
+            <span>{{ t('research.cont.ui.synthAll') }}</span>
           </button>
-          <button type="button" class="btn xs" :disabled="controlsBusy" title="打包全部 WAV、CSV 表与 JSON 清单为 ZIP" @click="renderSequence('zip')">
+          <button type="button" class="btn xs" :disabled="controlsBusy" :title="t('research.cont.ui.zipTitle')" @click="renderSequence('zip')">
             <IconSvg name="download" :size="12" />
-            <span>导出刺激包 ZIP</span>
+            <span>{{ t('research.cont.ui.zipBtn') }}</span>
           </button>
-          <button type="button" class="btn xs" :disabled="controlsBusy" title="将全部格子拼接为一条连续音频下载" @click="renderSequence('download-seq')">
+          <button type="button" class="btn xs" :disabled="controlsBusy" :title="t('research.cont.ui.seqWavTitle')" @click="renderSequence('download-seq')">
             <IconSvg name="waveform" :size="12" />
-            <span>下载序列音频</span>
+            <span>{{ t('research.cont.ui.seqWavBtn') }}</span>
           </button>
         </div>
 
-        <div class="cont-action-group" role="group" aria-label="当前格操作">
+        <div class="cont-action-group" role="group" :aria-label="t('research.cont.ui.cellGroupAria')">
           <SendAudioMenu
             :items="continuumSendItems"
             :disabled="controlsBusy || !selectedCell"
             size="xs"
             align="left"
-            title="将当前选中连续统格的音频发送到其他工作区"
+            :title="t('research.cont.ui.transferCellTitle')"
             @select="selectedCell && cellAction(selectedCell, $event as ContinuumSendDest)"
           />
           <button type="button" class="btn xs" :disabled="controlsBusy" @click="cellAction(selectedCell, 'wav')">
             <IconSvg name="music" :size="12" />
-            <span>下载单格 WAV</span>
+            <span>{{ t('research.cont.ui.dlCellWav') }}</span>
           </button>
           <button type="button" class="btn xs" :disabled="controlsBusy" @click="cellAction(selectedCell, 'video')">
             <IconSvg name="video" :size="12" />
-            <span>下载声道视频</span>
+            <span>{{ t('research.cont.ui.dlVideo') }}</span>
           </button>
         </div>
 
-        <div class="cont-action-group cont-view-tools" role="group" aria-label="视口与视图控制">
-          <button type="button" class="btn xs" aria-label="缩小格子声道" @click="view.zoomBy(1 / 1.15)">
+        <div class="cont-action-group cont-view-tools" role="group" :aria-label="t('research.cont.ui.viewGroupAria')">
+          <button type="button" class="btn xs" :aria-label="t('research.cont.ui.zoomOutAria')" @click="view.zoomBy(1 / 1.15)">
             <IconSvg name="minus" :size="11" />
           </button>
           <span class="cont-zoom-pct mono muted">{{ Math.round(view.zoom.value * 100) }}%</span>
-          <button type="button" class="btn xs" aria-label="放大格子声道" @click="view.zoomBy(1.15)">
+          <button type="button" class="btn xs" :aria-label="t('research.cont.ui.zoomInAria')" @click="view.zoomBy(1.15)">
             <IconSvg name="plus" :size="11" />
           </button>
-          <button type="button" class="btn xs" title="复位所有格子的缩放和平移" @click="view.reset()">复位</button>
+          <button type="button" class="btn xs" :title="t('research.cont.ui.resetViewTitle')" @click="view.reset()">{{ t('research.cont.ui.resetViewBtn') }}</button>
           <button
             type="button"
             class="btn xs"
             :class="{ active: showInspector }"
-            title="展开或收起下方声学与构音联合分析区"
+            :title="t('research.cont.ui.inspectorTitle')"
             @click="showInspector = !showInspector"
           >
             <IconSvg name="layers" :size="11" />
-            <span>{{ showInspector ? '收起分析' : '联合分析' }}</span>
+            <span>{{ showInspector ? t('research.cont.ui.hideInspector') : t('research.cont.ui.showInspector') }}</span>
           </button>
         </div>
 
         <div v-if="rendering" class="cont-progress" role="status">
-          <span class="mono">正在处理 {{ rendering }}</span>
+          <span class="mono">{{ t('research.cont.ui.processing', { label: rendering }) }}</span>
           <button type="button" class="btn xs danger" @click="cancelBatch">
             <IconSvg name="close" :size="11" />
-            <span>取消</span>
+            <span>{{ t('common.cancel') }}</span>
           </button>
         </div>
       </div>
 
-      <div v-if="sameEndpointTrack" class="cont-banner muted">两端的声道轨迹相同，混合轴上的中间格将保持一致。</div>
+      <div v-if="sameEndpointTrack" class="cont-banner muted">{{ t('research.cont.ui.sameTrackBanner') }}</div>
       <div v-if="contoursError && endpointsReady" class="cont-banner" role="status">
         <span>{{ contoursError }}</span>
-        <button type="button" class="btn xs" @click="scheduleBatchContoursFetch">重试轮廓</button>
+        <button type="button" class="btn xs" @click="scheduleBatchContoursFetch">{{ t('research.cont.ui.retryContours') }}</button>
       </div>
 
       <div class="p-body cont-matrix-body" data-tour="continuum-grid">
         <div v-if="!endpointsReady" class="cont-empty-state">
           <IconSvg name="sliders" :size="28" />
-          <strong>尚未就绪：请先提供两端输入</strong>
+          <strong>{{ t('research.cont.ui.notReadyHead') }}</strong>
           <p class="muted">
-            <span v-if="!endpointReadyA">端点 A 当前设为「{{ sourceOptions.find((o) => o.value === srcA)?.label }}」，尚未载入数据。</span>
-            <span v-if="!endpointReadyB">端点 B 当前设为「{{ sourceOptions.find((o) => o.value === srcB)?.label }}」，尚未载入数据。</span>
+            <span v-if="!endpointReadyA">{{ t('research.cont.ui.notReadyEp', { side: 'A', src: sourceOptions.find((o) => o.value === srcA)?.label ?? '' }) }}</span>
+            <span v-if="!endpointReadyB">{{ t('research.cont.ui.notReadyEp', { side: 'B', src: sourceOptions.find((o) => o.value === srcB)?.label ?? '' }) }}</span>
           </p>
           <div class="cont-empty-actions">
             <button v-if="!endpointReadyA" type="button" class="btn sm primary" @click="audioInputs.A?.click()">
-              <IconSvg name="upload" :size="12" />导入端点 A 音频
+              <IconSvg name="upload" :size="12" />{{ t('research.cont.ui.importEpBtn', { side: 'A' }) }}
             </button>
             <button v-if="!endpointReadyA" type="button" class="btn sm" :disabled="Boolean(recordingSide)" @click="toggleEndpointRecord('A')">
-              <IconSvg name="mic" :size="12" />录制端点 A
+              <IconSvg name="mic" :size="12" />{{ t('research.cont.ui.recEpBtn', { side: 'A' }) }}
             </button>
             <button v-if="!endpointReadyB" type="button" class="btn sm primary" @click="audioInputs.B?.click()">
-              <IconSvg name="upload" :size="12" />导入端点 B 音频
+              <IconSvg name="upload" :size="12" />{{ t('research.cont.ui.importEpBtn', { side: 'B' }) }}
             </button>
             <button v-if="!endpointReadyB" type="button" class="btn sm" :disabled="Boolean(recordingSide)" @click="toggleEndpointRecord('B')">
-              <IconSvg name="mic" :size="12" />录制端点 B
+              <IconSvg name="mic" :size="12" />{{ t('research.cont.ui.recEpBtn', { side: 'B' }) }}
             </button>
             <button
               type="button"
@@ -2856,7 +2874,7 @@ watchEffect(() => {
                 if (!endpointReadyB) srcB = 'preset';
               "
             >
-              改用预设实验端点
+              {{ t('research.cont.ui.usePresetBtn') }}
             </button>
           </div>
         </div>
@@ -2878,14 +2896,14 @@ watchEffect(() => {
                 playing: activePlaybackKey === cell.key,
                 cached: cachedKeys.has(cell.key),
               }"
-              :title="dualAxis ? `单击选中 · 双击试听第 ${cell.stepA} 列 · 第 ${cell.stepB} 行` : `单击选中 · 双击试听第 ${cell.stepA} 格`"
+              :title="dualAxis ? t('research.cont.ui.cellDualTitle', { col: cell.stepA, row: cell.stepB }) : t('research.cont.ui.cellSingleTitle', { col: cell.stepA })"
               @click="!view.consumeDragClick() && selectCell(cell.key)"
               @dblclick="!controlsBusy && auditionCell(cell)"
               @keydown.enter.prevent="!controlsBusy && auditionCell(cell)"
             >
               <div class="cc-top mono">
                 <span class="cc-step-wrap">
-                  <span v-if="cachedKeys.has(cell.key)" class="cc-cached-dot" title="已合成缓存，可即时播放" />
+                  <span v-if="cachedKeys.has(cell.key)" class="cc-cached-dot" :title="t('research.cont.ui.cachedDotTitle')" />
                   <span>{{ dualAxis ? `${cell.stepA} · ${cell.stepB}` : cell.stepA }}</span>
                 </span>
                 <span class="cc-top-right">
@@ -2894,8 +2912,8 @@ watchEffect(() => {
                     type="button"
                     class="btn xs icon-only cc-play-trigger"
                     :disabled="controlsBusy"
-                    :aria-label="`试听第 ${cell.stepA} 格`"
-                    title="试听此格"
+                    :aria-label="t('research.cont.ui.playStepAria', { step: cell.stepA })"
+                    :title="t('research.cont.ui.playStepTitle')"
                     @click.stop="auditionCell(cell)"
                   >
                     <IconSvg name="play" :size="10" />
@@ -2917,7 +2935,7 @@ watchEffect(() => {
                 preserveAspectRatio="xMidYMid meet"
                 aria-hidden="true"
               />
-              <div v-else class="cc-placeholder">{{ contoursSource === 'loading' ? '正在载入声道轮廓' : '声道几何未就绪' }}</div>
+              <div v-else class="cc-placeholder">{{ contoursSource === 'loading' ? t('research.cont.ui.cellLoading') : t('research.cont.ui.cellNotReady') }}</div>
 
               <div class="cc-foot mono muted">
                 <template v-if="cell.secondaryMetric">
@@ -2968,8 +2986,8 @@ watchEffect(() => {
     <Teleport to="body">
       <AudioRecordPrepModal
         :open="Boolean(prepDraft)"
-        :title="prepDraft ? `端点 ${prepDraft.side} 录音编辑与对齐` : '端点录音编辑'"
-        hint="推荐录制单个音节以获得更干净的连续统插值，也支持保留多音节短语；可先去首尾静音、裁剪或降噪，并填写原文自动对齐音素。"
+        :title="prepDraft ? t('research.cont.ui.prepTitleSide', { side: prepDraft.side }) : t('research.cont.ui.prepTitleDef')"
+        :hint="t('research.cont.ui.prepHint')"
         :initial-file="prepDraft?.file ?? null"
         :initial-original-file="prepDraft?.originalFile ?? null"
         :initial-label="prepDraft?.label ?? ''"
@@ -2981,7 +2999,7 @@ watchEffect(() => {
         show-alignment
         recommend-single-syllable
         allow-re-record
-        :confirm-label="prepDraft ? `应用到端点 ${prepDraft.side}` : '确认使用'"
+        :confirm-label="prepDraft ? t('research.cont.ui.prepConfirmSide', { side: prepDraft.side }) : t('research.arp.confirmDefault')"
         @close="prepDraft = null"
         @confirm="confirmEndpointPrep"
       />

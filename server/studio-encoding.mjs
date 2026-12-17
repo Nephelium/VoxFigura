@@ -274,7 +274,7 @@ async function audio(req,res,url) {
   if(!Object.hasOwn(transcodes,fmt)) return json(res,400,{hint:'所选音频编码不可用'});
   if (activeAudioJobs >= MAX_ACTIVE_AUDIO_JOBS) {
     req.resume();
-    return json(res, 429, { hint: '当前音频导出任务过多，请稍后再试' });
+    return json(res, 429, { code: 'ENCODING_BUSY', hint: '当前音频导出任务过多，请稍后再试' });
   }
   activeAudioJobs++;
   const dir=await mkdtemp(join(tmpdir(),'vocalcut-audio-'));
@@ -290,7 +290,8 @@ async function audio(req,res,url) {
   } catch (e) {
     if (!res.headersSent && !res.destroyed) {
       const status = e instanceof PayloadTooLargeError ? 413 : 500;
-      json(res, status, { hint: e instanceof Error ? e.message : '音频转码失败' });
+      const code = e instanceof PayloadTooLargeError ? 'payload_too_large' : 'ENCODING_FAILED';
+      json(res, status, { code, hint: e instanceof Error ? e.message : '音频转码失败' });
     }
   } finally {
     activeAudioJobs--;
@@ -310,14 +311,14 @@ export async function studioEncoding(req,res,url) {
       const encoder = await pickMovieEncoder(fps);
       return json(res, 200, { encoder: encoder.name, encoderLabel: encoder.label });
     } catch (e) {
-      return json(res, 500, { hint: e instanceof Error ? e.message : '编码器检测失败' });
+      return json(res, 500, { code: 'ENCODING_FAILED', hint: e instanceof Error ? e.message : '编码器检测失败' });
     }
   }
   if(req.method==='POST' && path==='/api/studio/audio') return audio(req,res,url);
   if(req.method==='POST' && path==='/api/studio/movie') {
     const fps=Number(url.searchParams.get('fps'));
     if(![30,60].includes(fps)) return json(res,400,{hint:'请选择 30 或 60 fps'});
-    if (jobs.size + pendingMovies >= 4) return json(res, 429, { hint: '已有四个成片正在导出' });
+    if (jobs.size + pendingMovies >= 4) return json(res, 429, { code: 'ENCODING_BUSY', hint: '已有四个成片正在导出' });
     pendingMovies++;
     try {
       const encoder = await pickMovieEncoder(fps);
@@ -338,7 +339,7 @@ export async function studioEncoding(req,res,url) {
   }
   const hit=path.match(/^\/api\/studio\/movie\/([a-f0-9-]{36})(?:\/(frames|finish))?$/);
   const id=hit?.[1],job=jobs.get(id);
-  if(!job) return json(res,404,{hint:'导出任务不存在或已取消'});
+  if(!job) return json(res,404,{code:'not_found',hint:'导出任务不存在或已取消'});
   if(req.method==='DELETE') {await dispose(id,job);return json(res,200,{ok:true});}
   if(req.method!=='POST') return json(res,405,{hint:'该编码接口只接收 POST'});
   if(job.disposed) { req.resume(); return json(res,404,{hint:'导出任务已取消'}); }
@@ -412,7 +413,7 @@ export async function studioEncoding(req,res,url) {
     }
   } catch(e) {
     await dispose(id,job);
-    if(!res.headersSent && !res.destroyed) json(res,500,{hint:e.message || '成片导出失败'});
+    if(!res.headersSent && !res.destroyed) json(res,500,{code:'ENCODING_FAILED',hint:e.message || '成片导出失败'});
   } finally {
     job.busy=false;
     if (jobs.get(id) === job && !job.disposed) renew(id,job);

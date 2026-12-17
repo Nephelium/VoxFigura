@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
+import { currentLocale, t } from '@/i18n';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import {
@@ -46,13 +47,20 @@ const emit = defineEmits<{
   'first-ipa-change': [payload: { ipa: string; label: string } | null];
 }>();
 
-const curatedDocs = buildCuratedExploreDocuments();
+const curatedCustomMarks = ref<Record<string, CustomIpaMark[]>>({});
+const curatedDocs = computed<ExploreDocument[]>(() => {
+  void currentLocale.value;
+  return buildCuratedExploreDocuments().map((doc) => ({
+    ...doc,
+    customMarks: curatedCustomMarks.value[doc.id] ?? [],
+  }));
+});
 const userDocs = shallowRef<ExploreDocument[]>([]);
 const activeDocId = ref<string>(CURATED_NARROW_IPA_DEMO_ID);
 
-const allDocs = computed<ExploreDocument[]>(() => [...curatedDocs, ...userDocs.value]);
+const allDocs = computed<ExploreDocument[]>(() => [...curatedDocs.value, ...userDocs.value]);
 const activeDoc = computed<ExploreDocument>(
-  () => allDocs.value.find((d) => d.id === activeDocId.value) ?? curatedDocs[0],
+  () => allDocs.value.find((d) => d.id === activeDocId.value) ?? curatedDocs.value[0],
 );
 
 // Search / URL state
@@ -71,17 +79,20 @@ const visibleSearchHits = computed(() =>
 );
 
 const isWiktionaryDoc = computed(
-  () => activeDoc.value.source === 'wiki' && activeDoc.value.sourceLabel === '维基词典',
+  () =>
+    activeDoc.value.source === 'wiki' &&
+    (activeDoc.value.url?.includes('wiktionary.org') ||
+      activeDoc.value.sourceLabel === t('explore.wiki.wiktionaryLabel')),
 );
 
-const sourceOptions: SelectOption[] = [
-  { value: 'en.wiktionary.org', label: '维基词典 (英文)' },
-  { value: 'zh.wiktionary.org', label: '维基词典 (中文)' },
-  { value: 'local', label: '本地词典与示例' },
-  { value: 'zh.wikipedia.org', label: '维基百科 (中文)' },
-  { value: 'en.wikipedia.org', label: '维基百科 (英文)' },
-  { value: 'url', label: '公开网页链接' },
-];
+const sourceOptions = computed<SelectOption[]>(() => [
+  { value: 'en.wiktionary.org', label: t('explore.reader.sourceEnWikt') },
+  { value: 'zh.wiktionary.org', label: t('explore.reader.sourceZhWikt') },
+  { value: 'local', label: t('explore.reader.sourceLocal') },
+  { value: 'zh.wikipedia.org', label: t('explore.reader.sourceZhWiki') },
+  { value: 'en.wikipedia.org', label: t('explore.reader.sourceEnWiki') },
+  { value: 'url', label: t('explore.reader.sourceUrl') },
+]);
 
 // File import / drag-drop / paste state
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -218,10 +229,11 @@ const activePdfPageBlock = computed(() => {
 });
 
 const renderedHtml = computed(() => {
+  void currentLocale.value;
   const doc = activeDoc.value;
   const pageBlock = doc.format === 'pdf' ? activePdfPageBlock.value : null;
   const baseHtml = doc.format === 'pdf'
-    ? pageBlock?.html ?? '<p class="muted">当前筛选条件下无匹配页面。</p>'
+    ? pageBlock?.html ?? `<p class="muted">${t('explore.reader.pdfNoMatchingPage')}</p>`
     : doc.html;
   return renderReaderMarks(baseHtml, doc.customMarks, {
     slotA: props.slotAIpa,
@@ -261,7 +273,7 @@ function addAndActivateUserDoc(doc: ExploreDocument): void {
 function closeUserDoc(id: string): void {
   userDocs.value = userDocs.value.filter((d) => d.id !== id);
   if (activeDocId.value === id) {
-    activeDocId.value = curatedDocs[0].id;
+    activeDocId.value = curatedDocs.value[0].id;
   }
 }
 
@@ -297,7 +309,7 @@ async function runSearchOrOpen(): Promise<void> {
       }
     } catch (err) {
       if (!controller.signal.aborted && seq === searchSeq) {
-        searchNotice.value = err instanceof Error ? err.message : '读取网页失败。';
+        searchNotice.value = err instanceof Error ? err.message : t('explore.reader.readUrlFailed');
       }
     } finally {
       if (searchAbort === controller) searchAbort = null;
@@ -310,11 +322,11 @@ async function runSearchOrOpen(): Promise<void> {
   searchOpen.value = true;
   try {
     if (searchSource.value === 'local') {
-      const hits = await searchLocalPhonetics(raw, curatedDocs);
+      const hits = await searchLocalPhonetics(raw, curatedDocs.value);
       if (controller.signal.aborted || seq !== searchSeq) return;
       searchHits.value = hits;
       if (!searchHits.value.length) {
-        searchNotice.value = '本地词典与示例未匹配到对应词条，可尝试切换维基词典或导入文档。';
+        searchNotice.value = t('explore.reader.localNoMatch');
       }
     } else {
       const res = await searchMediaWiki(raw, searchSource.value, controller.signal);
@@ -324,7 +336,7 @@ async function runSearchOrOpen(): Promise<void> {
     }
   } catch (err) {
     if (!controller.signal.aborted && seq === searchSeq) {
-      searchNotice.value = err instanceof Error ? err.message : '检索失败。';
+      searchNotice.value = err instanceof Error ? err.message : t('explore.reader.searchFailed');
     }
   } finally {
     if (searchAbort === controller) searchAbort = null;
@@ -355,7 +367,7 @@ async function openSearchHit(hit: ExploreSearchHit): Promise<void> {
       addAndActivateUserDoc(doc);
     } catch (err) {
       if (!controller.signal.aborted && seq === searchSeq) {
-        searchNotice.value = err instanceof Error ? err.message : '加载维基条目失败。';
+        searchNotice.value = err instanceof Error ? err.message : t('explore.reader.wikiLoadFailed');
       }
     } finally {
       if (searchAbort === controller) searchAbort = null;
@@ -368,14 +380,14 @@ async function handleImportFiles(fileList: FileList | null): Promise<void> {
   const file = fileList?.[0];
   if (!file) return;
   importError.value = '';
-  importingLabel.value = `正在导入 ${file.name}…`;
+  importingLabel.value = t('explore.reader.importingFile', { name: file.name });
   try {
     const doc = await importExploreFile(file, (msg) => {
       importingLabel.value = msg;
     });
     addAndActivateUserDoc(doc);
   } catch (err) {
-    importError.value = err instanceof Error ? err.message : '文档导入失败。';
+    importError.value = err instanceof Error ? err.message : t('explore.reader.importFailed');
   } finally {
     importingLabel.value = '';
     if (fileInputRef.value) fileInputRef.value.value = '';
@@ -392,10 +404,11 @@ function onDropFiles(ev: DragEvent): void {
 function submitPasteModal(): void {
   const raw = pasteBody.value.trim();
   if (!raw) return;
+  const timeStr = new Date().toLocaleTimeString(currentLocale.value, { hour12: false });
   const doc = parsePlainOrHtmlDocument(raw, {
-    title: pasteTitle.value.trim() || `粘贴文章 · ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`,
+    title: pasteTitle.value.trim() || t('explore.reader.pastedArticleTitle', { time: timeStr }),
     source: 'paste',
-    sourceLabel: '粘贴文本',
+    sourceLabel: t('explore.reader.pastedSourceLabel'),
     isHtml: /<\/?(?:p|div|table|h[1-6]|ul|ol|li|span)\b/iu.test(raw),
   });
   addAndActivateUserDoc(doc);
@@ -413,10 +426,11 @@ function handleDocumentPaste(ev: ClipboardEvent): void {
   if (!htmlData.trim() && !textData.trim()) return;
   ev.preventDefault();
   const isHtml = Boolean(htmlData.trim());
+  const timeStr = new Date().toLocaleTimeString(currentLocale.value, { hour12: false });
   const doc = parsePlainOrHtmlDocument(isHtml ? htmlData : textData, {
-    title: `剪贴板文章 · ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`,
+    title: t('explore.reader.clipboardArticleTitle', { time: timeStr }),
     source: 'paste',
-    sourceLabel: 'Ctrl+V 粘贴',
+    sourceLabel: t('explore.reader.clipboardSourceLabel'),
     isHtml,
   });
   addAndActivateUserDoc(doc);
@@ -507,16 +521,16 @@ function convertSelectionToIpaMark(): void {
       ...(doc.format === 'pdf' && activePdfPageBlock.value ? { pageNumber: activePdfPageBlock.value.pageNumber } : {}),
       editedAt: Date.now(),
     };
-    const nextDoc: ExploreDocument = {
-      ...doc,
-      customMarks: [...doc.customMarks, mark],
-    };
     if (doc.source === 'showcase') {
-      const idx = curatedDocs.findIndex((d) => d.id === doc.id);
-      if (idx >= 0) curatedDocs[idx] = nextDoc;
-      // Trigger shallow reactivity via userDocs touch or activeDoc refresh
-      userDocs.value = [...userDocs.value];
+      curatedCustomMarks.value = {
+        ...curatedCustomMarks.value,
+        [doc.id]: [...(curatedCustomMarks.value[doc.id] ?? []), mark],
+      };
     } else {
+      const nextDoc: ExploreDocument = {
+        ...doc,
+        customMarks: [...doc.customMarks, mark],
+      };
       userDocs.value = userDocs.value.map((d) => (d.id === doc.id ? nextDoc : d));
     }
     markUndoStack.value.push({ docId: doc.id, markId: mark.id });
@@ -530,12 +544,13 @@ function convertSelectionToIpaMark(): void {
 function removeCustomMarkById(markId: string): void {
   const doc = activeDoc.value;
   const nextMarks = doc.customMarks.filter((m) => m.id !== markId);
-  const nextDoc: ExploreDocument = { ...doc, customMarks: nextMarks };
   if (doc.source === 'showcase') {
-    const idx = curatedDocs.findIndex((d) => d.id === doc.id);
-    if (idx >= 0) curatedDocs[idx] = nextDoc;
-    userDocs.value = [...userDocs.value];
+    curatedCustomMarks.value = {
+      ...curatedCustomMarks.value,
+      [doc.id]: nextMarks,
+    };
   } else {
+    const nextDoc: ExploreDocument = { ...doc, customMarks: nextMarks };
     userDocs.value = userDocs.value.map((d) => (d.id === doc.id ? nextDoc : d));
   }
 }
@@ -546,7 +561,7 @@ function askAiForSelection(text?: string): void {
   window.dispatchEvent(
     new CustomEvent('vocalcut:ai-ask', {
       detail: {
-        prompt: `请为以下文本或语音学段落提取关键术语与严式国际音标 [IPA]，以简洁 JSON 或列表给出读音说明：\n\n${target}`,
+        prompt: t('explore.reader.askAiPrompt', { text: target }),
       },
     }),
   );
@@ -693,7 +708,7 @@ const selectionIsValidIpa = computed(() =>
           <CustomSelect
             v-model="searchSource"
             size="sm"
-            aria-label="检索或打开来源"
+            :aria-label="t('explore.reader.sourceSelectAria')"
             :options="sourceOptions"
           />
         </div>
@@ -701,13 +716,13 @@ const selectionIsValidIpa = computed(() =>
           v-model="queryInput"
           class="inp er-query-inp"
           type="text"
-          placeholder="搜索英文维基词典（如 help）或切换中文/本地词典，也可粘贴公开网页链接（Ctrl+V 粘贴正文）…"
-          aria-label="检索关键词或公开网页链接"
+          :placeholder="t('explore.reader.queryPlaceholder')"
+          :aria-label="t('explore.reader.queryAria')"
           @keydown.enter.prevent="runSearchOrOpen"
         >
         <button type="button" class="btn sm primary" :disabled="searching" @click="runSearchOrOpen">
           <IconSvg name="search" :size="13" />
-          <span>{{ searching ? '处理中…' : '检索 / 打开' }}</span>
+          <span>{{ searching ? t('explore.reader.searching') : t('explore.reader.searchOrOpen') }}</span>
         </button>
       </div>
 
@@ -721,14 +736,14 @@ const selectionIsValidIpa = computed(() =>
         >
         <button type="button" class="btn sm" @click="fileInputRef?.click()">
           <IconSvg name="folder-open" :size="13" />
-          <span>导入 PDF / Word / Excel / MD</span>
+          <span>{{ t('explore.reader.importBtn') }}</span>
         </button>
         <button type="button" class="btn sm" @click="pasteModalOpen = true">
           <IconSvg name="file-text" :size="13" />
-          <span>粘贴文章</span>
+          <span>{{ t('explore.reader.pasteBtn') }}</span>
         </button>
         <span class="er-row-sep" aria-hidden="true" />
-        <div class="er-doc-tabs" role="tablist" aria-label="探索阅读标签页">
+        <div class="er-doc-tabs" role="tablist" :aria-label="t('explore.reader.tabsAria')">
           <button
             v-for="(doc, idx) in curatedDocs"
             :key="doc.id"
@@ -739,7 +754,7 @@ const selectionIsValidIpa = computed(() =>
             :aria-selected="activeDoc.id === doc.id"
             @click="activeDocId = doc.id"
           >
-            <span>示例 {{ idx + 1 }}</span>
+            <span>{{ t('explore.reader.sampleTab', { index: idx + 1 }) }}</span>
           </button>
           <div
             v-for="doc in userDocs"
@@ -760,7 +775,7 @@ const selectionIsValidIpa = computed(() =>
             <button
               type="button"
               class="btn sm icon-only"
-              :aria-label="`关闭 ${doc.title}`"
+              :aria-label="t('explore.reader.closeTabAria', { title: doc.title })"
               @click="closeUserDoc(doc.id)"
             >
               <IconSvg name="close" :size="12" />
@@ -773,16 +788,16 @@ const selectionIsValidIpa = computed(() =>
     <!-- Search Results / CORS Notices Drawer -->
     <section v-if="searchOpen && (searchHits.length || searchNotice || corsFallbackUrl)" class="er-search-drawer">
       <div class="er-drawer-head">
-        <strong>检索结果与链接读取</strong>
-        <button type="button" class="btn xs" @click="searchOpen = false">收起</button>
+        <strong>{{ t('explore.reader.searchDrawerTitle') }}</strong>
+        <button type="button" class="btn xs" @click="searchOpen = false">{{ t('explore.reader.collapse') }}</button>
       </div>
       <p v-if="searchNotice" class="er-notice">{{ searchNotice }}</p>
       <div v-if="corsFallbackUrl" class="er-cors-actions">
         <button type="button" class="btn sm primary" @click="openExternalUrlSafe(corsFallbackUrl)">
-          在系统浏览器打开原网页
+          {{ t('explore.reader.openExternalPage') }}
         </button>
         <button type="button" class="btn sm" @click="pasteModalOpen = true">
-          去粘贴正文（或直接 Ctrl+V）
+          {{ t('explore.reader.goToPaste') }}
         </button>
       </div>
       <div v-if="searchHits.length" class="er-hits-grid">
@@ -796,7 +811,7 @@ const selectionIsValidIpa = computed(() =>
         >
           <span class="er-hit-head">
             <span class="er-hit-title">{{ hit.title }}</span>
-            <span v-if="hit.recommended" class="er-hit-badge">标准词条</span>
+            <span v-if="hit.recommended" class="er-hit-badge">{{ t('explore.reader.recommendedBadge') }}</span>
           </span>
           <span class="er-hit-snippet muted">{{ hit.snippet }}</span>
         </button>
@@ -806,7 +821,7 @@ const selectionIsValidIpa = computed(() =>
           class="btn xs er-hits-toggle"
           @click="showAllHits = !showAllHits"
         >
-          {{ showAllHits ? '收起多余词条' : `展开其余 ${searchHits.length - INITIAL_HIT_LIMIT} 条` }}
+          {{ showAllHits ? t('explore.reader.collapseExtraHits') : t('explore.reader.expandExtraHits', { count: searchHits.length - INITIAL_HIT_LIMIT }) }}
         </button>
       </div>
     </section>
@@ -832,8 +847,8 @@ const selectionIsValidIpa = computed(() =>
             v-model="inDocSearch"
             class="inp er-indoc-inp"
             type="text"
-            placeholder="文内 / 表内筛选…"
-            aria-label="筛选当前文档内容"
+            :placeholder="t('explore.reader.inDocSearchPlaceholder')"
+            :aria-label="t('explore.reader.inDocSearchAria')"
           >
           <button
             type="button"
@@ -841,7 +856,7 @@ const selectionIsValidIpa = computed(() =>
             :class="{ active: onlyIpaBlocks }"
             @click="onlyIpaBlocks = !onlyIpaBlocks"
           >
-            {{ activeDoc.format === 'table' ? '仅看含音标行' : activeDoc.format === 'pdf' ? '仅看含音标页' : '仅看含音标段落' }}
+            {{ activeDoc.format === 'table' ? t('explore.reader.onlyIpaRows') : activeDoc.format === 'pdf' ? t('explore.reader.onlyIpaPages') : t('explore.reader.onlyIpaParagraphs') }}
           </button>
           <button
             v-if="activeDoc.url"
@@ -849,7 +864,7 @@ const selectionIsValidIpa = computed(() =>
             class="btn xs"
             @click="openExternalUrlSafe(activeDoc.url)"
           >
-            原文链接 ↗
+            {{ t('explore.reader.sourceLink') }}
           </button>
         </div>
       </div>
@@ -858,7 +873,7 @@ const selectionIsValidIpa = computed(() =>
       <div v-if="isWiktionaryDoc || activeDoc.warnings?.length" class="er-warn-list">
         <div v-if="isWiktionaryDoc" class="er-banner is-warn" role="note">
           <IconSvg name="info" :size="13" />
-          <span>记音提示：维基词典中的 /IPA/ 多为宽式音位记音，与严式记音可能存在差异（例如英语常写作 /r/ 而严式应为 [ɹ]）。点击音标试听后，可在右侧「声道与韵律」面板直接修改为严式音标或送入语音合成精调。</span>
+          <span>{{ t('explore.reader.wiktionaryNotice') }}</span>
         </div>
         <div v-for="(warn, i) in activeDoc.warnings" :key="i" class="er-banner is-warn" role="status">
           <IconSvg name="alert" :size="13" />
@@ -868,7 +883,7 @@ const selectionIsValidIpa = computed(() =>
 
       <!-- PDF Page Navigation Bar -->
       <div v-if="activeDoc.format === 'pdf' && activeDoc.pdfMeta" class="er-sub-bar">
-        <span>共 {{ activeDoc.pdfMeta.extractedPages }} 页（筛选后 {{ visiblePdfPages.length }} 页）</span>
+        <span>{{ t('explore.reader.pdfPageSummary', { total: activeDoc.pdfMeta.extractedPages, visible: visiblePdfPages.length }) }}</span>
         <div class="er-pager-btns">
           <button
             type="button"
@@ -879,9 +894,9 @@ const selectionIsValidIpa = computed(() =>
               if (curIdx > 0) pdfPageNum = visiblePdfPages[curIdx - 1].pageNumber;
             }"
           >
-            上一页
+            {{ t('explore.reader.prevPage') }}
           </button>
-          <span class="mono">第 {{ activePdfPageBlock?.pageNumber ?? 1 }} 页</span>
+          <span class="mono">{{ t('explore.reader.pdfPageNum', { page: activePdfPageBlock?.pageNumber ?? 1 }) }}</span>
           <button
             type="button"
             class="btn xs"
@@ -891,7 +906,7 @@ const selectionIsValidIpa = computed(() =>
               if (curIdx >= 0 && curIdx + 1 < visiblePdfPages.length) pdfPageNum = visiblePdfPages[curIdx + 1].pageNumber;
             }"
           >
-            下一页
+            {{ t('explore.reader.nextPage') }}
           </button>
         </div>
       </div>
@@ -943,10 +958,10 @@ const selectionIsValidIpa = computed(() =>
                         class="btn xs er-col-ipa-pill"
                         :class="{ active: activeIpaCols.has(colIdx) }"
                         :aria-pressed="activeIpaCols.has(colIdx)"
-                        :title="activeIpaCols.has(colIdx) ? '点击取消整列裸音标自动转按钮' : '点击将该列整列裸音标批量转为可试听按钮'"
+                        :title="activeIpaCols.has(colIdx) ? t('explore.reader.colIpaDisableTitle') : t('explore.reader.colIpaEnableTitle')"
                         @click.stop="toggleColumnIpa(colIdx)"
                       >
-                        音标列
+                        {{ t('explore.reader.colIpaPill') }}
                       </button>
                     </div>
                   </th>
@@ -965,10 +980,10 @@ const selectionIsValidIpa = computed(() =>
           </div>
 
           <div v-if="totalTablePages > 1" class="er-sub-bar">
-            <span>共 {{ filteredTableRows.length }} 行 · 第 {{ tablePageIndex + 1 }} / {{ totalTablePages }} 页</span>
+            <span>{{ t('explore.reader.tablePageSummary', { rows: filteredTableRows.length, page: tablePageIndex + 1, total: totalTablePages }) }}</span>
             <div class="er-pager-btns">
-              <button type="button" class="btn xs" :disabled="tablePageIndex <= 0" @click="tablePageIndex--">上一页</button>
-              <button type="button" class="btn xs" :disabled="tablePageIndex >= totalTablePages - 1" @click="tablePageIndex++">下一页</button>
+              <button type="button" class="btn xs" :disabled="tablePageIndex <= 0" @click="tablePageIndex--">{{ t('explore.reader.prevPage') }}</button>
+              <button type="button" class="btn xs" :disabled="tablePageIndex >= totalTablePages - 1" @click="tablePageIndex++">{{ t('explore.reader.nextPage') }}</button>
             </div>
           </div>
         </div>
@@ -986,7 +1001,7 @@ const selectionIsValidIpa = computed(() =>
             v-model="floatingSel.ipa"
             class="inp ipa er-sel-ipa-inp"
             type="text"
-            aria-label="编辑选中音标后再转换试听"
+            :aria-label="t('explore.reader.selIpaAria')"
             @keydown.enter.prevent="convertSelectionToIpaMark"
           >
           <button
@@ -995,16 +1010,16 @@ const selectionIsValidIpa = computed(() =>
             :disabled="!selectionIsValidIpa"
             @click="convertSelectionToIpaMark"
           >
-            转为音标按钮并试听
+            {{ t('explore.reader.selConvertBtn') }}
           </button>
           <button
             type="button"
             class="btn xs"
             @click="askAiForSelection(floatingSel.text)"
           >
-            问 AI
+            {{ t('explore.reader.selAskAiBtn') }}
           </button>
-          <span v-if="!selectionIsValidIpa" class="er-sel-hint">请微调为有效 IPA</span>
+          <span v-if="!selectionIsValidIpa" class="er-sel-hint">{{ t('explore.reader.selInvalidHint') }}</span>
         </div>
 
         <!-- Right-Click Context Menu for IPA Buttons -->
@@ -1021,21 +1036,21 @@ const selectionIsValidIpa = computed(() =>
             class="btn xs"
             @click="() => { emit('select-ipa', { ipa: contextMenu!.ipa, label: contextMenu!.label }); contextMenu = null; }"
           >
-            右侧试听与调韵律
+            {{ t('explore.reader.ctxAudition') }}
           </button>
           <button
             type="button"
             class="btn xs"
             @click="() => { emit('pin-ab', { side: 'A', ipa: contextMenu!.ipa, label: contextMenu!.label }); contextMenu = null; }"
           >
-            设为对比音 A
+            {{ t('explore.reader.ctxPinA') }}
           </button>
           <button
             type="button"
             class="btn xs"
             @click="() => { emit('pin-ab', { side: 'B', ipa: contextMenu!.ipa, label: contextMenu!.label }); contextMenu = null; }"
           >
-            设为对比音 B
+            {{ t('explore.reader.ctxPinB') }}
           </button>
           <button
             v-if="contextMenu.markId"
@@ -1043,7 +1058,7 @@ const selectionIsValidIpa = computed(() =>
             class="btn xs danger"
             @click="() => { removeCustomMarkById(contextMenu!.markId!); contextMenu = null; }"
           >
-            撤销手动音标按钮
+            {{ t('explore.reader.ctxRemoveMark') }}
           </button>
         </div>
       </div>
@@ -1054,8 +1069,8 @@ const selectionIsValidIpa = computed(() =>
       <div v-if="pasteModalOpen" class="export-modal-mask er-paste-mask" @click.self="pasteModalOpen = false">
         <div class="export-modal-card er-paste-card">
           <div class="er-paste-head">
-            <strong>粘贴文章或 Markdown / HTML 段落</strong>
-            <button type="button" class="btn xs icon-only" aria-label="关闭粘贴框" @click="pasteModalOpen = false">
+            <strong>{{ t('explore.reader.pasteModalTitle') }}</strong>
+            <button type="button" class="btn xs icon-only" :aria-label="t('explore.reader.pasteModalCloseAria')" @click="pasteModalOpen = false">
               <IconSvg name="close" :size="14" />
             </button>
           </div>
@@ -1063,18 +1078,18 @@ const selectionIsValidIpa = computed(() =>
             v-model="pasteTitle"
             class="inp"
             type="text"
-            placeholder="标题（选填）"
+            :placeholder="t('explore.reader.pasteTitlePlaceholder')"
           >
           <textarea
             v-model="pasteBody"
             class="inp er-paste-area"
             rows="10"
-            placeholder="将论文、词典词条、网页选段或方言材料粘贴到这里；带 [IPA] 与 /IPA/ 将自动生成可试听按钮。"
+            :placeholder="t('explore.reader.pasteBodyPlaceholder')"
           />
           <div class="er-paste-foot">
-            <span class="muted">提示：不打开弹窗时也可直接在阅读区按 Ctrl+V 粘贴</span>
+            <span class="muted">{{ t('explore.reader.pasteFootHint') }}</span>
             <button type="button" class="btn sm primary" :disabled="!pasteBody.trim()" @click="submitPasteModal">
-              载入并识别音标
+              {{ t('explore.reader.pasteSubmitBtn') }}
             </button>
           </div>
         </div>

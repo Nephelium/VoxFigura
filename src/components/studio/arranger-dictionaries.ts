@@ -44,6 +44,7 @@ import {
   type LexiconLang,
   type UserLexiconBook,
 } from '@/data/user-lexicon';
+import { t } from '@/i18n';
 
 export { isMcpHistoricalBook };
 
@@ -81,9 +82,11 @@ function defaultMandarinStandard(): MappingStandard {
 
 function formatMandarinShortLabel(std: MappingStandard): string {
   if (std.startsWith('Standard Chinese')) {
-    return std.endsWith('严') ? '国标严' : '国标宽';
+    return std.endsWith('严') ? t('studio.dict.stdNationalNarrow') : t('studio.dict.stdNationalBroad');
   }
-  return std.replace(/^UntPhesoca([宽严])$/u, 'UntPhesoca $1式');
+  if (std === 'UntPhesoca宽') return t('studio.dict.stdUntBroad');
+  if (std === 'UntPhesoca严') return t('studio.dict.stdUntNarrow');
+  return std;
 }
 
 function formatMandarinFullName(std: MappingStandard): string {
@@ -157,8 +160,8 @@ export function resolveArrangerDictionary(
       return {
         id: BUILTIN_FULL_CANTONESE_ID,
         kind: 'cantonese',
-        shortLabel: '完整粤拼',
-        name: '粤语 · 完整粤拼词典',
+        shortLabel: t('studio.dict.yueShort'),
+        name: t('studio.dict.yueFull'),
         impliedPrimaryLang: 'yue',
         mandarinStandard: fallbackStd,
         historicalScheme: null,
@@ -202,7 +205,7 @@ export function resolveArrangerDictionary(
         id: book.id,
         kind: 'personal',
         shortLabel: book.sourceMeta?.shortName || book.name,
-        name: book.sourceMeta?.provider === 'mcpdict' ? book.name : `个人词典 · ${book.name}`,
+        name: book.sourceMeta?.provider === 'mcpdict' ? book.name : t('studio.dict.personalName', { name: book.name }),
         impliedPrimaryLang: isStandaloneLtc ? 'ltc' : isStandaloneSinitic ? 'zh' : (book.baseDictionaryId ? base?.impliedPrimaryLang : undefined),
         mandarinStandard: base?.mandarinStandard ?? fallbackStd,
         historicalScheme: base?.historicalScheme ?? null,
@@ -219,8 +222,8 @@ export function resolveArrangerDictionary(
       return {
         id: 'english',
         kind: 'english',
-        shortLabel: '英语 CMUdict',
-        name: '英语 · CMUdict',
+        shortLabel: t('studio.dict.enShort'),
+        name: t('studio.dict.enFull'),
         impliedPrimaryLang: 'en',
         mandarinStandard: fallbackStd,
         historicalScheme: null,
@@ -234,8 +237,8 @@ export function resolveArrangerDictionary(
       return {
         id: 'japanese',
         kind: 'japanese',
-        shortLabel: '日语 MFA',
-        name: '日语 · MFA 词典',
+        shortLabel: t('studio.dict.jaMfaShort'),
+        name: t('studio.dict.jaMfaFull'),
         impliedPrimaryLang: 'ja',
         mandarinStandard: fallbackStd,
         historicalScheme: null,
@@ -249,8 +252,8 @@ export function resolveArrangerDictionary(
       return {
         id: 'kana',
         kind: 'kana',
-        shortLabel: '日语假名',
-        name: '日语 · 标准假名',
+        shortLabel: t('studio.dict.jaKanaShort'),
+        name: t('studio.dict.jaKanaFull'),
         impliedPrimaryLang: 'ja',
         mandarinStandard: fallbackStd,
         historicalScheme: null,
@@ -264,8 +267,8 @@ export function resolveArrangerDictionary(
       return {
         id: BUILTIN_KOREAN_ID,
         kind: 'korean',
-        shortLabel: '韩语 MFA',
-        name: '韩语 · MFA 严式词典',
+        shortLabel: t('studio.dict.koMfaShort'),
+        name: t('studio.dict.koMfaFull'),
         impliedPrimaryLang: 'ko',
         mandarinStandard: fallbackStd,
         historicalScheme: null,
@@ -345,29 +348,29 @@ export function buildArrangerDialectOptions(): SelectOption<string>[] {
     ...pinnedMcpBooks.map((book): SelectOption<string> => ({
       value: book.id,
       label: `${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: '已固定 · 汉字音典方言',
+      group: t('studio.dict.group.pinnedMcp'),
       keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
     })),
     ...SINITIC_DIALECT_SCHEMES.filter((scheme) => !scheme.catalogOnly && !isDictionarySuperseded(scheme.dictId)).map((scheme): SelectOption<string> => ({
       value: scheme.dictId,
       label: scheme.name,
-      group: '内置方言词典',
+      group: t('studio.dict.group.builtinDialect'),
       keywords: scheme.defaultAliases.join(' '),
     })),
     {
       value: BUILTIN_FULL_CANTONESE_ID,
-      label: '粤语 · 完整粤拼词典',
-      group: '粤语与自定义方言',
+      label: t('studio.dict.yueFull'),
+      group: t('studio.dict.group.yueAndCustom'),
     },
     ...savedDialects.value.map((pack): SelectOption<string> => ({
       value: pack.id,
-      label: `方言 · ${pack.name}`,
-      group: '粤语与自定义方言',
+      label: t('studio.dict.dialectItem', { name: pack.name }),
+      group: t('studio.dict.group.yueAndCustom'),
     })),
     ...otherDialectBooks.map((book): SelectOption<string> => ({
       value: book.id,
-      label: `外挂 / 方言 · ${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: '导入 / 外挂方言词典',
+      label: t('studio.dict.extDialectItem', { name: book.name, count: userLexiconBookEntryCount(book) }),
+      group: t('studio.dict.group.externalDialect'),
       keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
     })),
   ];
@@ -390,7 +393,7 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
     pinnedOptions.push({
       value: normalizedValue,
       label,
-      group: '常用 / 已固定',
+      group: t('studio.dict.group.pinned'),
       keywords: info.keywords,
     });
   }
@@ -402,11 +405,12 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
     (b) => !pinnedValues.has(b.id) && isStandaloneExternalBook(b),
   );
 
+  const foreignGroup = t('studio.dict.group.foreign');
   const foreignOptions: SelectOption<string>[] = [
-    { value: 'english', label: '英语 · CMUdict', group: '外语内置词典' },
-    { value: 'japanese', label: '日语 · MFA 词典', group: '外语内置词典' },
-    { value: 'kana', label: '日语 · 标准假名', group: '外语内置词典' },
-    { value: BUILTIN_KOREAN_ID, label: '韩语 · MFA 严式词典', group: '外语内置词典' },
+    { value: 'english', label: t('studio.dict.enFull'), group: foreignGroup },
+    { value: 'japanese', label: t('studio.dict.jaMfaFull'), group: foreignGroup },
+    { value: 'kana', label: t('studio.dict.jaKanaFull'), group: foreignGroup },
+    { value: BUILTIN_KOREAN_ID, label: t('studio.dict.koMfaFull'), group: foreignGroup },
   ];
 
   return [
@@ -416,14 +420,14 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
       .map((std): SelectOption<string> => ({
         value: std,
         label: mandarinLabelByStd.get(std) ?? std,
-        group: '普通话',
+        group: t('studio.dict.group.mandarin'),
       })),
     ...HISTORICAL_CHINESE_SCHEMES
       .filter((scheme) => !isDictionarySuperseded(scheme.dictId) && !pinnedValues.has(scheme.dictId))
       .map((scheme): SelectOption<string> => ({
         value: scheme.dictId,
         label: scheme.name,
-        group: '古汉语拟音（上古至近代）',
+        group: t('studio.dict.group.historical'),
         keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
       })),
     ...SINITIC_DIALECT_SCHEMES
@@ -431,31 +435,31 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
       .map((scheme): SelectOption<string> => ({
         value: scheme.dictId,
         label: scheme.name,
-        group: '内置方言词典',
+        group: t('studio.dict.group.builtinDialect'),
         keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')}`,
       })),
     ...(pinnedValues.has(BUILTIN_FULL_CANTONESE_ID) ? [] : [{
       value: BUILTIN_FULL_CANTONESE_ID,
-      label: '粤语 · 完整粤拼词典',
-      group: '粤语与方言',
+      label: t('studio.dict.yueFull'),
+      group: t('studio.dict.group.yueAndDialect'),
     } satisfies SelectOption<string>]),
     ...savedDialects.value
       .filter((pack) => !pinnedValues.has(pack.id))
       .map((pack): SelectOption<string> => ({
         value: pack.id,
-        label: `方言 · ${pack.name}`,
-        group: '粤语与方言',
+        label: t('studio.dict.dialectItem', { name: pack.name }),
+        group: t('studio.dict.group.yueAndDialect'),
       })),
     ...unpinnedPersonalBooks.map((book): SelectOption<string> => ({
       value: book.id,
       label: `${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: '个人自定义词典',
+      group: t('studio.dict.group.personal'),
       keywords: (book.callAliases ?? []).join(' '),
     })),
     ...unpinnedExternalBooks.map((book): SelectOption<string> => ({
       value: book.id,
       label: `${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: '外挂 / 导入词典',
+      group: t('studio.dict.group.external'),
       keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
     })),
     ...foreignOptions.filter((opt) => !pinnedValues.has(opt.value)),

@@ -1,3 +1,4 @@
 #!/usr/bin/env sh
 set -e
-exec node scripts/check-git-publish-guard.mjs --push "$@"
+node scripts/check-git-publish-guard.mjs --push "$@"
+exec node scripts/check-i18n.mjs

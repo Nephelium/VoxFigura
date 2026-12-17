@@ -245,9 +245,12 @@ describe('声学元音图 50 Hz 动态共振峰插值与波形条直点即播', 
     expect(timelineVue).not.toContain("@click=\"emit('source', 'reconstruction')\"");
 
     const ipaView = readFileSync('src/components/research/IpaPlusView.vue', 'utf8');
+    const zhResearch = readFileSync('src/i18n/locales/zh-CN/research.ts', 'utf8');
     expect(ipaView).toContain('@source="playRecordingSource"');
     expect(ipaView).toContain('referenceMode.value = restingReferenceMode()');
     expect(ipaView).not.toContain('>声道重建录音<');
-    expect(ipaView).toContain("synthesized_trill ? '合成示范音' : '原录音'");
+    expect(ipaView).toContain("synthesized_trill ? t('research.ipa.audio.synthDemo') : t('research.ipa.audio.orig')");
+    expect(zhResearch).toContain('"research.ipa.audio.synthDemo": "合成示范音"');
+    expect(zhResearch).toContain('"research.ipa.audio.orig": "原录音"');
   });
 });

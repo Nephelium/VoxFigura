@@ -2,6 +2,7 @@ import type { Clip, VcProject, VisualLayerKeyframe } from '@vocalcut/core';
 import { readStageGainPoints, type StageGainPoint } from './stage-gain';
 import { instruments, type Instrument } from './instrument-voices';
 import type { InstrumentRegion } from './arranger-audio';
+import { t } from '@/i18n';
 
 export type StageAudioTrack = `a${number}`;
 export type StageVisualTrack = 'v0' | 'v1' | 'v2' | 'v3';
@@ -205,12 +206,12 @@ function defaultTimeline(project: VcProject, clipId: string): NleClip[] {
       startSmp: phrase.start_smp, endSmp: phrase.end_smp, sourceStartSmp: usesPhrase ? phrase.start_smp : 0,
     });
   }
-  if (stageLayer(project, 'v3')) add('v3', phrase.source?.lyrics || '字幕');
+  if (stageLayer(project, 'v3')) add('v3', phrase.source?.lyrics || t('studio.nle.subtitleDefault'));
   const sprite = stageLayer(project, 'v2')?.asset_id;
-  if (sprite && project.assets[sprite]) add('v2', project.assets[sprite].path.split('/').pop() || '图像', sprite);
-  if (stageLayer(project, 'v1')) add('v1', '声道构型 · ' + (project.voices[phrase.voice_id ?? '']?.speaker ?? 'VTL'));
-  if (stageLayer(project, 'v0')) add('v0', '背景底色');
-  add('a1', '主声部 · 音素序列');
+  if (sprite && project.assets[sprite]) add('v2', project.assets[sprite].path.split('/').pop() || t('studio.nle.imageDefault'), sprite);
+  if (stageLayer(project, 'v1')) add('v1', t('studio.nle.tractClipPrefix', { speaker: project.voices[phrase.voice_id ?? '']?.speaker ?? 'VTL' }));
+  if (stageLayer(project, 'v0')) add('v0', t('studio.nle.bgMatte'));
+  add('a1', t('studio.nle.leadPhonemeSeq'));
   return result;
 }
 
@@ -249,9 +250,9 @@ export function canRemoveStageAudioTrack(
 
 export function stageAudioSettings(project: VcProject): StageAudioTrackSettings[] {
   const defaults: StageAudioTrackSettings[] = [
-    { id: 'a1', name: project.id.startsWith('duet_') ? '左声部' : '主声部', gain: 1, muted: false },
-    { id: 'a2', name: project.id.startsWith('duet_') ? '右声部' : '声部 2', gain: 1, muted: false },
-    { id: 'a3', name: '伴奏', gain: 1, muted: false },
+    { id: 'a1', name: project.id.startsWith('duet_') ? t('studio.nle.leftVoice') : t('studio.nle.leadVoice'), gain: 1, muted: false },
+    { id: 'a2', name: project.id.startsWith('duet_') ? t('studio.nle.rightVoice') : t('studio.nle.voiceNumber', { n: 2 }), gain: 1, muted: false },
+    { id: 'a3', name: t('studio.nle.accompaniment'), gain: 1, muted: false },
   ];
   const all = new Map(defaults.map(track => [track.id, track]));
   for (const key of stageLayer(project, 'v0')?.keys?.nle_audio_tracks ?? []) {
@@ -283,7 +284,7 @@ export function stageAudioTrackKeys(
   const activeSet = new Set(tracks.map(t => t.id));
   const tombstones: StageAudioTrackSettings[] = removedIds
     .filter(id => !activeSet.has(id) && id === 'a2')
-    .map(id => ({ id, name: '声部 2', gain: 1, muted: false, removed: true }));
+    .map(id => ({ id, name: t('studio.nle.voiceNumber', { n: 2 }), gain: 1, muted: false, removed: true }));
   return [...tracks, ...tombstones].map(track => ({ t_smp: 0, frame: JSON.stringify(track) }));
 }
 

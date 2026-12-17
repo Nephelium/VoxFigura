@@ -14,6 +14,7 @@ import { isStageVocalTrack, readTimeline, stageAudioSettings, stageLayer, timeli
 import { placementCollision } from '@/components/studio/nle-edit';
 import { voiceCompanionClips } from '@/components/studio/stage-voice-clips';
 import { mediaUrl, sessionMedia } from '@/components/studio/studio-media';
+import { t } from '@/i18n';
 
 export type ToolArgs = Record<string, unknown>;
 export interface ToolContext {
@@ -35,7 +36,7 @@ export function resolveActiveClipId(store: WorkbenchStore, project: VcProject): 
 const clipOf = ({ store, project }: ToolContext, id?: unknown) => {
   const clipId = id === undefined ? resolveActiveClipId(store, project) : String(id);
   const clip = Object.hasOwn(project.clips, clipId) ? project.clips[clipId] : undefined;
-  if (!clip) throw new Error('指定片段不存在');
+  if (!clip) throw new Error(t('ai.tool.clipNotFound'));
   return clip;
 };
 
@@ -59,20 +60,20 @@ function clipPhones(context: ToolContext, clipId?: unknown): Phone[] {
 function phoneById(context: ToolContext, phoneId?: unknown, clipId?: unknown): Phone {
   const targetClipId = clipId === undefined ? context.store.activeClipId.value : String(clipId);
   if (targetClipId !== context.store.activeClipId.value) {
-    throw new Error('发声态属于当前标注片段，请先切换到对应片段再操作');
+    throw new Error(t('ai.tool.phonationActiveClipOnly'));
   }
   const phones = clipPhones(context, targetClipId);
   if (typeof phoneId === 'string') {
     const phone = phones.find(item => item.segment.id === phoneId);
     if (phone) return phone;
-    throw new Error('指定音素不在目标片段中，请先查询音素 ID');
+    throw new Error(t('ai.tool.phonemeNotInClip'));
   }
   const selected = phones.filter(item => context.store.selectedPhonemeIds.value.includes(item.segment.id));
   if (selected.length === 1) return selected[0];
-  if (selected.length > 1) throw new Error('选中了多个音素，请通过音素 ID 指定一个');
+  if (selected.length > 1) throw new Error(t('ai.tool.multiplePhonemesSelected'));
   const atPlayhead = phones.find(phone => phone.start <= context.playheadSmp && context.playheadSmp < phone.end);
   if (atPlayhead && clipId === undefined) return atPlayhead;
-  throw new Error('请在标注页选中音素，或通过音素 ID 指定一个');
+  throw new Error(t('ai.tool.selectOrSpecifyPhoneme'));
 }
 
 function anchorsOf(project: VcProject): PhonationAnchor[] {
@@ -89,7 +90,7 @@ function phoneInformation(phone: Phone, anchors: PhonationAnchor[]) {
   return {
     id: phone.segment.id, syllable_id: phone.syllable.id, text: phone.syllable.text, ipa: phone.segment.ipa,
     role: phone.segment.role, start_ms: samplesToMs(phone.start), end_ms: samplesToMs(phone.end),
-    phonation: { start: current ? voice(current) : '默认常态浊声', changes: anchors.filter(a =>
+    phonation: { start: current ? voice(current) : t('ai.tool.defaultModal'), changes: anchors.filter(a =>
       a.t_smp > phone.start && a.t_smp < phone.end).slice(0, 8).map(voice) },
   };
 }
@@ -116,7 +117,7 @@ export function readPhones(args: ToolArgs, context: ToolContext) {
 
 export function readVoqs(args: ToolArgs) {
   const profile = args.symbol === undefined ? undefined : voqsProfile(String(args.symbol));
-  if (args.symbol !== undefined && !profile) throw new Error('该 VoQS 符号没有可用实录');
+  if (args.symbol !== undefined && !profile) throw new Error(t('ai.tool.voqsNoTakes'));
   return (profile ? [profile] : VOQS_PROFILES).map(p => ({
     symbol: p.symbol, name: p.label, takes: profile
       ? p.takes.slice(0, 20).map(t => ({ id: t.id, t_s: t.t_s, tagged: t.tagged }))
@@ -128,25 +129,25 @@ function phoneSpan(phone: Phone, args: ToolArgs) {
   const { start, end } = phone;
   const length = end - start;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || length < 1) {
-    throw new Error('音素时间范围无效');
+    throw new Error(t('ai.tool.invalidPhonemeRange'));
   }
   const half = Math.floor(length / 2);
   const hasOffsets = args.from_ms !== undefined || args.to_ms !== undefined;
   const part = args.part ?? (hasOffsets ? 'relative_ms' : 'all');
-  if (hasOffsets && part !== 'relative_ms') throw new Error('请使用音素相对毫秒区间，或只指定半段');
+  if (hasOffsets && part !== 'relative_ms') throw new Error(t('ai.tool.relativeMsOrHalf'));
   if (part === 'first_half') {
-    if (half < 1) throw new Error('该音素太短，无法分成两段');
+    if (half < 1) throw new Error(t('ai.tool.phonemeTooShort'));
     return { start, end: start + half };
   }
   if (part === 'second_half') {
-    if (half < 1) throw new Error('该音素太短，无法分成两段');
+    if (half < 1) throw new Error(t('ai.tool.phonemeTooShort'));
     return { start: start + half, end };
   }
   if (part === 'relative_ms') {
-    if (args.from_ms === undefined || args.to_ms === undefined) throw new Error('指定音素内区间时需要 from_ms 和 to_ms');
+    if (args.from_ms === undefined || args.to_ms === undefined) throw new Error(t('ai.tool.needFromToMs'));
     const a = Number(args.from_ms), b = Number(args.to_ms);
     const lower = start + msToSamples(a), upper = start + msToSamples(b);
-    if (a < 0 || b > samplesToMs(length) || upper <= lower || upper > end) throw new Error('指定区间须落在音素时长内');
+    if (a < 0 || b > samplesToMs(length) || upper <= lower || upper > end) throw new Error(t('ai.tool.spanOutOfPhoneme'));
     return { start: lower, end: upper };
   }
   return { start, end };
@@ -173,7 +174,7 @@ function setPhonation(
   anchors.push(newAnchor(start, next, target.syllable.id));
   const restore = activePhonationAnchorAt(original, end);
   if (restore?.t_smp !== end) anchors.push(newAnchor(end, voiceShape(restore), restore?.syllable_id));
-  const beforeLabel = before ? voqsAnchorLabel(before) : '默认常态浊声';
+  const beforeLabel = before ? voqsAnchorLabel(before) : t('ai.tool.defaultModal');
   const afterLabel = voqsAnchorLabel(next) + (next.voqs ? ` · ${next.voqs.source_id}` : '') + (sourceLabel ? ` · ${sourceLabel}` : '');
   return {
     type: 'phonation.set_anchors',
@@ -187,9 +188,9 @@ function setPhonation(
 export function setRecordedVoqs(args: ToolArgs, context: ToolContext) {
   const target = phoneById(context, args.phoneme_id, args.clip_id);
   const profile = voqsProfile(String(args.symbol));
-  if (!profile?.takes.length) throw new Error('该 VoQS 符号没有可用实录，请先查询实录库');
+  if (!profile?.takes.length) throw new Error(t('ai.tool.voqsNoTakesCheck'));
   const take = args.take_id === undefined ? profile.takes[0] : profile.takes.find(t => t.id === args.take_id);
-  if (!take) throw new Error('指定录音 ID 不属于这个 VoQS 符号');
+  if (!take) throw new Error(t('ai.tool.voqsTakeMismatch'));
   return setPhonation(target, args, context, () => voqsAnchorPatch(profile, take));
 }
 
@@ -198,9 +199,9 @@ export function copyPhonation(args: ToolArgs, context: ToolContext) {
   const source = phoneById(context, args.source_phoneme_id, args.source_clip_id ?? args.clip_id);
   const duration = source.end - source.start;
   const offset = args.source_at_ms === undefined ? Math.floor(duration / 2) : msToSamples(Number(args.source_at_ms));
-  if (offset < 0 || offset >= duration) throw new Error('来源取样时刻须位于来源音素内');
+  if (offset < 0 || offset >= duration) throw new Error(t('ai.tool.sourceOffsetOutOfRange'));
   return setPhonation(target, args, context, anchors => voiceShape(activePhonationAnchorAt(anchors, source.start + offset)),
-    `来自 ${source.syllable.text} [${source.segment.ipa}] 的 ${samplesToMs(offset).toFixed(1)} ms`);
+    t('ai.tool.copiedFrom', { text: source.syllable.text, ipa: source.segment.ipa, ms: samplesToMs(offset).toFixed(1) }));
 }
 
 const baseName = (path: string) => path.split(/[\\/]/u).at(-1) ?? '';
@@ -235,7 +236,7 @@ export function readAssets(args: ToolArgs, context: ToolContext) {
 export function readScore(args: ToolArgs, context: ToolContext) {
   const id = String(args.asset_id);
   const text = textOfScore(context, id);
-  if (!text) throw new Error('工程内无可读的这份简谱，请先导入或重新关联');
+  if (!text) throw new Error(t('ai.tool.scoreUnreadable'));
   const offset = Number(args.offset ?? 0);
   return { id, offset, text: text.slice(offset, offset + 3000), more: offset + 3000 < text.length };
 }
@@ -267,13 +268,13 @@ export async function resolveClipSyllableRows(
 export async function compileScore(args: ToolArgs, context: ToolContext): Promise<WorkbenchCommand> {
   const existing = clipOf(context, args.clip_id);
   if (existing.kind !== 'phrase' || existing.active_variant === 'original' || existing.active_variant === 'inversion') {
-    throw new Error('请选择合成乐句作为编曲目标，原始录音或反演片段只能在剪辑页作为素材使用');
+    throw new Error(t('ai.tool.phraseTargetOnly'));
   }
-  if ((args.score === undefined) === (args.asset_id === undefined)) throw new Error('请分别用 score 或 asset_id 指定唯一简谱来源');
+  if ((args.score === undefined) === (args.asset_id === undefined)) throw new Error(t('ai.tool.scoreOrAssetExclusive'));
   const score = (typeof args.score === 'string' ? args.score : textOfScore(context, String(args.asset_id)))?.trim();
-  if (!score || score.length > 3000) throw new Error('简谱为空、尚未关联，或超过 3000 字符');
+  if (!score || score.length > 3000) throw new Error(t('ai.tool.scoreEmptyOrTooLong'));
   const tonic = (args.tonic ?? existing.source?.score_tonic ?? 'C3') as SongTonic;
-  if (!Object.hasOwn(tonicMidi, tonic)) throw new Error('不支持该主音');
+  if (!Object.hasOwn(tonicMidi, tonic)) throw new Error(t('ai.tool.unsupportedTonic'));
   const notation: ScoreNotationId = isScoreNotationId(args.notation)
     ? args.notation
     : isScoreNotationId(existing.source?.score_notation)
@@ -294,14 +295,14 @@ export async function compileScore(args: ToolArgs, context: ToolContext): Promis
 
   const { lyrics, rows, language } = await resolveClipSyllableRows(existing, overrideLyrics);
   if (!lyrics) {
-    throw new Error('当前片段尚无歌词，请在 compile_score 中传入 lyrics 或使用带字写法（如 汉《[3]/ [2]/》）');
+    throw new Error(t('ai.tool.needLyricsOrInline'));
   }
   if (rows.length === 0 || rows.length > 240 || rows.some((row) => !row.ipa)) {
-    throw new Error('歌词需有 1–240 个可读音节。字典未覆盖时可粘贴方括号 IPA');
+    throw new Error(t('ai.tool.invalidSyllableCount'));
   }
   const viewed = timelineOfScore(score, tonic, bpm, true, origin, rows.length, notation, false);
   if (!viewed.ok) throw new Error(viewed.issue.message);
-  if (!Number.isSafeInteger(viewed.endSmp) || viewed.endSmp > SAMPLE_RATE_HZ * 3600) throw new Error('助手支持一小时内的简谱');
+  if (!Number.isSafeInteger(viewed.endSmp) || viewed.endSmp > SAMPLE_RATE_HZ * 3600) throw new Error(t('ai.tool.scoreDurationLimit'));
   const notes = viewed.notes.map((note) => ({ ...note, pressurePa: DEFAULT_BASE_PRESSURE_PA + note.dynamic * DYNAMIC_STEP_PA }));
   const speakerId = existing.voice_id ?? context.store.activeVoiceId.value;
   const speaker = context.project.voices[speakerId];
@@ -340,10 +341,10 @@ export function placeMedia(args: ToolArgs, context: ToolContext): WorkbenchComma
   const id = String(args.asset_id);
   const { project, store } = context;
   const asset = Object.hasOwn(project.assets, id) ? project.assets[id] : undefined;
-  if (!asset || !supportedMedia.includes(asset.kind)) throw new Error('请指定已导入的音频、图像或视频素材');
-  if (!mediaUrl(asset)) throw new Error('该素材尚未关联，请重新导入原文件');
+  if (!asset || !supportedMedia.includes(asset.kind)) throw new Error(t('ai.tool.mediaAssetRequired'));
+  if (!mediaUrl(asset)) throw new Error(t('ai.tool.assetUnlinked'));
   const layer = stageLayer(project, 'v0');
-  if (!layer) throw new Error('工程缺少背景图层，无法写入剪辑序列');
+  if (!layer) throw new Error(t('ai.tool.missingBgLayer'));
   const audioTracks = stageAudioSettings(project);
   const defaultVocalTrack = audioTracks.find(t => t.id === 'a2')?.id
     ?? audioTracks.find(t => isStageVocalTrack(t.id))?.id
@@ -352,21 +353,21 @@ export function placeMedia(args: ToolArgs, context: ToolContext): WorkbenchComma
   const start = args.at_ms === undefined ? context.playheadSmp : msToSamples(Number(args.at_ms));
   const duration = asset.duration_smp ?? Math.max(SAMPLE_RATE_HZ, store.durationSmp.value);
   const end = start + duration;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) throw new Error('无效的时间线位置或素材时长');
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) throw new Error(t('ai.tool.invalidTimelinePos'));
   const clips = readTimeline(project, resolveActiveClipId(store, project));
   const label = baseName(asset.path);
   const phrase = Object.values(project.clips).find(c => c.asset_id === id);
   const clip: NleClip = {
     id: crypto.randomUUID(), track, label, startSmp: start, endSmp: end, sourceStartSmp: 0, sourceLength: duration, assetId: id, phraseId: phrase?.id,
   };
-  if (clips.some(c => c.track === track && c.assetId === id && c.startSmp === start)) throw new Error('同一素材已排在该图层的同一时刻');
+  if (clips.some(c => c.track === track && c.assetId === id && c.startSmp === start)) throw new Error(t('ai.tool.duplicatePlacement'));
   const placed = [...clips, clip];
   if (isStageVocalTrack(track)) {
     const transfer = sessionMedia.get(id)?.transferred;
     placed.push(...voiceCompanionClips(clip, phrase, transfer?.frames ?? [], transfer?.rowsPa));
   }
   const collision = placementCollision(clips, placed);
-  if (collision) throw new Error(`与 ${collision.track.toUpperCase()} 的「${collision.label}」重叠，请换一个时间位置`);
+  if (collision) throw new Error(t('ai.tool.placementOverlap', { track: collision.track.toUpperCase(), label: collision.label }));
   return { type: 'visual.set_keys', payload: {
     layer_id: layer.id, keys: { nle_meta: timelineKeys(placed) },
     placement: { label, track, start_smp: start, end_smp: end },

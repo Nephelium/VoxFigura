@@ -15,7 +15,9 @@ import type { VcProject, VisualLayerKeyframe } from '@vocalcut/core';
 import { stageLayer } from './nle-timeline';
 import { clamp01, dampedImpact, dampedSettle, handheld, mulberry32, ramp } from './stage-motion';
 import { beatPulseAt, type StageBeatGrid } from './stage-beat-sync';
+import { t } from '@/i18n';
 import { FIGURA_COLORS, drawFiguraBackdrop } from './stage-figura';
+import { stageSansFont, stageSerifFont } from './stage-caption';
 
 export type StageLookId =
   | 'figura'
@@ -94,7 +96,7 @@ export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
   outro: 'none',
   outroSec: 1.5,
   outroTitle: 'VoxFigura',
-  outroSubtitle: '声道可见 · 声音可塑',
+  get outroSubtitle() { return t('studio.fx.defaultOutroSubtitle'); },
   lookTitle: '',
   lookSeal: '',
   pianoRoll: true,
@@ -105,46 +107,46 @@ export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
 };
 
 export const ROLL_KEY_LABEL_OPTIONS: ReadonlyArray<{ value: StageCinemaConfig['rollKeyLabel']; label: string }> = [
-  { value: 'note', label: '钢琴音名 (C4)' },
-  { value: 'jianpu', label: '简谱 (1 2 3)' },
-  { value: 'hz', label: '频率 (Hz)' },
-  { value: 'none', label: '不显示' },
+  { value: 'note', get label() { return t('studio.fx.rollKey.note'); } },
+  { value: 'jianpu', get label() { return t('studio.fx.rollKey.jianpu'); } },
+  { value: 'hz', get label() { return t('studio.fx.rollKey.hz'); } },
+  { value: 'none', get label() { return t('studio.fx.rollKey.none'); } },
 ];
 
 export const STAGE_LOOK_OPTIONS: ReadonlyArray<{ value: StageLookId; label: string }> = [
-  { value: 'figura', label: '声形海报 (Figura)' },
-  { value: 'default', label: '声学青灰' },
-  { value: 'midnight', label: '午夜冷蓝影棚 (Midnight)' },
-  { value: 'aurora', label: '极光冷青 (Aurora)' },
-  { value: 'ember', label: '余烬暖橙暗棚 (Ember)' },
-  { value: 'graphite', label: '石墨电影暗灰 (Graphite)' },
-  { value: 'lime', label: '高反差荧绿 (Lime)' },
-  { value: 'paper', label: '暖米胶片纸面 (Paper)' },
-  { value: 'porcelain', label: '瓷白展台 (Porcelain)' },
-  { value: 'sand', label: '暖沙海报 (Sand)' },
+  { value: 'figura', get label() { return t('studio.fx.look.figura'); } },
+  { value: 'default', get label() { return t('studio.fx.look.default'); } },
+  { value: 'midnight', get label() { return t('studio.fx.look.midnight'); } },
+  { value: 'aurora', get label() { return t('studio.fx.look.aurora'); } },
+  { value: 'ember', get label() { return t('studio.fx.look.ember'); } },
+  { value: 'graphite', get label() { return t('studio.fx.look.graphite'); } },
+  { value: 'lime', get label() { return t('studio.fx.look.lime'); } },
+  { value: 'paper', get label() { return t('studio.fx.look.paper'); } },
+  { value: 'porcelain', get label() { return t('studio.fx.look.porcelain'); } },
+  { value: 'sand', get label() { return t('studio.fx.look.sand'); } },
 ];
 
 export const CAMERA_PRESET_OPTIONS: ReadonlyArray<{ value: CameraPresetId; label: string }> = [
-  { value: 'none', label: '静态机位' },
-  { value: 'slow-push-in', label: '慢推压迫 (Slow Push-In)' },
-  { value: 'pull-back', label: '拉远孤立 (Pull-Back)' },
-  { value: 'dutch-roll-level', label: '斜角滚正 (Dutch Roll)' },
-  { value: 'crash-zoom', label: '急推回弹 (Crash Zoom)' },
-  { value: 'jump-cut-punch', label: '三级跳切推近 (Jump-Cut)' },
+  { value: 'none', get label() { return t('studio.fx.camera.none'); } },
+  { value: 'slow-push-in', get label() { return t('studio.fx.camera.slowPushIn'); } },
+  { value: 'pull-back', get label() { return t('studio.fx.camera.pullBack'); } },
+  { value: 'dutch-roll-level', get label() { return t('studio.fx.camera.dutchRoll'); } },
+  { value: 'crash-zoom', get label() { return t('studio.fx.camera.crashZoom'); } },
+  { value: 'jump-cut-punch', get label() { return t('studio.fx.camera.jumpCut'); } },
 ];
 
 export const RHYTHM_FX_OPTIONS: ReadonlyArray<{ value: RhythmFxId; label: string }> = [
-  { value: 'none', label: '关闭节拍特效' },
-  { value: 'beat-pump', label: '节拍脉冲缩放 (Beat Pump)' },
-  { value: 'strobe-black', label: '高能频闪黑帧 (Strobe)' },
-  { value: 'drop-slam', label: '落拍震屏冲击 (Drop Slam)' },
+  { value: 'none', get label() { return t('studio.fx.rhythm.none'); } },
+  { value: 'beat-pump', get label() { return t('studio.fx.rhythm.beatPump'); } },
+  { value: 'strobe-black', get label() { return t('studio.fx.rhythm.strobeBlack'); } },
+  { value: 'drop-slam', get label() { return t('studio.fx.rhythm.dropSlam'); } },
 ];
 
 export const OUTRO_PRESET_OPTIONS: ReadonlyArray<{ value: OutroPresetId; label: string }> = [
-  { value: 'none', label: '无片尾收尾' },
-  { value: 'fade-black', label: '电影渐暗收尾 (Fade Black)' },
-  { value: 'grain-condense', label: '颗粒凝聚定格 (Grain Condense)' },
-  { value: 'title-lockup', label: '蒙太奇字标落幕 (Title Lockup)' },
+  { value: 'none', get label() { return t('studio.fx.outro.none'); } },
+  { value: 'fade-black', get label() { return t('studio.fx.outro.fadeBlack'); } },
+  { value: 'grain-condense', get label() { return t('studio.fx.outro.grainCondense'); } },
+  { value: 'title-lockup', get label() { return t('studio.fx.outro.titleLockup'); } },
 ];
 
 export interface StageLookSpec {
@@ -540,14 +542,14 @@ export function drawStagePostPolish(
       // Main title
       if (config.outroTitle.trim()) {
         ctx.fillStyle = '#f8fafc';
-        ctx.font = '700 72px "VC Noto Serif SC","Noto Serif CJK SC","Microsoft YaHei",serif';
+        ctx.font = `700 72px ${stageSerifFont(config.outroTitle)}`;
         ctx.fillText(config.outroTitle.trim(), w / 2, h * 0.42 + settleY);
       }
 
       // Subtitle
       if (config.outroSubtitle.trim()) {
         ctx.fillStyle = '#cbd5e1';
-        ctx.font = '500 30px "VC Noto Serif SC","Noto Serif CJK SC","Microsoft YaHei",sans-serif';
+        ctx.font = `500 30px ${stageSansFont(config.outroSubtitle)}`;
         ctx.fillText(config.outroSubtitle.trim(), w / 2, h * 0.56 + settleY);
       }
       ctx.restore();

@@ -35,6 +35,7 @@ import {
   type VtlBatchContoursResponse,
 } from './tract-frame-packer';
 import type { AnnotationTrajectoryRequest } from './speech-plan';
+import { labT, setActiveLabLang, type LisaoLabLang } from './lab-i18n';
 
 import vtlBridge from '../../packages/model-adapters/src/browser-vtl-assets/bridge.py?raw';
 import ipa2tractBridge from '../data/browser-ipa2tract-bridge.py?raw';
@@ -92,6 +93,7 @@ export type LabPlannerVtlRequest =
       readonly id: number;
       readonly op: 'init';
       readonly appBase?: string;
+      readonly lang?: LisaoLabLang;
     }
   | {
       readonly id: number;
@@ -99,6 +101,7 @@ export type LabPlannerVtlRequest =
       readonly appBase?: string;
       readonly request: AnnotationTrajectoryRequest | Record<string, unknown>;
       readonly fps?: number;
+      readonly lang?: LisaoLabLang;
     };
 
 export type LabPlannerVtlResponse =
@@ -281,14 +284,17 @@ async function fetchVerifiedVtlNativePack(runtimeBaseUrl: string): Promise<Array
 
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`VTL 2.4 原生运行包下载失败（HTTP ${response.status}）：${url}`);
+    throw new Error(labT('errVtlDownload', { status: response.status, url }));
   }
   const buf = await response.arrayBuffer();
   const bytes = new Uint8Array(buf);
   const actual = await computeSha256Hex(bytes);
   if (actual !== VTL_NATIVE_DIGEST) {
     throw new Error(
-      `VTL 2.4 原生运行包 SHA-256 校验失败（期望 ${VTL_NATIVE_DIGEST.slice(0, 12)}…，实际 ${actual.slice(0, 12)}…）`,
+      labT('errVtlSha', {
+        expected: VTL_NATIVE_DIGEST.slice(0, 12),
+        actual: actual.slice(0, 12),
+      }),
     );
   }
 
@@ -325,7 +331,7 @@ async function loadPyodideScientificPackages(py: PyodideRuntime): Promise<void> 
     } catch (error) {
       if (attempt === 1) {
         throw new Error(
-          `Pyodide 科学计算库（numpy/scipy）初始化失败：${errors.join(' / ') || String(error)}`,
+          labT('errPyodideInit', { detail: errors.join(' / ') || String(error) }),
           { cause: error },
         );
       }
@@ -337,7 +343,7 @@ function createRunModelBridge(sessions: Map<string, InferenceSession>) {
   return async (name: string, namesJson: string, inputsJson: string): Promise<string> => {
     const session = sessions.get(name);
     if (!session) {
-      throw new Error(`未初始化的 ONNX 会话：${name}`);
+      throw new Error(labT('errOnnxSession', { name }));
     }
     const outputNames = JSON.parse(namesJson) as string[];
     const wire = JSON.parse(inputsJson) as Record<string, WireTensor>;
@@ -557,7 +563,7 @@ function extractM33Arrays(parsed: AnnotationJsonResult): {
 
   if (!rows33 || rows33.length === 0) {
     if (!parsed.rows || parsed.rows.length === 0) {
-      throw new Error('声道轨迹推理未返回有效的 50 Hz M33 或 M27 帧数据。');
+      throw new Error(labT('errPlannerEmpty'));
     }
     const lifted = m27PaToM33Phys(parsed.rows);
     rows33 = lifted.m33Phys;
@@ -647,8 +653,8 @@ function packStageFramesViaVtl(
       readonly error?: { readonly hint?: string; readonly code?: string };
     };
     if (parsed.ok === false || !Array.isArray(parsed.items)) {
-      const hint = parsed.error?.hint ?? parsed.error?.code ?? '未知错误';
-      throw new Error(`VTL 2.4 batch-contours 几何求解失败：${hint}`);
+      const hint = parsed.error?.hint ?? parsed.error?.code ?? 'unknown';
+      throw new Error(labT('errVtlContours', { hint }));
     }
     const packed = packVtlBatchContoursToStageFrames(parsed, chunk, fps, offset / fps);
     for (const frame of packed) {
@@ -707,6 +713,7 @@ const workerScope = self as unknown as {
 workerScope.onmessage = ({ data }: MessageEvent<LabPlannerVtlRequest>) => {
   queue = queue.then(async () => {
     try {
+      if (data.lang) setActiveLabLang(data.lang);
       const runtime = await ensureRuntime(data.appBase);
       if (data.op === 'init') {
         workerScope.postMessage({

@@ -335,12 +335,15 @@ struct LauncherConfig {
     known_cache_roots: Vec<String>,
     #[serde(rename = "autoCleanPolicy", default, skip_serializing_if = "Option::is_none")]
     auto_clean_policy: Option<String>,
+    #[serde(rename = "locale", default, skip_serializing_if = "Option::is_none")]
+    locale: Option<String>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Default)]
 struct UiStatusState {
+    locale: Option<String>,
     last_status: Option<String>,
     last_error: Option<String>,
 }
@@ -635,6 +638,23 @@ fn read_launcher_config(config_path: &Path) -> LauncherConfig {
         .ok()
         .and_then(|raw| serde_json::from_str::<LauncherConfig>(&raw).ok())
         .unwrap_or_default()
+}
+
+fn read_configured_locale() -> Option<String> {
+    let local_appdata = env::var("LOCALAPPDATA").ok()?;
+    let trimmed = local_appdata.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).is_absolute() {
+        return None;
+    }
+    let config_path = PathBuf::from(trimmed).join("VoxFigura").join("launcher-config.json");
+    let cfg = read_launcher_config(&config_path);
+    cfg.locale.and_then(|raw| {
+        let s = raw.trim();
+        match s {
+            "zh-CN" | "en" | "ja" => Some(s.to_string()),
+            _ => None,
+        }
+    })
 }
 
 fn write_launcher_config(config_path: &Path, cfg: &LauncherConfig) {
@@ -1197,9 +1217,14 @@ fn main() {
     let bundle_lock_slot: Arc<Mutex<Option<(File, PathBuf)>>> = Arc::new(Mutex::new(None));
     let bundle_lock_for_setup = Arc::clone(&bundle_lock_slot);
     let bundle_lock_for_exit = Arc::clone(&bundle_lock_slot);
-    let ui_state: Arc<Mutex<UiStatusState>> = Arc::new(Mutex::new(UiStatusState::default()));
+    let configured_locale = read_configured_locale();
+    let ui_state: Arc<Mutex<UiStatusState>> = Arc::new(Mutex::new(UiStatusState {
+        locale: configured_locale.clone(),
+        ..UiStatusState::default()
+    }));
     let ui_for_load = Arc::clone(&ui_state);
     let ui_for_setup = Arc::clone(&ui_state);
+    let initial_locale_for_setup = configured_locale;
 
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![open_external_url])
@@ -1211,8 +1236,11 @@ fn main() {
                         let snapshot = ui_for_load
                             .lock()
                             .ok()
-                            .map(|g| (g.last_error.clone(), g.last_status.clone()));
-                        if let Some((err_opt, status_opt)) = snapshot {
+                            .map(|g| (g.locale.clone(), g.last_error.clone(), g.last_status.clone()));
+                        if let Some((locale_opt, err_opt, status_opt)) = snapshot {
+                            if let Some(loc) = locale_opt {
+                                eval_window_status(&window, "__vfSetLocale", &loc);
+                            }
                             if let Some(err_msg) = err_opt {
                                 eval_window_status(&window, "__vfSetError", &err_msg);
                             } else if let Some(status_msg) = status_opt {
@@ -1225,6 +1253,9 @@ fn main() {
         })
         .setup(move |app| {
             let window = app.get_webview_window("main").expect("main window must exist");
+            if let Some(ref loc) = initial_locale_for_setup {
+                eval_window_status(&window, "__vfSetLocale", loc);
+            }
             let win_bg = window.clone();
             let ui_bg = Arc::clone(&ui_for_setup);
             if already_running {

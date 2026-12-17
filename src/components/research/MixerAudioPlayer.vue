@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { t } from '@/i18n';
 import { formatAudioTime } from './voice-mixer';
 
 const props = withDefaults(
@@ -17,7 +18,7 @@ const props = withDefaults(
   {
     src: null,
     label: '',
-    placeholder: '尚未加载音频',
+    placeholder: '',
     durationHint: 0,
     peaks: () => [],
     downloadName: '',
@@ -229,7 +230,7 @@ defineExpose({
       class="btn xs icon-only mx-play-btn"
       :class="{ primary: playing }"
       :disabled="!src || disabled"
-      :aria-label="playing ? `暂停${label || '试听'}` : `播放${label || '试听'}`"
+      :aria-label="playing ? t('research.mixer.player.pauseAria', { label: label || t('research.mixer.player.audition') }) : t('research.mixer.player.playAria', { label: label || t('research.mixer.player.audition') })"
       @click="toggle"
     >
       <IconSvg :name="playing ? 'pause' : 'play'" :size="11" />
@@ -240,7 +241,7 @@ defineExpose({
       class="mx-track"
       role="slider"
       tabindex="0"
-      :aria-label="`${label || '音频'}播放进度`"
+      :aria-label="t('research.mixer.player.progressAria', { label: label || t('research.mixer.player.audio') })"
       :aria-valuemin="0"
       :aria-valuemax="100"
       :aria-valuenow="Math.round(progressRatio * 100)"
@@ -265,7 +266,7 @@ defineExpose({
       </div>
       <span class="mx-head" :style="{ left: `${(progressRatio * 100).toFixed(2)}%` }" aria-hidden="true" />
     </div>
-    <span v-else class="mx-empty-text">{{ placeholder }}</span>
+    <span v-else class="mx-empty-text">{{ placeholder || t('research.mixer.player.empty') }}</span>
 
     <span v-if="src" class="mx-time mono">
       {{
@@ -282,8 +283,8 @@ defineExpose({
       class="btn xs icon-only mx-dl-btn"
       :href="src"
       :download="downloadName"
-      :title="`下载 ${downloadName}`"
-      :aria-label="`下载 ${downloadName}`"
+      :title="t('research.mixer.player.downloadTitle', { name: downloadName })"
+      :aria-label="t('research.mixer.player.downloadTitle', { name: downloadName })"
     >
       <IconSvg name="download" :size="11" />
     </a>

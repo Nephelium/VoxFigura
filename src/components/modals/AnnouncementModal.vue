@@ -18,6 +18,7 @@ import {
   splitAnnouncementTextLinks,
   type AppAnnouncement,
 } from '@/data/app-announcements';
+import { currentLocale, t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const store = useWorkbenchStore();
@@ -34,7 +35,7 @@ const hasMoreHistory = computed(() => isAutoMode.value && announcementItems.valu
 
 const checkedTimeLabel = computed(() => {
   if (!announcementsLastCheckedAt.value) return '';
-  return new Date(announcementsLastCheckedAt.value).toLocaleTimeString('zh-CN', {
+  return new Date(announcementsLastCheckedAt.value).toLocaleTimeString(currentLocale.value, {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -52,7 +53,7 @@ function isHighlightedNew(id: string): boolean {
 async function openLink(url: string): Promise<void> {
   const opened = await openExternalUrl(url);
   if (!opened) {
-    store.pushToast('无法直接打开链接，请手动复制访问。', 'warning');
+    store.pushToast(t('modal.ann.openLinkFailed'), 'warning');
   }
 }
 
@@ -72,21 +73,21 @@ function onImageError(event: Event): void {
         class="export-modal-mask vc-ann-mask"
         role="dialog"
         aria-modal="true"
-        :aria-label="`${APP_BRAND_NAME} 公告通知`"
+        :aria-label="t('modal.ann.title', { brand: APP_BRAND_NAME })"
         @click.self="closeAnnouncementModal"
       >
         <section class="export-modal-card vc-ann-dialog">
           <header class="p-head vc-ann-head">
             <div class="vc-ann-title-row">
               <IconSvg name="bell" :size="15" />
-              <strong>{{ isAutoMode ? `${APP_BRAND_NAME} 新公告` : `${APP_BRAND_NAME} 公告通知` }}</strong>
+              <strong>{{ isAutoMode ? t('modal.ann.titleNew', { brand: APP_BRAND_NAME }) : t('modal.ann.title', { brand: APP_BRAND_NAME }) }}</strong>
             </div>
             <div class="vc-ann-head-actions">
-              <span v-if="checkedTimeLabel" class="muted mono vc-ann-time">同步于 {{ checkedTimeLabel }}</span>
+              <span v-if="checkedTimeLabel" class="muted mono vc-ann-time">{{ t('modal.ann.syncedAt', { time: checkedTimeLabel }) }}</span>
               <button
                 type="button"
                 class="btn xs icon-only"
-                aria-label="关闭公告通知弹窗"
+                :aria-label="t('modal.ann.closeAria')"
                 @click="closeAnnouncementModal"
               >
                 <IconSvg name="close" :size="13" />
@@ -97,7 +98,7 @@ function onImageError(event: Event): void {
           <div class="p-body vc-ann-body">
             <div v-if="announcementsLoading && !visibleItems.length" class="vc-ann-empty" role="status">
               <IconSvg name="refresh" :size="15" />
-              <span>正在拉取最新公告…</span>
+              <span>{{ t('modal.ann.loading') }}</span>
             </div>
 
             <div v-else-if="announcementsError && !visibleItems.length" class="vc-ann-empty warn" role="status">
@@ -107,7 +108,7 @@ function onImageError(event: Event): void {
 
             <div v-else-if="!visibleItems.length" class="vc-ann-empty">
               <IconSvg name="info" :size="15" />
-              <span>目前暂无公告，有重要通知或活动时会在此同步。</span>
+              <span>{{ t('modal.ann.empty') }}</span>
             </div>
 
             <div v-else class="vc-ann-list">
@@ -115,7 +116,7 @@ function onImageError(event: Event): void {
                 <header class="vc-ann-item-head">
                   <div class="vc-ann-item-title-wrap">
                     <h3 class="vc-ann-item-title">{{ item.title }}</h3>
-                    <span v-if="isHighlightedNew(item.id)" class="vc-ann-new-badge">新</span>
+                    <span v-if="isHighlightedNew(item.id)" class="vc-ann-new-badge">{{ t('modal.ann.badgeNew') }}</span>
                   </div>
                   <time class="muted mono vc-ann-item-date" :datetime="item.publishedAt">
                     {{ formatPublishedDate(item.publishedAt) }}
@@ -173,7 +174,7 @@ function onImageError(event: Event): void {
                 @click="checkForAppAnnouncements({ silent: false, force: true, autoOpenUnread: false })"
               >
                 <IconSvg name="refresh" :size="12" />
-                <span>{{ announcementsLoading ? '正在刷新…' : '刷新公告' }}</span>
+                <span>{{ announcementsLoading ? t('modal.ann.refreshing') : t('modal.ann.refreshBtn') }}</span>
               </button>
               <button
                 v-else-if="hasMoreHistory"
@@ -181,9 +182,9 @@ function onImageError(event: Event): void {
                 class="btn sm"
                 @click="showAllAnnouncementsInModal"
               >
-                <span>查看全部公告（{{ announcementItems.length }}）</span>
+                <span>{{ t('modal.ann.viewAll', { count: announcementItems.length }) }}</span>
               </button>
-              <span v-else class="muted vc-ann-privacy">公开只读通知 · 不收集设备与工程数据</span>
+              <span v-else class="muted vc-ann-privacy">{{ t('modal.ann.privacyNote') }}</span>
             </div>
 
             <div class="vc-ann-footer-right">
@@ -204,7 +205,7 @@ function onImageError(event: Event): void {
                 :class="{ primary: !(isAutoMode && visibleItems[0]?.action) }"
                 @click="closeAnnouncementModal"
               >
-                {{ isAutoMode ? '知道了' : '关闭' }}
+                {{ isAutoMode ? t('common.gotIt') : t('common.close') }}
               </button>
             </div>
           </footer>

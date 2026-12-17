@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import IconSvg from '@/components/common/IconSvg.vue';
+import { t } from '@/i18n';
 import { reloadForLatestAppVersion } from '@/utils/chunk-recovery';
 
 const props = withDefaults(
@@ -32,11 +33,11 @@ function handleReload(): void {
       v-if="mode === 'error'"
       type="button"
       class="btn sm"
-      :title="`「${label}」加载失败，点击刷新页面获取最新版本`"
+      :title="t('asyncFallback.compactErrorTitle', { label })"
       @click="handleReload"
     >
       <IconSvg name="refresh" :size="12" />
-      <span>刷新页面</span>
+      <span>{{ t('asyncFallback.refreshPage') }}</span>
     </button>
   </template>
 
@@ -45,37 +46,37 @@ function handleReload(): void {
       class="export-modal-mask"
       :role="mode === 'error' ? 'alertdialog' : 'status'"
       aria-modal="true"
-      :aria-label="`「${label}」加载状态`"
+      :aria-label="t('asyncFallback.statusAria', { label })"
       @click.self="onClose?.()"
     >
       <section class="panel export-modal-card async-fallback-modal-card">
         <div v-if="mode === 'loading'" class="async-fallback-body">
           <div class="async-fallback-head">
             <IconSvg name="info" :size="16" class="async-fallback-icon" />
-            <strong>正在加载「{{ label }}」…</strong>
+            <strong>{{ t('asyncFallback.loadingTitle', { label }) }}</strong>
           </div>
-          <p class="muted async-fallback-desc">正在读取模块资源，请稍候片刻。</p>
+          <p class="muted async-fallback-desc">{{ t('asyncFallback.loadingDesc') }}</p>
         </div>
 
         <div v-else class="async-fallback-body">
           <div class="async-fallback-head">
             <IconSvg name="info" :size="18" class="async-fallback-icon is-warn" />
-            <strong>「{{ label }}」模块未能加载</strong>
+            <strong>{{ t('asyncFallback.errorTitle', { label }) }}</strong>
           </div>
           <p class="muted async-fallback-desc">
             {{
               autoReloading
-                ? '检测到网页已更新至新版本，正在为你自动刷新页面…'
-                : '网页可能刚刚发布了新版本，当前标签页仍指向旧版资源文件，或网络暂时波动。刷新页面即可加载最新内容。'
+                ? t('asyncFallback.autoReloadModal')
+                : t('asyncFallback.staleDesc')
             }}
           </p>
           <div class="async-fallback-actions">
             <button type="button" class="btn sm primary" @click="handleReload">
               <IconSvg name="refresh" :size="13" />
-              <span>刷新加载最新版</span>
+              <span>{{ t('asyncFallback.refreshLatest') }}</span>
             </button>
             <button v-if="onClose" type="button" class="btn sm" @click="onClose">
-              <span>关闭</span>
+              <span>{{ t('common.close') }}</span>
             </button>
           </div>
         </div>
@@ -88,27 +89,27 @@ function handleReload(): void {
       <div v-if="mode === 'loading'" class="async-fallback-body">
         <div class="async-fallback-head">
           <IconSvg name="info" :size="16" class="async-fallback-icon" />
-          <strong>正在加载「{{ label }}」…</strong>
+          <strong>{{ t('asyncFallback.loadingTitle', { label }) }}</strong>
         </div>
-        <p class="muted async-fallback-desc">正在读取模块资源，请稍候片刻。</p>
+        <p class="muted async-fallback-desc">{{ t('asyncFallback.loadingDesc') }}</p>
       </div>
 
       <div v-else class="async-fallback-body">
         <div class="async-fallback-head">
           <IconSvg name="info" :size="18" class="async-fallback-icon is-warn" />
-          <strong>「{{ label }}」模块未能加载</strong>
+          <strong>{{ t('asyncFallback.errorTitle', { label }) }}</strong>
         </div>
         <p class="muted async-fallback-desc">
           {{
             autoReloading
-              ? '检测到网页已更新至新版本，正在为你自动刷新页面并恢复当前模块…'
-              : '网页可能刚刚发布了新版本，当前标签页仍指向旧版资源文件，或网络暂时波动。刷新页面即可加载最新内容。'
+              ? t('asyncFallback.autoReloadStage')
+              : t('asyncFallback.staleDesc')
           }}
         </p>
         <div class="async-fallback-actions">
           <button type="button" class="btn sm primary" @click="handleReload">
             <IconSvg name="refresh" :size="13" />
-            <span>刷新加载最新版</span>
+            <span>{{ t('asyncFallback.refreshLatest') }}</span>
           </button>
         </div>
       </div>

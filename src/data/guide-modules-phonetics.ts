@@ -1,4 +1,23 @@
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 import type { GuideModuleDoc } from './guide-types';
+
+function gp(key: string, fallback: string): string {
+  const loc = currentLocale.value;
+  if (loc === 'zh-CN') return fallback;
+  void ensureNamespace('prose', loc);
+  return t(key, undefined, fallback);
+}
+
+function bindF(obj: object, prop: string, key: string): void {
+  const rec = obj as Record<string, unknown>;
+  const fb = rec[prop];
+  if (typeof fb !== 'string') return;
+  Object.defineProperty(obj, prop, {
+    enumerable: true,
+    configurable: true,
+    get: () => gp(key, fb),
+  });
+}
 
 /**
  * 7 个语音学与声学核心模块的通俗上手指南。
@@ -1670,3 +1689,450 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     },
   },
 ];
+
+const PHON_BTN_KEYS: Record<string, string> = {
+  '编译入轨': 'gd.main.g0.s1b0',
+  '播放': 'gd.main.g0.s2b0',
+  '词典': 'gd.main.g0.s2b1',
+  '合成轨迹': 'gd.main.g1.s0b0',
+  '录音轨迹': 'gd.main.g1.s0b1',
+  '持续发声': 'gd.main.g1.s1b0',
+  '浊/清': 'gd.main.g1.s1b1',
+  '精调参数': 'gd.main.g1.s2b0',
+  '赋给音标': 'gd.main.g1.s2b1',
+  '复位': 'gd.main.g1.s2b2',
+  '插入音素': 'gd.main.g2.s0b0',
+  '删除音素': 'gd.main.g2.s0b1',
+  '手绘': 'gd.main.g2.s1b0',
+  '声门下压': 'gd.main.g2.s1b1',
+  '+ 加点': 'gd.main.g2.s2b0',
+  '放大发声态': 'gd.main.g2.s2b1',
+  '打开文件': 'gd.main.g3.s0b0',
+  '语料目录': 'gd.main.g3.s0b1',
+  '声道重建并对齐': 'gd.main.g3.s1b0',
+  '原音': 'gd.main.g3.s1b1',
+  'DPDFNet 降噪': 'gd.stg.g2.s0b0',
+  '重合成': 'gd.main.g3.s1b3',
+  '试听选区': 'gd.main.g3.s2b0',
+  '剪切选区': 'gd.main.g3.s2b1',
+  '发送音频': 'gd.arr.g3.s1b0',
+  '点击音标播放': 'gd.ipa.g0.s1b0',
+  '收藏音标': 'gd.ipa.g0.s2b0',
+  '原始参考': 'gd.ipa.g1.s1b0',
+  '声纹适配': 'gd.ipa.g1.s1b1',
+  '复位视口': 'gd.ipa.g1.s2b0',
+  '目标帧微调': 'gd.ipa.g2.s0b0',
+  '定位稳态靶心': 'gd.ipa.g2.s0b1',
+  '设为目标帧': 'gd.ipa.g2.s0b2',
+  '动态合成试听': 'gd.ipa.g2.s2b0',
+  '保存目标帧修订': 'gd.ipa.g2.s2b1',
+  '原声': 'gd.ipa.g3.s0b1',
+  '写入声门锚点': 'gd.ipa.g3.s1b0',
+  '写入当前时间轴音素': 'gd.ipa.g3.s2b0',
+  '叠加到当前时间轴音素': 'gd.ipa.g3.s2b1',
+  '导入音频': 'gd.m27.g0.s0b0',
+  '麦克风录音': 'gd.m27.g0.s0b1',
+  '编辑录音': 'gd.m27.g0.s1b0',
+  '本地自动转文字': 'gd.m27.g0.s1b1',
+  '按原文对齐': 'gd.m27.g0.s1b2',
+  '确认载入工作区': 'gd.m27.g0.s1b3',
+  '开始声道重建': 'gd.m27.g0.s2b0',
+  '上传参考音': 'gd.m27.g1.s0b0',
+  '录参考音': 'gd.m27.g1.s0b1',
+  '输入原音': 'gd.m27.g1.s1b1',
+  '神经重合成': 'gd.m27.g1.s1b2',
+  '匹配目标音色基频': 'gd.m27.g2.s0b0',
+  '发声态': 'gd.m27.g2.s0b1',
+  '开始实时重建': 'gd.m27.g2.s1b0',
+  '开始实时合成': 'gd.m27.g2.s1b1',
+  '保留实时录音': 'gd.m27.g2.s1b2',
+  '赋给国际音标…': 'gd.m27.g3.s0b0',
+  '气声': 'gd.mix.g0.s0b0',
+  '嘎裂声': 'gd.mix.g0.s0b1',
+  '渐强 0→100%': 'gd.mix.g0.s1b0',
+  '软门控': 'gd.mix.g0.s1b1',
+  '生成时变调制音频': 'gd.mix.g0.s2b0',
+  '裁剪与标注': 'gd.mix.g1.s0b0',
+  '假声': 'gd.mix.g1.s1b0',
+  'F0 联动': 'gd.mix.g1.s2b0',
+  '双人器官混合': 'gd.mix.g2.s0b0',
+  '说话人音色': 'gd.mix.g2.s1b0',
+  '本组用相对偏移移植': 'gd.mix.g2.s1b1',
+  '生成双人时变混合音频': 'gd.mix.g2.s2b0',
+  '展开查看频谱图': 'gd.mix.g3.s0b0',
+  '导出参数 CSV': 'gd.mix.g3.s0b1',
+  '预设实验端点': 'gd.cnt.g0.s0b0',
+  '试听序列': 'gd.cnt.g0.s1b0',
+  '联合分析': 'gd.cnt.g0.s1b1',
+  '对比听 A·中·B': 'gd.cnt.g0.s2b0',
+  '自由音素构型': 'gd.cnt.g1.s0b0',
+  '构音参数锁定': 'gd.cnt.g1.s1b0',
+  '端点等时长对齐': 'gd.cnt.g1.s1b1',
+  '合成全部': 'gd.cnt.g1.s2b0',
+  '标注或重建音段': 'gd.cnt.g2.s0b0',
+  '导出刺激包 ZIP': 'gd.cnt.g3.s0b0',
+  '下载序列音频': 'gd.cnt.g3.s0b1',
+  '下载单格 WAV': 'gd.cnt.g3.s1b1',
+  '下载声道视频': 'gd.cnt.g3.s1b2',
+  '前往汉字音典官方发布页下载最新 APK': 'gd.dia.g0.s0b0',
+  '扫描本机下载目录自动导入': 'gd.dia.g0.s1b0',
+  '选择本地 MCPDict.APK 或 mcpdict.db': 'gd.dia.g0.s1b1',
+  '查字': 'gd.dia.g0.s2b0',
+  '单音试听': 'gd.dia.g0.s2b1',
+  '送至语音合成': 'gd.dia.g0.s2b2',
+  '固定为本地词典': 'gd.dia.g0.s3b0',
+  '取消固定': 'gd.dia.g0.s3b1',
+  '古汉语拟音': 'gd.dia.g1.s0b0',
+  '内置方言词典': 'gd.dia.g1.s0b1',
+  '上古规则': 'gd.dia.g1.s0b2',
+  '单音': 'gd.dia.g1.s1b0',
+  '语流': 'gd.dia.g1.s1b1',
+  '添加【…】': 'gd.dia.g1.s1b2',
+  '个人词典': 'gd.dia.g2.s0b0',
+  '设为当前个人词典': 'gd.dia.g2.s0b1',
+  '保存词条': 'gd.dia.g2.s1b0',
+  '方言词典': 'gd.dia.g3.s0b0',
+  '复制后编辑': 'gd.dia.g3.s0b1',
+  '复制词典': 'gd.dia.g3.s0b2',
+  '调型': 'gd.dia.g3.s1b0',
+  '连读变调规则': 'gd.dia.g3.s1b1',
+  '代入沙盒': 'gd.dia.g3.s1b2',
+  '保存修改': 'gd.dia.g3.s2b0',
+  '采录': 'gd.dia.g4.s0b0',
+  '录制字词': 'gd.dia.g4.s0b1',
+  '载入本地音频': 'gd.dia.g4.s0b2',
+  '汇总调域': 'gd.dia.g4.s1b0',
+  '按调域写入调类': 'gd.dia.g4.s2b0',
+  '推荐组合': 'gd.crd.g0.s0b0',
+  '模块元素库': 'gd.crd.g0.s0b1',
+  '画幅与排版': 'gd.crd.g0.s1b0',
+  '样式与标题': 'gd.crd.g0.s1b1',
+  '模块细节': 'gd.crd.g0.s1b2',
+  '复制图片': 'gd.crd.g0.s2b0',
+  '导出 PNG': 'gd.crd.g0.s2b1',
+  '规整行数': 'gd.crd.g1.s0b0',
+  '均分': 'gd.crd.g1.s0b1',
+  '1列': 'gd.crd.g1.s0b2',
+  '2列': 'gd.crd.g1.s0b3',
+  '留白空槽': 'gd.crd.g1.s2b0',
+  '自动匹配所选模块': 'gd.crd.g2.s0b2',
+  '实机样片预览': 'gd.crd.g2.s2b0',
+  '导出 MP4': 'gd.crd.g2.s2b1',
+  '导出 GIF': 'gd.crd.g2.s2b2',
+  '保存当前方案': 'gd.crd.g3.s1b0',
+  '载入常用方案': 'gd.crd.g3.s1b1',
+};
+
+const PHON_AREA_FALLBACK_KEYS: Record<string, string> = {
+  '顶栏左侧': 'gd.main.h0.area',
+  '左栏顶部': 'gd.mix.h0.area',
+  '左栏中下部': 'gd.m27.h2.area',
+  '左栏底部': 'gd.m27.h7.area',
+  '中栏顶部': 'gd.m27.h3.area',
+  '中栏主体': 'gd.m27.h5.area',
+  '右栏主体': 'gd.ipa.h5.area',
+  '右栏底部': 'gd.mix.h7.area',
+};
+
+function bindPhonButtons(mod: GuideModuleDoc): void {
+  mod.goals.forEach((g) => {
+    g.steps.forEach((s) => {
+      if (!s.buttons?.length) return;
+      const orig = [...s.buttons];
+      Object.defineProperty(s, 'buttons', {
+        enumerable: true,
+        configurable: true,
+        get: () => orig.map((b) => (PHON_BTN_KEYS[b] ? gp(PHON_BTN_KEYS[b], b) : b)),
+      });
+    });
+  });
+}
+
+function initPhoneticsGuideLocalization(): void {
+  const slugs = ['main', 'ipa', 'm27', 'mix', 'cnt', 'dia', 'crd'] as const;
+  const hotspotAreasShared: Record<string, Set<number>> = {
+    ipa: new Set([0]),
+    m27: new Set([6]),
+    cnt: new Set([0, 2, 3]),
+    crd: new Set([1, 3, 4, 6, 7]),
+  };
+  const hotspotScKeys: Record<string, Record<number, string>> = {
+    main: { 2: 'gd.main.h2.sc', 4: 'gd.main.h4.sc', 7: 'gd.main.h7.sc' },
+    ipa: { 0: 'gd.ipa.h0.sc', 2: 'gd.ipa.h2.sc', 4: 'gd.ipa.h4.sc' },
+    m27: { 3: 'gd.m27.h3.sc', 4: 'gd.m27.h4.sc', 5: 'gd.m27.h5.sc' },
+    mix: { 4: 'gd.mix.h4.sc', 5: 'gd.mix.h5.sc', 7: 'gd.mix.h7.sc' },
+    cnt: { 5: 'gd.cnt.h5.sc' },
+    crd: { 4: 'gd.crd.h4.sc', 5: 'gd.crd.h5.sc' },
+  };
+  const sharedBadges: Record<string, string> = {
+    '最常用': 'gd.exp.g0.badge',
+  };
+
+  PHONETICS_GUIDE_MODULES.forEach((mod, mi) => {
+    const slug = slugs[mi];
+    bindF(mod, 'navTitle', `gd.${slug}.navTitle`);
+    bindF(mod, 'title', `gd.${slug}.navTitle`);
+    bindF(mod, 'tagline', `gd.${slug}.tagline`);
+    bindF(mod, 'categoryLabel', `gd.${slug}.cat`);
+    bindF(mod, 'summary', `gd.${slug}.summary`);
+    bindF(mod, 'blueprintCaption', `gd.${slug}.bpCap`);
+
+    mod.hotspots.forEach((h, hi) => {
+      bindF(h, 'label', `gd.${slug}.h${hi}.lbl`);
+      const sharedAreaSet = hotspotAreasShared[slug];
+      if (sharedAreaSet?.has(hi) && PHON_AREA_FALLBACK_KEYS[h.area]) {
+        bindF(h, 'area', PHON_AREA_FALLBACK_KEYS[h.area]);
+      } else {
+        bindF(h, 'area', `gd.${slug}.h${hi}.area`);
+      }
+      bindF(h, 'what', `gd.${slug}.h${hi}.what`);
+      bindF(h, 'example', `gd.${slug}.h${hi}.ex`);
+      const scK = hotspotScKeys[slug]?.[hi];
+      if (scK && h.shortcut) bindF(h, 'shortcut', scK);
+    });
+
+    mod.goals.forEach((g, gi) => {
+      bindF(g, 'goal', `gd.${slug}.g${gi}.goal`);
+      if (g.badge) {
+        bindF(g, 'badge', sharedBadges[g.badge] ?? `gd.${slug}.g${gi}.badge`);
+      }
+      if (g.example && slug === 'main' && gi === 0) {
+        bindF(g, 'example', 'gd.main.g0.ex');
+      }
+      g.steps.forEach((s, si) => {
+        bindF(s, 'action', `gd.${slug}.g${gi}.s${si}`);
+        if (s.inputExample) {
+          if (slug === 'main' && gi === 0 && si === 0) bindF(s, 'inputExample', 'gd.main.g0.ex');
+          else if (slug === 'dia' && gi === 1 && si === 2) bindF(s, 'inputExample', 'dialect.gd.dia.g1.s2in');
+          else if (slug === 'dia' && gi === 3 && si === 1) bindF(s, 'inputExample', 'gd.dia.g3.s1in');
+        }
+      });
+      if (g.tryAction) bindF(g.tryAction, 'label', `gd.${slug}.g${gi}.try`);
+    });
+    bindPhonButtons(mod);
+
+    mod.audioSamples?.forEach((grp, ai) => {
+      bindF(grp, 'title', `gd.${slug}.as${ai}.t`);
+      bindF(grp, 'subtitle', `gd.${slug}.as${ai}.sub`);
+      grp.clips.forEach((c, ci) => {
+        bindF(c, 'label', `gd.${slug}.as${ai}.c${ci}l`);
+        if (c.note) bindF(c, 'note', `gd.${slug}.as${ai}.c${ci}n`);
+        if (c.compareLabel) bindF(c, 'compareLabel', `gd.${slug}.as${ai}.c${ci}cmp`);
+      });
+    });
+
+    if (mod.demoSpec) {
+      bindF(mod.demoSpec, 'title', `gd.${slug}.demo.t`);
+      bindF(mod.demoSpec, 'subtitle', `gd.${slug}.demo.sub`);
+      if (mod.demoSpec.tip) bindF(mod.demoSpec, 'tip', `gd.${slug}.demo.tip`);
+      if (mod.demoSpec.buttonLabel) bindF(mod.demoSpec, 'buttonLabel', `gd.${slug}.demo.btn`);
+    }
+
+    mod.tips.forEach((tip, ti) => {
+      bindF(tip, 'title', `gd.${slug}.t${ti}.t`);
+      bindF(tip, 'detail', `gd.${slug}.t${ti}.d`);
+    });
+
+    if (mod.advanced) {
+      bindF(mod.advanced, 'title', `gd.${slug}.adv.t`);
+      const origItems = [...mod.advanced.items];
+      Object.defineProperty(mod.advanced, 'items', {
+        enumerable: true,
+        configurable: true,
+        get: () => origItems.map((it, ii) => gp(`gd.${slug}.adv.${ii}`, it)),
+      });
+    }
+
+    if (mod.jumpAction) {
+      const jumpKey =
+        slug === 'm27'
+          ? 'gd.m27.jump'
+          : slug === 'cnt' || slug === 'crd'
+            ? 'gd.stg.jump'
+            : 'gd.main.jump';
+      bindF(mod.jumpAction, 'label', jumpKey);
+    }
+  });
+
+  // Quick tables (per-module exact mapping)
+  const [mMain, mIpa, mM27, mMix, mCnt, mDia, mCrd] = PHONETICS_GUIDE_MODULES;
+  const mainQt = mMain.quickTables?.[0];
+  if (mainQt) {
+    bindF(mainQt, 'caption', 'gd.main.qt0.cap');
+    bindF(mainQt, 'tag', 'gd.main.qt0.tag');
+    const origH = [...mainQt.headers];
+    Object.defineProperty(mainQt, 'headers', {
+      enumerable: true,
+      configurable: true,
+      get: () => origH.map((h, hi) => gp(`gd.main.qt0.h${hi}`, h)),
+    });
+    const origR = mainQt.rows.map((r) => [...r]);
+    Object.defineProperty(mainQt, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origR.map((row, ri) =>
+          row.map((cell, ci) => {
+            if (ci === 1 && (ri === 1 || ri === 4)) return cell;
+            return gp(`gd.main.qt0.r${ri}c${ci}`, cell);
+          }),
+        ),
+    });
+  }
+
+  const mixQt = mMix.quickTables?.[0];
+  if (mixQt) {
+    bindF(mixQt, 'caption', 'gd.mix.qt0.cap');
+    bindF(mixQt, 'tag', 'gd.mix.qt0.tag');
+    const origH = [...mixQt.headers];
+    Object.defineProperty(mixQt, 'headers', {
+      enumerable: true,
+      configurable: true,
+      get: () => origH.map((h, hi) => gp(`gd.mix.qt0.h${hi}`, h)),
+    });
+    const origR = mixQt.rows.map((r) => [...r]);
+    const mixPresetCol0: Record<number, string> = {
+      0: 'gd.mix.g0.s0b0',
+      1: 'gd.mix.g1.s1b0',
+      2: 'gd.mix.qt0.r2c0',
+      3: 'gd.mix.qt0.r3c0',
+      4: 'gd.mix.qt0.r4c0',
+      5: 'gd.mix.qt0.r5c0',
+    };
+    Object.defineProperty(mixQt, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origR.map((row, ri) =>
+          row.map((cell, ci) => gp(ci === 0 ? mixPresetCol0[ri] : `gd.mix.qt0.r${ri}c${ci}`, cell)),
+        ),
+    });
+  }
+
+  mDia.quickTables?.forEach((qt, ti) => {
+    bindF(qt, 'caption', `gd.dia.qt${ti}.cap`);
+    bindF(qt, 'tag', `gd.dia.qt${ti}.tag`);
+    const origH = [...qt.headers];
+    Object.defineProperty(qt, 'headers', {
+      enumerable: true,
+      configurable: true,
+      get: () => origH.map((h, hi) => gp(`gd.dia.qt${ti}.h${hi}`, h)),
+    });
+    const origR = qt.rows.map((r) => [...r]);
+    Object.defineProperty(qt, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origR.map((row, ri) =>
+          row.map((cell, ci) => {
+            if (ti === 1 && ri === 0 && ci === 1) return gp('example.gd.dia.qt1.r0c1', cell);
+            if (ti === 1 && ri === 1 && ci === 1) return cell;
+            return gp(`gd.dia.qt${ti}.r${ri}c${ci}`, cell);
+          }),
+        ),
+    });
+  });
+
+  // Shortcuts per module
+  const bindSc = (
+    mod: GuideModuleDoc,
+    actMap: Record<number, string>,
+    keyMap: Record<number, string>,
+  ): void => {
+    const orig = [...mod.shortcuts];
+    Object.defineProperty(mod, 'shortcuts', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        orig.map(([a, k], i) => [actMap[i] ? gp(actMap[i], a) : a, keyMap[i] ? gp(keyMap[i], k) : k] as [string, string]),
+    });
+  };
+  bindSc(
+    mMain,
+    {
+      0: 'gd.main.s0a',
+      1: 'gd.main.s1a',
+      2: 'gd.main.s2a',
+      3: 'gd.main.s3a',
+      4: 'gd.sc.g1.r5a',
+      5: 'gd.main.s5a',
+      6: 'gd.main.s6a',
+      7: 'gd.main.s7a',
+      8: 'gd.main.s8a',
+    },
+    { 1: 'gd.main.s1k', 3: 'gd.main.s3k', 4: 'gd.main.s4k' },
+  );
+  bindSc(
+    mIpa,
+    {
+      0: 'gd.ipa.s0a',
+      1: 'gd.sc.g3.r2a',
+      2: 'gd.ipa.s2a',
+      3: 'gd.ipa.s3a',
+      4: 'gd.ipa.s4a',
+      5: 'gd.ipa.s5a',
+    },
+    { 1: 'gd.ipa.s1k' },
+  );
+  bindSc(
+    mM27,
+    {
+      0: 'gd.m27.s0a',
+      1: 'gd.m27.s1a',
+      2: 'gd.m27.s2a',
+      3: 'gd.m27.s3a',
+      4: 'gd.m27.s4a',
+      5: 'gd.m27.s5a',
+    },
+    { 5: 'gd.sc.g1.r7k' },
+  );
+  bindSc(
+    mMix,
+    {
+      0: 'gd.mix.s0a',
+      1: 'gd.mix.s1a',
+      2: 'gd.mix.s2a',
+      3: 'gd.mix.s3a',
+      4: 'gd.mix.s4a',
+      5: 'gd.mix.s5a',
+      6: 'gd.mix.s6a',
+    },
+    { 4: 'gd.mix.s4k', 5: 'gd.mix.s5k', 6: 'gd.mix.s6k' },
+  );
+  bindSc(
+    mCnt,
+    {
+      0: 'gd.cnt.s0a',
+      1: 'gd.cnt.s1a',
+      2: 'gd.cnt.s2a',
+      3: 'gd.cnt.s3a',
+      4: 'gd.cnt.s4a',
+    },
+    { 1: 'gd.sc.g5.r1k', 2: 'gd.cnt.s2k', 3: 'gd.cnt.s3k', 4: 'gd.cnt.s4k' },
+  );
+  bindSc(
+    mDia,
+    {
+      0: 'gd.dia.s0a',
+      1: 'gd.dia.s1a',
+      2: 'gd.dia.s2a',
+      3: 'gd.dia.s3a',
+      4: 'gd.dia.s4a',
+    },
+    { 1: 'gd.sc.g6.r0k', 2: 'gd.sc.g6.r1k', 3: 'gd.sc.g6.r2k' },
+  );
+  bindSc(
+    mCrd,
+    {
+      0: 'gd.crd.s0a',
+      1: 'gd.crd.s1a',
+      2: 'gd.crd.s2a',
+      3: 'gd.crd.s3a',
+      4: 'gd.crd.s4a',
+      5: 'gd.crd.s5a',
+    },
+    { 2: 'gd.sc.g9.r2k', 3: 'gd.crd.s3k', 4: 'gd.sc.g9.r4k' },
+  );
+}
+
+initPhoneticsGuideLocalization();

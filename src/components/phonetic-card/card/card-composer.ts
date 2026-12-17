@@ -49,6 +49,7 @@ import {
 } from './blocks/workbench-blocks';
 import type { ResolvedContinuumAsset, ResolvedIpaRichAsset } from './real-module-assets';
 import type { ContinuumGridLayout } from './continuum-grid';
+import { t } from '@/i18n';
 
 export interface CardDesignOptions {
   colorPreset: CardColorPresetId;
@@ -283,7 +284,7 @@ export function composeCardToCanvas(input: ComposeCardInput): ComposeCardGeometr
     ctx.fillStyle = theme.muted;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('请从左侧「模块元素库」点选要添加到卡片上的模块', contentBox.x + contentBox.w / 2, contentBox.y + contentBox.h / 2);
+    ctx.fillText(t('card.canvas.emptyBoard'), contentBox.x + contentBox.w / 2, contentBox.y + contentBox.h / 2);
     ctx.restore();
   } else {
     for (const mb of moduleBoxes) {
@@ -303,12 +304,12 @@ export function composeCardToCanvas(input: ComposeCardInput): ComposeCardGeometr
         ctx.fillStyle = theme.text;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const posLbl = '留白空槽';
+        const posLbl = t('card.canvas.emptySlotTitle');
         ctx.fillText(posLbl, mb.x + mb.w / 2, mb.y + mb.h / 2 - 10 * u);
         ctx.font = `500 ${Math.max(9, 10.5 * u * textScale)}px ${fontFamily}`;
         ctx.fillStyle = theme.muted;
         ctx.fillText(
-          fitTextEllipsis(ctx, '点击填入模块 · 导出时保留此留白', mb.w - 24 * u),
+          fitTextEllipsis(ctx, t('card.canvas.emptySlotHint'), mb.w - 24 * u),
           mb.x + mb.w / 2,
           mb.y + mb.h / 2 + 11 * u,
         );

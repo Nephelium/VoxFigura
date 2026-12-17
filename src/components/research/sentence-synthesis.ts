@@ -12,6 +12,7 @@ import {
   type WorkbenchStore,
 } from '@/stores/workbench';
 import type { AnnotationTractFrame } from './annotation-edit';
+import { t } from '@/i18n';
 
 const FRAME_50HZ_SMP = 960; // 20 ms @ 48 kHz
 
@@ -51,7 +52,7 @@ export async function synthesizeClipBySentences(
     const mins = Math.floor(totalSeconds / 60);
     const secs = Math.round(totalSeconds % 60);
     store.pushToast(
-      `当前待合成片段约 ${mins} 分 ${secs} 秒，已自动切分为 ${windows.length} 段（每段 ≤ 60 秒）依次合成并流式播放。`,
+      t('research.synth.longWindowNotice', { mins, secs, count: windows.length }),
       'info',
       5000,
     );
@@ -142,7 +143,7 @@ export async function synthesizeClipBySentences(
       } catch {
         finalizeAbortedStream();
         store.pushToast(
-          `浏览器无法分配约 ${(totalSeconds / 60).toFixed(1)} 分钟连续音频缓冲，请框选较短范围分段合成。`,
+          t('research.synth.errBufferAlloc', { mins: (totalSeconds / 60).toFixed(1) }),
           'warning',
           6000,
         );

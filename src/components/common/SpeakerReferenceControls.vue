@@ -6,6 +6,7 @@ import {
   isBuiltinSpeakerReferenceId, renameSpeakerReference, speakerReferenceAudio, speakerReferenceBusy,
   speakerReferenceId, speakerReferenceName, speakerReferenceSupportsCustom, uploadSpeakerReference,
 } from '@/data/synthesis-speaker';
+import { t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const store = useWorkbenchStore();
@@ -24,13 +25,14 @@ async function upload(event: Event) {
   try {
     const result = await uploadSpeakerReference(file);
     if (!result) return;
-    const f0Hint = result.medianF0Hz !== null ? `（参考基频约 ${Math.round(result.medianF0Hz)} Hz）` : '';
-    store.pushToast(result.extracted
-      ? `已提取并保存声纹「${result.name}」${f0Hint}`
-      : `已保存参考录音「${result.name}」，声纹将在本地神经合成时提取`,
-    result.extracted ? 'success' : 'warning', 3500);
+    const msg = result.extracted
+      ? (result.medianF0Hz !== null
+        ? t('speakerRef.savedExtractedWithF0', { name: result.name, f0: Math.round(result.medianF0Hz) })
+        : t('speakerRef.savedExtracted', { name: result.name }))
+      : t('speakerRef.savedPending', { name: result.name });
+    store.pushToast(msg, result.extracted ? 'success' : 'warning', 3500);
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '无法保存声纹', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('speakerRef.saveFailed'), 'warning');
   } finally { uploading.value = false; }
 }
 
@@ -46,7 +48,7 @@ async function saveName() {
   try {
     await renameSpeakerReference(name.value);
     renaming.value = false;
-  } catch { store.pushToast('当前浏览器无法保存声纹名称', 'warning'); }
+  } catch { store.pushToast(t('speakerRef.renameFailed'), 'warning'); }
 }
 </script>
 
@@ -57,15 +59,15 @@ async function saveName() {
       <template v-if="speakerReferenceSupportsCustom">
         <input ref="fileInput" type="file" accept=".wav,audio/wav,audio/x-wav" hidden @change="upload" />
         <button type="button" class="btn sm primary" :disabled="speakerReferenceBusy" @click="fileInput?.click()">
-          <IconSvg name="upload" :size="13" />{{ uploading ? '正在处理 WAV…' : '上传 WAV 提取声纹' }}
+          <IconSvg name="upload" :size="13" />{{ uploading ? t('speakerRef.uploading') : t('speakerRef.uploadWav') }}
         </button>
         <button
           v-if="speakerReferenceAudio && !isBuiltinSpeakerReferenceId(speakerReferenceId)"
           type="button"
           class="btn sm icon-only"
           :disabled="speakerReferenceBusy"
-          title="重命名当前声纹"
-          aria-label="重命名当前声纹"
+          :title="t('speakerRef.renameTitle')"
+          :aria-label="t('speakerRef.renameTitle')"
           @click="startRename"
         >
           <IconSvg name="type" :size="13" />
@@ -73,9 +75,9 @@ async function saveName() {
       </template>
     </div>
     <form v-else class="speaker-reference-actions" @submit.prevent="saveName" @keydown.esc.stop.prevent="renaming = false">
-      <input ref="nameInput" v-model="name" class="inp reference-name" aria-label="声纹名称" required />
-      <button type="submit" class="btn sm primary" :disabled="speakerReferenceBusy || !name.trim()">保存</button>
-      <button type="button" class="btn sm" :disabled="speakerReferenceBusy" @click="renaming = false">取消</button>
+      <input ref="nameInput" v-model="name" class="inp reference-name" :aria-label="t('speakerRef.nameAria')" required />
+      <button type="submit" class="btn sm primary" :disabled="speakerReferenceBusy || !name.trim()">{{ t('common.save') }}</button>
+      <button type="button" class="btn sm" :disabled="speakerReferenceBusy" @click="renaming = false">{{ t('common.cancel') }}</button>
     </form>
   </div>
 </template>

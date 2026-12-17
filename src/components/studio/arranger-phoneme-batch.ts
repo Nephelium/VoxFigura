@@ -11,6 +11,7 @@ import {
   splitPhoneNotation,
 } from '@/data/ipa-segments';
 import { resolveClClosureIpa, type LyricRow } from './arranger-edit';
+import { t } from '@/i18n';
 
 export interface IpaEnvelope {
   /** Leading prosodic symbols (`ˈ`, `ˌ`, `ꜛ`, `ꜜ`) */
@@ -108,43 +109,43 @@ export interface PhonemeBatchPreset {
 export const PHONEME_BATCH_PRESETS: readonly PhonemeBatchPreset[] = [
   {
     id: 'strip-onset',
-    label: '去声母·纯韵母',
-    title: '删除音节首辅音声母，保留韵头介音与韵母',
+    get label() { return t('studio.pbatch.preset.noOnset.label'); },
+    get title() { return t('studio.pbatch.preset.noOnset.title'); },
     tab: 'onset',
     operation: { kind: 'delete_onset', boundary: 'consonant_only', timingMode: 'fill_note' },
   },
   {
     id: 'onset-m',
-    label: '声母统一 [m]',
-    title: '统一替换为鼻音声母 [m]（含零声母补入），降低清塞音 CF0 微扰',
+    get label() { return t('studio.pbatch.preset.onsetM.label'); },
+    get title() { return t('studio.pbatch.preset.onsetM.title'); },
     tab: 'onset',
     operation: { kind: 'replace_onset', replacementIpa: 'm', boundary: 'consonant_only', includeZeroOnset: true },
   },
   {
     id: 'onset-l',
-    label: '声母统一 [l]',
-    title: '统一替换为边音声母 [l]（含零声母补入），做流畅载声母对照',
+    get label() { return t('studio.pbatch.preset.onsetL.label'); },
+    get title() { return t('studio.pbatch.preset.onsetL.title'); },
     tab: 'onset',
     operation: { kind: 'replace_onset', replacementIpa: 'l', boundary: 'consonant_only', includeZeroOnset: true },
   },
   {
     id: 'onset-p',
-    label: '清塞音 [p]',
-    title: '统一替换为清不送气塞音 [p]（可改 pʰ / b 做 VOT 与 CF0 最小对立实验）',
+    get label() { return t('studio.pbatch.preset.onsetP.label'); },
+    get title() { return t('studio.pbatch.preset.onsetP.title'); },
     tab: 'onset',
     operation: { kind: 'replace_onset', replacementIpa: 'p', boundary: 'consonant_only', includeZeroOnset: true },
   },
   {
     id: 'delex-a',
-    label: '去词汇化 [a]',
-    title: '整音节统一替换为 [a]，剥离词段线索仅保留旋律、声调与发声态',
+    get label() { return t('studio.pbatch.preset.delexA.label'); },
+    get title() { return t('studio.pbatch.preset.delexA.title'); },
     tab: 'syllable',
     operation: { kind: 'replace_syllable', replacementIpa: 'a' },
   },
   {
     id: 'nucleus-only',
-    label: '仅留韵腹',
-    title: '去除声母、介音与韵尾，仅保留各音节主元音核',
+    get label() { return t('studio.pbatch.preset.nucleusOnly.label'); },
+    get title() { return t('studio.pbatch.preset.nucleusOnly.title'); },
     tab: 'syllable',
     operation: { kind: 'keep_nucleus_only', splitMergedDiphthong: true },
   },
@@ -160,7 +161,11 @@ const HOMORGANIC_GLIDE_FOLLOW: Readonly<Record<string, ReadonlySet<string>>> = {
   w: new Set(['u', 'ʊ', 'o']),
   ɥ: new Set(['y', 'ʏ']),
 };
-const STOP_RIGID_MIN_MS = STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms; // 11 ms
+export const STOP_RIGID_MIN_MS = STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms; // 11 ms
+
+export const BATCH_ONSET_CHIPS = ['m', 'l', 'p', 'pʰ', 'b', 't', 's', 'k'] as const;
+export const BATCH_SYLLABLE_CHIPS = ['a', 'ə', 'i', 'u', 'm̩', 'ma', 'ba', 'la'] as const;
+export const BATCH_CODA_CHIPS = ['n', 'ŋ', 't̚', 'k̚'] as const;
 
 /** Split leading stress/step and trailing tone/sandhi/liaison envelope from an IPA string. */
 export function splitIpaEnvelope(rawIpa: string): IpaEnvelope {
@@ -175,7 +180,7 @@ export function splitIpaEnvelope(rawIpa: string): IpaEnvelope {
   return { leading, body, trailing };
 }
 
-function isMedialOrGlidePhone(phone: string): boolean {
+export function isMedialOrGlidePhone(phone: string): boolean {
   const traits = phoneTraits(phone);
   if (traits.nonSyllabic) return true;
   if (traits.vowel && HIGH_MEDIAL_BASES.has(traits.base)) return true;
@@ -221,17 +226,21 @@ export function validateReplacementIpaInput(
     .trim()
     .replace(/^[\[/［]+|[\]/］]+$/gu, '')
     .trim();
-  const label = kind === 'onset' ? '目标声母' : kind === 'coda' ? '目标韵尾' : '目标音节';
+  const label = kind === 'onset'
+    ? t('studio.pbatch.kind.onset')
+    : kind === 'coda'
+      ? t('studio.pbatch.kind.coda')
+      : t('studio.pbatch.kind.syllable');
   if (!stripped) {
-    return { ok: false, error: `请输入有效的${label} IPA 音标` };
+    return { ok: false, error: t('studio.pbatch.errEmptyIpa', { kind: label }) };
   }
   const env = splitIpaEnvelope(stripped);
   const phones = splitPhoneNotation(env.body);
   if (!phones.length) {
-    return { ok: false, error: `${label}「${stripped}」不含有效音段，不能仅填写声调或标点` };
+    return { ok: false, error: t('studio.pbatch.errNoSegments', { kind: label, ipa: stripped }) };
   }
   if (stripped.toLowerCase() === 'sil' || phones.some((p) => p.toLowerCase() === 'sil')) {
-    return { ok: false, error: '请勿填写 sil；如需静音占位，请使用「整音节消音」模式' };
+    return { ok: false, error: t('studio.pbatch.errNoSil') };
   }
   return { ok: true, clean: phones.join(''), phones };
 }
@@ -240,7 +249,7 @@ function isControlRow(row: LyricRow): boolean {
   return Boolean(row.instrumental || row.breath || row.clClosure || /^br$/iu.test(row.char.trim()));
 }
 
-function stripRedundantHomorganicGlide(
+export function stripRedundantHomorganicGlide(
   rimePhones: readonly string[],
   wasZeroConsonantOnset: boolean,
   boundary: OnsetBoundaryPolicy,
@@ -257,7 +266,7 @@ function stripRedundantHomorganicGlide(
   return [...rimePhones];
 }
 
-function extractCoreNucleus(phone: string, splitMergedDiphthong: boolean): string {
+export function extractCoreNucleus(phone: string, splitMergedDiphthong: boolean): string {
   if (!splitMergedDiphthong) return phone;
   const parts = splitDiphthongParts(phone);
   if (parts.length <= 1) return phone;
@@ -268,7 +277,7 @@ function extractCoreNucleus(phone: string, splitMergedDiphthong: boolean): strin
   return pool[nucIdx] ?? pool[0] ?? phone;
 }
 
-function stripTrailingDiphthongOffglide(phone: string, splitMergedDiphthong: boolean): { head: string; hadOffglide: boolean } {
+export function stripTrailingDiphthongOffglide(phone: string, splitMergedDiphthong: boolean): { head: string; hadOffglide: boolean } {
   if (!splitMergedDiphthong) return { head: phone, hadOffglide: false };
   const parts = splitDiphthongParts(phone);
   if (parts.length <= 1) return { head: phone, hadOffglide: false };
@@ -296,7 +305,7 @@ function computeOnBeatOnsetSilenceMs(
   return Math.max(0, Math.round(samplesToMs(inNoteSmp)));
 }
 
-function selectRepresentativePreviews(all: readonly BatchTransformPreviewItem[], limit = 5): BatchTransformPreviewItem[] {
+export function selectRepresentativePreviews(all: readonly BatchTransformPreviewItem[], limit = 5): BatchTransformPreviewItem[] {
   if (all.length <= limit) return [...all];
   const picked: BatchTransformPreviewItem[] = [];
   const used = new Set<string>();
@@ -378,7 +387,7 @@ export function planPhonemeBatchTransform(
           rowId: row.id,
           char: row.char,
           beforeIpa: baseBeforeIpa,
-          afterIpa: 'sil (静音)',
+          afterIpa: t('studio.pbatch.silLabel'),
           changed: false,
           muted: true,
           skipReason: 'unchanged',
@@ -397,7 +406,7 @@ export function planPhonemeBatchTransform(
         rowId: row.id,
         char: row.char,
         beforeIpa: baseBeforeIpa,
-        afterIpa: 'sil (静音)',
+        afterIpa: t('studio.pbatch.silLabel'),
         changed: true,
         muted: true,
       });
@@ -459,7 +468,12 @@ export function planPhonemeBatchTransform(
             if (segMs !== undefined && segMs < STOP_RIGID_MIN_MS - 1e-3) {
               return {
                 ok: false,
-                error: `「${row.char}」替换后的塞音 [${nextPhones[k]}] 仅占 ${segMs.toFixed(1)} ms，低于塞音闭塞+除阻刚性下限 ${STOP_RIGID_MIN_MS} ms；请取消「保留手动时长边界」或先放宽该段时长`,
+                error: t('studio.pbatch.errStopMinMs', {
+                  char: row.char,
+                  phone: nextPhones[k],
+                  ms: segMs.toFixed(1),
+                  minMs: STOP_RIGID_MIN_MS,
+                }),
               };
             }
           }
@@ -533,8 +547,8 @@ export function planPhonemeBatchTransform(
     allPreviews.push({
       rowId: row.id,
       char: row.char,
-      beforeIpa: wasMuted ? `${baseBeforeIpa} (原静音)` : baseBeforeIpa,
-      afterIpa: nextLeadingSilenceMs ? `(${nextLeadingSilenceMs}ms静音) ${nextIpa}` : nextIpa,
+      beforeIpa: wasMuted ? t('studio.pbatch.wasMuted', { ipa: baseBeforeIpa }) : baseBeforeIpa,
+      afterIpa: nextLeadingSilenceMs ? t('studio.pbatch.leadingSilence', { ms: nextLeadingSilenceMs, ipa: nextIpa }) : nextIpa,
       changed: true,
       leadingSilenceMs: nextLeadingSilenceMs,
     });
@@ -605,7 +619,7 @@ export function planRestoreExperimentIpa(
       allPreviews.push({
         rowId: row.id,
         char: row.char,
-        beforeIpa: row.mutedSilence ? 'sil (静音)' : row.ipa,
+        beforeIpa: row.mutedSilence ? t('studio.pbatch.silLabel') : row.ipa,
         afterIpa: restoredIpa,
         changed: true,
       });

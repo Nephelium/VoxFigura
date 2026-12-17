@@ -5,6 +5,7 @@ import { readStageTractViewConfig, stageAnatomy, stageClipAnatomy, stagePhraseId
 import { isStageAudioTrack, stageLayer, type NleClip, type StageTargetId } from './nle-timeline';
 import { mediaUrl, sessionMedia } from './studio-media';
 import { type ActorId, type SceneOptions, type Transform } from './stage-scene';
+import { t } from '@/i18n';
 
 const WIDTH = 1280;
 const HEIGHT = 720;
@@ -247,7 +248,7 @@ export async function drawDuetScene(canvas: HTMLCanvasElement, project: VcProjec
   ]);
   if (!isCurrent()) return;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('浏览器无法创建双人剪辑画布');
+  if (!ctx) throw new Error(t('studio.duet.errCanvas'));
   const stage = scene.stage;
   const appearance = stage.appearanceKeys?.[before(stage.appearanceKeys,sample,key=>key.sample)];
   const theme = appearance?.theme ?? stage.theme ?? '#72edeb';

@@ -4,6 +4,7 @@ import CustomSelect, { type SelectOption } from '@/components/common/CustomSelec
 import { drawM27GlottisCanvas, getM27GlottisVisHz, readThemePalette } from '@/vendor/m27-tract-studio/tract-renderer.js';
 import type { IpaReference } from '@/data/ipa-reference-library';
 import { glottisFrameAt, loadVoqsTrack, voqsFields, type VoqsReferenceTrack } from '@/data/voqs-reference-track';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   reference?: IpaReference;
@@ -46,7 +47,7 @@ watch([() => props.reference?.id, () => props.reference?.has_glottis], async (_,
     const result = await loadVoqsTrack(recording.id, AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]));
     if (!controller.signal.aborted) value.value = result;
   } catch (error) {
-    if (!controller.signal.aborted) trackError.value = error instanceof Error ? error.message : '轨迹未能载入';
+    if (!controller.signal.aborted) trackError.value = error instanceof Error ? error.message : t('research.voqs.panel.errTrack');
   } finally {
     if (!controller.signal.aborted) loadingTrack.value = false;
   }
@@ -59,7 +60,7 @@ const current = computed(() => {
   return track ? glottisFrameAt(track, props.time) : null;
 });
 const playIndex = computed(() => Math.floor(props.time * (value.value?.step_hz ?? 50)));
-const fmt = (value: number | null | undefined) => value == null ? '缺值' : Number(value.toFixed(3)).toString();
+const fmt = (value: number | null | undefined) => value == null ? t('research.voqs.panel.missingVal') : Number(value.toFixed(3)).toString();
 const canRender = computed(() => value.value?.has_native_audio === true);
 const choiceOptions = computed<SelectOption<string>[]>(() =>
   props.choices.map((item) => ({ value: item.id, label: `${item.id} · ${item.title}` })),
@@ -114,15 +115,15 @@ onBeforeUnmount(() => resize?.disconnect());
 </script>
 
 <template>
-  <section class="voqs-reference" aria-label="VoQS 实录与声门">
-    <p v-if="!reference?.exists" class="voqs-state" role="status">暂无对应实录。仍可查阅这个符号的释义与出处。</p>
+  <section class="voqs-reference" :aria-label="t('research.voqs.panel.aria')">
+    <p v-if="!reference?.exists" class="voqs-state" role="status">{{ t('research.voqs.panel.noRec') }}</p>
     <template v-else>
       <div v-if="choices.length > 1" class="voqs-pick">
-        <span>参考录音</span>
+        <span>{{ t('research.voqs.panel.refLabel') }}</span>
         <CustomSelect
           class="voqs-pick-sel"
           size="xs"
-          aria-label="选择 VoQS 实录"
+          :aria-label="t('research.voqs.panel.selectAria')"
           :model-value="reference.id"
           :options="choiceOptions"
           :min-menu-width="200"
@@ -130,33 +131,33 @@ onBeforeUnmount(() => resize?.disconnect());
         />
       </div>
       <div class="voqs-transport">
-        <span class="seg control-seg xs" aria-label="VoQS 试听来源">
-          <button type="button" class="active" aria-pressed="true" @click="emit('source', 'audio')">{{ personal ? '个人录音' : '原声' }}</button>
+        <span class="seg control-seg xs" :aria-label="t('research.voqs.panel.sourceAria')">
+          <button type="button" class="active" aria-pressed="true" @click="emit('source', 'audio')">{{ personal ? t('research.ipa.audio.personal') : t('research.voqs.panel.rawAudio') }}</button>
         </span>
-        <button type="button" class="btn xs" @click="emit('toggle')">{{ playing ? '暂停' : loading ? '播放（载入中）' : '播放' }}</button>
+        <button type="button" class="btn xs" @click="emit('toggle')">{{ playing ? t('common.pause') : loading ? t('research.voqs.panel.playLoading') : t('common.play') }}</button>
         <output>{{ time.toFixed(2) }} / {{ duration.toFixed(2) }} s</output>
       </div>
-      <input v-if="duration" class="voqs-scrubber" type="range" aria-label="VoQS 播放位置" min="0" :max="duration" step="0.001"
+      <input v-if="duration" class="voqs-scrubber" type="range" :aria-label="t('research.voqs.panel.scrubberAria')" min="0" :max="duration" step="0.001"
         :value="time" @input="emit('seek', ($event.target as HTMLInputElement).valueAsNumber)" />
-      <label v-if="height !== undefined && !personal" class="voqs-pick">合成喉位
-        <input class="inp voqs-height" type="number" aria-label="合成喉位" required :min="height > 0 ? 0.05 : -1" :max="height > 0 ? 1 : -0.05"
-          step="0.05" :value="height" @change="updateHeight" /> cm <span class="muted">模型设置，实录未测量位移</span>
+      <label v-if="height !== undefined && !personal" class="voqs-pick">{{ t('research.voqs.panel.synthHeight') }}
+        <input class="inp voqs-height" type="number" :aria-label="t('research.voqs.panel.synthHeight')" required :min="height > 0 ? 0.05 : -1" :max="height > 0 ? 1 : -0.05"
+          step="0.05" :value="height" @change="updateHeight" /> cm <span class="muted">{{ t('research.voqs.panel.heightNote') }}</span>
       </label>
       <p v-if="status" class="voqs-state" role="status">{{ status }}</p>
       <p v-if="loadingTrack || trackError || !reference.has_glottis" class="voqs-state" role="status">
-        {{ loadingTrack ? '正在读取实录的声门控制轨…' : trackError || '该录音暂无声门反演轨，可试听原声。' }}
+        {{ loadingTrack ? t('research.voqs.panel.loadingTrack') : trackError || t('research.voqs.panel.noTrack') }}
       </p>
       <template v-if="value">
-        <p class="voqs-caption">声门控制轨每秒 50 帧。无声段的 F0 是模型控制值。</p>
+        <p class="voqs-caption">{{ t('research.voqs.panel.caption') }}</p>
         <p v-if="value.missing_frames" class="voqs-caption voqs-out-of-range">
-          <span>录音末端缺 {{ value.missing_frames }} 帧。</span>
+          <span>{{ t('research.voqs.panel.missingFrames', { count: value.missing_frames }) }}</span>
         </p>
         <div class="voqs-time-axis"><span>0 s</span><span>{{ (duration / 2).toFixed(2) }} s</span><span>{{ duration.toFixed(2) }} s</span></div>
-        <div class="voqs-curves" aria-label="十维声门时间曲线">
+        <div class="voqs-curves" :aria-label="t('research.voqs.panel.curvesAria')">
           <div v-for="(curve, index) in curves" :key="curve.key" class="voqs-curve">
             <div class="voqs-label"><strong>{{ curve.name }}</strong>
               <span>{{ fmt(value.rows[playIndex]?.[index]) }} {{ curve.unit }}</span></div>
-            <svg viewBox="0 0 100 28" preserveAspectRatio="none" :aria-label="curve.name + '随时间变化'" role="img" @pointerdown="seekFromChart">
+            <svg viewBox="0 0 100 28" preserveAspectRatio="none" :aria-label="t('research.voqs.panel.curveTimeAria', { name: curve.name })" role="img" @pointerdown="seekFromChart">
               <path class="curve-baseline" d="M0 14 L100 14" />
               <path class="curve-line" :d="curve.path" :class="{ alternate: index % 2 }" />
               <path class="curve-cursor" :d="'M' + cursor + ' 0V28'" />
@@ -165,10 +166,10 @@ onBeforeUnmount(() => resize?.disconnect());
           </div>
         </div>
         <details class="voqs-fold-preview">
-          <summary>声带模型示意</summary>
+          <summary>{{ t('research.voqs.panel.foldDiagram') }}</summary>
           <div class="voqs-glottis sci-plane">
-            <canvas v-if="current" ref="canvas" role="img" aria-label="声带模型上视与冠状截面" />
-            <p v-else class="voqs-state">当前位置缺声门参数。</p>
+            <canvas v-if="current" ref="canvas" role="img" :aria-label="t('research.voqs.panel.foldCanvasAria')" />
+            <p v-else class="voqs-state">{{ t('research.voqs.panel.noGlottisAtPos') }}</p>
           </div>
         </details>
       </template>

@@ -11,6 +11,7 @@ import {
   type SpectrogramBandMode,
   type VoiceQualityMetrics,
 } from './voice-quality-acoustics';
+import { t } from '@/i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -26,9 +27,9 @@ const props = withDefaults(
     darkMode?: boolean;
   }>(),
   {
-    rawLabel: '原声 (原始录音)',
-    reconstructedLabel: '声道重建合成 (0% 基线)',
-    afterLabel: '发声调音后',
+    rawLabel: '',
+    reconstructedLabel: '',
+    afterLabel: '',
     appliedCurve: () => [],
     voicedGate: () => [],
     alignIntervals: () => [],
@@ -38,14 +39,18 @@ const props = withDefaults(
 
 type SpecOverlayMode = 'overlay' | 'diff' | 'before' | 'after';
 
-const sourceNames = { raw: '原声', reconstructed: '声道重建', after: '调音后' };
+const sourceNames = computed(() => ({
+  raw: t('research.mixer.cmp.shortRaw'),
+  reconstructed: t('research.mixer.cmp.shortRecon'),
+  after: t('research.mixer.cmp.shortAfter'),
+}));
 const comparisonPairs = [
   { id: 'reconstructed-after', before: 'reconstructed', after: 'after' },
   { id: 'raw-after', before: 'raw', after: 'after' },
   { id: 'raw-reconstructed', before: 'raw', after: 'reconstructed' },
 ] as const;
 type ComparisonPairId = (typeof comparisonPairs)[number]['id'];
-type SourceKind = keyof typeof sourceNames;
+type SourceKind = 'raw' | 'reconstructed' | 'after';
 
 interface DecodedPcm {
   pcm: Float32Array;
@@ -55,14 +60,18 @@ interface DecodedPcm {
 }
 
 const sourceBlobs = computed(() => ({ raw: props.rawBlob, reconstructed: props.reconstructedBlob, after: props.afterBlob }));
-const sourceLabels = computed(() => ({ raw: props.rawLabel, reconstructed: props.reconstructedLabel, after: props.afterLabel }));
+const sourceLabels = computed(() => ({
+  raw: props.rawLabel || t('research.mixer.cmp.rawDefault'),
+  reconstructed: props.reconstructedLabel || t('research.mixer.cmp.reconDefault'),
+  after: props.afterLabel || t('research.mixer.cmp.afterDefault'),
+}));
 const availablePairs = computed(() =>
   comparisonPairs.filter(({ before, after }) => sourceBlobs.value[before] && sourceBlobs.value[after]),
 );
 const selectedPair = ref<ComparisonPairId>('reconstructed-after');
 const activePair = computed(() => availablePairs.value.find(({ id }) => id === selectedPair.value) ?? availablePairs.value[0]);
-const beforeName = computed(() => activePair.value ? sourceNames[activePair.value.before] : '');
-const afterName = computed(() => activePair.value ? sourceNames[activePair.value.after] : '');
+const beforeName = computed(() => (activePair.value ? sourceNames.value[activePair.value.before] : ''));
+const afterName = computed(() => (activePair.value ? sourceNames.value[activePair.value.after] : ''));
 const decodedSources = shallowRef<Partial<Record<SourceKind, DecodedPcm | null>>>({});
 const decodedBefore = computed(() => activePair.value && decodedSources.value[activePair.value.before]);
 const decodedAfter = computed(() => activePair.value && decodedSources.value[activePair.value.after]);
@@ -135,7 +144,11 @@ const afterMappedSpan = computed<[number, number]>(() =>
 );
 const selectionLabel = computed(() => {
   const [start, end] = selectionSec.value;
-  return `选区 ${start.toFixed(2)}–${end.toFixed(2)} s (${Math.round((end - start) * 1000)} ms)`;
+  return t('research.mixer.cmp.selLabel', {
+    start: start.toFixed(2),
+    end: end.toFixed(2),
+    ms: Math.round((end - start) * 1000),
+  });
 });
 const pairTimingLabel = computed(() => {
   const [b0, b1] = beforeMappedSpan.value;
@@ -192,7 +205,7 @@ watch(
       }
     } catch (err) {
       if (token === decodeToken) {
-        decodeErr.value = err instanceof Error ? err.message : '音频解码失败';
+        decodeErr.value = err instanceof Error ? err.message : t('research.mixer.cmp.decodeErr');
       }
     } finally {
       if (token === decodeToken) decoding.value = false;
@@ -797,18 +810,18 @@ const metricRows = computed<MetricCompareItem[]>(() => {
   const b = pair.before.metrics;
   const a = pair.after.metrics;
   const defs: Array<{ key: keyof VoiceQualityMetrics; label: string; unit: string; desc: string }> = [
-    { key: 'h1MinusH2Db', label: 'H1 − H2', unit: 'dB', desc: '第一与第二谐波差（反映声门开商 OQ，气声偏高、紧声偏低）' },
-    { key: 'h2MinusH4Db', label: 'H2 − H4', unit: 'dB', desc: '第二与第四谐波差（反映声门闭合不对称度与中低频声源斜率）' },
-    { key: 'h1StarMinusH2StarDb', label: 'H1* − H2*', unit: 'dB', desc: '经 Iseli-Alwan (2007) 共振峰增益校正后的基频谐波差' },
-    { key: 'h2StarMinusH4StarDb', label: 'H2* − H4*', unit: 'dB', desc: '经共振峰校正的第二与第四谐波幅度差' },
-    { key: 'h1StarMinusA1StarDb', label: 'H1* − A1*', unit: 'dB', desc: '基频谐波与 F1 主谐波差（反映第一共振峰带宽与后部声门隙）' },
-    { key: 'h1StarMinusA2StarDb', label: 'H1* − A2*', unit: 'dB', desc: '基频谐波与 F2 主谐波差（反映中频谐波衰减率）' },
-    { key: 'h1StarMinusA3StarDb', label: 'H1* − A3*', unit: 'dB', desc: '基频谐波与 F3 主谐波差（反映声门闭合瞬间锐度）' },
-    { key: 'h4MinusH2kDb', label: 'H4 − H2kHz', unit: 'dB', desc: '第四谐波与 2 kHz 附近谐波幅度差' },
-    { key: 'cppDb', label: 'CPP 倒谱峰突出度', unit: 'dB', desc: 'Hillenbrand 倒谱显著峰突出度（反映整体谐波周期性，抗基频追踪误差）' },
-    { key: 'hnrDb', label: 'HNR 谐噪比', unit: 'dB', desc: 'Boersma 自相关谐波噪声比（气噪或非周期嘎裂越强则越低）' },
-    { key: 'spectralTiltDbPerKhz', label: '频谱倾斜', unit: 'dB/kHz', desc: '0.1–4.0 kHz 平滑包络线性回归斜率' },
-    { key: 'f0Hz', label: '中位 F0', unit: 'Hz', desc: '选区带声帧基频中位数' },
+    { key: 'h1MinusH2Db', label: 'H1 − H2', unit: 'dB', desc: t('research.mixer.cmp.m.h1h2.desc') },
+    { key: 'h2MinusH4Db', label: 'H2 − H4', unit: 'dB', desc: t('research.mixer.cmp.m.h2h4.desc') },
+    { key: 'h1StarMinusH2StarDb', label: 'H1* − H2*', unit: 'dB', desc: t('research.mixer.cmp.m.h1h2s.desc') },
+    { key: 'h2StarMinusH4StarDb', label: 'H2* − H4*', unit: 'dB', desc: t('research.mixer.cmp.m.h2h4s.desc') },
+    { key: 'h1StarMinusA1StarDb', label: 'H1* − A1*', unit: 'dB', desc: t('research.mixer.cmp.m.h1a1s.desc') },
+    { key: 'h1StarMinusA2StarDb', label: 'H1* − A2*', unit: 'dB', desc: t('research.mixer.cmp.m.h1a2s.desc') },
+    { key: 'h1StarMinusA3StarDb', label: 'H1* − A3*', unit: 'dB', desc: t('research.mixer.cmp.m.h1a3s.desc') },
+    { key: 'h4MinusH2kDb', label: 'H4 − H2kHz', unit: 'dB', desc: t('research.mixer.cmp.m.h4h2k.desc') },
+    { key: 'cppDb', label: t('research.mixer.cmp.m.cpp.label'), unit: 'dB', desc: t('research.mixer.cmp.m.cpp.desc') },
+    { key: 'hnrDb', label: t('research.mixer.cmp.m.hnr.label'), unit: 'dB', desc: t('research.mixer.cmp.m.hnr.desc') },
+    { key: 'spectralTiltDbPerKhz', label: t('research.mixer.cmp.m.tilt.label'), unit: 'dB/kHz', desc: t('research.mixer.cmp.m.tilt.desc') },
+    { key: 'f0Hz', label: t('research.mixer.cmp.m.f0.label'), unit: 'Hz', desc: t('research.mixer.cmp.m.f0.desc') },
   ];
   return defs.map((d) => {
     const bv = b[d.key] as number | null;
@@ -867,11 +880,11 @@ function exportIntervalMetricsCsv() {
 </script>
 
 <template>
-  <section v-if="activePair" class="mx-spec-compare" aria-label="选区语谱图叠加与声源声学对比">
+  <section v-if="activePair" class="mx-spec-compare" :aria-label="t('research.mixer.cmp.title')">
     <header class="mx-sc-head">
       <div class="mx-sc-title-row">
-        <strong>选区语谱图叠加与声源声学对比</strong>
-        <div class="seg mx-sc-ref-seg" role="group" aria-label="选择音频配对">
+        <strong>{{ t('research.mixer.cmp.title') }}</strong>
+        <div class="seg mx-sc-ref-seg" role="group" :aria-label="t('research.mixer.cmp.pairAria')">
           <button
             v-for="pair in comparisonPairs"
             :key="pair.id"
@@ -879,7 +892,7 @@ function exportIntervalMetricsCsv() {
             :class="{ active: activePair.id === pair.id }"
             :aria-pressed="activePair.id === pair.id"
             :disabled="!availablePairs.includes(pair)"
-            :title="availablePairs.includes(pair) ? `${sourceLabels[pair.before]} ↔ ${sourceLabels[pair.after]}` : '该组尚缺音频'"
+            :title="availablePairs.includes(pair) ? `${sourceLabels[pair.before]} ↔ ${sourceLabels[pair.after]}` : t('research.mixer.cmp.pairMissing')"
             @click="selectedPair = pair.id"
           >
             {{ sourceNames[pair.before] }} ↔ {{ sourceNames[pair.after] }}
@@ -894,32 +907,32 @@ function exportIntervalMetricsCsv() {
           class="btn xs"
           :class="{ primary: auditioningSlot === 'before' }"
           :disabled="!analysisPair"
-          :title="`仅播放选区内的${sourceLabels[activePair.before]}片段`"
+          :title="t('research.mixer.cmp.playSpanTitle', { source: sourceLabels[activePair.before] })"
           @click="auditionSelectedInterval('before')"
         >
           <IconSvg :name="auditioningSlot === 'before' ? 'pause' : 'play'" :size="10" />
-          <span>听{{ beforeName }}</span>
+          <span>{{ t('research.mixer.cmp.listenBefore', { name: beforeName }) }}</span>
         </button>
         <button
           type="button"
           class="btn xs"
           :class="{ primary: auditioningSlot === 'after' }"
           :disabled="!analysisPair"
-          :title="`仅播放选区内的${sourceLabels[activePair.after]}片段`"
+          :title="t('research.mixer.cmp.playSpanTitle', { source: sourceLabels[activePair.after] })"
           @click="auditionSelectedInterval('after')"
         >
           <IconSvg :name="auditioningSlot === 'after' ? 'pause' : 'play'" :size="10" />
-          <span>听{{ afterName }}</span>
+          <span>{{ t('research.mixer.cmp.listenBefore', { name: afterName }) }}</span>
         </button>
         <button
           type="button"
           class="btn xs"
           :disabled="!analysisPair"
-          title="导出当前配对选区的 H1–H2、CPP 等声学参数"
+          :title="t('research.mixer.cmp.exportCsvTitle')"
           @click="exportIntervalMetricsCsv"
         >
           <IconSvg name="download" :size="11" />
-          <span>导出参数 CSV</span>
+          <span>{{ t('research.mixer.cmp.exportCsv') }}</span>
         </button>
       </div>
     </header>
@@ -927,9 +940,9 @@ function exportIntervalMetricsCsv() {
     <!-- Interactive Waveform Range Brush + Quick Segment Chips -->
     <div class="mx-sc-brush-wrap">
       <div class="mx-sc-quick-row">
-        <span class="mx-sc-hint">拖拽框选要对比的片段</span>
+        <span class="mx-sc-hint">{{ t('research.mixer.cmp.brushHint') }}</span>
         <button v-if="appliedCurve.length" type="button" class="mx-sc-chip" @click="selectPeakModulatedRegion">
-          峰值调制段
+          {{ t('research.mixer.cmp.peakSpan') }}
         </button>
         <button
           v-if="timelineDurationSec > 0"
@@ -937,7 +950,7 @@ function exportIntervalMetricsCsv() {
           class="mx-sc-chip"
           @click="selectFullOrInterval(0, Math.min(timelineDurationSec, 1.2))"
         >
-          前 1.2s
+          {{ t('research.mixer.cmp.first12s') }}
         </button>
         <button
           v-for="(iv, idx) in selectableIntervals"
@@ -949,7 +962,7 @@ function exportIntervalMetricsCsv() {
               Math.abs(selectionSec[0] - iv.xmin) < 0.015 &&
               Math.abs(selectionSec[1] - iv.xmax) < 0.015,
           }"
-          :title="`点选 [${iv.text}] (${iv.xmin.toFixed(2)}–${iv.xmax.toFixed(2)} s)`"
+          :title="t('research.mixer.cmp.pickIntervalTitle', { text: iv.text, start: iv.xmin.toFixed(2), end: iv.xmax.toFixed(2) })"
           @click="selectFullOrInterval(iv.xmin, iv.xmax)"
         >
           [{{ iv.text }}]
@@ -960,7 +973,7 @@ function exportIntervalMetricsCsv() {
         ref="timelineRef"
         class="mx-sc-timeline"
         role="region"
-        aria-label="在波形轴上拖拽选择对比时间区间"
+        :aria-label="t('research.mixer.cmp.timelineAria')"
         @pointerdown="onTimelinePointerDown($event, 'track')"
       >
         <!-- Dual-color subtle waveform bars (Before = Cyan-Teal upper/lower, After = Coral-Amber dashed outline feel) -->
@@ -982,19 +995,19 @@ function exportIntervalMetricsCsv() {
         >
           <span
             class="mx-sc-grip left"
-            title="拖拽调整选区起点"
+            :title="t('research.mixer.cmp.gripLeft')"
             @pointerdown="onTimelinePointerDown($event, 'left')"
           />
           <span
             class="mx-sc-grip right"
-            title="拖拽调整选区终点"
+            :title="t('research.mixer.cmp.gripRight')"
             @pointerdown="onTimelinePointerDown($event, 'right')"
           />
         </div>
       </div>
     </div>
 
-    <div v-if="decoding" class="mx-sc-status muted">正在解码选区波形与计算谐波声学特征…</div>
+    <div v-if="decoding" class="mx-sc-status muted">{{ t('research.mixer.cmp.decoding') }}</div>
     <div v-else-if="decodeErr" class="mx-sc-status err">{{ decodeErr }}</div>
 
     <template v-else-if="analysisPair">
@@ -1014,38 +1027,38 @@ function exportIntervalMetricsCsv() {
         <div class="mx-sc-toggles">
           <label class="mx-sc-chk">
             <input v-model="showFormantTracks" type="checkbox" />
-            <span>叠加 F0 / F1–F3 轨迹</span>
+            <span>{{ t('research.mixer.cmp.overlayTracks') }}</span>
           </label>
-          <div class="seg" role="group" aria-label="语谱图带宽切换">
+          <div class="seg" role="group" :aria-label="t('research.mixer.cmp.bandAria')">
             <button
               type="button"
               :class="{ active: bandMode === 'narrowband' }"
-              title="36 ms 窗长，清晰分辨各阶谐波横纹"
+              :title="t('research.mixer.cmp.narrowTitle')"
               @click="bandMode = 'narrowband'"
             >
-              窄带谐波
+              {{ t('research.mixer.cmp.narrow') }}
             </button>
             <button
               type="button"
               :class="{ active: bandMode === 'wideband' }"
-              title="8 ms 窗长，突出声门脉冲竖纹与共振峰条带"
+              :title="t('research.mixer.cmp.wideTitle')"
               @click="bandMode = 'wideband'"
             >
-              宽带共振
+              {{ t('research.mixer.cmp.wide') }}
             </button>
           </div>
-          <div class="seg mx-sc-layer-seg" role="group" aria-label="图层显示模式">
+          <div class="seg mx-sc-layer-seg" role="group" :aria-label="t('research.mixer.cmp.layerAria')">
             <button type="button" :class="{ active: overlayMode === 'overlay' }" @click="overlayMode = 'overlay'">
-              双色叠印
+              {{ t('research.mixer.cmp.layerOverlay') }}
             </button>
-            <button type="button" :class="{ active: overlayMode === 'diff' }" :title="`暖色表示${afterName}能量较高，青色表示${beforeName}能量较高`" @click="overlayMode = 'diff'">
-              谱差 ΔdB
+            <button type="button" :class="{ active: overlayMode === 'diff' }" :title="t('research.mixer.cmp.layerDiffTitle', { after: afterName, before: beforeName })" @click="overlayMode = 'diff'">
+              {{ t('research.mixer.cmp.layerDiff') }}
             </button>
             <button type="button" :class="{ active: overlayMode === 'before' }" @click="overlayMode = 'before'">
-              仅{{ beforeName }}
+              {{ t('research.mixer.cmp.layerOnly', { name: beforeName }) }}
             </button>
             <button type="button" :class="{ active: overlayMode === 'after' }" @click="overlayMode = 'after'">
-              仅{{ afterName }}
+              {{ t('research.mixer.cmp.layerOnly', { name: afterName }) }}
             </button>
           </div>
         </div>
@@ -1055,31 +1068,31 @@ function exportIntervalMetricsCsv() {
       <div class="mx-sc-plots-grid">
         <div class="mx-sc-plot-card">
           <div class="mx-sc-plot-hdr">
-            <span>时频语谱图叠印 (0–5 kHz)</span>
+            <span>{{ t('research.mixer.cmp.specPlotTitle') }}</span>
             <small class="muted">
-              F0/F1–F3 实线 {{ beforeName }} · 虚线 {{ afterName }}
+              {{ t('research.mixer.cmp.specPlotSub', { before: beforeName, after: afterName }) }}
             </small>
           </div>
           <div class="mx-sc-canvas-box">
-            <canvas ref="specCanvasRef" :aria-label="`${beforeName}与${afterName}选区叠加时频语谱图`" />
+            <canvas ref="specCanvasRef" :aria-label="t('research.mixer.cmp.specCanvasAria', { before: beforeName, after: afterName })" />
           </div>
         </div>
 
         <div class="mx-sc-plot-card">
           <div class="mx-sc-plot-hdr">
-            <span>同片段谐波功率谱与谱包络叠加 (dB)</span>
+            <span>{{ t('research.mixer.cmp.slicePlotTitle') }}</span>
             <small class="muted">
-              实线 {{ beforeName }} · 虚线 {{ afterName }} (H1/H2/H4/A1–A3)
+              {{ t('research.mixer.cmp.slicePlotSub', { before: beforeName, after: afterName }) }}
             </small>
           </div>
           <div class="mx-sc-canvas-box">
-            <canvas ref="sliceCanvasRef" :aria-label="`${beforeName}与${afterName}选区叠加谐波功率谱与谱倾斜包络`" />
+            <canvas ref="sliceCanvasRef" :aria-label="t('research.mixer.cmp.sliceCanvasAria', { before: beforeName, after: afterName })" />
           </div>
         </div>
       </div>
 
       <!-- Voice Quality Acoustic Parameter Cards -->
-      <div class="mx-sc-metrics-grid" role="list" aria-label="发声态声学参数对比">
+      <div class="mx-sc-metrics-grid" role="list" :aria-label="t('research.mixer.cmp.metricsAria')">
         <div
           v-for="item in metricRows"
           :key="item.key"

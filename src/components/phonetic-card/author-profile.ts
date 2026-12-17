@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue';
 import type { CardSignaturePlatformOption } from '@/components/phonetic-card/card-options';
+import { t } from '@/i18n';
 
 export const AUTHOR_PLATFORM_NONE = '__none__';
 export const AUTHOR_PLATFORM_CUSTOM = '__custom__';
@@ -10,21 +11,35 @@ const SHOW_SIG_STORAGE_KEY = 'vocalcut.card.showSignature';
 const PLATFORM_PRESET_STORAGE_KEY = 'vocalcut.card.authorPlatform';
 const CUSTOM_PLATFORM_STORAGE_KEY = 'vocalcut.card.authorCustomPlatform';
 
-export const AUTHOR_PLATFORM_OPTIONS: readonly CardSignaturePlatformOption[] = [
-  { value: '知乎', label: '知乎' },
-  { value: 'Bilibili', label: 'Bilibili' },
-  { value: '小红书', label: '小红书' },
-  { value: '微博', label: '微博' },
-  { value: '抖音', label: '抖音' },
-  { value: '豆瓣', label: '豆瓣' },
-  { value: '微信公众号', label: '微信公众号' },
-  { value: '快手', label: '快手' },
-  { value: 'YouTube', label: 'YouTube' },
-  { value: 'X', label: 'X' },
-  { value: 'GitHub', label: 'GitHub' },
-  { value: AUTHOR_PLATFORM_NONE, label: '不显示平台（仅 @昵称）' },
-  { value: AUTHOR_PLATFORM_CUSTOM, label: '自定义平台…' },
+const AUTHOR_PLATFORM_SPECS: ReadonlyArray<{ value: string; labelKey: string }> = [
+  { value: '知乎', labelKey: 'card.signature.platform.zhihu' },
+  { value: 'Bilibili', labelKey: 'card.signature.platform.bilibili' },
+  { value: '小红书', labelKey: 'card.signature.platform.xiaohongshu' },
+  { value: '微博', labelKey: 'card.signature.platform.weibo' },
+  { value: '抖音', labelKey: 'card.signature.platform.douyin' },
+  { value: '豆瓣', labelKey: 'card.signature.platform.douban' },
+  { value: '微信公众号', labelKey: 'card.signature.platform.wechat' },
+  { value: '快手', labelKey: 'card.signature.platform.kuaishou' },
+  { value: 'YouTube', labelKey: 'card.signature.platform.youtube' },
+  { value: 'X', labelKey: 'card.signature.platform.x' },
+  { value: 'GitHub', labelKey: 'card.signature.platform.github' },
+  { value: AUTHOR_PLATFORM_NONE, labelKey: 'card.signature.platform.none' },
+  { value: AUTHOR_PLATFORM_CUSTOM, labelKey: 'card.signature.platform.custom' },
 ];
+
+export function getAuthorPlatformOptions(): readonly CardSignaturePlatformOption[] {
+  return AUTHOR_PLATFORM_SPECS.map((spec) => ({
+    value: spec.value,
+    label: t(spec.labelKey),
+  }));
+}
+
+export const AUTHOR_PLATFORM_OPTIONS: readonly CardSignaturePlatformOption[] = AUTHOR_PLATFORM_SPECS.map((spec) => ({
+  value: spec.value,
+  get label() {
+    return t(spec.labelKey);
+  },
+}));
 
 const VALID_PLATFORM_VALUES = new Set(AUTHOR_PLATFORM_OPTIONS.map((o) => o.value));
 

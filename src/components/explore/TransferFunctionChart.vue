@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { t } from '@/i18n';
 import type { TractMetrics } from '@/stores/workbench';
 import '@/styles/acoustic-charts.css';
 
@@ -27,16 +28,16 @@ const series = computed(() => {
     ? [props.metricsA, props.metricsB, props.metricsMorph]
     : [props.metricsA, props.metricsB];
 });
-const titles = {
-  spectrum: 'H(f) 声道传递函数',
-  area: 'A(x) 声道面积函数',
-  vowels: 'F1–F2 声学元音图',
-};
-const units = {
-  spectrum: ['频率 (Hz)', 'dB'],
-  area: ['距离 (cm)', 'cm²'],
-  vowels: ['F2 (Hz) 前 ← → 后', 'F1 (Hz)'],
-};
+const titles = computed(() => ({
+  spectrum: t('explore.compare.chartSpectrumTitle'),
+  area: t('explore.compare.chartAreaTitle'),
+  vowels: t('explore.compare.chartVowelsTitle'),
+}));
+const units = computed(() => ({
+  spectrum: [t('explore.compare.chartFreqUnit'), 'dB'],
+  area: [t('explore.compare.chartDistUnit'), 'cm²'],
+  vowels: [t('explore.compare.chartVowelXUnit'), 'F1 (Hz)'],
+}));
 
 const peakLists = computed(() =>
   series.value.map(
@@ -119,7 +120,9 @@ const curves = computed(() =>
 const seriesClass = (i: number) => (i === 0 ? 'primary' : i === 1 ? 'peer' : 'morph');
 const seriesLabel = (i: number) => (i === 0 ? 'A ' : i === 1 ? 'B ' : `${props.morphPct}% `);
 const source = computed(() =>
-  series.value.every((m) => m.source === 'vtl-engine') ? 'VTL 模型' : '含解析参考',
+  series.value.every((m) => m.source === 'vtl-engine')
+    ? t('explore.compare.chartSourceVtl')
+    : t('explore.compare.chartSourceAnalytical'),
 );
 </script>
 
@@ -132,10 +135,10 @@ const source = computed(() =>
     <header class="plot-title">
       <strong>{{ titles[metric] }}</strong>
       <small>{{ source }}</small>
-      <span v-if="metric === 'spectrum' && hasNasalCoupled" class="nasal-badge">鼻腔耦合</span>
+      <span v-if="metric === 'spectrum' && hasNasalCoupled" class="nasal-badge">{{ t('explore.compare.chartNasalBadge') }}</span>
       <span v-if="compareMode" class="series-key">
         <i class="primary" /><b>A</b><i class="peer" /><b>B</b>
-        <template v-if="showMorphSeries"><i class="morph" /><b>过渡 {{ morphPct }}%</b></template>
+        <template v-if="showMorphSeries"><i class="morph" /><b>{{ t('explore.compare.chartMorphLegend', { pct: morphPct }) }}</b></template>
       </span>
     </header>
 
@@ -173,7 +176,7 @@ const source = computed(() =>
                   :d="`M${mapX(hz)} 0V${H}`"
                 >
                   <title>
-                    {{ series[i].source === 'vtl-engine' ? '共振峰' : '解析峰' }} F{{ j + 1 }} · {{ hz.toFixed(1) }} Hz
+                    {{ series[i].source === 'vtl-engine' ? t('explore.compare.chartFormantPeak') : t('explore.compare.chartAnalyticalPeak') }} F{{ j + 1 }} · {{ hz.toFixed(1) }} Hz
                   </title>
                 </path>
               </g>
@@ -186,7 +189,7 @@ const source = computed(() =>
                   :d="`M${mapX(zero.f_hz)} 0V${H}`"
                 >
                   <title>
-                    反共振零点 Z{{ zIdx + 1 }} · {{ Math.round(zero.f_hz) }} Hz ({{ zero.db.toFixed(1) }} dB)
+                    {{ t('explore.compare.chartZeroTitle', { index: zIdx + 1, hz: Math.round(zero.f_hz), db: zero.db.toFixed(1) }) }}
                   </title>
                 </path>
               </g>
@@ -202,7 +205,7 @@ const source = computed(() =>
               :key="'f-' + i + '-' + j"
               :class="['marker-pill', 'formant-pill', seriesClass(i), { 'row-b': i === 1, 'row-c': i === 2 }]"
               :style="{ left: (mapX(hz) / W) * 100 + '%' }"
-              :title="`${compareMode ? seriesLabel(i) : ''}共振峰 F${j + 1} · ${Math.round(hz)} Hz`"
+              :title="t('explore.compare.chartPeakPillTitle', { prefix: compareMode ? seriesLabel(i) : '', index: j + 1, hz: Math.round(hz) })"
             >
               F{{ j + 1 }}
             </span>
@@ -217,7 +220,7 @@ const source = computed(() =>
                 left: (mapX(zero.f_hz) / W) * 100 + '%',
                 top: (clampPlotY(mapY(zero.db)) / H) * 100 + '%',
               }"
-              :title="`反共振零点 Z${zIdx + 1} · ${Math.round(zero.f_hz)} Hz (${zero.db.toFixed(1)} dB)`"
+              :title="t('explore.compare.chartZeroTitle', { index: zIdx + 1, hz: Math.round(zero.f_hz), db: zero.db.toFixed(1) })"
             >
               <svg class="zero-tri" viewBox="0 0 8 7" aria-hidden="true">
                 <polygon points="0,0 8,0 4,7" fill="currentColor" />
@@ -241,7 +244,7 @@ const source = computed(() =>
           </div>
         </template>
 
-        <span v-if="pathData.every((p) => !p.length)" class="no-series">没有可绘制的模型数据</span>
+        <span v-if="pathData.every((p) => !p.length)" class="no-series">{{ t('explore.compare.chartNoData') }}</span>
       </div>
 
       <span class="unit-y">{{ units[metric][1] }}</span>
@@ -253,7 +256,7 @@ const source = computed(() =>
 
     <div class="tail">
       <span>{{ units[metric][0] }}</span>
-      <div v-if="metric === 'spectrum'" class="peak-list mono" aria-label="可见频段内的共振峰与反共振零点">
+      <div v-if="metric === 'spectrum'" class="peak-list mono" :aria-label="t('explore.compare.chartPeaksAria')">
         <span
           v-for="(peaks, i) in shownPeaks"
           :key="'pl-' + i"
@@ -262,7 +265,7 @@ const source = computed(() =>
         >
           {{ compareMode ? seriesLabel(i) : ''
           }}{{ peaks.map((hz, j) => `F${j + 1} ${Math.round(hz)}`).join(' · ')
-          }}{{ peaks.length ? ' Hz' : '暂无共振峰' }}
+          }}{{ peaks.length ? ' Hz' : t('explore.compare.chartNoFormants') }}
           <template v-if="shownZeros[i]?.length">
             ·
             <span class="zero-readout">

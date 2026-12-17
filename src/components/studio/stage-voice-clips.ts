@@ -2,6 +2,7 @@ import { SAMPLE_RATE_HZ, msToSamples, type AnnotationControls, type Clip, type S
 import { trackFrameAt, type AnnotationTractFrame } from '@/components/research/annotation-edit';
 import { isStageVocalTrack, type NleClip } from './nle-timeline';
 import { cropArrangerPitchPin } from './arranger-pitch';
+import { t } from '@/i18n';
 
 export function voiceCompanionClips(audio: NleClip, phrase: Clip | undefined,
   frames: NleClip['poseFrames'] = [], rows?: number[][]): NleClip[] {
@@ -26,11 +27,11 @@ export function voiceCompanionClips(audio: NleClip, phrase: Clip | undefined,
 }
 
 export function copyStageAudio(audio: AudioBuffer, offset: number, length: number): AudioBuffer {
-  if (audio.sampleRate !== SAMPLE_RATE_HZ) throw new Error('音频尚未转为 48 kHz 工程时基');
+  if (audio.sampleRate !== SAMPLE_RATE_HZ) throw new Error(t('studio.voiceClip.need48k'));
   const safeOffset = Math.max(0, Math.floor(offset));
   const available = Math.max(0, audio.length - safeOffset);
   const copyLen = Math.min(Math.max(0, Math.floor(length)), available);
-  if (copyLen <= 0) throw new Error('所选片段超出源音频有效时长范围');
+  if (copyLen <= 0) throw new Error(t('studio.voiceClip.outOfDuration'));
   const channels = audio.numberOfChannels;
   const result = new AudioBuffer({ numberOfChannels: channels, length: copyLen, sampleRate: SAMPLE_RATE_HZ });
   for (let channel = 0; channel < channels; channel++) {

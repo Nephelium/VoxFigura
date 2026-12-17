@@ -18,6 +18,7 @@ import CustomSelect, { type SelectOption } from '@/components/common/CustomSelec
 import IconSvg from '@/components/common/IconSvg.vue';
 import { encodeWavFromAudioBuffer, triggerDownload } from './download';
 import { exportOptions, type ExportOptionEntry } from './export-options';
+import { t } from '@/i18n';
 
 const store = useWorkbenchStore();
 const workspace = computed(() => store.exportModalWorkspace.value);
@@ -42,10 +43,10 @@ const visibleOptions = computed(() => exportOptions.filter(item => {
   const stageFormat = item.kind === 'ass' || item.kind === 'srt';
   return research.value ? !stageFormat : stageFormat || item.kind === 'vcproj';
 }));
-const ARRANGEMENT_AUDIO_FORMATS: ReadonlyArray<SelectOption<'wav' | 'mp3'>> = [
-  { value: 'wav', label: 'WAV · 无损 PCM' },
-  { value: 'mp3', label: 'MP3 · 256 kbps' },
-];
+const arrangementAudioFormats = computed<ReadonlyArray<SelectOption<'wav' | 'mp3'>>>(() => [
+  { value: 'wav', label: t('modal.export.fmtWav') },
+  { value: 'mp3', label: t('modal.export.fmtMp3') },
+]);
 const format = ref<'wav'|'mp3'>('wav');
 const exporting = ref(false);
 let audioRequest: AbortController | undefined;
@@ -61,9 +62,16 @@ async function saveArrangement(separate: boolean, vocal=false) {
   try {
     const blob = vocal && source.renderVoice ? await source.renderVoice(extension,request.signal) : await source.renderAudio(extension,separate,request.signal);
     request.signal.throwIfAborted();
-    triggerDownload(blob, project.value.name + (vocal ? '-人声.'+extension : separate ? '-分轨.zip' : '-总混音.'+extension));
+    triggerDownload(
+      blob,
+      project.value.name + (vocal
+        ? `-${t('modal.export.suffixVocal')}.${extension}`
+        : separate
+          ? `-${t('modal.export.suffixStems')}.zip`
+          : `-${t('modal.export.suffixMix')}.${extension}`),
+    );
   } catch (error) {
-    if (!request.signal.aborted) store.pushToast(error instanceof Error ? error.message : '导出失败','warning');
+    if (!request.signal.aborted) store.pushToast(error instanceof Error ? error.message : t('modal.export.failed'),'warning');
   } finally { exporting.value = false; }
 }
 const modalCard = ref<HTMLElement | null>(null);
@@ -76,7 +84,7 @@ let dismissTimer: number | undefined;
 
 function requestCloseExport(): void {
   if (exporting.value || movieExportRef.value?.isBusy()) {
-    const confirmed = window.confirm('当前正在导出成片或音频，关闭窗口将中断导出任务。确认取消并关闭吗？');
+    const confirmed = window.confirm(t('modal.export.confirmAbort'));
     if (!confirmed) return;
   }
   store.closeExportModal();
@@ -201,13 +209,13 @@ function buildTimeSeriesContent(mode: TimeSeriesSamplingMode): string | null {
       store.pushToast(res.hint, 'warning');
       return null;
     }
-    store.pushToast(`已导出声道重建长表（${res.rowCount} 行）`, 'success');
+    store.pushToast(t('modal.export.exportedM27Csv', { count: res.rowCount }), 'success');
     return res.csv;
   }
 
   const clip = exportClip.value;
   if (!clip) {
-    store.pushToast('当前没有可导出的乐句或声道重建轨迹', 'warning');
+    store.pushToast(t('modal.export.noPhraseOrTrack'), 'warning');
     return null;
   }
   const res = buildAnnotationTimeSeriesCsv({ ...annotationOptions(clip), mode });
@@ -215,13 +223,13 @@ function buildTimeSeriesContent(mode: TimeSeriesSamplingMode): string | null {
     store.pushToast(res.hint, 'warning');
     return null;
   }
-  store.pushToast(`已导出动态时间序列长表（${res.rowCount} 行）`, 'success');
+  store.pushToast(t('modal.export.exportedSeriesCsv', { count: res.rowCount }), 'success');
   return res.csv;
 }
 
 function saveOriginalGrid() {
   const grid = arrangement.value?.originalGrid;
-  if (grid) triggerDownload(new Blob([stringifyTextGrid(grid)], {type:'text/plain;charset=utf-8'}), project.value.name+'-原始标注.TextGrid');
+  if (grid) triggerDownload(new Blob([stringifyTextGrid(grid)], {type:'text/plain;charset=utf-8'}), `${project.value.name}-${t('modal.export.suffixOrigGrid')}.TextGrid`);
 }
 function save({ kind, suffix }: ExportOptionEntry): void {
   const current = project.value;
@@ -236,7 +244,7 @@ function save({ kind, suffix }: ExportOptionEntry): void {
       if (file) triggerDownload(file, (current.name || current.id) + '.' + suffix);
     } catch (error) {
       const label = kind === 'mid' ? 'MIDI' : kind === 'vsqx' ? 'VSQX' : 'SVP';
-      store.pushToast(error instanceof Error ? error.message : `${label} 导出失败`, 'warning');
+      store.pushToast(error instanceof Error ? error.message : t('modal.export.formatFailed', { label }), 'warning');
     }
     return;
   }
@@ -250,7 +258,7 @@ function save({ kind, suffix }: ExportOptionEntry): void {
     let content: string;
     if (kind === 'srt' || kind === 'ass') {
       const rows = stageSubtitleRows(current, store.activeClipId.value);
-      if (!rows.length) return store.pushToast('字幕轨没有可导出的可见音节', 'warning');
+      if (!rows.length) return store.pushToast(t('modal.export.noSubtitleSyllables'), 'warning');
       content = formatSubtitleRows(current, kind, rows, { includeIpa: stageLayer(current, 'v3')?.style?.show_ipa !== false });
     } else if (kind === 'csv_50hz' || kind === 'csv_norm10') {
       const csvText = buildTimeSeriesContent(kind === 'csv_50hz' ? '50hz' : 'norm10');
@@ -264,9 +272,9 @@ function save({ kind, suffix }: ExportOptionEntry): void {
       content = '\uFEFF' + [Object.keys(row).join(','), Object.values(row).join(',')].join('\n');
     } else if (kind === 'pitchtier') {
       const clip = exportClip.value;
-      if (!clip) return store.pushToast('当前没有可导出的乐句', 'warning');
+      if (!clip) return store.pushToast(t('modal.export.noPhrase'), 'warning');
       const syllables = clip.syllable_order.map(id => clip.syllables[id]).filter(Boolean);
-      if (!syllables.length) return store.pushToast('当前乐句没有音节', 'warning');
+      if (!syllables.length) return store.pushToast(t('modal.export.noSyllables'), 'warning');
       const plan = annotationExportPlan(annotationOptions(clip));
       if (!plan.ok) return store.pushToast(plan.error.hint, 'warning');
       const points = plan.value.f0_hz.flatMap((hz, i) => hz > 0 ? [{ time_s: clip.start_smp / SAMPLE_RATE_HZ + i / plan.value.step_hz, f0_hz: hz }] : []);
@@ -274,7 +282,7 @@ function save({ kind, suffix }: ExportOptionEntry): void {
     } else {
       if (arrangement.value) {
         const clip = exportClip.value;
-        if (!clip) return store.pushToast('当前轨道没有可导出的标注', 'warning');
+        if (!clip) return store.pushToast(t('modal.export.noTrackAnnotation'), 'warning');
         content = exportTextGrid({ ...current, clips: { [clip.id]: clip }, clip_order: [clip.id] });
       } else {
         content = exportTextGrid(current);
@@ -292,31 +300,31 @@ function save({ kind, suffix }: ExportOptionEntry): void {
     <div v-if="workspace === 'studio' || workspace === 'research'" class="export-modal-mask" role="dialog" aria-modal="true" aria-labelledby="artifact-title" @click.self="requestCloseExport" @keydown.esc="dismissHelpOnEscape">
       <section ref="modalCard" class="export-modal-card output-dialog">
         <header class="p-head">
-          <strong id="artifact-title">{{ research ? '导出' : '导出剪辑工程' }}</strong>
-          <button ref="closeButton" type="button" class="btn xs icon-only" aria-label="关闭导出窗口" @click="requestCloseExport"><IconSvg name="close" :size="14" /></button>
+          <strong id="artifact-title">{{ research ? t('modal.export.titleResearch') : t('modal.export.titleStudio') }}</strong>
+          <button ref="closeButton" type="button" class="btn xs icon-only" :aria-label="t('modal.export.closeAria')" @click="requestCloseExport"><IconSvg name="close" :size="14" /></button>
         </header>
         <div class="p-body output-options" @scroll.passive="positionHelp">
           <div class="output-intro">
             <p class="output-name">{{ project.name }}</p>
-            <p class="output-hint"><IconSvg name="info" :size="13" />悬停或按 Tab 聚焦选项，查看文件内容、用途和导入方法。</p>
+            <p class="output-hint"><IconSvg name="info" :size="13" />{{ t('modal.export.hoverHint') }}</p>
           </div>
           <div v-if="arrangement?.renderAudio" class="arrangement-audio">
             <div class="arrangement-fmt-field">
-              <span class="arrangement-fmt-label">音频格式</span>
+              <span class="arrangement-fmt-label">{{ t('modal.export.audioFormat') }}</span>
               <CustomSelect
                 :model-value="format"
-                :options="ARRANGEMENT_AUDIO_FORMATS"
+                :options="arrangementAudioFormats"
                 :disabled="exporting"
                 size="sm"
-                aria-label="编曲导出音频格式"
+                :aria-label="t('modal.export.audioFormatAria')"
                 @update:model-value="v => { format = v as 'wav' | 'mp3'; }"
               />
             </div>
-            <button class="btn primary" :disabled="exporting" @click="saveArrangement(false)">导出总混音</button>
-            <button v-if="arrangement.renderVoice" class="btn" :disabled="exporting" @click="saveArrangement(false,true)">仅导出当前人声</button>
-            <button class="btn" :disabled="exporting" @click="saveArrangement(true)">批量导出分轨 ZIP</button>
-            <button v-if="arrangement.originalGrid" class="btn" @click="saveOriginalGrid">保存原始 TextGrid</button>
-            <small role="status">{{ exporting ? '正在渲染并编码…' : '导出全部启用轨道，分轨从同一零点开始；下方可导出多轨 MIDI / VSQX / SVP 乐谱。' }}</small>
+            <button class="btn primary" :disabled="exporting" @click="saveArrangement(false)">{{ t('modal.export.exportMaster') }}</button>
+            <button v-if="arrangement.renderVoice" class="btn" :disabled="exporting" @click="saveArrangement(false,true)">{{ t('modal.export.exportVocalOnly') }}</button>
+            <button class="btn" :disabled="exporting" @click="saveArrangement(true)">{{ t('modal.export.exportStemsZip') }}</button>
+            <button v-if="arrangement.originalGrid" class="btn" @click="saveOriginalGrid">{{ t('modal.export.saveOrigTextGrid') }}</button>
+            <small role="status">{{ exporting ? t('modal.export.rendering') : t('modal.export.arrangerHint') }}</small>
           </div>
           <button
             v-for="option in visibleOptions"
@@ -334,7 +342,7 @@ function save({ kind, suffix }: ExportOptionEntry): void {
             <span class="output-suffix mono">{{ option.badge }}</span>
             <span>
               <strong>{{ option.label }}</strong>
-              <small>{{ option.kind === 'wav' && !exportAudio ? '生成或载入试听音频后可下载' : option.detail }}</small>
+              <small>{{ option.kind === 'wav' && !exportAudio ? t('modal.export.wavNeedAudio') : option.detail }}</small>
             </span>
             <IconSvg name="download" :size="14" />
           </button>
@@ -356,13 +364,13 @@ function save({ kind, suffix }: ExportOptionEntry): void {
             <code>.{{ activeHelp.option.suffix }}</code>
           </header>
           <dl class="output-help-body">
-            <dt>文件格式</dt>
+            <dt>{{ t('modal.export.helpFormat') }}</dt>
             <dd>{{ activeHelp.option.help.format }}</dd>
-            <dt>保存的数据</dt>
+            <dt>{{ t('modal.export.helpData') }}</dt>
             <dd><p v-for="item in activeHelp.option.help.data" :key="item">{{ item }}</p></dd>
-            <dt>导出后怎么用</dt>
+            <dt>{{ t('modal.export.helpUse') }}</dt>
             <dd>{{ activeHelp.option.help.use }}</dd>
-            <dt>怎么导回工作台</dt>
+            <dt>{{ t('modal.export.helpReimport') }}</dt>
             <dd>{{ activeHelp.option.help.reimport }}</dd>
           </dl>
         </div>

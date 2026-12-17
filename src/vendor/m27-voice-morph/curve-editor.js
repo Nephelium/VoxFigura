@@ -385,6 +385,9 @@ const M27CurveEditor = (() => {
     _bindEvents() {
       this._events = new AbortController();
       const on = (type, listener) => this.canvas.addEventListener(type, listener, { signal: this._events.signal });
+      if (typeof window !== "undefined") {
+        window.addEventListener("vocalcut:locale-change", () => this.render(), { signal: this._events.signal });
+      }
       on("pointerdown", (ev) => {
         if (ev.button !== 0 || !ev.isPrimary) return;
         this.canvas.focus();

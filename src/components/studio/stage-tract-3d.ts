@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import type { TractRenderStyle } from '@vocalcut/core';
 import { readAnatomyDisplay } from '@/styles/anatomy-appearance';
+import { t } from '@/i18n';
 import { buildHead, poseHead, type BuiltHeadModel } from '../../../packages/vocal-tract-view/head-model.mjs';
 import { registeredHeadContour } from '../../../packages/vocal-tract-view/stage-reference.mjs';
 import { profileLandmarks } from '../../../packages/vocal-tract-view/face-model.mjs';
@@ -67,11 +68,11 @@ function loadSharedHeadAssets(): Promise<SharedHeadAssets> {
   const base = `${import.meta.env.BASE_URL}vocal-tract/assets/`;
   assetsPromise = Promise.all([
     fetch(`${base}head.json`).then(r => {
-      if (!r.ok) throw new Error('无法读取语音合成三维人头模型 head.json');
+      if (!r.ok) throw new Error(t('studio.tract.errHead3d'));
       return r.json();
     }),
     fetch(`${base}nasal.json`).then(r => {
-      if (!r.ok) throw new Error('无法读取鼻腔参考模型 nasal.json');
+      if (!r.ok) throw new Error(t('studio.tract.errNasal3d'));
       return r.json();
     }),
   ])

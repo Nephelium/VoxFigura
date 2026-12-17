@@ -35,7 +35,7 @@
 .header-tools button:disabled { opacity:.32; cursor:default; background:transparent; }
 .header-rule { height:15px; width:1px; background:var(--border); margin:0 6px; }
 .header-tools .assistant-trigger { color:var(--accent); background:var(--header-selected-bg); border:1px solid color-mix(in srgb,var(--accent) 27%,var(--border)); margin-left:7px; }
-.look-menu,.help-menu { position:absolute; top:35px; right:0; padding:12px; background:var(--panel-bg); backdrop-filter:var(--glass-backdrop); border:1px solid var(--border); border-radius:var(--r-panel); box-shadow:var(--popover-shadow); }
+.look-menu,.lang-menu,.help-menu { position:absolute; top:35px; right:0; padding:12px; background:var(--panel-bg); backdrop-filter:var(--glass-backdrop); border:1px solid var(--border); border-radius:var(--r-panel); box-shadow:var(--popover-shadow); }
 .look-menu { width:284px; }
 .menu-heading { justify-content:space-between; margin:0 0 7px; font-size:1.083333rem; }
 .look-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; }

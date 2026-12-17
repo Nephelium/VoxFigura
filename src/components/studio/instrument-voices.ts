@@ -1,15 +1,16 @@
 import { renderPluckedNote } from './plucked-strings';
 import { renderWaveguidePhrase } from './stk-waveguides';
+import { t } from '@/i18n';
 
 export const instruments = [
-  { value: 'piano', label: '钢琴' },
-  { value: 'dizi', label: '笛子' },
-  { value: 'xiao', label: '洞箫' },
-  { value: 'violin', label: '小提琴' },
-  { value: 'erhu', label: '二胡' },
-  { value: 'guzheng', label: '古筝' },
-  { value: 'pipa', label: '琵琶' },
-  { value: 'guitar', label: '尼龙弦吉他' },
+  { value: 'piano' as const, get label() { return t('studio.instrument.piano'); } },
+  { value: 'dizi' as const, get label() { return t('studio.instrument.dizi'); } },
+  { value: 'xiao' as const, get label() { return t('studio.instrument.xiao'); } },
+  { value: 'violin' as const, get label() { return t('studio.instrument.violin'); } },
+  { value: 'erhu' as const, get label() { return t('studio.instrument.erhu'); } },
+  { value: 'guzheng' as const, get label() { return t('studio.instrument.guzheng'); } },
+  { value: 'pipa' as const, get label() { return t('studio.instrument.pipa'); } },
+  { value: 'guitar' as const, get label() { return t('studio.instrument.guitar'); } },
 ] as const;
 
 export type Instrument = typeof instruments[number]['value'];

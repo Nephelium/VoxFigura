@@ -8,6 +8,7 @@
  */
 
 import { editionGuideModule } from '@vocalcut/edition';
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 import type { GuideModuleId } from '@/stores/workbench';
 import type {
   GuideAppendixSection,
@@ -16,6 +17,24 @@ import type {
 } from './guide-types';
 import { PHONETICS_GUIDE_MODULES } from './guide-modules-phonetics';
 import { CREATIVE_GUIDE_MODULES } from './guide-modules-creative';
+
+function gp(key: string, fallback: string): string {
+  const loc = currentLocale.value;
+  if (loc === 'zh-CN') return fallback;
+  void ensureNamespace('prose', loc);
+  return t(key, undefined, fallback);
+}
+
+function bindF(obj: object, prop: string, key: string): void {
+  const rec = obj as Record<string, unknown>;
+  const fb = rec[prop];
+  if (typeof fb !== 'string') return;
+  Object.defineProperty(obj, prop, {
+    enumerable: true,
+    configurable: true,
+    get: () => gp(key, fb),
+  });
+}
 
 export type {
   GuideAdvancedSection,
@@ -342,17 +361,36 @@ const OVERVIEW_GOAL_META: Partial<
 
 export const GUIDE_OVERVIEW_GOALS: readonly GuideOverviewGoalCard[] = ALL_GUIDE_MODULES.map((mod) => {
   const preset = OVERVIEW_GOAL_META[mod.id];
-  const fallbackGoal = mod.goals?.[0]?.goal ?? mod.tagline ?? mod.title;
-  const fallbackExample = mod.goals?.[0]?.example ?? mod.tagline ?? mod.navTitle;
-  return {
+  const item: GuideOverviewGoalCard = {
     moduleId: mod.id,
-    goal: preset?.goal ?? fallbackGoal,
+    goal: preset?.goal ?? mod.goals?.[0]?.goal ?? mod.tagline ?? mod.title,
     moduleLabel: mod.navTitle,
     icon: mod.icon,
-    example: preset?.example ?? fallbackExample,
+    example: preset?.example ?? mod.goals?.[0]?.example ?? mod.tagline ?? mod.navTitle,
     anchor: mod.sectionAnchor,
     ...(preset?.openCardStudio ? { openCardStudio: true } : {}),
   };
+  Object.defineProperty(item, 'moduleLabel', {
+    enumerable: true,
+    configurable: true,
+    get: () => mod.navTitle,
+  });
+  if (preset) {
+    bindF(item, 'goal', `gd.ov.${mod.id}.goal`);
+    bindF(item, 'example', `gd.ov.${mod.id}.ex`);
+  } else {
+    Object.defineProperty(item, 'goal', {
+      enumerable: true,
+      configurable: true,
+      get: () => mod.goals?.[0]?.goal ?? mod.tagline ?? mod.title,
+    });
+    Object.defineProperty(item, 'example', {
+      enumerable: true,
+      configurable: true,
+      get: () => mod.goals?.[0]?.example ?? mod.tagline ?? mod.navTitle,
+    });
+  }
+  return item;
 });
 
 export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
@@ -511,3 +549,121 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
     ],
   },
 ];
+
+function initGuideContentLocalization(): void {
+  // 1. VOQS_14_LIST
+  const voqsGroupKey = (i: number): string => {
+    if (i <= 4) return 'gd.voqs.0.grp';
+    if (i <= 7) return 'gd.voqs.5.grp';
+    if (i <= 11) return 'gd.voqs.8.grp';
+    return 'gd.voqs.12.grp';
+  };
+  VOQS_14_LIST.forEach((v, i) => {
+    bindF(v, 'name', `gd.voqs.${i}.name`);
+    bindF(v, 'group', voqsGroupKey(i));
+    bindF(v, 'feeling', `gd.voqs.${i}.feel`);
+    bindF(v, 'example', `gd.voqs.${i}.ex`);
+  });
+
+  // 2. SHORTCUT_GROUPS
+  const scKeyOverrides: Record<string, string> = {
+    '1.1': 'gd.sc.g1.r1k',
+    '1.2': 'gd.sc.g1.r2k',
+    '1.5': 'gd.sc.g1.r5k',
+    '1.6': 'gd.sc.g1.r6k',
+    '1.7': 'gd.sc.g1.r7k',
+    '2.1': 'gd.sc.g2.r1k',
+    '3.2': 'gd.sc.g3.r2k',
+    '4.2': 'gd.sc.g4.r2k',
+    '5.1': 'gd.sc.g5.r1k',
+    '5.2': 'gd.sc.g5.r2k',
+    '6.0': 'gd.sc.g6.r0k',
+    '6.1': 'gd.sc.g6.r1k',
+    '6.2': 'gd.sc.g6.r2k',
+    '7.3': 'gd.sc.g7.r3k',
+    '7.5': 'gd.sc.g7.r5k',
+    '7.6': 'gd.sc.g7.r6k',
+    '7.7': 'gd.sc.g7.r7k',
+    '8.4': 'gd.sc.g8.r4k',
+    '8.7': 'gd.sc.g8.r7k',
+    '8.10': 'gd.sc.g8.r10k',
+    '9.2': 'gd.sc.g9.r2k',
+    '9.3': 'gd.sc.g9.r3k',
+    '9.4': 'gd.sc.g9.r4k',
+  };
+  SHORTCUT_GROUPS.forEach((grp, gi) => {
+    bindF(grp, 'title', `gd.sc.g${gi}.title`);
+    bindF(grp, 'category', `gd.sc.g${gi}.cat`);
+    const origRows = [...grp.rows];
+    Object.defineProperty(grp, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origRows.map(([act, keys], ri) => {
+          const kk = scKeyOverrides[`${gi}.${ri}`];
+          return [gp(`gd.sc.g${gi}.r${ri}a`, act), kk ? gp(kk, keys) : keys] as [string, string];
+        }),
+    });
+  });
+
+  // 3. GUIDE_SHARED_APPENDICES
+  const app0 = GUIDE_SHARED_APPENDICES[0];
+  const app1 = GUIDE_SHARED_APPENDICES[1];
+  const app2 = GUIDE_SHARED_APPENDICES[2];
+  [app0, app1, app2].forEach((sec, si) => {
+    bindF(sec, 'nav', `gd.app.${si}.nav`);
+    bindF(sec, 'title', `gd.app.${si}.title`);
+    bindF(sec, 'lead', `gd.app.${si}.lead`);
+    sec.cards?.forEach((c, ci) => {
+      bindF(c, 'head', `gd.app.${si}.c${ci}h`);
+      if (c.tag) bindF(c, 'tag', `gd.app.${si}.c${ci}t`);
+      bindF(c, 'body', `gd.app.${si}.c${ci}b`);
+    });
+  });
+  app0.examples?.forEach((ex, ei) => {
+    bindF(ex, 'title', `gd.app.0.e${ei}t`);
+    bindF(ex, 'explain', ei === 4 ? 'example.gd.app.0.e4e' : `gd.app.0.e${ei}e`);
+    if (ei === 0 || ei === 3 || ei === 4 || ei === 5) {
+      bindF(ex, 'code', `example.gd.app.0.e${ei}c`);
+      if (ex.tryText) bindF(ex, 'tryText', `example.gd.app.0.e${ei}c`);
+    }
+  });
+  app1.actionButtons?.forEach((btn, bi) => {
+    bindF(btn, 'label', `gd.app.1.b${bi}`);
+  });
+  const tbl = app2.tables?.[0];
+  if (tbl) {
+    bindF(tbl, 'caption', 'gd.app.2.t0cap');
+    const origH = [...tbl.headers];
+    Object.defineProperty(tbl, 'headers', {
+      enumerable: true,
+      configurable: true,
+      get: () => origH.map((h, hi) => gp(`gd.app.2.t0h${hi}`, h)),
+    });
+    const origR = tbl.rows.map((r) => [...r]);
+    Object.defineProperty(tbl, 'rows', {
+      enumerable: true,
+      configurable: true,
+      get: () =>
+        origR.map((row, ri) => row.map((cell, ci) => gp(`gd.app.2.r${ri}c${ci}`, cell))),
+    });
+  }
+}
+
+initGuideContentLocalization();
+
+export function getLocalizedGuideModules(): readonly GuideModuleDoc[] {
+  return ALL_GUIDE_MODULES;
+}
+
+export function getLocalizedGuideModuleById(id: GuideModuleId | null | undefined): GuideModuleDoc | undefined {
+  return getGuideModuleById(id);
+}
+
+export function getLocalizedShortcutGroups(): readonly ShortcutGroup[] {
+  return SHORTCUT_GROUPS;
+}
+
+export function getLocalizedVoqsList(): readonly VoqsPlainItem[] {
+  return VOQS_14_LIST;
+}

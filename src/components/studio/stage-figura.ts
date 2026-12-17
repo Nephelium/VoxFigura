@@ -13,7 +13,8 @@ import { faceProfile, profileLandmarks } from '../../../packages/vocal-tract-vie
 import { oralSectionBoundary } from '../../../packages/vocal-tract-view/geometry.mjs';
 import registeredHead from '@/vendor/m27-tract-studio/registered-head.json';
 import type { PaintableTractFrame } from '@/data/reference-geometry';
-import { LYRIC_FONT_STACK } from './stage-caption';
+import { t } from '@/i18n';
+import { LYRIC_FONT_STACK, stageSansFont, stageSerifFont } from './stage-caption';
 
 export const FIGURA_COLORS = {
   bg: '#172340',
@@ -596,10 +597,10 @@ export function paintFiguraTract(
       x: (bx + 0.62).toFixed(3),
       y: (by + bh * 0.65).toFixed(3),
       fill: nasalOpen ? '#125a52' : 'rgba(28, 18, 16, 0.72)',
-      'font-family': SANS,
+      'font-family': stageSansFont(),
       'font-size': 0.285,
       'font-weight': 700,
-    }, badgeG).textContent = nasalOpen ? '腭咽 · 开启（鼻音）' : '腭咽 · 闭合（口音）';
+    }, badgeG).textContent = nasalOpen ? t('studio.figura.velumOpen') : t('studio.figura.velumClosed');
   }
 }
 
@@ -684,10 +685,11 @@ export function drawFiguraTitle(
       lastBottomY = startY + (n - 1) * step + size * 0.54;
     }
 
+    const titleSerif = stageSerifFont(title);
     const paint = (color: string) => {
       ctx.fillStyle = color;
       if (vertical) {
-        ctx.font = `900 ${Math.round(size)}px ${SERIF}`;
+        ctx.font = `900 ${Math.round(size)}px ${titleSerif}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         chars.forEach((ch, i) => ctx.fillText(ch, cx, startY + i * step));
@@ -699,11 +701,11 @@ export function drawFiguraTitle(
         ctx.save();
         ctx.translate(cx, startLatY);
         ctx.rotate(Math.PI / 2);
-        ctx.font = `700 ${Math.round(latSize)}px ${SERIF}`;
+        ctx.font = `700 ${Math.round(latSize)}px ${titleSerif}`;
         const measuredW = ctx.measureText(title).width;
         if (measuredW > maxLatSpan && measuredW > 0) {
           latSize = Math.max(22, latSize * (maxLatSpan / measuredW));
-          ctx.font = `700 ${Math.round(latSize)}px ${SERIF}`;
+          ctx.font = `700 ${Math.round(latSize)}px ${titleSerif}`;
         }
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
@@ -724,7 +726,7 @@ export function drawFiguraTitle(
     ctx.save();
     const sealY = Math.min(h * 0.925, Math.max(moonY + moonR + 34, lastBottomY + 34));
     const isAscii = /^[\x20-\x7E·]+$/.test(seal);
-    const sealFont = isAscii ? MONO : SERIF;
+    const sealFont = isAscii ? MONO : stageSerifFont(seal);
     const sealSize = seal.length > 8 ? 17 : 20;
     const sealW = Math.min(196, Math.max(96, Math.round(seal.length * (isAscii ? 13 : 23) + 32)));
     const sealH = 38;
@@ -750,7 +752,7 @@ export function drawFiguraTitle(
     const subX = cx - moonR - 22;
     const subStartY = h * 0.34;
     ctx.fillStyle = 'rgba(244, 234, 216, 0.56)';
-    ctx.font = `500 18px ${SANS}`;
+    ctx.font = `500 18px ${stageSansFont(category)}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     subChars.forEach((ch, i) => ctx.fillText(ch, subX, subStartY + i * 24));
@@ -1082,7 +1084,7 @@ export function drawFiguraOverview(
   ctx.restore();
 }
 
-const GENERIC_CLIP_RE = /^(?:未命名|untitled|主声部|声部\s*\d*|伴奏|人声|声道动画|歌词字幕|新片段|片段|audio|track|clip)/i;
+const GENERIC_CLIP_RE = /^(?:未命名|untitled|無題|主声部|声部\s*\d*|伴奏|人声|声道动画|歌词字幕|新片段|片段|メインボーカル|パート\s*\d*|ボーカル|声道アニメ|歌詞字幕|lead\s+vocal|vocal\s*\d*|accompaniment|audio|track|clip)/i;
 
 function cleanFallbackTitle(raw: string): string {
   const stem = raw
@@ -1101,6 +1103,6 @@ export function figuraTitleFor(project: VcProject, lookTitle: string, fallbackCl
   const explicit = lookTitle.trim();
   if (explicit) return explicit;
   const name = (project.name ?? '').trim();
-  if (name && !/^(未命名|untitled)/i.test(name)) return name;
+  if (name && !/^(未命名|untitled|無題)/i.test(name)) return name;
   return cleanFallbackTitle(fallbackClipLabel);
 }

@@ -19,17 +19,19 @@ import { pendingSynthesisText } from '@/data/workspace-transfer';
 import { openCardStudio } from '@/components/phonetic-card/session';
 import { copyTextToClipboard } from '@/components/common/clipboard';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { ensureNamespace, useI18n } from '@/i18n';
 import IconSvg from '@/components/common/IconSvg.vue';
 import GuideAudioPlayground from '@/components/guide/GuideAudioPlayground.vue';
 import GuideModuleArticle from '@/components/guide/GuideModuleArticle.vue';
 import type { GuideAudioSampleGroup, GuideOverviewGoalCard } from '@/data/guide-types';
 
 const store = useWorkbenchStore();
+const { t, locale } = useI18n();
 const OVERVIEW_ID = 'guideOverview';
 
 const activeSectionId = ref<string>(OVERVIEW_ID);
 const navQuery = ref('');
-const activeShortcutFilter = ref<string>('全部');
+const activeShortcutFilter = ref<number>(-1);
 const guideScrollRef = ref<HTMLElement | null>(null);
 const cacheStats = ref<{ count: number; totalBytes: number; cachedIds: string[] }>({
   count: 0,
@@ -38,38 +40,38 @@ const cacheStats = ref<{ count: number; totalBytes: number; cachedIds: string[] 
 });
 const clearingCache = ref(false);
 
-const VOQS_QUICK_AUDIO: GuideAudioSampleGroup = {
+const voqsQuickAudio = computed<GuideAudioSampleGroup>(() => ({
   id: 'appendix-voqs-listen',
-  title: '点一下，听清嘎裂声、常态浊声与气声的差别',
-  subtitle: '同一段音色下的三档发声对比，先听出区别，再用下方的大括号写法控制',
+  title: t('gui.vw.voqsT'),
+  subtitle: t('gui.vw.voqsSub'),
   allowAlternate: true,
   clips: [
     {
       id: 'app-creaky',
-      label: '嘎裂段 {C ... C}',
+      label: t('gui.vw.voqs0L'),
       src: 'prewarm/creaky_vs_breathy.mp3',
       startSec: 0,
       endSec: 0.52,
-      note: '低沉、带颗粒质感的气泡音',
+      note: t('gui.vw.voqs0N'),
     },
     {
       id: 'app-modal',
-      label: '常态浊声（不加括号）',
+      label: t('gui.vw.voqs1L'),
       src: 'prewarm/creaky_vs_breathy.mp3',
       startSec: 0.52,
       endSec: 1.02,
-      note: '自然清晰的日常说话声',
+      note: t('gui.vw.voqs1N'),
     },
     {
       id: 'app-breathy',
-      label: '气声段 {V̤ ... V̤}',
+      label: t('gui.vw.voqs2L'),
       src: 'prewarm/creaky_vs_breathy.mp3',
       startSec: 1.02,
       endSec: 1.5,
-      note: '柔和带明显气息漏气感',
+      note: t('gui.vw.voqs2N'),
     },
   ],
-};
+}));
 
 interface SectionEntry {
   id: string;
@@ -78,7 +80,7 @@ interface SectionEntry {
 }
 
 const orderedSections = computed<SectionEntry[]>(() => [
-  { id: OVERVIEW_ID, label: '快速上手 · 我想做什么', icon: 'compass' },
+  { id: OVERVIEW_ID, label: t('gui.vw.ovNav'), icon: 'compass' },
   ...ALL_GUIDE_MODULES.map((m) => ({ id: m.sectionAnchor, label: m.navTitle, icon: m.icon })),
   ...GUIDE_SHARED_APPENDICES.map((a) => ({ id: a.id, label: a.nav, icon: a.icon })),
 ]);
@@ -126,13 +128,14 @@ const nextSection = computed(() =>
 );
 
 const shortcutCategories = computed(() => [
-  '全部',
-  ...SHORTCUT_GROUPS.map((g) => g.title),
+  { idx: -1, label: t('gui.vw.all') },
+  ...SHORTCUT_GROUPS.map((g, idx) => ({ idx, label: g.title })),
 ]);
 
 const visibleShortcutGroups = computed(() => {
-  if (activeShortcutFilter.value === '全部') return SHORTCUT_GROUPS;
-  return SHORTCUT_GROUPS.filter((g) => g.title === activeShortcutFilter.value);
+  if (activeShortcutFilter.value < 0) return SHORTCUT_GROUPS;
+  const hit = SHORTCUT_GROUPS[activeShortcutFilter.value];
+  return hit ? [hit] : SHORTCUT_GROUPS;
 });
 
 function formatBytes(bytes: number): string {
@@ -150,7 +153,7 @@ async function onClearAllCache(): Promise<void> {
   try {
     await clearAllGuideDemoCache();
     await refreshCacheStats();
-    store.pushToast('已清空演示缓存', 'info', 2000);
+    store.pushToast(t('gui.vw.toastCache'), 'info', 2000);
   } finally {
     clearingCache.value = false;
   }
@@ -173,7 +176,7 @@ function openGoalWorkspace(card: GuideOverviewGoalCard): void {
 
 async function copySnippet(text: string): Promise<void> {
   await copyTextToClipboard(text);
-  store.pushToast('已复制到剪贴板', 'success', 1600);
+  store.pushToast(t('gui.vw.toastCopy'), 'success', 1600);
 }
 
 function tryTextInMain(text: string): void {
@@ -181,7 +184,7 @@ function tryTextInMain(text: string): void {
   const nav = WORKBENCH_NAV_ITEMS.find((item) => item.id === 'main');
   if (nav) selectWorkbenchNav(store, nav);
   pendingSynthesisText.value = { text, autoCompile: true };
-  store.pushToast('已填入语音合成页并开始编译', 'info', 2200);
+  store.pushToast(t('gui.vw.toastFill'), 'info', 2200);
 }
 
 function consumeTargetAnchor(): void {
@@ -203,7 +206,12 @@ watch(
   () => consumeTargetAnchor(),
 );
 
+watch(locale, (loc) => {
+  void ensureNamespace('prose', loc);
+});
+
 onMounted(() => {
+  void ensureNamespace('prose', locale.value);
   void refreshCacheStats();
   consumeTargetAnchor();
 });
@@ -215,7 +223,7 @@ onMounted(() => {
     <aside class="set-nav">
       <button type="button" class="btn primary guide-back" @click="store.closeOverlay()">
         <IconSvg name="arrow-left" :size="14" />
-        <span>返回工作台 (Esc)</span>
+        <span>{{ t('gui.vw.back') }}</span>
       </button>
 
       <div class="guide-search-wrap">
@@ -224,21 +232,21 @@ onMounted(() => {
           v-model="navQuery"
           type="text"
           class="inp guide-search-inp"
-          placeholder="搜功能，如 假声 / 简谱 / 导出"
-          aria-label="筛选使用说明章节"
+          :placeholder="t('gui.vw.searchPh')"
+          :aria-label="t('gui.vw.searchAria')"
         />
         <button
           v-if="navQuery"
           type="button"
           class="btn xs icon-only"
-          aria-label="清空搜索"
+          :aria-label="t('gui.vw.clearSearch')"
           @click="navQuery = ''"
         >
           <IconSvg name="close" :size="11" />
         </button>
       </div>
 
-      <div class="guide-nav-caption">开始使用</div>
+      <div class="guide-nav-caption">{{ t('gui.vw.capStart') }}</div>
       <button
         type="button"
         class="btn guide-nav-item"
@@ -246,10 +254,10 @@ onMounted(() => {
         @click="selectSection(OVERVIEW_ID)"
       >
         <IconSvg name="compass" :size="14" />
-        <span>我想做什么？(快速导航)</span>
+        <span>{{ t('gui.vw.navStart') }}</span>
       </button>
 
-      <div class="guide-nav-caption">功能模块图解 ({{ filteredModules.length }})</div>
+      <div class="guide-nav-caption">{{ t('gui.vw.capMods', { count: filteredModules.length }) }}</div>
       <button
         v-for="(mod, idx) in filteredModules"
         :key="mod.id"
@@ -262,7 +270,7 @@ onMounted(() => {
         <span>{{ idx + 1 }}. {{ mod.navTitle }}</span>
       </button>
 
-      <div class="guide-nav-caption">通用速查</div>
+      <div class="guide-nav-caption">{{ t('gui.vw.capApp') }}</div>
       <button
         v-for="sec in filteredAppendices"
         :key="sec.id"
@@ -277,16 +285,16 @@ onMounted(() => {
 
       <div class="guide-nav-footer">
         <div v-if="cacheStats.count > 0" class="guide-cache-mini">
-          <span class="mono muted">演示缓存 {{ cacheStats.count }} 项 ({{ formatBytes(cacheStats.totalBytes) }})</span>
-          <button type="button" class="btn xs" :disabled="clearingCache" @click="onClearAllCache">清空</button>
+          <span class="mono muted">{{ t('gui.vw.cacheStat', { count: cacheStats.count, size: formatBytes(cacheStats.totalBytes) }) }}</span>
+          <button type="button" class="btn xs" :disabled="clearingCache" @click="onClearAllCache">{{ t('gui.vw.clearCache') }}</button>
         </div>
         <button type="button" class="btn sm" style="width: 100%" @click="store.openOverlay('settings', 'engine')">
           <IconSvg name="sliders" :size="14" />
-          <span>声学引擎与模型设置</span>
+          <span>{{ t('gui.vw.btnEngine') }}</span>
         </button>
         <button type="button" class="btn sm" style="width: 100%" @click="store.openOverlay('model-report')">
           <IconSvg name="cpu" :size="14" />
-          <span>模型训练与技术报告</span>
+          <span>{{ t('gui.vw.btnReport') }}</span>
         </button>
       </div>
     </aside>
@@ -302,16 +310,16 @@ onMounted(() => {
                 <IconSvg name="compass" :size="16" />
               </span>
               <div class="guide-head-text">
-                <strong>{{ APP_BRAND_NAME }} 使用说明</strong>
-                <span class="muted guide-head-sub">按你想做的事选入口，点模块卡片查看按钮图解与音频示例</span>
+                <strong>{{ t('gui.vw.ovTitle', { brand: APP_BRAND_NAME }) }}</strong>
+                <span class="muted guide-head-sub">{{ t('gui.vw.ovSub') }}</span>
               </div>
             </div>
-            <span class="tree-tag">可点击交互</span>
+            <span class="tree-tag">{{ t('gui.vw.tagInteractive') }}</span>
           </header>
 
           <div class="p-body guide-chapter-body">
             <p class="guide-lead selectable">
-              不用从头背说明书。下面按最常见的目标排好了入口：点「看用法」查看界面按钮图解与音频示例，点「直接打开」立刻开始操作。每个工作区右上角也随时能点「使用说明」或重看聚光灯指引。
+              {{ t('gui.vw.ovLead') }}
             </p>
 
             <div class="guide-goal-grid">
@@ -325,11 +333,11 @@ onMounted(() => {
                 <div class="guide-tile-actions">
                   <button type="button" class="btn xs primary" @click="selectSection(card.anchor)">
                     <IconSvg name="book" :size="12" />
-                    <span>看用法与按钮</span>
+                    <span>{{ t('gui.vw.btnHow') }}</span>
                   </button>
                   <button type="button" class="btn xs" @click="openGoalWorkspace(card)">
                     <IconSvg name="arrow-right" :size="12" />
-                    <span>直接打开</span>
+                    <span>{{ t('gui.vw.btnOpen') }}</span>
                   </button>
                 </div>
               </div>
@@ -338,59 +346,59 @@ onMounted(() => {
             <!-- Interactive 3-Stage Dataflow Strip (Theme-Responsive HTML/CSS) -->
             <section class="guide-flow-box">
               <div class="param-sec-title">
-                <span>各模块之间可以一键传声音与动画（点击节点直接看用法）</span>
-                <span class="muted">通过顶栏「发送音频」互通</span>
+                <span>{{ t('gui.vw.flowT') }}</span>
+                <span class="muted">{{ t('gui.vw.flowSub') }}</span>
               </div>
               <div class="guide-flow-stages">
                 <div class="guide-stage-col">
-                  <span class="tree-tag">1. 从哪里开始</span>
+                  <span class="tree-tag">{{ t('gui.vw.st1') }}</span>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-main')">
                     <IconSvg name="waveform" :size="14" />
-                    <span>打字 / 标音 → 语音合成</span>
+                    <span>{{ t('gui.vw.st1n1') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-m27')">
                     <IconSvg name="reconstruct" :size="14" />
-                    <span>录人声 → 声道动态重建</span>
+                    <span>{{ t('gui.vw.st1n2') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-ipa')">
                     <IconSvg name="ipa" :size="14" />
-                    <span>查音标 → 国际音标表 Plus</span>
+                    <span>{{ t('gui.vw.st1n3') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-dialect')">
                     <IconSvg name="dialect" :size="14" />
-                    <span>改读音/方言 → 发音词典管理</span>
+                    <span>{{ t('gui.vw.st1n4') }}</span>
                   </button>
                 </div>
                 <div class="guide-flow-arrow" aria-hidden="true">→</div>
                 <div class="guide-stage-col">
-                  <span class="tree-tag">2. 加工、实验与创作</span>
+                  <span class="tree-tag">{{ t('gui.vw.st2') }}</span>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-mixer')">
                     <IconSvg name="sliders" :size="14" />
-                    <span>改气声/假声或混音 → 发声调音台</span>
+                    <span>{{ t('gui.vw.st2n1') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-continuum')">
                     <IconSvg name="grid" :size="14" />
-                    <span>做渐变刺激 → 声道连续统</span>
+                    <span>{{ t('gui.vw.st2n2') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-arranger')">
                     <IconSvg name="piano" :size="14" />
-                    <span>写简谱唱歌 → 声乐编曲</span>
+                    <span>{{ t('gui.vw.st2n3') }}</span>
                   </button>
                 </div>
                 <div class="guide-flow-arrow" aria-hidden="true">→</div>
                 <div class="guide-stage-col">
-                  <span class="tree-tag">3. 做视频与卡片导出</span>
+                  <span class="tree-tag">{{ t('gui.vw.st3') }}</span>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-stage')">
                     <IconSvg name="stage" :size="14" />
-                    <span>加字幕配乐转场 → 多轨剪辑</span>
+                    <span>{{ t('gui.vw.st3n1') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-card')">
                     <IconSvg name="layout" :size="14" />
-                    <span>拼高清图/MP4 卡 → 发音卡工坊</span>
+                    <span>{{ t('gui.vw.st3n2') }}</span>
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('guideRedlines')">
                     <IconSvg name="download" :size="14" />
-                    <span>查全部导出格式与快捷键</span>
+                    <span>{{ t('gui.vw.st3n3') }}</span>
                   </button>
                 </div>
               </div>
@@ -410,10 +418,10 @@ onMounted(() => {
               </span>
               <div class="guide-head-text">
                 <strong>{{ activeAppendix.title }}</strong>
-                <span class="muted guide-head-sub">跨模块通用参考，随时可一键复制或跳转体验</span>
+                <span class="muted guide-head-sub">{{ t('gui.vw.appSub') }}</span>
               </div>
             </div>
-            <span class="tree-tag">通用速查</span>
+            <span class="tree-tag">{{ t('gui.vw.appTag') }}</span>
           </header>
 
           <div class="p-body guide-chapter-body">
@@ -434,8 +442,8 @@ onMounted(() => {
             <!-- Copyable & Tryable Syntax Examples -->
             <section v-if="activeAppendix.examples?.length" class="guide-ex-section selectable">
               <div class="param-sec-title">
-                <span>照着写就会：常用写法例子</span>
-                <span class="muted">可一键复制或直接送去语音合成试听</span>
+                <span>{{ t('gui.vw.exT') }}</span>
+                <span class="muted">{{ t('gui.vw.exSub') }}</span>
               </div>
               <div class="guide-ex-grid">
                 <div v-for="ex in activeAppendix.examples" :key="ex.title" class="editorial-card guide-ex-card">
@@ -444,7 +452,7 @@ onMounted(() => {
                     <div class="guide-ex-btns">
                       <button type="button" class="btn xs" @click="copySnippet(ex.code)">
                         <IconSvg name="copy" :size="11" />
-                        <span>复制</span>
+                        <span>{{ t('gui.vw.copy') }}</span>
                       </button>
                       <button
                         v-if="ex.tryText"
@@ -453,7 +461,7 @@ onMounted(() => {
                         @click="tryTextInMain(ex.tryText)"
                       >
                         <IconSvg name="play" :size="11" />
-                        <span>去合成试听</span>
+                        <span>{{ t('gui.vw.trySynth') }}</span>
                       </button>
                     </div>
                   </div>
@@ -465,11 +473,11 @@ onMounted(() => {
 
             <!-- Zero-Wait VoQS Audio Preview + 14 Plain-Language Voice Quality Cards -->
             <template v-if="activeAppendix.showVoqsCards">
-              <GuideAudioPlayground :group="VOQS_QUICK_AUDIO" />
+              <GuideAudioPlayground :group="voqsQuickAudio" />
               <div class="voqs-grid-box selectable">
                 <div class="param-sec-title">
-                  <span>14 种发声态速查（点卡片直接复制括号用法）</span>
-                  <span class="muted">前加 1 轻度 / 2 默认 / 3 强烈</span>
+                  <span>{{ t('gui.vw.voqsGridT') }}</span>
+                  <span class="muted">{{ t('gui.vw.voqsGridSub') }}</span>
                 </div>
                 <div class="voqs-badge-grid">
                   <button
@@ -477,7 +485,7 @@ onMounted(() => {
                     :key="v.sym"
                     type="button"
                     class="btn voqs-chip-card"
-                    :title="`点击复制示例：${v.example}`"
+                    :title="t('gui.vw.voqsCopyTitle', { example: v.example })"
                     @click="copySnippet(v.example)"
                   >
                     <span class="ipa voqs-sym">{{ v.sym }}</span>
@@ -517,18 +525,18 @@ onMounted(() => {
             <!-- Filterable Global Shortcuts -->
             <section v-if="activeAppendix.showShortcutFilter" class="guide-sc-section selectable">
               <div class="param-sec-title">
-                <span>全局快捷键速查</span>
-                <span class="muted">按工作区筛选</span>
+                <span>{{ t('gui.vw.scT') }}</span>
+                <span class="muted">{{ t('gui.vw.scSub') }}</span>
               </div>
               <div class="guide-sc-filters">
                 <button
                   v-for="cat in shortcutCategories"
-                  :key="cat"
+                  :key="cat.idx"
                   type="button"
                   class="btn xs"
-                  :class="{ active: activeShortcutFilter === cat }"
-                  @click="activeShortcutFilter = cat"
-                >{{ cat }}</button>
+                  :class="{ active: activeShortcutFilter === cat.idx }"
+                  @click="activeShortcutFilter = cat.idx"
+                >{{ cat.label }}</button>
               </div>
               <div class="guide-shortcuts-grid">
                 <div v-for="grp in visibleShortcutGroups" :key="grp.title" class="editorial-card guide-sc-card">
@@ -564,14 +572,14 @@ onMounted(() => {
         </article>
 
         <!-- Chapter Prev / Next Footer -->
-        <nav class="guide-pager" aria-label="章节切换">
+        <nav class="guide-pager" :aria-label="t('gui.vw.pagerAria')">
           <button v-if="prevSection" type="button" class="btn sm" @click="selectSection(prevSection.id)">
             <IconSvg name="arrow-left" :size="13" />
-            <span>上一章：{{ prevSection.label }}</span>
+            <span>{{ t('gui.vw.prevCh', { label: prevSection.label }) }}</span>
           </button>
           <span v-else />
           <button v-if="nextSection" type="button" class="btn sm primary" @click="selectSection(nextSection.id)">
-            <span>下一章：{{ nextSection.label }}</span>
+            <span>{{ t('gui.vw.nextCh', { label: nextSection.label }) }}</span>
             <IconSvg name="arrow-right" :size="13" />
           </button>
         </nav>

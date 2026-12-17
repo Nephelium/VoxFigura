@@ -1,8 +1,11 @@
 import type { CardBox } from './layout-tree';
 import type { CardResolvedTheme } from './card-themes';
+import { currentLocale, t } from '@/i18n';
 
 export const SANS_TYPEFACE = '"VC Inter", "VC Noto Sans SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif';
 export const SERIF_TYPEFACE = '"VC Lora", "VC Noto Serif SC", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif';
+export const SANS_TYPEFACE_JA = '"VC Inter", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "VC Noto Sans SC", sans-serif';
+export const SERIF_TYPEFACE_JA = '"VC Lora", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "VC Noto Serif SC", Georgia, serif';
 export const IPA_TYPEFACE = '"VC Chao Tone", "PTBIPAPlus", "Doulos SIL", "Charis SIL", "VC Inter", serif';
 export const MONO_TYPEFACE = '"JetBrains Mono", "Consolas", monospace';
 
@@ -29,65 +32,76 @@ export interface CardFontOption {
 export const CARD_FONT_OPTIONS: ReadonlyArray<CardFontOption> = [
   {
     value: 'follow-site',
-    label: '跟随当前网站字体',
+    get label() { return t('card.font.follow-site'); },
     family: SANS_TYPEFACE,
   },
   {
     value: 'noto-sans',
-    label: '思源黑体 · Noto Sans SC',
+    get label() { return t('card.font.noto-sans'); },
     family: '"VC Inter", "VC Noto Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif',
     preloadFamily: 'VC Noto Sans SC',
   },
   {
     value: 'noto-serif',
-    label: '思源宋体 · Noto Serif SC',
+    get label() { return t('card.font.noto-serif'); },
     family: '"VC Lora", "VC Noto Serif SC", "Noto Serif CJK SC", "Songti SC", "SimSun", serif',
     preloadFamily: 'VC Noto Serif SC',
   },
   {
     value: 'kaiti',
-    label: '人文楷体 · 楷体 / 霞鹜文楷',
+    get label() { return t('card.font.kaiti'); },
     family: '"LXGW WenKai", "Kaiti SC", "STKaiti", "KaiTi", "BiauKai", "VC Noto Serif SC", serif',
   },
   {
     value: 'fangsong',
-    label: '学术仿宋 · 仿宋 / 华文仿宋',
+    get label() { return t('card.font.fangsong'); },
     family: '"STFangsong", "FangSong", "FangSong_GB2312", "VC Noto Serif SC", serif',
   },
   {
     value: 'zhongsong',
-    label: '刊物中宋 · 华文中宋 / 宋体',
+    get label() { return t('card.font.zhongsong'); },
     family: '"STZhongsong", "Songti SC", "NSimSun", "SimSun", "VC Noto Serif SC", serif',
   },
   {
     value: 'xingkai',
-    label: '书卷行楷 · 华文行楷 / 楷体',
+    get label() { return t('card.font.xingkai'); },
     family: '"STXingkai", "Kaiti SC", "STKaiti", "KaiTi", "VC Noto Serif SC", serif',
   },
   {
     value: 'yahei',
-    label: '清晰雅黑 · 微软雅黑 / 苹方',
+    get label() { return t('card.font.yahei'); },
     family: '"Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "VC Noto Sans SC", sans-serif',
   },
   {
     value: 'mono-editorial',
-    label: '仪器等宽 · JetBrains Mono',
+    get label() { return t('card.font.mono-editorial'); },
     family: '"JetBrains Mono", "Cascadia Code", "VC Noto Sans SC", "Microsoft YaHei", monospace',
     preloadFamily: 'JetBrains Mono',
   },
 ];
 
 export function resolveCardFontFamily(fontId: CardFontId | undefined): string {
-  if (!fontId || fontId === 'sans') return SANS_TYPEFACE;
-  if (fontId === 'serif') return SERIF_TYPEFACE;
+  const isJa = currentLocale.value === 'ja';
+  const defaultSans = isJa ? SANS_TYPEFACE_JA : SANS_TYPEFACE;
+  const defaultSerif = isJa ? SERIF_TYPEFACE_JA : SERIF_TYPEFACE;
+  if (!fontId || fontId === 'sans') return defaultSans;
+  if (fontId === 'serif') return defaultSerif;
   if (fontId === 'follow-site') {
     if (typeof document !== 'undefined') {
       const uiFont = getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim();
-      if (uiFont) return uiFont;
+      if (uiFont) return isJa ? `"Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans JP", ${uiFont}` : uiFont;
     }
-    return SANS_TYPEFACE;
+    return defaultSans;
   }
-  return CARD_FONT_OPTIONS.find((f) => f.value === fontId)?.family ?? SANS_TYPEFACE;
+  const base = CARD_FONT_OPTIONS.find((f) => f.value === fontId)?.family ?? defaultSans;
+  if (!isJa) return base;
+  if (fontId === 'mono-editorial') {
+    return `"JetBrains Mono", "Cascadia Code", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Noto Sans JP", "VC Noto Sans SC", monospace`;
+  }
+  if (fontId === 'noto-sans' || fontId === 'yahei') {
+    return `"VC Inter", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", ${base}`;
+  }
+  return `"VC Lora", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", ${base}`;
 }
 
 export function roundRectPath(

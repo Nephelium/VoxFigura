@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { nextTick, onMounted, ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{
   open: boolean;
@@ -11,12 +12,22 @@ const emit = defineEmits<{
   confirm: [];
 }>();
 
+const { t, locale, ensureNamespace } = useI18n();
 const cardRef = ref<HTMLElement | null>(null);
+
+onMounted(() => {
+  void ensureNamespace('prose', locale.value);
+});
+
+watch(locale, (loc) => {
+  void ensureNamespace('prose', loc);
+});
 
 watch(
   () => props.open,
   async (opened) => {
     if (!opened) return;
+    void ensureNamespace('prose', locale.value);
     await nextTick();
     cardRef.value?.focus();
   },
@@ -37,13 +48,13 @@ watch(
         <header class="p-head">
           <span id="vc-tour-disable-all-title" class="vc-tour-confirm-heading">
             <IconSvg name="warn" :size="14" />
-            <span>确认关闭全站操作指引</span>
+            <span>{{ t('tour.disableAll.title') }}</span>
           </span>
           <button
             type="button"
             class="btn xs icon-only"
-            title="取消 (Esc)"
-            aria-label="取消"
+            :title="t('tour.disableAll.cancelTitle')"
+            :aria-label="t('common.cancel')"
             @click="emit('cancel')"
           >
             <IconSvg name="close" :size="13" />
@@ -52,23 +63,22 @@ watch(
 
         <div class="p-body vc-tour-confirm-body">
           <p class="vc-tour-confirm-lead">
-            关闭后，<strong>全站所有模块</strong>在首次进入时都将不再自动显示操作指引。如果已经熟悉各工作区操作（例如使用无痕模式再次访问），可以选择关闭。
+            {{ t('tour.disableAll.leadBefore') }}<strong>{{ t('tour.disableAll.leadStrong') }}</strong>{{ t('tour.disableAll.leadAfter') }}
           </p>
 
           <div class="vc-tour-confirm-hint">
             <IconSvg name="help" :size="14" />
             <span>
-              后续若想继续查看操作指引，请点击页面右上角的 <strong>帮助与关于</strong> 按钮，在下拉菜单中点击
-              <strong>重播本页操作指引</strong>；也可随时在 <strong>设置</strong> 中重新开启首次自动引导。
+              {{ t('tour.disableAll.hintPart1') }}<strong>{{ t('tour.disableAll.hintHelp') }}</strong>{{ t('tour.disableAll.hintPart2') }}<strong>{{ t('tour.disableAll.hintReplay') }}</strong>{{ t('tour.disableAll.hintPart3') }}<strong>{{ t('tour.disableAll.hintSettings') }}</strong>{{ t('tour.disableAll.hintPart4') }}
             </span>
           </div>
 
-          <p class="vc-tour-confirm-question">是否确认关闭全站所有模块的自动操作指引？</p>
+          <p class="vc-tour-confirm-question">{{ t('tour.disableAll.question') }}</p>
 
           <div class="vc-tour-confirm-actions">
-            <button type="button" class="btn sm" @click="emit('cancel')">取消</button>
+            <button type="button" class="btn sm" @click="emit('cancel')">{{ t('common.cancel') }}</button>
             <button type="button" class="btn sm danger" @click="emit('confirm')">
-              确认关闭全站指引
+              {{ t('tour.disableAll.confirmBtn') }}
             </button>
           </div>
         </div>

@@ -14,6 +14,7 @@ import {
   type Mp4ColorSpace,
   type Mp4MuxInput,
 } from '@/utils/browser-mp4-encoder';
+import { t } from '@/i18n';
 
 export {
   BT709_TV_COLOR_SPACE,
@@ -434,10 +435,10 @@ export async function encodeBrowserCardGif(opts: BrowserCardGifOptions): Promise
   const sampleStride = width * height > 400_000 ? 2 : 1;
   for (let k = 0; k < keyIndices.length; k++) {
     signal?.throwIfAborted();
-    onProgress?.(0.02 + (k / keyIndices.length) * 0.08, '正在构建 GIF 256 色调色板…');
+    onProgress?.(0.02 + (k / keyIndices.length) * 0.08, t('card.export.gifPalette'));
     const idx = keyIndices[k];
-    const t = (idx / Math.max(1, totalFrames)) * durationSec;
-    const rgba = await renderFrame(idx, t);
+    const frameTimeSec = (idx / Math.max(1, totalFrames)) * durationSec;
+    const rgba = await renderFrame(idx, frameTimeSec);
     accumulateHistogram(rgba, hist, sampleStride);
   }
   const { palette, lut } = buildMedianCutPalette(hist);
@@ -465,9 +466,9 @@ export async function encodeBrowserCardGif(opts: BrowserCardGifOptions): Promise
 
   for (let f = 0; f < totalFrames; f++) {
     signal?.throwIfAborted();
-    onProgress?.(0.1 + ((f + 1) / totalFrames) * 0.88, `正在本地编码 GIF 帧 ${f + 1} / ${totalFrames}…`);
-    const t = (f / Math.max(1, totalFrames)) * durationSec;
-    const rgba = await renderFrame(f, t);
+    onProgress?.(0.1 + ((f + 1) / totalFrames) * 0.88, t('card.export.gifFrame', { cur: f + 1, total: totalFrames }));
+    const frameTimeSec = (f / Math.max(1, totalFrames)) * durationSec;
+    const rgba = await renderFrame(f, frameTimeSec);
     quantizeRgbaToIndices(rgba, lut, curIdx);
 
     const targetCs = Math.round(((f + 1) * 100) / safeFps);
@@ -535,7 +536,7 @@ export async function encodeBrowserCardGif(opts: BrowserCardGifOptions): Promise
   }
 
   chunks.push(new Uint8Array([0x3b]));
-  onProgress?.(1, 'GIF 编码完成');
+  onProgress?.(1, t('card.export.gifDone'));
   const bytes = concatBytes(chunks);
   return new Blob([bytes.buffer as ArrayBuffer], { type: 'image/gif' });
 }

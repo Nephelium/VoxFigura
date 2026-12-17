@@ -80,4 +80,10 @@
 ### 6.2 代码质量与变更验证基线
 
 - **超大文件治理边界**：新编写的 TS/Python 模块单个功能函数保持单一职责、浅层嵌套；对现存 >1000 行的 Vue 单文件组件，新增独立逻辑优先抽入 `.ts` composable 或纯函数工具模块，不继续膨胀单文件。
-- **变更验证基线**：任何实质改动交付前，必须实跑并通过 `npm run typecheck`、`npm test`、Python `unittest`（`python -B -m unittest discover -s engine/tests`），以及静态与参赛版本构建 `npm run build`、`npm run build:hackathon`、`npm run build:hackathon:web`（均须各自通过 `scripts/check-edition.mjs` 版本隔离检查）与 `npm run check:publish-guard`。
+- **变更验证基线**：任何实质改动交付前，必须实跑并通过 `npm run typecheck`、`npm test`、`npm run check:i18n`、Python `unittest`（`python -B -m unittest discover -s engine/tests`），以及标准版构建 `npm run build`、`npm run build:engine`（均须各自通过 `scripts/check-edition.mjs` 与 `scripts/check-i18n.mjs --build` 检查）与 `npm run check:publish-guard`。
+
+### 6.3 多语言与术语一致性守则（`zh-CN` / `en` / `ja`）
+
+- **全量同步外置**：面向用户的文本（Vue 组件、TS 业务提示、Canvas/SVG 导出画布、官网与致谢页、桌面启动页与文档说明）必须统一外置到对应语言表（`src/i18n/locales/{zh-CN,en,ja}/*.ts` 与 `website/editions/locales/{zh-CN,en,ja}.json`），同一 PR / 提交内原子补齐三语，禁止仅写中文。
+- **术语真源与语料边界**：所有语音学与产品核心术语以 [docs/i18n-glossary.md](./i18n-glossary.md) 为真源；IPA / extIPA / VoQS 符号与标记语法、官方模型名、物理单位、参数代号与回归测试样句原样保留不译；诗词、方言、历史音系等语言学研究语料保留原文与原标音，仅翻译界面框架与学术注释。
+- **整句参数化与布局弹性**：禁止拼接语言碎片（须使用带 `{param}` 变量的完整句键以兼容英语与日语语序差异）；英文/日文标签长度通常为中文的 1.4–2.2 倍，新增按钮、导航、表格与弹窗必须在 `2560×1600` 基准及窄屏下验证不截断、不重叠。

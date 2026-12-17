@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 import IconSvg from './IconSvg.vue';
 
@@ -28,7 +29,7 @@ const store = useWorkbenchStore();
         <button
           type="button"
           class="vc-toast-close"
-          aria-label="关闭通知"
+          :aria-label="t('toast.closeAria')"
           @click="store.dismissToast(item.id)"
         >
           <IconSvg name="close" :size="12" />

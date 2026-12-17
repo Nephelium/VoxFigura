@@ -39,6 +39,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts/core';
 import type { EChartsCoreOption } from 'echarts/core';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { currentLocale, t } from '@/i18n';
 
 export interface ChartThemeTokens {
   isDark: boolean;
@@ -139,7 +140,7 @@ function renderChart(target: echarts.ECharts | null): void {
         animationEasing: 'cubicOut',
         textStyle: {
           color: tokens.text,
-          fontFamily: 'var(--font-sans, Inter, system-ui, sans-serif)',
+          fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() || 'Inter, system-ui, sans-serif',
         },
         ...baseOption,
       },
@@ -205,12 +206,12 @@ onMounted(() => {
   });
   themeObs.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['class', 'style', 'data-theme', 'data-palette', 'data-skin', 'data-mode'],
+    attributeFilter: ['class', 'style', 'lang', 'data-theme', 'data-palette', 'data-skin', 'data-mode'],
   });
 });
 
 watch(
-  [() => props.optionBuilder, () => props.revision],
+  [() => props.optionBuilder, () => props.revision, currentLocale],
   () => {
     renderChart(chartInst);
     renderChart(modalChartInst);
@@ -257,13 +258,13 @@ onBeforeUnmount(() => {
         <span v-if="subtitle" class="muted tech-chart-sub">{{ subtitle }}</span>
       </div>
       <div class="tech-chart-actions">
-        <button type="button" class="btn xs" title="导出高清 PNG" @click="exportPng">
+        <button type="button" class="btn xs" :title="t('chart.exportPngTitle')" @click="exportPng">
           <IconSvg name="download" :size="11" />
           <span>PNG</span>
         </button>
-        <button type="button" class="btn xs" title="放大检视" @click="openExpanded">
+        <button type="button" class="btn xs" :title="t('chart.expandTitle')" @click="openExpanded">
           <IconSvg name="zoom-in" :size="11" />
-          <span>大图</span>
+          <span>{{ t('chart.expandLabel') }}</span>
         </button>
       </div>
     </header>
@@ -292,9 +293,9 @@ onBeforeUnmount(() => {
             <div style="display: flex; align-items: center; gap: 6px">
               <button type="button" class="btn xs" @click="exportPng">
                 <IconSvg name="download" :size="12" />
-                <span>导出 2× PNG</span>
+                <span>{{ t('chart.export2xPng') }}</span>
               </button>
-              <button type="button" class="btn xs icon-only" aria-label="关闭大图" @click="closeExpanded">
+              <button type="button" class="btn xs icon-only" :aria-label="t('chart.closeExpandedAria')" @click="closeExpanded">
                 <IconSvg name="close" :size="13" />
               </button>
             </div>

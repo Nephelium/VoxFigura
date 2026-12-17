@@ -10,6 +10,7 @@
  */
 
 import { msToSamples, type VisualLayer, type VisualLayerKeyframe } from '@vocalcut/core';
+import { t } from '@/i18n';
 import { clamp01, mulberry32, resolveEasing } from './stage-motion';
 
 export type TransitionPresetId =
@@ -37,16 +38,16 @@ export const DEFAULT_LAYER_TRANSITION: Readonly<LayerTransitionConfig> = {
 };
 
 export const TRANSITION_OPTIONS: ReadonlyArray<{ value: TransitionPresetId; label: string }> = [
-  { value: 'none', label: '无转场' },
-  { value: 'crossfade', label: '平滑叠化 (Crossfade)' },
-  { value: 'whip-pan', label: '甩镜横扫 (Whip Pan)' },
-  { value: 'clock-wipe', label: '时钟扫描 (Clock Wipe)' },
-  { value: 'barn-door', label: '对开门裂幕 (Barn Door)' },
-  { value: 'blinds-slice', label: '12 栏百叶窗 (Blinds)' },
-  { value: 'circle-iris', label: '圆形光圈 (Circle Iris)' },
-  { value: 'light-leak-burn', label: '胶片漏光烧穿 (Light Leak)' },
-  { value: 'glitch-displace', label: '故障条带撕裂 (Glitch)' },
-  { value: 'flash-cut', label: '高能闪白切 (Flash Cut)' },
+  { value: 'none', get label() { return t('studio.transition.none'); } },
+  { value: 'crossfade', get label() { return t('studio.transition.crossfade'); } },
+  { value: 'whip-pan', get label() { return t('studio.transition.whipPan'); } },
+  { value: 'clock-wipe', get label() { return t('studio.transition.clockWipe'); } },
+  { value: 'barn-door', get label() { return t('studio.transition.barnDoor'); } },
+  { value: 'blinds-slice', get label() { return t('studio.transition.blindsSlice'); } },
+  { value: 'circle-iris', get label() { return t('studio.transition.circleIris'); } },
+  { value: 'light-leak-burn', get label() { return t('studio.transition.lightLeak'); } },
+  { value: 'glitch-displace', get label() { return t('studio.transition.glitch'); } },
+  { value: 'flash-cut', get label() { return t('studio.transition.flashCut'); } },
 ];
 
 export function isTransitionPresetId(v: unknown): v is TransitionPresetId {

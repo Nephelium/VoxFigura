@@ -13,6 +13,7 @@ import { isStageAudioTrack, isStageVocalTrack, readTimeline, stageAudioSettings,
 import { sessionMedia } from './studio-media';
 import { companionOf } from './stage-voice-clips';
 import { scheduleStageGain, type StageGainPoint } from './stage-gain';
+import { t } from '@/i18n';
 
 interface StageSound {
   buffer: AudioBuffer;
@@ -84,7 +85,9 @@ export function stageAudioLimit(project: VcProject, activeClipId: string, clips:
     if (!isStageAudioTrack(clip.track) || clip.muted || clip.gain === 0) continue;
     if (clip.assetId && sessionMedia.get(clip.assetId)?.audio) continue;
     if (isStageVocalTrack(clip.track) && canSynthesize(getStagePhrase(project, activeClipId, clip))) continue;
-    return clip.assetId ? `请重新关联音频「${clip.label}」。` : `「${clip.label}」还没有录音或可合成的音素。`;
+    return clip.assetId
+      ? t('studio.stageAudio.relinkClip', { label: clip.label })
+      : t('studio.stageAudio.noAudioOrPhones', { label: clip.label });
   }
   return '';
 }
@@ -198,8 +201,8 @@ async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: C
       speakerWavBase64: state.speakerWavBase64, signal: controller.signal,
     }).then(audio => {
       nextEntry.settled = true;
-      if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException('已取消合成', 'AbortError');
-      if (!audio) throw new Error(`「${clip.label}」未完成${voiceRenderLabels[mode]}。请检查引擎和音素设置。`);
+      if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException(t('studio.stageAudio.synthCancelled'), 'AbortError');
+      if (!audio) throw new Error(t('studio.stageAudio.synthIncomplete', { label: clip.label, mode: voiceRenderLabels[mode] }));
       return audio;
     }).catch(error => {
       nextEntry.settled = true;
@@ -223,7 +226,7 @@ async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: C
     released = true;
     entry!.waiters = Math.max(0, entry!.waiters - 1);
     if (entry!.waiters === 0 && !entry!.settled) {
-      entry!.controller.abort(new DOMException('已取消合成', 'AbortError'));
+      entry!.controller.abort(new DOMException(t('studio.stageAudio.synthCancelled'), 'AbortError'));
       if (renderedPhrases.get(key) === entry) renderedPhrases.delete(key);
     }
   };
@@ -249,7 +252,9 @@ async function resolveStageSound(
   const committed = clip.assetId && state.project.assets[clip.assetId]?.role === 'studio_synthesis';
   if (!canSynthesize(phrase)) {
     if (raw && !forceRender) return { buffer: raw, sourceOriginSmp: 0 };
-    throw new Error(clip.assetId ? `请重新关联音频「${clip.label}」。` : `「${clip.label}」没有可合成的音素。`);
+    throw new Error(clip.assetId
+      ? t('studio.stageAudio.relinkClip', { label: clip.label })
+      : t('studio.stageAudio.noPhones', { label: clip.label }));
   }
   const notes = raw && !committed && phrase.source?.transcription !== 'jianpu-arranger'
     ? absolutePianoNotes(phraseSyllables(phrase), state.project.voices[phrase.voice_id ?? '']?.f0_ref_hz ?? 220)
@@ -273,7 +278,7 @@ async function resolveStageSound(
   }
   if (raw.sampleRate !== SAMPLE_RATE_HZ || buffer.sampleRate !== SAMPLE_RATE_HZ) {
     throw new Error(
-      `剪辑台拼接采样率不一致（原声 ${raw.sampleRate} Hz，合成 ${buffer.sampleRate} Hz，要求 ${SAMPLE_RATE_HZ} Hz）`,
+      t('studio.stageAudio.sampleRateMismatch', { raw: raw.sampleRate, synth: buffer.sampleRate, expected: SAMPLE_RATE_HZ }),
     );
   }
   const result = new AudioBuffer({ sampleRate: raw.sampleRate, length: raw.length, numberOfChannels: raw.numberOfChannels });
@@ -317,7 +322,7 @@ export async function prepareStageAudio(
     const lengthSmp = Math.min(clip.endSmp - startSmp, Math.round(buffer.duration * SAMPLE_RATE_HZ) - offsetSmp);
     if (lengthSmp > 0) parts.push({ buffer, startSmp, offsetSmp, lengthSmp, gain: clip.gain ?? 1,
       gainPoints: clip.gainPoints, sourceStartSmp: clip.sourceStartSmp + startSmp - clip.startSmp });
-    else if (fromSmp <= clip.startSmp) throw new Error(`「${clip.label}」的入点超出可播放的源音频。`);
+    else if (fromSmp <= clip.startSmp) throw new Error(t('studio.stageAudio.inPointOutOfRange', { label: clip.label }));
   }
   return parts;
 }

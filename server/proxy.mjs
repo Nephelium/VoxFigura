@@ -135,7 +135,7 @@ function isAllowedDevOrigin(originStr, listenPort) {
 
 function isJsonWriteRoute(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
-  if (pathname.startsWith('/api/portable/cache/')) return true;
+  if (pathname === '/api/portable/locale' || pathname.startsWith('/api/portable/cache/')) return true;
   if (pathname === '/api/ai/chat' || pathname === '/api/explore/fetch-url') return true;
   if (/^\/api\/(vtl|m27|models|lexicons)\//.test(pathname)) {
     return !BINARY_ENGINE_ROUTES.has(pathname);
@@ -610,7 +610,7 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
       const safeReason = sanitizeUpstreamMessage(extracted, apiKey);
       const probeText = `${extracted} ${rawErrText.slice(0, 600)}`;
       if (hasImageInput && ![401, 403, 429].includes(upstream.status) && VISION_UNSUPPORTED_RE.test(probeText)) {
-        return sendJson(res, upstream.status, { hint: VISION_UNSUPPORTED_HINT });
+        return sendJson(res, upstream.status, { code: 'VISION_UNSUPPORTED', hint: VISION_UNSUPPORTED_HINT });
       }
       const hint = safeReason
         ? `模型服务返回 HTTP ${upstream.status}：${safeReason}`
@@ -1198,7 +1198,7 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
       if (path === '/api/health') return sendJson(res, 200, { ok: true, service: 'vocalcut-node-proxy', engine_url: getEngineBaseUrl() });
       if (req.method === 'GET' && path === '/api/app/update-check') return await handleUpdateCheck(req, res, url);
       if (req.method === 'GET' && path === '/api/app/announcements') return await handleAnnouncementsCheck(req, res);
-      if (path.startsWith('/api/portable/cache') && await handlePortableCacheRequest(req, res, url)) return;
+      if ((path === '/api/portable/locale' || path.startsWith('/api/portable/cache')) && await handlePortableCacheRequest(req, res, url)) return;
       if (path.startsWith('/api/studio/')) return await studioEncoding(req, res, url);
       if (req.method === 'GET' && path === '/api/ai/status') return await handleAiStatus(req, res);
       if (req.method === 'POST' && path === '/api/ai/chat') return await handleAiChat(req, res);
@@ -1221,11 +1221,11 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
         }
         const clientIp = resolveClientIp(req);
         if (exploreFetchInflightGlobal >= MAX_EXPLORE_FETCH_INFLIGHT_GLOBAL) {
-          return sendJson(res, 429, { ok: false, blocked: false, message: '网页抓取并发请求过多，请稍后再试' });
+          return sendJson(res, 429, { ok: false, blocked: false, code: 'EXPLORE_FETCH_BUSY', message: '网页抓取并发请求过多，请稍后再试' });
         }
         const inflight = reserveHostedInflight('explore_fetch', clientIp, Date.now(), MAX_EXPLORE_FETCH_INFLIGHT_PER_IP);
         if (!inflight.allowed) {
-          return sendJson(res, 429, { ok: false, blocked: false, message: '当前网页抓取请求过多，请稍后再试' });
+          return sendJson(res, 429, { ok: false, blocked: false, code: 'EXPLORE_FETCH_BUSY', message: '当前网页抓取请求过多，请稍后再试' });
         }
         exploreFetchInflightGlobal += 1;
         const cancel = new AbortController();

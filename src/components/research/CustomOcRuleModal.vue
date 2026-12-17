@@ -16,6 +16,7 @@ import {
   type CustomOcToneMode,
 } from '@/data/custom-oc-rules';
 import type { UserLexiconBook } from '@/data/user-lexicon';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   open: boolean;
@@ -28,7 +29,7 @@ const emit = defineEmits<{
 }>();
 
 const ruleTab = ref<'rhymes' | 'initials' | 'medials' | 'json'>('rhymes');
-const dictName = ref('自定上古拟音规则');
+const dictName = ref(t('research.dict.oc.defaultName'));
 const callAlias = ref('');
 const templateId = ref<CustomOcTemplateId>('wangli-1985');
 const draftRules = ref<CustomOcRuleProfile>(createCustomOcTemplate('wangli-1985'));
@@ -37,16 +38,16 @@ const jsonError = ref('');
 const validationError = ref('');
 const backdropGuard = createModalBackdropGuard();
 
-const templateOptions: ReadonlyArray<SelectOption<CustomOcTemplateId>> = CUSTOM_OC_TEMPLATES.map((t) => ({
-  value: t.id,
-  label: t.label,
+const templateOptions: ReadonlyArray<SelectOption<CustomOcTemplateId>> = CUSTOM_OC_TEMPLATES.map((item) => ({
+  value: item.id,
+  label: item.label,
 }));
 
-const toneModeOptions: ReadonlyArray<SelectOption<CustomOcToneMode>> = [
-  { value: 'chao', label: '五度调值（如 ˧ / ˧˥ / ˥˩）' },
-  { value: 'segmental', label: '音段调尾（如 -ʔ / -h / -s）' },
-  { value: 'none', label: '无声调后缀' },
-];
+const toneModeOptions = computed<ReadonlyArray<SelectOption<CustomOcToneMode>>>(() => [
+  { value: 'chao', label: t('research.dict.oc.toneChao') },
+  { value: 'segmental', label: t('research.dict.oc.toneSeg') },
+  { value: 'none', label: t('research.dict.oc.toneNone') },
+]);
 
 watch(
   () => [props.open, props.editingBook?.id],
@@ -62,8 +63,8 @@ watch(
       draftRules.value = cloneCustomOcRules(props.editingBook.customOcRules);
       templateId.value = draftRules.value.templateId;
     } else {
-      dictName.value = '自定上古拟音规则';
-      callAlias.value = '自定上古';
+      dictName.value = t('research.dict.oc.defaultName');
+      callAlias.value = t('research.dict.oc.defaultAlias');
       templateId.value = 'wangli-1985';
       draftRules.value = createCustomOcTemplate('wangli-1985');
     }
@@ -100,14 +101,14 @@ function applyJsonText() {
     const parsed = JSON.parse(jsonDraft.value) as unknown;
     const clean = sanitizeCustomOcRuleProfile(parsed);
     if (!clean) {
-      jsonError.value = '规则 JSON 字段格式无效，请检查声母表、30 韵部与声调配置。';
+      jsonError.value = t('research.dict.oc.errJsonFields');
       return;
     }
     draftRules.value = clean;
     templateId.value = clean.templateId;
     jsonError.value = '';
   } catch {
-    jsonError.value = 'JSON 语法无效，请检查引号或逗号。';
+    jsonError.value = t('research.dict.oc.errJsonSyntax');
   }
 }
 
@@ -118,14 +119,14 @@ function submitRules() {
     if (jsonError.value) return;
   }
   if (!dictName.value.trim()) {
-    validationError.value = '请填写词典名称。';
+    validationError.value = t('research.dict.oc.errEmptyName');
     return;
   }
   for (const grp of TRAD_30_GROUPS) {
     const val = draftRules.value.rhymeGroups[grp];
     if (typeof val !== 'string' || val.trim().length === 0 || val.trim().length > 16) {
       ruleTab.value = 'rhymes';
-      validationError.value = `请填写有效的「${grp}」部韵母配置（1–16 个字符）。`;
+      validationError.value = t('research.dict.oc.errRhyme', { grp });
       return;
     }
   }
@@ -133,13 +134,13 @@ function submitRules() {
     const val = draftRules.value.initials[init];
     if (typeof val !== 'string' || val.trim().length === 0 || val.trim().length > 12) {
       ruleTab.value = 'initials';
-      validationError.value = `请填写有效的「${init}」母音值（1–12 个字符）。`;
+      validationError.value = t('research.dict.oc.errInitial', { init });
       return;
     }
   }
   const sanitized = sanitizeCustomOcRuleProfile(draftRules.value);
   if (!sanitized) {
-    validationError.value = '规则字段存在无效配置，请检查韵部、声母与声调参数。';
+    validationError.value = t('research.dict.oc.errInvalidConfig');
     return;
   }
   emit('save', {
@@ -167,8 +168,8 @@ function submitRules() {
     >
       <div class="export-modal-card oc-rule-modal">
         <header class="p-head">
-          <h2 id="oc-rule-modal-title">{{ editingBook ? '编辑自定上古规则词典' : '新建自定上古规则词典' }}</h2>
-          <button type="button" class="btn xs icon-only" aria-label="关闭规则编辑器" @click="emit('close')">
+          <h2 id="oc-rule-modal-title">{{ editingBook ? t('research.dict.oc.titleEdit') : t('research.dict.oc.titleNew') }}</h2>
+          <button type="button" class="btn xs icon-only" :aria-label="t('research.dict.oc.closeAria')" @click="emit('close')">
             <IconSvg name="close" :size="12" />
           </button>
         </header>
@@ -176,32 +177,32 @@ function submitRules() {
         <form class="p-body oc-rule-body" @submit.prevent="submitRules">
           <div class="oc-rule-top-grid">
             <label class="oc-rule-field">
-              <span>词典名称</span>
-              <input v-model="dictName" class="inp" required maxlength="60" placeholder="如：自定上古六元音" />
+              <span>{{ t('research.dict.oc.nameLbl') }}</span>
+              <input v-model="dictName" class="inp" required maxlength="60" :placeholder="t('research.dict.oc.namePh')" />
             </label>
             <label v-if="!editingBook" class="oc-rule-field">
-              <span>调用标签【…】</span>
-              <input v-model="callAlias" class="inp" maxlength="24" placeholder="如：自定上古" />
+              <span>{{ t('research.dict.oc.aliasLbl') }}</span>
+              <input v-model="callAlias" class="inp" maxlength="24" :placeholder="t('research.dict.oc.aliasPh')" />
             </label>
             <label class="oc-rule-field">
-              <span>起始规则模板</span>
+              <span>{{ t('research.dict.oc.templateLbl') }}</span>
               <CustomSelect
                 :model-value="templateId"
                 :options="templateOptions"
                 size="sm"
-                aria-label="起始规则模板"
+                :aria-label="t('research.dict.oc.templateLbl')"
                 @update:model-value="applyTemplate(String($event) as CustomOcTemplateId)"
               />
             </label>
           </div>
           <p class="muted oc-rule-summary">
-            基于洁净室 CC0《广韵》地位与 Apache-2.0《说文》谐声底表实时展开 21,088 字；{{ currentTemplateSummary }}
+            {{ t('research.dict.oc.summaryLine', { summary: currentTemplateSummary }) }}
           </p>
 
-          <div class="oc-rule-preview-box" aria-label="实时规则试推样例">
+          <div class="oc-rule-preview-box" :aria-label="t('research.dict.oc.previewAria')">
             <div class="oc-rule-preview-head">
-              <strong>实时例字预览（修改下方规则即时重算）</strong>
-              <span class="muted">仅保留 ~2.5 KB 规则配置，不占用大体积词条缓存</span>
+              <strong>{{ t('research.dict.oc.previewTitle') }}</strong>
+              <span class="muted">{{ t('research.dict.oc.previewSizeHint') }}</span>
             </div>
             <div class="oc-rule-preview-strip">
               <div v-for="item in previewItems" :key="item.ch" class="oc-rule-preview-chip">
@@ -211,11 +212,11 @@ function submitRules() {
             </div>
           </div>
 
-          <div class="seg" role="tablist" aria-label="规则分区">
-            <button type="button" class="btn xs" :class="{ active: ruleTab === 'rhymes' }" @click="ruleTab = 'rhymes'">30 韵部</button>
-            <button type="button" class="btn xs" :class="{ active: ruleTab === 'initials' }" @click="ruleTab = 'initials'">声母</button>
-            <button type="button" class="btn xs" :class="{ active: ruleTab === 'medials' }" @click="ruleTab = 'medials'">介音与声调</button>
-            <button type="button" class="btn xs" :class="{ active: ruleTab === 'json' }" @click="ruleTab = 'json'">规则 JSON</button>
+          <div class="seg" role="tablist" :aria-label="t('research.dict.oc.tabsAria')">
+            <button type="button" class="btn xs" :class="{ active: ruleTab === 'rhymes' }" @click="ruleTab = 'rhymes'">{{ t('research.dict.oc.tabRhymes') }}</button>
+            <button type="button" class="btn xs" :class="{ active: ruleTab === 'initials' }" @click="ruleTab = 'initials'">{{ t('research.dict.oc.tabInitials') }}</button>
+            <button type="button" class="btn xs" :class="{ active: ruleTab === 'medials' }" @click="ruleTab = 'medials'">{{ t('research.dict.oc.tabMedials') }}</button>
+            <button type="button" class="btn xs" :class="{ active: ruleTab === 'json' }" @click="ruleTab = 'json'">{{ t('research.dict.oc.tabJson') }}</button>
           </div>
 
           <div v-if="ruleTab === 'rhymes'" class="oc-rule-scroll">
@@ -239,60 +240,60 @@ function submitRules() {
           <div v-else-if="ruleTab === 'medials'" class="oc-rule-scroll oc-rule-medials">
             <div class="oc-rule-top-grid">
               <label class="oc-rule-field">
-                <span>二等介音（如 e / r）</span>
+                <span>{{ t('research.dict.oc.div2') }}</span>
                 <input v-model="draftRules.medials.div2" class="inp ipa notranslate" translate="no" maxlength="6" />
               </label>
               <label class="oc-rule-field">
-                <span>三等介音（如 i / j）</span>
+                <span>{{ t('research.dict.oc.div3') }}</span>
                 <input v-model="draftRules.medials.div3" class="inp ipa notranslate" translate="no" maxlength="6" />
               </label>
               <label class="oc-rule-field">
-                <span>牙喉合口（如 ʷ / w）</span>
+                <span>{{ t('research.dict.oc.hekouVelar') }}</span>
                 <input v-model="draftRules.medials.hekouVelar" class="inp ipa notranslate" translate="no" maxlength="6" />
               </label>
               <label class="oc-rule-field">
-                <span>非牙喉合口（如 u / w）</span>
+                <span>{{ t('research.dict.oc.hekouOther') }}</span>
                 <input v-model="draftRules.medials.hekouOther" class="inp ipa notranslate" translate="no" maxlength="6" />
               </label>
             </div>
             <div class="oc-rule-checks">
-              <label><input v-model="draftRules.medials.applyHekouVelar" type="checkbox" /> 牙喉音启用合口唇化</label>
-              <label><input v-model="draftRules.medials.applyHekouOther" type="checkbox" /> 端精知章等启用合口介音</label>
-              <label><input v-model="draftRules.tones.ruUnreleased" type="checkbox" /> 入声 p/t/k 自动标无闻除阻 ̚</label>
-              <label><input v-model="draftRules.voicelessSonorants.enabled" type="checkbox" /> 曉母谐声派生清鼻流音（m̥/n̥/ŋ̥/l̥）</label>
+              <label><input v-model="draftRules.medials.applyHekouVelar" type="checkbox" /> {{ t('research.dict.oc.chkVelar') }}</label>
+              <label><input v-model="draftRules.medials.applyHekouOther" type="checkbox" /> {{ t('research.dict.oc.chkOther') }}</label>
+              <label><input v-model="draftRules.tones.ruUnreleased" type="checkbox" /> {{ t('research.dict.oc.chkRu') }}</label>
+              <label><input v-model="draftRules.voicelessSonorants.enabled" type="checkbox" /> {{ t('research.dict.oc.chkVoicelessSon') }}</label>
             </div>
             <div class="oc-rule-top-grid">
               <label class="oc-rule-field">
-                <span>声调标法</span>
-                <CustomSelect v-model="draftRules.tones.mode" :options="toneModeOptions" size="sm" aria-label="声调标法" />
+                <span>{{ t('research.dict.oc.toneModeLbl') }}</span>
+                <CustomSelect v-model="draftRules.tones.mode" :options="toneModeOptions" size="sm" :aria-label="t('research.dict.oc.toneModeLbl')" />
               </label>
               <label class="oc-rule-field">
-                <span>平声（或入声五度）</span>
+                <span>{{ t('research.dict.oc.tonePing') }}</span>
                 <input v-model="draftRules.tones.ping" class="inp ipa notranslate" translate="no" maxlength="8" />
               </label>
               <label class="oc-rule-field">
-                <span>上声</span>
+                <span>{{ t('research.dict.oc.toneShang') }}</span>
                 <input v-model="draftRules.tones.shang" class="inp ipa notranslate" translate="no" maxlength="8" />
               </label>
               <label class="oc-rule-field">
-                <span>去声</span>
+                <span>{{ t('research.dict.oc.toneQu') }}</span>
                 <input v-model="draftRules.tones.qu" class="inp ipa notranslate" translate="no" maxlength="8" />
               </label>
             </div>
           </div>
 
           <div v-else class="oc-rule-json-box">
-            <textarea v-model="jsonDraft" class="inp mono oc-rule-json-area" rows="10" spellcheck="false" aria-label="规则 JSON 配置" />
+            <textarea v-model="jsonDraft" class="inp mono oc-rule-json-area" rows="10" spellcheck="false" :aria-label="t('research.dict.oc.jsonAria')" />
             <p v-if="jsonError" class="muted">{{ jsonError }}</p>
             <div>
-              <button type="button" class="btn xs" @click="applyJsonText">应用 JSON 到当前表单</button>
+              <button type="button" class="btn xs" @click="applyJsonText">{{ t('research.dict.oc.applyJson') }}</button>
             </div>
           </div>
 
           <p v-if="validationError" class="oc-rule-error" role="alert">{{ validationError }}</p>
           <footer class="oc-rule-actions">
-            <button type="submit" class="btn xs primary">保存并展开（约 2.1 万字）</button>
-            <button type="button" class="btn xs" @click="emit('close')">取消</button>
+            <button type="submit" class="btn xs primary">{{ t('research.dict.oc.submitExpand') }}</button>
+            <button type="button" class="btn xs" @click="emit('close')">{{ t('common.cancel') }}</button>
           </footer>
         </form>
       </div>

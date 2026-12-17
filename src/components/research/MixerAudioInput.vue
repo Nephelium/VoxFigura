@@ -5,6 +5,7 @@ const originalBeforeDenoise = new WeakMap<Blob, { file: Blob; name: string }>();
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { t } from '@/i18n';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { denoiseFile } from '@/data/denoise';
@@ -93,8 +94,13 @@ watch(
 const clipStats = computed(() => {
   const analysis = props.audio?.analysis;
   if (!analysis) return '';
-  const inv = typeof analysis.invert_ms === 'number' ? ` · 反演 ${analysis.invert_ms.toFixed(0)} ms` : '';
-  return `${analysis.dur_sec.toFixed(2)} s · ${analysis.n_frames} 帧${inv} · ${mixerDeviceLabel(analysis.device_effective)}`;
+  const inv = typeof analysis.invert_ms === 'number' ? t('research.mixer.in.invMs', { ms: analysis.invert_ms.toFixed(0) }) : '';
+  return t('research.mixer.in.stats', {
+    dur: analysis.dur_sec.toFixed(2),
+    frames: analysis.n_frames,
+    inv,
+    dev: mixerDeviceLabel(analysis.device_effective),
+  });
 });
 
 function setBusy(value: boolean) {
@@ -112,12 +118,17 @@ function releaseMic(mic: MediaRecorder) {
 }
 
 async function analyze(audio: MixerAudio, encoded: string, signal: AbortSignal) {
-  status.value = '正在使用 Vox2Tract-Lite 提取声道与声门轨迹…';
+  status.value = t('research.mixer.in.extracting');
   const analysis = await mixerRequest<MixerAnalysis>({ action: 'analyze', wav_base64: encoded, device: props.device }, signal);
   if (disposed) return;
   emit('change', { ...audio, analysis });
-  const inv = typeof analysis.invert_ms === 'number' ? ` · 反演 ${analysis.invert_ms.toFixed(0)} ms` : '';
-  status.value = `已就绪 · ${analysis.dur_sec.toFixed(2)} s (${analysis.n_frames} 帧)${inv} · ${mixerDeviceLabel(analysis.device_effective)}`;
+  const inv = typeof analysis.invert_ms === 'number' ? t('research.mixer.in.invMs', { ms: analysis.invert_ms.toFixed(0) }) : '';
+  status.value = t('research.mixer.in.ready', {
+    dur: analysis.dur_sec.toFixed(2),
+    frames: analysis.n_frames,
+    inv,
+    dev: mixerDeviceLabel(analysis.device_effective),
+  });
 }
 
 async function load(
@@ -126,20 +137,20 @@ async function load(
 ): Promise<boolean> {
   controller?.abort();
   setBusy(true);
-  status.value = '正在读取并解码音频…';
+  status.value = t('research.mixer.in.decoding');
   failed.value = false;
   controller = new AbortController();
   try {
     const { blob, name } = await getAudio(controller.signal);
-    if (blob.size > 32 * 1024 * 1024) throw new Error('请选择 32 MiB 以内、时长 0.04–15 秒的音频。');
+    if (blob.size > 32 * 1024 * 1024) throw new Error(t('research.mixer.in.errTooLarge'));
     const bytes = await blob.arrayBuffer();
     let decoded: AudioBuffer;
     try {
       decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes.slice(0));
     } catch {
-      throw new Error('浏览器无法解码该音频。请使用 WAV、FLAC 或浏览器支持的音频格式。');
+      throw new Error(t('research.mixer.in.errDecode'));
     }
-    if (decoded.duration < 0.04 || decoded.duration > 15) throw new Error('请选择 0.04–15 秒的音频。');
+    if (decoded.duration < 0.04 || decoded.duration > 15) throw new Error(t('research.mixer.in.errDuration'));
     const samples = new Float32Array(decoded.length);
     for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
       const data = decoded.getChannelData(channel);
@@ -175,7 +186,7 @@ async function load(
   } catch (error) {
     if (!disposed && !controller.signal.aborted) {
       failed.value = true;
-      status.value = error instanceof Error ? error.message : '音频载入失败';
+      status.value = error instanceof Error ? error.message : t('research.mixer.in.errLoadFailed');
     }
     return false;
   } finally {
@@ -191,7 +202,7 @@ async function toggleDenoise() {
     try {
       await load(
         async () => ({ blob: savedOriginal.file, name: savedOriginal.name }),
-        { successNote: '已恢复降噪前原音并重新反演' },
+        { successNote: t('research.mixer.in.restoredOrig') },
       );
       denoiseRev.value++;
     } finally {
@@ -205,11 +216,11 @@ async function toggleDenoise() {
   try {
     await load(
       async () => {
-        status.value = '正在使用 DPDFNet 48 kHz 降噪…';
+        status.value = t('research.mixer.in.denoising');
         const cleaned = await denoiseFile(orig.file, orig.name);
         return { blob: cleaned, name: cleaned.name };
       },
-      { successNote: '已完成 DPDFNet 降噪并重新反演', denoiseSource: orig },
+      { successNote: t('research.mixer.in.denoised'), denoiseSource: orig },
     );
   } finally {
     denoising.value = false;
@@ -237,7 +248,7 @@ async function retry() {
   } catch (error) {
     if (!disposed && !controller.signal.aborted) {
       failed.value = true;
-      status.value = error instanceof Error ? error.message : '分析失败';
+      status.value = error instanceof Error ? error.message : t('research.mixer.in.errAnalyze');
     }
   } finally {
     if (!disposed) setBusy(false);
@@ -280,7 +291,7 @@ async function toggleRecording() {
   if (busy.value || props.disabled) return;
   setBusy(true);
   failed.value = false;
-  status.value = '等待麦克风权限…';
+  status.value = t('research.mixer.in.waitMic');
   let stream: MediaStream | undefined;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -299,7 +310,7 @@ async function toggleRecording() {
     mic.onstop = async () => {
       releaseMic(mic);
       if (disposed) return;
-      const ok = await load(async () => ({ blob: new Blob(chunks, { type: mic.mimeType }), name: '麦克风录音.wav' }));
+      const ok = await load(async () => ({ blob: new Blob(chunks, { type: mic.mimeType }), name: t('research.mixer.in.micFile') }));
       if (ok && !disposed && props.showPrepButton) {
         emit('open-prep');
       }
@@ -309,7 +320,7 @@ async function toggleRecording() {
       releaseMic(mic);
       setBusy(false);
       failed.value = true;
-      status.value = '录音中断，请检查麦克风后重试。';
+      status.value = t('research.mixer.in.micInterrupted');
     };
     mic.start();
     recording.value = true;
@@ -319,8 +330,8 @@ async function toggleRecording() {
       recordElapsedSec.value = (Date.now() - startedAt) / 1000;
     }, 200);
     status.value = props.showPrepButton
-      ? '录音中（最长 15 秒），再次点击结束并打开裁剪与标注。'
-      : '录音中（最长 15 秒），再次点击结束并反演。';
+      ? t('research.mixer.in.recWithPrep')
+      : t('research.mixer.in.recPlain');
     recordTimer = window.setTimeout(() => {
       if (mic.state === 'recording') mic.stop();
     }, 14800);
@@ -330,7 +341,7 @@ async function toggleRecording() {
     recorder = undefined;
     setBusy(false);
     failed.value = true;
-    status.value = '无法启动录音，请检查浏览器的麦克风权限。';
+    status.value = t('research.mixer.in.micDenied');
   }
 }
 
@@ -376,7 +387,7 @@ defineExpose({ loadExternalBlob, retry, pausePlayer });
         <input ref="fileInput" type="file" accept="audio/*,.wav,.flac" hidden @change="chooseFile" />
         <button type="button" class="btn sm" :disabled="busy || disabled" @click="fileInput?.click()">
           <IconSvg name="upload" :size="13" />
-          <span>{{ compact ? '上传音频' : '上传音频 (WAV/FLAC)' }}</span>
+          <span>{{ compact ? t('research.mixer.in.uploadCompact') : t('research.mixer.in.uploadFull') }}</span>
         </button>
         <button
           type="button"
@@ -387,18 +398,18 @@ defineExpose({ loadExternalBlob, retry, pausePlayer });
         >
           <span v-if="recording" class="rec-dot" aria-hidden="true" />
           <IconSvg v-else name="mic" :size="13" />
-          <span>{{ recording ? `停止 ${formatAudioTime(recordElapsedSec)}` : compact ? '录音' : '麦克风录音' }}</span>
+          <span>{{ recording ? t('research.mixer.in.stopRec', { time: formatAudioTime(recordElapsedSec) }) : compact ? t('research.mixer.in.recCompact') : t('research.mixer.in.recFull') }}</span>
         </button>
         <button
           v-if="showDemoButton && !audio && !recording"
           type="button"
           class="btn sm mx-demo-trigger"
           :disabled="busy || disabled || demoBusy"
-          title="载入内置示例语音快速体验"
+          :title="t('research.mixer.in.demoTitle')"
           @click="emit('load-demo')"
         >
           <IconSvg name="sparkles" :size="12" />
-          <span>{{ demoBusy ? '载入中…' : '示例' }}</span>
+          <span>{{ demoBusy ? t('research.mixer.in.loadingShort') : t('research.mixer.in.demoBtn') }}</span>
         </button>
       </div>
     </div>
@@ -408,10 +419,10 @@ defineExpose({ loadExternalBlob, retry, pausePlayer });
         <span class="mx-clip-name" :class="{ failed, muted: !audio && !failed }" :title="audio?.name || status">
           {{
             dragOver
-              ? '松开鼠标即可载入音频文件'
+              ? t('research.mixer.in.dropHint')
               : failed
                 ? status
-                : audio?.name || status || '支持拖入或上传 0.04–15 秒 WAV / FLAC 音频'
+                : audio?.name || status || t('research.mixer.in.emptyHint')
           }}
         </span>
         <div class="mx-clip-tools">
@@ -421,29 +432,29 @@ defineExpose({ loadExternalBlob, retry, pausePlayer });
             class="btn xs"
             :class="{ active: denoised }"
             :disabled="busy || denoising"
-            :title="denoised ? '恢复降噪前的原始音频并重新反演' : '使用本地 DPDFNet 48 kHz 降噪并重新反演'"
+            :title="denoised ? t('research.mixer.in.restoreTitle') : t('research.mixer.in.denoiseTitle')"
             @click="toggleDenoise"
           >
             <IconSvg name="sparkles" :size="11" />
-            <span>{{ denoising ? '降噪中…' : denoised ? '恢复原音' : '降噪' }}</span>
+            <span>{{ denoising ? t('research.mixer.in.denoisingBtn') : denoised ? t('research.mixer.in.restoreBtn') : t('research.mixer.in.denoiseBtn') }}</span>
           </button>
           <button
             v-if="showPrepButton && audio && !busy && !disabled"
             type="button"
             class="btn xs"
             :class="{ 'mx-prep-annotated': annotationCount > 0 }"
-            title="打开弹窗精准裁剪音频、自动识别文本并微调标注边界"
+            :title="t('research.mixer.in.prepTitle')"
             @click="emit('open-prep')"
           >
             <IconSvg name="sliders" :size="11" />
-            <span>{{ annotationCount > 0 ? `裁剪与标注 · ${annotationCount}` : '裁剪与标注' }}</span>
+            <span>{{ annotationCount > 0 ? t('research.mixer.in.prepCount', { count: annotationCount }) : t('research.mixer.in.prepBtn') }}</span>
           </button>
           <button
             v-if="(draft || audio?.file) && !busy && !disabled"
             type="button"
             class="btn xs icon-only"
-            title="按当前推理设备重新反演"
-            aria-label="重新分析"
+            :title="t('research.mixer.in.reanalyzeTitle')"
+            :aria-label="t('research.mixer.in.reanalyzeAria')"
             @click="retry"
           >
             <IconSvg name="refresh" :size="11" />
@@ -462,7 +473,7 @@ defineExpose({ loadExternalBlob, retry, pausePlayer });
         :label="label"
         :duration-hint="audio?.analysis?.dur_sec ?? audio?.duration ?? 0"
         :peaks="audio?.analysis?.waveform_peaks ?? []"
-        placeholder="尚未加载音频，请拖入、上传或现场录音"
+        :placeholder="t('research.mixer.in.playerPlaceholder')"
         :disabled="busy"
         @playhead="emit('playhead', $event)"
         @playing="emit('playing', $event)"

@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="zh-CN" data-asset-base="../">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d94326">
+  <meta name="description" content="向支撑 VoxFigura 的每一位语音学家、声学研究者、语料构建者、字体设计师与开源维护者致以最诚挚的谢意。完整收录全部学术参考文献、开源模型、开源框架、词典语料与字体素材。">
+  <title>致谢与引用 · VoxFigura — 学术文献、开源模型与开源生态溯源</title>
+  <link rel="icon" href="../media/app-icon-blue.png">
+  <link rel="preload" href="../media/fonts/display-serif.woff2?v=20261214v110" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../media/fonts/lora.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../media/fonts/ipa-subset.woff2?v=20261214v110" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../editions/figura-site.css?v=20261216v112">
+  <link rel="stylesheet" href="credits.css?v=20261217v1">
+  <script defer src="credits.js?v=20261217v1"></script>
+</head>
+<body class="credits-page">
+  <a class="skip" href="#main" data-credits-i18n="skipToContent">跳到正文</a>
+  <div class="paper-grain" aria-hidden="true"></div>
+
+  <!-- ==================== ADAPTIVE FLOATING HEADER ==================== -->
+  <header class="site-header" id="site-header" data-tone="vermilion">
+    <div class="nav-bar credits-nav-bar">
+      <div class="brand-cluster">
+        <a href="../" class="brand" data-home-link data-credits-i18n-attr="aria-label:brandHomeAria" aria-label="返回 VoxFigura 官网首页">
+          <img src="../media/app-icon-blue.png" width="28" height="28" alt="">
+          <span>VoxFigura</span>
+          <span class="brand-tag mono">v1.1.2 · M33</span>
+        </a>
+        <a class="sister-link" href="../" data-home-link>
+          <svg class="inline-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10.5 3.5L6 8l4.5 4.5"/></svg>
+          <span data-credits-i18n="backToHome">返回官网</span>
+        </a>
+      </div>
+
+      <nav class="nav-links" data-credits-i18n-attr="aria-label:navAria" aria-label="页内目录导航">
+        <a href="#tribute" data-credits-i18n="navTribute">致谢致辞</a>
+        <a href="#references" data-cat-jump="references" data-credits-i18n="navReferences">参考文献</a>
+        <a href="#models" data-cat-jump="models" data-credits-i18n="navModels">开源模型</a>
+        <a href="#software" data-cat-jump="software" data-credits-i18n="navSoftware">开源框架</a>
+        <a href="#corpora" data-cat-jump="corpora" data-credits-i18n="navCorpora">语料与词典</a>
+        <a href="#fonts" data-cat-jump="fonts" data-credits-i18n="navFonts">字体与素材</a>
+      </nav>
+
+      <div class="nav-actions">
+        <div class="lang-switcher" id="lang-switcher">
+          <button
+            type="button"
+            class="lang-btn"
+            id="lang-btn"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="lang-menu"
+            data-credits-i18n-attr="aria-label:langSwitcherAria"
+            aria-label="切换界面语言"
+          >
+            <svg class="lang-globe" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.2"/>
+              <path d="M1.8 8h12.4M8 1.8a9.5 9.5 0 0 1 2.4 6.2A9.5 9.5 0 0 1 8 14.2 9.5 9.5 0 0 1 5.6 8 9.5 9.5 0 0 1 8 1.8Z"/>
+            </svg>
+            <span id="lang-btn-label" data-credits-i18n="langBadge">中文</span>
+            <svg class="lang-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.2 6.2L8 10l3.8-3.8"/></svg>
+          </button>
+          <div class="lang-menu" id="lang-menu" role="menu" hidden>
+            <button type="button" class="lang-opt" role="menuitemradio" data-lang-choice="zh-CN" aria-checked="true">
+              <span>简体中文</span>
+              <span class="lang-opt-code mono">ZH</span>
+            </button>
+            <button type="button" class="lang-opt" role="menuitemradio" data-lang-choice="en" aria-checked="false">
+              <span>English</span>
+              <span class="lang-opt-code mono">EN</span>
+            </button>
+            <button type="button" class="lang-opt" role="menuitemradio" data-lang-choice="ja" aria-checked="false">
+              <span>日本語</span>
+              <span class="lang-opt-code mono">JA</span>
+            </button>
+          </div>
+        </div>
+
+        <a class="btn btn-sm nav-cta" href="../app/" data-app-link>
+          <span data-credits-i18n="navCta">打开在线工作台</span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10"/></svg>
+        </a>
+      </div>
+
+      <div class="read-progress-track" aria-hidden="true">
+        <div class="read-progress" id="read-progress"></div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ==================== BAND 1: VERMILION TRIBUTE HERO ==================== -->
+    <section id="top" class="credits-hero" data-tone="vermilion">
+      <div class="wrap">
+        <div class="credits-hero-grid">
+          <div class="credits-hero-copy">
+            <p class="hero-eyebrow mono" data-credits-i18n="heroEyebrow">VOXFIGURA · 学术脉络与开源总录</p>
+            <p class="poster-ipa hero-ipa" id="hero-ipa" data-credits-i18n="heroIpa">[tʂʅ˥˩ ɕjɛ˥˩ y˨˩˦ in˨˩˦ jʊŋ˥˩]</p>
+            <h1 class="poster-title credits-poster-title">
+              <span class="t-ink" data-credits-i18n="heroTitleInk">致谢</span>
+              <span class="t-cream" data-credits-i18n="heroTitleCream">与引用</span>
+            </h1>
+            <p class="poster-sub credits-hero-sub" data-credits-i18n="heroSub">向塑造 VoxFigura 的每一位语音学家、研究者、语料编纂者与开源维护者致敬</p>
+            <p class="credits-hero-lead" data-credits-i18n="heroLead">从三维物理声道几何、国际音标与发声态规范，到现代方言与古音拟音、神经声学引擎与端侧运行栈——此处按源码与协议真源逐条登记，愿每一份学术心血与开源馈赠都被郑重看见。</p>
+
+            <div class="poster-actions">
+              <a class="btn btn-ink" href="#tribute">
+                <span data-credits-i18n="heroBtnTribute">阅读致谢致辞</span>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 3.2v9.6M4.2 9L8 12.8 11.8 9"/></svg>
+              </a>
+              <a class="btn btn-cream" href="#catalog">
+                <span data-credits-i18n="heroBtnCatalog">浏览完整总录</span>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3.5 4.5h9M3.5 8h9M3.5 11.5h6"/></svg>
+              </a>
+              <button type="button" class="btn btn-ghost-light" id="hero-download-bib">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 2.8v7.6M4.8 7.3L8 10.5l3.2-3.2M3 13h10"/></svg>
+                <span data-credits-i18n="heroBtnBibtex">下载全部 BibTeX (.bib)</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="credits-hero-emblem" aria-hidden="true">
+            <svg class="emblem-svg" viewBox="0 0 420 420" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <!-- Archival acoustic printmaking crest: concentric resonance shells & stylized harmonic waves -->
+              <circle cx="210" cy="210" r="196" stroke="rgba(244,234,216,0.22)" stroke-width="1"/>
+              <circle cx="210" cy="210" r="162" stroke="rgba(27,18,16,0.22)" stroke-width="1" stroke-dasharray="4 6"/>
+              <circle cx="210" cy="210" r="126" stroke="rgba(244,234,216,0.34)" stroke-width="1.2"/>
+              <circle cx="210" cy="210" r="88" stroke="rgba(27,18,16,0.34)" stroke-width="1.2"/>
+              <circle cx="210" cy="210" r="48" fill="rgba(244,234,216,0.12)" stroke="rgba(244,234,216,0.52)" stroke-width="1.4"/>
+              <line x1="210" y1="14" x2="210" y2="406" stroke="rgba(27,18,16,0.16)" stroke-width="1"/>
+              <line x1="14" y1="210" x2="406" y2="210" stroke="rgba(27,18,16,0.16)" stroke-width="1"/>
+              <!-- Acoustic harmonic formant curves -->
+              <path d="M 48 210 C 92 140, 128 280, 174 180 C 204 114, 232 292, 272 198 C 304 128, 336 254, 372 210" stroke="#f4ead8" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M 64 210 C 108 170, 144 252, 190 198 C 222 158, 250 256, 290 202 C 318 166, 342 232, 358 210" stroke="#1b1210" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="3 4"/>
+              <!-- Cardinal vowel triangle inscribed inside acoustic ring -->
+              <polygon points="154,154 276,154 220,278" stroke="rgba(244,234,216,0.78)" stroke-width="1.4" fill="rgba(27,18,16,0.14)"/>
+              <circle cx="154" cy="154" r="5" fill="#1b1210" stroke="#f4ead8" stroke-width="1.5"/>
+              <circle cx="276" cy="154" r="5" fill="#f4ead8"/>
+              <circle cx="220" cy="278" r="5" fill="#1b1210" stroke="#f4ead8" stroke-width="1.5"/>
+              <text x="136" y="148" fill="#1b1210" font-family="VoxIPA,serif" font-size="16" font-weight="600">i</text>
+              <text x="286" y="148" fill="#f4ead8" font-family="VoxIPA,serif" font-size="16" font-weight="600">u</text>
+              <text x="215" y="298" fill="#1b1210" font-family="VoxIPA,serif" font-size="16" font-weight="600">a</text>
+              <text x="210" y="392" text-anchor="middle" fill="rgba(244,234,216,0.78)" font-family="VoxMono,monospace" font-size="10.5" letter-spacing="2.4">VOXFIGURA · OPEN SCHOLARSHIP</text>
+            </svg>
+          </div>
+        </div>
+
+        <!-- Dynamically computed summary metrics strip -->
+        <dl class="credits-stats" aria-label="溯源统计摘要">
+          <div class="stat-cell">
+            <dt data-credits-i18n="statRefsLabel">学术文献与语音标准</dt>
+            <dd class="mono" id="stat-refs">—</dd>
+          </div>
+          <div class="stat-cell">
+            <dt data-credits-i18n="statOssLabel">开源模型、软件、语料与素材</dt>
+            <dd class="mono" id="stat-oss">—</dd>
+          </div>
+          <div class="stat-cell">
+            <dt data-credits-i18n="statLicensesLabel">已核验许可与研究协议</dt>
+            <dd class="mono" id="stat-licenses">—</dd>
+          </div>
+          <div class="stat-cell">
+            <dt data-credits-i18n="statTotalLabel">全部溯源登记条目</dt>
+            <dd class="mono" id="stat-total">—</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- ==================== BAND 2: HEARTFELT GRATITUDE LETTER ==================== -->
+    <section id="tribute" class="poster-band poster-band-bone credits-tribute-band" data-tone="light">
+      <div class="wrap tribute-layout">
+        <aside class="tribute-aside">
+          <p class="eyebrow" id="tribute-eyebrow">01 · 致谢致辞 · LETTER OF GRATITUDE</p>
+          <blockquote class="tribute-pullquote" id="tribute-quote">没有一座声道，是在真空里发声的。</blockquote>
+
+          <div class="tribute-principles">
+            <h2 class="principles-title" id="tribute-compliance-title">真源核对与署名原则</h2>
+            <ul class="principles-list" id="tribute-compliance-list">
+              <li>全部条目均直接取自仓库真源文档与依赖锁文件，不虚构作者、年份、DOI 或许可条款。</li>
+            </ul>
+          </div>
+        </aside>
+
+        <article class="tribute-letter" aria-labelledby="tribute-quote">
+          <p class="tribute-lead" id="tribute-lead">当你在 VoxFigura 里点下一个音标、拖动一段舌面曲线，或是听见一首横跨两千年音韵的古诗时，屏幕上缓缓展开的每一帧声道与每一缕声波，都凝聚着跨越数代人的学术积淀与开源馈赠。</p>
+          <div class="tribute-body" id="tribute-body"></div>
+          <footer class="tribute-signoff">
+            <strong id="tribute-signature">井立文 &amp; VoxFigura / PhoneticToolbox</strong>
+            <span class="mono" id="tribute-signature-meta">写于 VoxFigura Core 2.2 (M33) 开源发布之际</span>
+          </footer>
+        </article>
+      </div>
+    </section>
+
+    <!-- ==================== BAND 3: INTERACTIVE VERIFIED CATALOG ==================== -->
+    <section id="catalog" class="poster-band poster-band-bone credits-catalog-band" data-tone="light">
+      <div class="wrap">
+        <div class="poster-head">
+          <div>
+            <p class="eyebrow" data-credits-i18n="catalogEyebrow">02 · 完整学术与开源溯源总录 · VERIFIED CATALOG</p>
+            <h2 class="poster-sec-title">
+              <span data-credits-i18n="catalogTitle">逐条溯源，</span><em data-credits-i18n="catalogTitleEm">致敬每一块基石。</em>
+            </h2>
+          </div>
+          <p class="poster-sec-lead" data-credits-i18n="catalogLead">所有条目均核对自仓库真源（references.ts、THIRD_PARTY.md、DISCLOSURE.md、ipa-plus-catalog.json 及依赖锁文件），支持三语即时检索、按类别与开源协议筛选，以及一键复制引文与 BibTeX。</p>
+        </div>
+
+        <!-- Sticky filter & search console -->
+        <div class="catalog-console" id="catalog-console">
+          <div class="catalog-tabs-row">
+            <div class="poster-tabs catalog-cat-tabs" id="category-tabs" role="tablist" aria-label="来源分类"></div>
+          </div>
+
+          <div class="catalog-search-row">
+            <div class="search-field">
+              <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <circle cx="7.2" cy="7.2" r="4.8"/>
+                <path d="M11 11l3.2 3.2" stroke-linecap="round"/>
+              </svg>
+              <input
+                type="search"
+                id="catalog-search"
+                class="catalog-search-input"
+                autocomplete="off"
+                data-credits-i18n-attr="placeholder:searchPlaceholder;aria-label:searchAria"
+                placeholder="搜索论文标题、作者、开源项目、语料、许可协议或 BibTeX 键…"
+                aria-label="检索参考文献与开源项目"
+              >
+              <button
+                type="button"
+                id="clear-search"
+                class="search-clear-btn"
+                hidden
+                data-credits-i18n-attr="aria-label:clearSearch"
+                aria-label="清除搜索"
+              >
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+
+            <div class="catalog-bib-actions">
+              <button type="button" class="btn btn-ghost-dark btn-xs" id="copy-filtered-bib">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.6"/><path d="M10.8 5.2V3.6A1.4 1.4 0 0 0 9.4 2.2H3.6A1.4 1.4 0 0 0 2.2 3.6v5.8a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>
+                <span data-credits-i18n="exportFilteredBib">复制当前筛选 BibTeX</span>
+              </button>
+              <button type="button" class="btn btn-ink btn-xs" id="download-all-bib">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 2.8v7.6M4.8 7.3L8 10.5l3.2-3.2M3 13h10"/></svg>
+                <span data-credits-i18n="downloadAllBib">导出全部 .bib</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="catalog-license-row">
+            <span class="filter-label mono" data-credits-i18n="licenseFilterLabel">协议筛选</span>
+            <div class="license-chips" id="license-chips" role="group" aria-label="按许可协议筛选"></div>
+          </div>
+
+          <div class="catalog-status-row">
+            <span class="mono result-count" id="result-count">正在载入溯源目录…</span>
+            <button type="button" class="reset-link" id="reset-filters" hidden data-credits-i18n="resetFilters">重置筛选</button>
+          </div>
+        </div>
+
+        <!-- Rendered catalog sections -->
+        <div class="catalog-sections" id="catalog-sections" aria-live="polite"></div>
+
+        <!-- Empty search state -->
+        <div class="catalog-empty" id="catalog-empty" hidden>
+          <h3 data-credits-i18n="emptyTitle">未找到匹配的文献或开源条目</h3>
+          <p data-credits-i18n="emptyDesc">可以尝试更换关键词、切换分类标签，或清除协议筛选条件。</p>
+          <button type="button" class="btn btn-ink btn-sm" id="empty-reset-btn" data-credits-i18n="resetFilters">重置筛选</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== BAND 4: NIGHT-INDIGO COLOPHON ==================== -->
+    <section id="colophon" class="poster-band poster-band-indigo credits-colophon-band" data-tone="dark">
+      <div class="wrap">
+        <div class="poster-head">
+          <div>
+            <p class="eyebrow eyebrow-light" data-credits-i18n="colophonEyebrow">03 · 开源承诺与署名勘误 · OPEN-SOURCE COLOPHON</p>
+            <h2 class="poster-sec-title light">
+              <span data-credits-i18n="colophonTitle">开源是一场接力，</span><em data-credits-i18n="colophonTitleEm">署名是对同行最朴素的敬意。</em>
+            </h2>
+          </div>
+          <p class="poster-sec-lead light" data-credits-i18n="colophonLead">VoxFigura 遵循 GNU GPL-3.0-or-later 开源发布，并在仓库内逐项登记外部代码、预训练权重、词典语料与字体的来源及授权边界。</p>
+        </div>
+
+        <div class="colophon-pillars">
+          <div class="colophon-pillar">
+            <span class="pillar-num mono">01</span>
+            <h3 data-credits-i18n="pillar1Title">自由软件与对应源码</h3>
+            <p data-credits-i18n="pillar1Body">VoxFigura 源码遵循 GPL-3.0-or-later，浏览器端 VocalTractLab 2.4 WASM 运行包同时随附完整对应源码（corresponding-source.zip）、补丁与构建脚本；所有随包开源依赖均保留上游版权与许可原文。</p>
+          </div>
+          <div class="colophon-pillar">
+            <span class="pillar-num mono">02</span>
+            <h3 data-credits-i18n="pillar2Title">清晰的协议与数据边界</h3>
+            <p data-credits-i18n="pillar2Body">CC BY-SA 4.0 方言运行分片依 GPLv3 §5 以独立数据文件聚合，未重许可且无 DRM，可自由提取复用；受限语料与专有字表（如 TIMIT、白一平–沙加尔版权字表、《汉字音典》分表）均严格零内置、零再分发。</p>
+          </div>
+          <div class="colophon-pillar">
+            <span class="pillar-num mono">03</span>
+            <h3 data-credits-i18n="pillar3Title">欢迎指正与补充署名</h3>
+            <p data-credits-i18n="pillar3Body">若您在任何文献书目、作者姓名、版本年份、DOI 链接或开源许可条款中发现疏漏，恳请通过 GitHub Issue / PR 或邮件告知。维护准确、诚实的学术与开源署名，是本项目持续履行的责任。</p>
+          </div>
+        </div>
+
+        <blockquote class="colophon-closing-quote" data-credits-i18n="colophonQuote">“我们借前人之声管、前人之语料与前人之代码，得以让无形的声音显出轮廓。谨以此页，向所有照亮这段路程的学者、贡献者与社区深鞠一躬。”</blockquote>
+
+        <div class="colophon-actions">
+          <a class="btn btn-cream" href="../" data-home-link>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10.5 3.5L6 8l4.5 4.5"/></svg>
+            <span data-credits-i18n="btnBackHome">返回 VoxFigura 官网</span>
+          </a>
+          <a class="btn btn-vermilion" href="../app/" data-app-link>
+            <span data-credits-i18n="btnOpenStudio">打开在线工作台</span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10"/></svg>
+          </a>
+          <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">
+            <span data-credits-i18n="btnViewThirdParty">查看 THIRD_PARTY.md</span>
+          </a>
+          <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/blob/main/DISCLOSURE.md" target="_blank" rel="noopener noreferrer">
+            <span data-credits-i18n="btnViewDisclosure">查看 DISCLOSURE.md</span>
+          </a>
+          <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/issues/new" target="_blank" rel="noopener noreferrer">
+            <span data-credits-i18n="btnReportCorrection">提交署名勘误</span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <div class="brand-cluster">
+        <a class="brand" href="../" data-home-link style="color:var(--cream)">
+          <img src="../media/app-icon-blue.png" width="24" height="24" alt="">
+          <span>VoxFigura</span>
+        </a>
+        <span style="opacity:0.62" data-credits-i18n="footerTagline">Core 2.2 M33 · 声音的形状</span>
+      </div>
+      <div class="footer-links">
+        <a href="../" data-home-link data-credits-i18n="footerHome">VoxFigura 官网</a>
+        <a href="https://www.phonetictoolbox.com/" target="_blank" rel="noopener noreferrer"><span data-credits-i18n="footerPtb">PhoneticToolbox 主站</span> ↗</a>
+        <a href="../app/" data-app-link><span data-credits-i18n="footerApp">在线工作台</span> ↗</a>
+        <a href="https://www.phonetictoolbox.com/voxfigura/lisao/"><span data-credits-i18n="footerLisao">古今全音《离骚》</span> ↗</a>
+        <a href="https://github.com/Nephelium/VoxFigura" target="_blank" rel="noopener noreferrer"><span data-credits-i18n="footerGithub">GitHub</span> ↗</a>
+        <a href="https://nephelium.github.io/VoxFigura/" target="_blank" rel="noopener noreferrer"><span data-credits-i18n="footerPages">GitHub Pages</span> ↗</a>
+        <a href="mailto:jinglw3@mail2.sysu.edu.cn" data-credits-i18n="footerEmail">邮箱：jinglw3@mail2.sysu.edu.cn</a>
+        <span data-credits-i18n="footerQq">QQ 群：PhoneticToolbox &amp; VoxFigura（698116028）</span>
+      </div>
+    </div>
+  </footer>
+
+  <div class="credits-toast" id="credits-toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

@@ -15,6 +15,7 @@ import { describeEngineStatus } from '@/data/engine-status';
 import { recentToolIds, type RecentToolId } from '@/data/recent-tools';
 import { selectWorkbenchNav, WORKBENCH_NAV_ITEMS } from '@/data/workbench-nav';
 import { workspaceIconUrl } from '@/data/workspace-images';
+import { t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 interface HomeToolEntry {
@@ -33,83 +34,86 @@ interface HomeToolGroup {
 const store = useWorkbenchStore();
 const navMap = new Map(WORKBENCH_NAV_ITEMS.map((item) => [item.id, item]));
 
-const TOOL_GROUPS: readonly HomeToolGroup[] = [
+const toolGroups = computed<readonly HomeToolGroup[]>(() => [
   {
     code: '01',
-    label: '发音与重建',
+    label: t('home.group1Label'),
     icon: 'phonetics-group',
     entries: [
       {
         id: 'ipa',
-        fallbackLabel: '国际音标表 Plus',
-        detail: 'IPA、extIPA 与 VoQS 查表听音，查看舌位与语谱对照。',
+        fallbackLabel: t('nav.ipa.label'),
+        detail: t('home.tool.ipa.detail'),
       },
       {
         id: 'main',
-        fallbackLabel: '语音合成',
-        detail: '输入文字或音标，联动物理声道与神经声码器调控音高和时长。',
+        fallbackLabel: t('nav.main.label'),
+        detail: t('home.tool.main.detail'),
       },
       {
         id: 'm27',
-        fallbackLabel: '声道动态重建',
-        detail: '导入录音反演 50 Hz 动态声道构型与三视图解剖动画。',
+        fallbackLabel: t('nav.m27.label'),
+        detail: t('home.tool.m27.detail'),
       },
     ],
   },
   {
     code: '02',
-    label: '调控与实验',
+    label: t('home.group2Label'),
     icon: 'experiment-group',
     entries: [
       {
         id: 'mixer',
-        fallbackLabel: '发声调音台',
-        detail: '时变调制发声态，或在双人音色特征之间平滑混合。',
+        fallbackLabel: t('nav.mixer.label'),
+        detail: t('home.tool.mixer.detail'),
       },
       {
         id: 'continuum',
-        fallbackLabel: '声道连续统',
-        detail: '在两个声道构型间连续插值，生成 1D（2–51 步）或 2D（最高 16×8 格）感知刺激矩阵。',
+        fallbackLabel: t('nav.continuum.label'),
+        detail: t('home.tool.continuum.detail'),
       },
       {
         id: 'dialect',
-        fallbackLabel: '发音词典管理',
-        detail: '管理多语词典、20 套古汉语拟音与汉语方言词典，支持手绘五度调型、连读变调与个人词表。',
+        fallbackLabel: t('nav.dialect.label'),
+        detail: t('home.tool.dialect.detail'),
       },
     ],
   },
   {
     code: '03',
-    label: '探索与创作',
+    label: t('home.group3Label'),
     icon: 'production-group',
     entries: [
       {
         id: 'explore',
-        fallbackLabel: '发音探索',
-        detail: '导入 PDF、Word、Excel 或检索维基，点音标听声道并微调时长与基频。',
+        fallbackLabel: t('nav.explore.label'),
+        detail: t('home.tool.explore.detail'),
       },
       {
         id: 'arranger',
-        fallbackLabel: '编曲',
-        detail: '编写逐字简谱与歌词，在钢琴卷帘中微调音高、抢拍与演唱。',
+        fallbackLabel: t('nav.arranger.label'),
+        detail: t('home.tool.arranger.detail'),
       },
       {
         id: 'stage',
-        fallbackLabel: '剪辑',
-        detail: '将声道动画、伴奏录音与字幕排入多轨时间线并实时监看。',
+        fallbackLabel: t('nav.stage.label'),
+        detail: t('home.tool.stage.detail'),
       },
     ],
   },
-];
+]);
 
-const ENTRY_LOOKUP = new Map<RecentToolId, HomeToolEntry>(
-  TOOL_GROUPS.flatMap((group) => group.entries.map((entry) => [entry.id, entry] as const)),
+const entryLookup = computed(
+  () =>
+    new Map<RecentToolId, HomeToolEntry>(
+      toolGroups.value.flatMap((group) => group.entries.map((entry) => [entry.id, entry] as const)),
+    ),
 );
 
 const STARTER_IDS: readonly RecentToolId[] = ['ipa', 'main', 'm27'];
 
 function toolLabel(id: RecentToolId): string {
-  return navMap.get(id)?.label ?? ENTRY_LOOKUP.get(id)?.fallbackLabel ?? '发音卡';
+  return navMap.get(id)?.label ?? entryLookup.value.get(id)?.fallbackLabel ?? t('home.actionCard');
 }
 
 function toolArtwork(id: RecentToolId): string {
@@ -148,12 +152,12 @@ const engineBadge = computed(() => {
 
 function copyContactText(text: string, label: string): void {
   if (!navigator.clipboard?.writeText) {
-    store.pushToast(`请手动复制${label}：${text}`, 'info', 2600);
+    store.pushToast(t('home.copyManualToast', { label, text }), 'info', 2600);
     return;
   }
   void navigator.clipboard.writeText(text).then(
-    () => store.pushToast(`已复制${label}：${text}`, 'info', 2000),
-    () => store.pushToast(`复制失败，请手动复制${label}：${text}`, 'warning', 2600),
+    () => store.pushToast(t('home.copySuccessToast', { label, text }), 'info', 2000),
+    () => store.pushToast(t('home.copyFailedToast', { label, text }), 'warning', 2600),
   );
 }
 </script>
@@ -169,8 +173,8 @@ function copyContactText(text: string, label: string): void {
           </div>
           <div class="hero-copy">
             <p class="hero-eyebrow mono">{{ APP_BRAND_NAME.toUpperCase() }} · 48 KHZ VOCAL TRACT STUDIO</p>
-            <h1 id="home-title" class="hero-title">从这里开始</h1>
-            <p class="hero-subtitle">选择一个工具，开展物理声道建模、发音实验或声乐编曲。</p>
+            <h1 id="home-title" class="hero-title">{{ t('home.heroTitle') }}</h1>
+            <p class="hero-subtitle">{{ t('home.heroSubtitle') }}</p>
           </div>
         </div>
 
@@ -180,7 +184,7 @@ function copyContactText(text: string, label: string): void {
             class="hero-pill engine-pill"
             data-tour="home-engine"
             :data-tone="engineBadge.tone"
-            title="查看与配置本地引擎和模型"
+            :title="t('home.enginePillTitle')"
             @click="store.openOverlay('settings', 'engine')"
           >
             <span class="engine-dot" aria-hidden="true" />
@@ -194,7 +198,7 @@ function copyContactText(text: string, label: string): void {
               @click="openCardStudio('home')"
             >
               <NavArtwork item="card" />
-              <span>发音卡</span>
+              <span>{{ t('home.actionCard') }}</span>
             </button>
             <button
               type="button"
@@ -202,7 +206,7 @@ function copyContactText(text: string, label: string): void {
               @click="store.openOverlay('settings', 'appearance')"
             >
               <NavArtwork item="workspace-background" />
-              <span>外观与背景</span>
+              <span>{{ t('home.actionAppearance') }}</span>
             </button>
             <button
               type="button"
@@ -210,7 +214,7 @@ function copyContactText(text: string, label: string): void {
               @click="store.referencesModalOpen.value = true"
             >
               <NavArtwork item="acknowledgments" />
-              <span>开源与学术致谢</span>
+              <span>{{ t('home.actionCredits') }}</span>
             </button>
           </div>
         </div>
@@ -218,8 +222,8 @@ function copyContactText(text: string, label: string): void {
 
       <section class="home-synthesis" data-tour="home-synthesis" aria-labelledby="home-synthesis-heading">
         <div class="section-bar">
-          <h2 id="home-synthesis-heading">合成设置</h2>
-          <span class="section-note">全局默认声纹与声道渲染 · 实时同步至各工作台</span>
+          <h2 id="home-synthesis-heading">{{ t('home.synthHeading') }}</h2>
+          <span class="section-note">{{ t('home.synthNote') }}</span>
         </div>
 
         <div class="home-synthesis-grid">
@@ -229,8 +233,8 @@ function copyContactText(text: string, label: string): void {
                 <NavArtwork item="m27" class="tool-art" />
               </span>
               <div class="synth-copy">
-                <strong class="synth-title">神经合成参考声纹</strong>
-                <small class="synth-sub">Vox2Spk-Lite 提取 512 维音色</small>
+                <strong class="synth-title">{{ t('home.synthSpeakerTitle') }}</strong>
+                <small class="synth-sub">{{ t('home.synthSpeakerSub') }}</small>
               </div>
             </header>
             <div class="synth-card-ctrl">
@@ -244,8 +248,8 @@ function copyContactText(text: string, label: string): void {
                 <NavArtwork item="engine" class="tool-art" />
               </span>
               <div class="synth-copy">
-                <strong class="synth-title">声道转语音</strong>
-                <small class="synth-sub">Tract2Vox-Lite 声码器或 VTL 物理求解</small>
+                <strong class="synth-title">{{ t('home.synthRenderTitle') }}</strong>
+                <small class="synth-sub">{{ t('home.synthRenderSub') }}</small>
               </div>
             </header>
             <div class="synth-card-ctrl">
@@ -258,13 +262,13 @@ function copyContactText(text: string, label: string): void {
       <!-- All Tools Section -->
       <section class="home-catalog" data-tour="home-catalog" aria-labelledby="home-tools-heading">
         <div class="section-bar">
-          <h2 id="home-tools-heading">全部工具</h2>
-          <span class="section-note">9 个工作台入口 · 覆盖语音分析、声道调控与声乐创作</span>
+          <h2 id="home-tools-heading">{{ t('home.allToolsHeading') }}</h2>
+          <span class="section-note">{{ t('home.allToolsNote') }}</span>
         </div>
 
-        <nav class="tool-groups" aria-label="全部工具">
+        <nav class="tool-groups" :aria-label="t('home.allToolsHeading')">
           <section
-            v-for="group in TOOL_GROUPS"
+            v-for="group in toolGroups"
             :key="group.code"
             class="tool-group"
             :aria-label="group.label"
@@ -305,9 +309,9 @@ function copyContactText(text: string, label: string): void {
         <div class="recent-lead">
           <h2 id="home-recent-heading" class="recent-heading">
             <NavArtwork item="recent-tools" />
-            <span>最近使用</span>
+            <span>{{ t('home.recentHeading') }}</span>
           </h2>
-          <span v-if="!recentEntries.length" class="section-note recent-empty-note">尚未记录历史 · 常用入口</span>
+          <span v-if="!recentEntries.length" class="section-note recent-empty-note">{{ t('home.recentEmptyNote') }}</span>
         </div>
 
         <div class="recent-chips">
@@ -325,7 +329,7 @@ function copyContactText(text: string, label: string): void {
           </button>
         </div>
 
-        <span v-if="recentEntries.length" class="section-note recent-tail-note">本机打开过的工具</span>
+        <span v-if="recentEntries.length" class="section-note recent-tail-note">{{ t('home.recentTailNote') }}</span>
       </section>
 
       <!-- Footer Guide & Technical Report Banners -->
@@ -335,11 +339,11 @@ function copyContactText(text: string, label: string): void {
             <NavArtwork item="getting-started" />
           </span>
           <span class="banner-copy">
-            <strong>第一次使用？</strong>
-            <span>了解工作台基本操作、VoQS 标注语法与快捷键速查</span>
+            <strong>{{ t('home.bannerGuideTitle') }}</strong>
+            <span>{{ t('home.bannerGuideDesc') }}</span>
           </span>
           <span class="banner-action">
-            <span>打开帮助</span>
+            <span>{{ t('home.bannerGuideAction') }}</span>
             <IconSvg name="arrow-right" :size="13" />
           </span>
         </button>
@@ -349,45 +353,45 @@ function copyContactText(text: string, label: string): void {
             <NavArtwork item="model-matrix" />
           </span>
           <span class="banner-copy">
-            <strong>端侧 9 模矩阵</strong>
-            <span>查阅 Vox2Tract-Lite、Tract2Vox-Lite 与 VTL 2.4 架构报告</span>
+            <strong>{{ t('home.bannerReportTitle') }}</strong>
+            <span>{{ t('home.bannerReportDesc') }}</span>
           </span>
           <span class="banner-action">
-            <span>模型报告</span>
+            <span>{{ t('home.bannerReportAction') }}</span>
             <IconSvg name="arrow-right" :size="13" />
           </span>
         </button>
       </div>
 
       <!-- Footer Contact & Community Strip -->
-      <footer class="home-contact-strip selectable" aria-label="联系方式与交流群">
-        <span class="contact-strip-title">联系与交流</span>
+      <footer class="home-contact-strip selectable" :aria-label="t('home.contactAria')">
+        <span class="contact-strip-title">{{ t('home.contactTitle') }}</span>
         <div class="contact-strip-items">
           <div class="contact-item">
             <IconSvg name="mail" :size="13" class="contact-icon" />
-            <span class="contact-label">邮箱</span>
+            <span class="contact-label">{{ t('home.emailLabel') }}</span>
             <a :href="`mailto:${APP_CONTACT_EMAIL}`" class="contact-value mono">{{ APP_CONTACT_EMAIL }}</a>
             <button
               type="button"
               class="btn xs icon-only"
-              title="复制邮箱地址"
-              aria-label="复制邮箱地址"
-              @click="copyContactText(APP_CONTACT_EMAIL, '邮箱')"
+              :title="t('home.copyEmailTitle')"
+              :aria-label="t('home.copyEmailTitle')"
+              @click="copyContactText(APP_CONTACT_EMAIL, t('home.emailLabel'))"
             >
               <IconSvg name="copy" :size="11" />
             </button>
           </div>
           <div class="contact-item">
             <IconSvg name="users" :size="13" class="contact-icon" />
-            <span class="contact-label">QQ 交流群</span>
+            <span class="contact-label">{{ t('home.qqGroupLabel') }}</span>
             <span class="contact-group">{{ APP_QQ_GROUP_NAME }}</span>
             <span class="contact-value mono">{{ APP_QQ_GROUP_NUMBER }}</span>
             <button
               type="button"
               class="btn xs icon-only"
-              title="复制 QQ 群号"
-              aria-label="复制 QQ 群号"
-              @click="copyContactText(APP_QQ_GROUP_NUMBER, 'QQ 群号')"
+              :title="t('home.copyQqTitle')"
+              :aria-label="t('home.copyQqTitle')"
+              @click="copyContactText(APP_QQ_GROUP_NUMBER, t('home.qqGroupNumberLabel'))"
             >
               <IconSvg name="copy" :size="11" />
             </button>

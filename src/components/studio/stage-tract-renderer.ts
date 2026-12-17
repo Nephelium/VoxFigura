@@ -6,6 +6,7 @@ import { extractSegmentExtras, getFullPoseForIpa } from '@/components/research/r
 import { DEFAULT_TRACT_EXTRAS, preloadPtbIpaPresets } from '@/data/ptb-ipa-presets';
 import { paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-geometry';
 import { getCachedVtlPose, prefetchVtlPoseBatch, resolveVtlPose, vtlPoseKey, type PoseRequest } from '@/data/vtl-pose-client';
+import { currentLocale, t } from '@/i18n';
 import { readAnatomyDisplay } from '@/styles/anatomy-appearance';
 import { defaultTractParams, tractRecordToArray19 } from '@/stores/workbench';
 import { readVisualLaneHidden, stageAudioSettings, stageLayer, type NleClip } from './nle-timeline';
@@ -36,10 +37,10 @@ export const DEFAULT_STAGE_TRACT_VIEW: Readonly<StageTractViewConfig> = {
 };
 
 export const TRACT_3D_ANGLE_OPTIONS: ReadonlyArray<{ value: StageTract3DViewAngle; label: string }> = [
-  { value: 'sagittal-cut', label: '侧视半剖（同语音合成）' },
-  { value: 'three-quarter', label: '斜侧 3/4 透视' },
-  { value: 'side-profile', label: '正侧矢状浮雕' },
-  { value: 'full-head', label: '完整透明头模' },
+  { value: 'sagittal-cut', get label() { return t('studio.tract.angle.sagittalCut'); } },
+  { value: 'three-quarter', get label() { return t('studio.tract.angle.threeQuarter'); } },
+  { value: 'side-profile', get label() { return t('studio.tract.angle.sideProfile'); } },
+  { value: 'full-head', get label() { return t('studio.tract.angle.fullHead'); } },
 ];
 
 /**
@@ -83,9 +84,9 @@ export function stageTractViewKeys(cfg: StageTractViewConfig): VisualLayerKeyfra
 }
 
 export const TRACT_STYLE_OPTIONS: { value: TractRenderStyle; label: string }[] = [
-  { value: 'natural', label: '自然' }, { value: 'ink', label: '水墨' },
-  { value: 'oil', label: '油画' }, { value: 'watercolor', label: '水彩' },
-  { value: 'pastel', label: '粉彩' }, { value: 'sketch', label: '素描' },
+  { value: 'natural', get label() { return t('studio.tract.style.natural'); } }, { value: 'ink', get label() { return t('studio.tract.style.ink'); } },
+  { value: 'oil', get label() { return t('studio.tract.style.oil'); } }, { value: 'watercolor', get label() { return t('studio.tract.style.watercolor'); } },
+  { value: 'pastel', get label() { return t('studio.tract.style.pastel'); } }, { value: 'sketch', get label() { return t('studio.tract.style.sketch'); } },
 ];
 
 const filters = {
@@ -189,7 +190,7 @@ export function stageAnatomy(
   const appearance = readAnatomyDisplay().key;
   const key = JSON.stringify([
     id,
-    figura ? (figuraSpeech ? (velumBadge ? 'figura-speech-vb' : 'figura-speech') : 'figura') : style,
+    figura ? (figuraSpeech ? (velumBadge ? `figura-speech-vb-${currentLocale.value}` : 'figura-speech') : 'figura') : style,
     appearance,
     showHead ? 'head' : 'none',
     bustBase ? 'bust' : 'raw',
@@ -326,7 +327,7 @@ async function fetchSingleSpeakerContoursChunk(
       if (res.ok) {
         const data = res.value;
         if (!data.items?.length || !data.parts || !data.part_sizes) {
-          lastError = new Error('本地模型未返回声道轮廓');
+          lastError = new Error(t('studio.tract.errNoContour'));
         } else {
           const out = new Map<string, PaintableTractFrame>();
           chunk.forEach((entry, idx) => {
@@ -346,7 +347,7 @@ async function fetchSingleSpeakerContoursChunk(
           return out;
         }
       } else {
-        lastError = new Error(res.error.hint || '本地模型未返回声道轮廓');
+        lastError = new Error(res.error.hint || t('studio.tract.errNoContour'));
         if (!isRetryableContourError(res.error.code)) throw lastError;
       }
     } catch (error) {
@@ -357,7 +358,7 @@ async function fetchSingleSpeakerContoursChunk(
       await waitWithSignal(250 * 2 ** attempt, options.signal);
     }
   }
-  throw lastError ?? new Error('本地模型未返回声道轮廓');
+  throw lastError ?? new Error(t('studio.tract.errNoContour'));
 }
 
 async function fetchMonitorContoursBatch(
@@ -430,7 +431,7 @@ function prefetchMonitorWindow(
   for (const entry of toFetch) {
     const single = batchPromise.then(map => {
       const frame = map.get(entry.poseKey);
-      if (!frame) throw new Error('本地模型未返回声道轮廓');
+      if (!frame) throw new Error(t('studio.tract.errNoContour'));
       return frame;
     }).finally(() => {
       if (monitorContourInflight.get(entry.poseKey) === single) {
@@ -466,7 +467,7 @@ async function monitorContour(
   }
   const map = await fetchMonitorContoursBatch([{ input, local: sample, poseKey, speaker: input.speaker }], options);
   const frame = map.get(poseKey);
-  if (!frame) throw new Error('本地模型未返回声道轮廓');
+  if (!frame) throw new Error(t('studio.tract.errNoContour'));
   return frame;
 }
 
@@ -663,8 +664,8 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
       });
     } catch (error) {
       if (signal?.aborted) throw error;
-      const detail = error instanceof Error && error.message ? `（${error.message}）` : '';
-      throw new Error(`本地模型未返回「${clip.label}」的声道轮廓${detail}`);
+      const detail = error instanceof Error && error.message ? ` (${error.message})` : '';
+      throw new Error(t('studio.tract.errNoContourForClip', { label: clip.label, detail }));
     }
   }, style, 'contour/' + poseKey, { showHead, bustBase: true, monitor: false, figura, figuraSpeech, velumBadge });
 }

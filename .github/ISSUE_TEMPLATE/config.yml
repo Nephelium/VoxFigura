@@ -1,0 +1,17 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Official Project Site & Live Web App (CN Mirror)
+    url: https://www.phonetictoolbox.com/voxfigura/
+    about: Interactive demos, live pure-browser workbench, and high-speed downloads.
+  - name: GitHub Pages Global Mirror
+    url: https://nephelium.github.io/VoxFigura/
+    about: Global static mirror of the trilingual VoxFigura website and browser app.
+  - name: Official Credits & Academic References
+    url: https://nephelium.github.io/VoxFigura/credits/
+    about: Full list of 146 academic references, open-source datasets, and licenses.
+  - name: VoxFigura Android Releases
+    url: https://github.com/Nephelium/VoxFigura-Android/releases
+    about: Offline Full & Lite APKs and Android-specific issue tracking.
+  - name: Contributing Guide & Trilingual Phonetics Glossary
+    url: https://github.com/Nephelium/VoxFigura/blob/main/CONTRIBUTING.md
+    about: Development setup, engineering invariants, and zh-CN / en / ja localization rules.

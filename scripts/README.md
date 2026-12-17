@@ -1,6 +1,8 @@
 # Build, Packaging & Tooling Scripts (`scripts/`)
 
-Automation toolchain for frontend builds, strict bundle verification, browser WASM/ONNX asset packing, local Python engine startup, reference library preparation, and Windows single-file EXE packaging.
+> Part of **VoxFigura v1.1.2 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+
+Automation toolchain for frontend builds, trilingual i18n & publish-guard checks, browser WASM/ONNX asset packing, local Python engine startup, reference library preparation, and Windows single-file EXE packaging.
 
 ---
 
@@ -10,6 +12,8 @@ Automation toolchain for frontend builds, strict bundle verification, browser WA
 | --- | --- |
 | `build-edition.mjs` | Invokes Vite (`web`, `web-local`, `public`) with optional `--outDir` guard and automatically chains `check-edition.mjs` (+ `check-web-model.mjs` for static web modes) |
 | `check-edition.mjs` | Audits built `dist-*` directories to guarantee clean open-source bundles with Phonetic Card assets and zero legacy contest/third-party credential leaks |
+| `check-i18n.mjs` | Enforces trilingual (`zh-CN` / `en` / `ja`) key parity, placeholder consistency, `vocal-tract-view` mirror integrity, and root `README*.md` structural parity (`npm run check:i18n`) |
+| `check-git-publish-guard.mjs` | Guards repository allowlists (`publish-allowlist.json`), file size caps, secret patterns, and local machine-path leaks (`npm run check:publish-guard`) |
 | `check-web-model.mjs` | Cryptographically verifies every asset inside `browser-models/manifest.json` against `assets/web-synthesis/inputs.lock.json` and verifies `swift-f0-0.3.0.onnx` matches `scripts/portable/inputs.lock.json` |
 | `browser-model-pack.ts` | Vite plugin emitting content-hashed browser ONNX models, lexicons, and default IPA poses for static web builds (`web`, `web-local`) |
 | `browser-vtl-runtime.ts` | Vite plugin staging pinned Pyodide 0.29.3 + NumPy + SciPy + OpenBLAS + Emscripten `vocal-runtime.zip` (`.vfpack`) & `corresponding-source.zip` with SHA-256 verification |
@@ -43,6 +47,8 @@ Automation toolchain for frontend builds, strict bundle verification, browser WA
 ```bash
 npm run build                  # Static public web build + hash checks -> dist-public/
 npm run build:engine           # Local-engine frontend build -> dist-public-engine/
+npm run check:i18n             # Verify trilingual i18n, vocal-tract mirror & README parity
+npm run check:publish-guard    # Verify publish allowlists & leak protection
 npm run engine                 # Boot local Python VTL + Core 2.2 M33 engine (port 8765)
 npm run portable:public        # Build Windows single-file EXE (open-source edition)
 ```

@@ -1,6 +1,7 @@
 import { parseMidi, writeMidi, type MidiEvent } from 'midi-file';
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import type { Instrument } from './instrument-voices';
+import { t } from '@/i18n';
 
 export interface EventNote {
   id: string;
@@ -42,24 +43,39 @@ type ChannelControl = Extract<MidiEvent,{type:'controller'|'pitchBend'|'channelA
 export interface MidiControl { sample:number; event:ChannelControl }
 export const instrumentPrograms: Record<Instrument,number> = {piano:0,guitar:24,violin:40,xiao:77,dizi:73,erhu:110,guzheng:107,pipa:105};
 // General MIDI Level 1 programs, in wire order (display numbers start at 1).
-export const gmProgramNames = [
-  '三角钢琴 明亮钢琴 电声三角钢琴 酒吧钢琴 电钢琴1 电钢琴2 羽管键琴 击弦键琴',
-  '钢片琴 钟琴 八音盒 颤音琴 马林巴 木琴 管钟 扬琴',
-  '拉杆风琴 打击风琴 摇滚风琴 教堂管风琴 簧风琴 手风琴 口琴 探戈手风琴',
-  '尼龙弦吉他 钢弦吉他 爵士电吉他 清音电吉他 闷音电吉他 过载吉他 失真吉他 吉他泛音',
-  '原声贝司 指弹贝司 拨片贝司 无品贝司 击弦贝司1 击弦贝司2 合成贝司1 合成贝司2',
-  '小提琴 中提琴 大提琴 低音提琴 弦乐震音 弦乐拨奏 竖琴 定音鼓',
-  '弦乐合奏1 弦乐合奏2 合成弦乐1 合成弦乐2 合唱啊声 人声嘟声 合成人声 乐团齐奏',
-  '小号 长号 大号 弱音小号 圆号 铜管组 合成铜管1 合成铜管2',
-  '高音萨克斯 中音萨克斯 次中音萨克斯 上低音萨克斯 双簧管 英国管 巴松 单簧管',
-  '短笛 长笛 竖笛 排箫 吹瓶 尺八 口哨 陶笛',
-  '方波主奏 锯齿主奏 汽笛主奏 气声主奏 查朗主奏 人声主奏 五度主奏 贝司主奏',
-  '新时代音垫 温暖音垫 复音合成音垫 合唱音垫 弓弦音垫 金属音垫 光环音垫 扫频音垫',
-  '雨声 电影音效 水晶 大气 明亮 小妖 回声 星际',
-  '西塔琴 班卓琴 三味线 日本筝 卡林巴 风笛 乡村提琴 唢呐',
-  '叮当铃 阿戈戈鼓 钢鼓 木鱼 太鼓 中音鼓 合成鼓 反向镲',
-  '吉他滑弦声 呼吸声 海浪 鸟鸣 电话铃 直升机 掌声 枪声',
-].flatMap(family => family.split(' '));
+export function getGmProgramName(program: number): string {
+  const idx = Math.max(0, Math.min(127, Math.floor(program)));
+  const list = t(`studio.midi.gmFamily.${idx >> 3}`).split('|');
+  return list[idx & 7] ?? String(idx + 1);
+}
+
+export function getAllGmProgramNames(): string[] {
+  const out: string[] = [];
+  for (let family = 0; family < 16; family++) {
+    out.push(...t(`studio.midi.gmFamily.${family}`).split('|'));
+  }
+  return out;
+}
+
+export const gmProgramNames: readonly string[] = new Proxy([] as string[], {
+  get(_target, prop, receiver) {
+    if (prop === 'length') return 128;
+    if (typeof prop === 'string' && /^(?:0|[1-9]\d*)$/.test(prop)) {
+      const idx = Number(prop);
+      return idx < 128 ? getGmProgramName(idx) : undefined;
+    }
+    const all = getAllGmProgramNames();
+    const val = Reflect.get(all, prop, receiver);
+    return typeof val === 'function' ? val.bind(all) : val;
+  },
+  has(_target, prop) {
+    if (typeof prop === 'string' && /^(?:0|[1-9]\d*)$/.test(prop)) return Number(prop) < 128;
+    return prop in Array.prototype || prop === 'length';
+  },
+  ownKeys() {
+    return [...Array.from({ length: 128 }, (_, i) => String(i)), 'length'];
+  },
+});
 
 export interface ImportedPart {
   controls?: MidiControl[];
@@ -83,10 +99,10 @@ function midiText(raw: string) {
 }
 
 export function readMidiParts(bytes: Uint8Array) {
-  if (bytes.length > 16 * 1024 * 1024) throw new Error('请将 MIDI 拆成小于 16 MiB 的文件');
+  if (bytes.length > 16 * 1024 * 1024) throw new Error(t('studio.midi.errFileTooLarge'));
   const { header, tracks } = parseMidi(bytes);
   const ppq = header.ticksPerBeat;
-  if (!ppq || header.format > 1 || tracks.length !== header.numTracks) throw new Error('需要完整的 Format 0/1、PPQ 时间基准 MIDI 文件');
+  if (!ppq || header.format > 1 || tracks.length !== header.numTracks) throw new Error(t('studio.midi.errInvalidFormat'));
   const meters=new Map<number,MeterChange>([[0,{beat:0,numerator:4,denominator:4}]]);
   const changes = new Map([[0, 500000]]);
   for (const track of tracks) {
@@ -99,7 +115,7 @@ export function readMidiParts(bytes: Uint8Array) {
   }
   const tempos = [...changes].sort((a,b) => a[0]-b[0]).map(([tick, us]) => ({tick, us, sample: 0}));
   for (const [i, tempo] of tempos.entries()) {
-    if (tempo.us <= 0) throw new Error('MIDI 速度无效');
+    if (tempo.us <= 0) throw new Error(t('studio.midi.errInvalidTempo'));
     if (i) {
       const prev = tempos[i-1];
       tempo.sample = prev.sample + (tempo.tick-prev.tick)*prev.us*SAMPLE_RATE_HZ/(ppq*1e6);
@@ -134,10 +150,10 @@ export function readMidiParts(bytes: Uint8Array) {
         const channelEvents=controls.get(e.channel) ?? [];
         channelEvents.push({sample:sample(tick),event:e});
         controls.set(e.channel,channelEvents);
-        if(e.type==='channelAftertouch' || e.type==='noteAftertouch') playbackLimits.add('触后');
+        if(e.type==='channelAftertouch' || e.type==='noteAftertouch') playbackLimits.add(t('studio.midi.limitAftertouch'));
       }
-      if (e.type==='pitchBend') playbackLimits.add('弯音');
-      if (e.type==='controller') playbackLimits.add(e.controllerType===64 ? '延音踏板' : '控制器');
+      if (e.type==='pitchBend') playbackLimits.add(t('studio.midi.limitPitchBend'));
+      if (e.type==='controller') playbackLimits.add(e.controllerType===64 ? t('studio.midi.limitSustain') : t('studio.midi.limitController'));
       if (e.type === 'programChange') programs.set(e.channel,e.programNumber);
       if (e.type !== 'noteOn' && e.type !== 'noteOff') continue;
       const key = e.channel*128 + e.noteNumber;
@@ -165,7 +181,7 @@ export function readMidiParts(bytes: Uint8Array) {
       }
     }
     if (unpairedNoteOffCount > 0) {
-      warnings.push(`${name} 忽略了 ${unpairedNoteOffCount} 条未配对的音符结束事件`);
+      warnings.push(t('studio.midi.warnUnpairedOff', { name, count: unpairedNoteOffCount }));
     }
     let unclosedNoteOnCount = 0;
     const trackEndSmp = sample(tick + Math.max(1, Math.round(ppq / 4)));
@@ -185,18 +201,18 @@ export function readMidiParts(bytes: Uint8Array) {
       }
     }
     if (unclosedNoteOnCount > 0) {
-      warnings.push(`${name} 自动补齐了 ${unclosedNoteOnCount} 个未闭合音符的结束时刻`);
+      warnings.push(t('studio.midi.warnUnclosedOn', { name, count: unclosedNoteOnCount }));
     }
     if (lyrics.length) lyricTracks.push({track:index,lyrics});
     for (const part of groups.values()) {
       part.controls=controls.get(part.channel-1);
       if (lyrics.length) part.lyrics=lyrics;
       part.notes.sort((a,b)=>a.startSmp-b.startSmp || a.midi-b.midi);
-      if (part.notes.some(n=>n.endSmp > 900*SAMPLE_RATE_HZ)) throw new Error('请将乐谱拆为 15 分钟以内的片段');
+      if (part.notes.some(n=>n.endSmp > 900*SAMPLE_RATE_HZ)) throw new Error(t('studio.midi.errDurationLimit'));
       if (part.notes.length) parts.push(part);
     }
   }
-  if (!parts.length) throw new Error('MIDI 文件没有可导入的音符');
+  if (!parts.length) throw new Error(t('studio.midi.errNoNotes'));
   const beatMap = tempos.map(t => ({beat:t.tick/ppq, sample:t.sample, samplesPerBeat:t.us*SAMPLE_RATE_HZ/1e6}));
   return {parts,beatMap,lyricTracks,sharedChannels:new Set(parts.map(p=>p.channel)).size<parts.length,playbackLimits:[...playbackLimits],warnings,meters:[...meters.values()].sort((a,b)=>a.beat-b.beat),bpm:60e6/tempos[0].us};
 }
@@ -234,12 +250,12 @@ function midiString(text: string) {
 }
 
 export function exportMidiScore(parts: readonly ScoreMidiTrack[], beatMap: readonly BeatChange[], meters: readonly MeterChange[]) {
-  if (!parts.length) throw new Error('没有可导出的音符');
+  if (!parts.length) throw new Error(t('studio.midi.errNoExportNotes'));
   const tickAt = (sample:number) => Math.max(0,Math.round(gridBeat(sample,beatMap)*PPQ));
   const conductor: TimedEvent[] = beatMap.map(t=>({tick:Math.round(t.beat*PPQ),event:{
     deltaTime:0,type:'setTempo',microsecondsPerBeat:Math.round(t.samplesPerBeat*1e6/SAMPLE_RATE_HZ),
   }}));
-  if(conductor.some(e=>e.event.type==='setTempo' && (e.event.microsecondsPerBeat<1 || e.event.microsecondsPerBeat>0xffffff))) throw new Error('速度超出标准 MIDI 范围');
+  if(conductor.some(e=>e.event.type==='setTempo' && (e.event.microsecondsPerBeat<1 || e.event.microsecondsPerBeat>0xffffff))) throw new Error(t('studio.midi.errTempoOutOfRange'));
   for (const meter of meters) conductor.push({tick:Math.round(meter.beat*PPQ),event:{
     deltaTime:0,type:'timeSignature',numerator:meter.numerator,denominator:meter.denominator,metronome:24,thirtyseconds:8,
   }});
@@ -248,7 +264,7 @@ export function exportMidiScore(parts: readonly ScoreMidiTrack[], beatMap: reado
   const melodicChannels=Array.from({length:16},(_,i)=>i+1).filter(i=>i!==10);
   for (const part of parts) {
     const channel=part.channel===10 ? 10 : [part.channel,...melodicChannels].find(c=>c && c!==10 && !used.has(c));
-    if (!channel || used.has(channel)) throw new Error('当前单端口 MIDI 最多支持 15 条独立旋律轨和 1 条鼓轨，请分批启用轨道导出');
+    if (!channel || used.has(channel)) throw new Error(t('studio.midi.errChannelLimit'));
     used.add(channel);
     const ch=channel-1;
     const timeline:TimedEvent[]=[
@@ -263,7 +279,7 @@ export function exportMidiScore(parts: readonly ScoreMidiTrack[], beatMap: reado
       const prev = previous.get(n.midi);
       if (prev) {
         if (prev.endSmp > n.startSmp) {
-          throw new Error(part.name + ' 的同音音符重叠，请错开后导出');
+          throw new Error(t('studio.midi.errSamePitchOverlap', { name: part.name }));
         }
         if (prev.endTick > start) {
           // Adjacent in 48 kHz samples but collided by 1 tick after quantization: clamp previous noteOff cleanly
@@ -292,13 +308,13 @@ export function exportMidiScore(parts: readonly ScoreMidiTrack[], beatMap: reado
 export function fitMelody(rows: readonly {id:string;char:string}[], melody: readonly EventNote[],
   lyrics: readonly {sample:number;text:string}[] = []): EventNote[] {
   const notes=[...melody].sort((a,b)=>a.startSmp-b.startSmp);
-  if (!rows.length || !notes.length) throw new Error('请先解析歌词并选择有音符的旋律轨');
-  if (notes.some((n,i)=>i>0 && n.startSmp<notes[i-1].endSmp)) throw new Error('参考轨有同时发声的音，请选择单音旋律轨');
+  if (!rows.length || !notes.length) throw new Error(t('studio.midi.errFitNeedLyricsAndNotes'));
+  if (notes.some((n,i)=>i>0 && n.startSmp<notes[i-1].endSmp)) throw new Error(t('studio.midi.errPolyphonicRef'));
   const anchors=lyrics.filter(l=>l.text.trim()!=='-');
   const starts=new Set(notes.map(n=>n.startSmp));
   const timed=anchors.length===rows.length && anchors.every((l,i)=>
     (i===0 || l.sample>anchors[i-1].sample) && starts.has(l.sample)) && anchors[0].sample===notes[0].startSmp;
-  if (!timed && rows.length!==notes.length) throw new Error('歌词有 '+rows.length+' 个音节，旋律有 '+notes.length+' 个音。可按逐字手势指定一字多音');
+  if (!timed && rows.length!==notes.length) throw new Error(t('studio.midi.errSyllableCount', { rows: rows.length, notes: notes.length }));
   let index=0;
   return notes.map((note,i)=>{
     if(timed && index+1<anchors.length && note.startSmp>=anchors[index+1].sample) index++;

@@ -1,7 +1,9 @@
 import type { CardOptions } from '@/components/phonetic-card/card-options';
+import { t } from '@/i18n';
 import {
   AUTHOR_PLATFORM_CUSTOM,
   AUTHOR_PLATFORM_OPTIONS,
+  getAuthorPlatformOptions,
   authorCustomPlatform,
   authorNickname,
   authorPlatformPreset,
@@ -33,13 +35,17 @@ export const brandedCard: CardOptions = {
   titlePrefix: '',
   filePrefix: '',
   signature: {
-    heading: '作者署名',
+    get heading() {
+      return t('card.signature.heading');
+    },
     prefix: authorSignaturePrefix,
     enabled: showAuthorSignature,
     platformPreset: authorPlatformPreset,
     customPlatform: authorCustomPlatform,
     customPlatformValue: AUTHOR_PLATFORM_CUSTOM,
-    platformOptions: AUTHOR_PLATFORM_OPTIONS,
+    get platformOptions() {
+      return getAuthorPlatformOptions();
+    },
     nickname: authorNickname,
     formatted: formattedAuthorSignature,
   },

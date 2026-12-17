@@ -31,6 +31,7 @@ import {
   speakerReferenceName,
 } from '@/data/synthesis-speaker';
 import { vowelAxisFraction, vowelAxisTicks, type VowelCoordinateScale } from './ptb-physics-charts';
+import { currentLocale, t } from '@/i18n';
 import '@/styles/acoustic-charts.css';
 
 type Pose = Parameters<typeof measureSavedVowelPoses>[1][number];
@@ -71,17 +72,17 @@ const VIEW_LIMITS = {
 const view = ref<VowelViewport>({ ...DEFAULT_VIEW });
 const zView = ref<{ z2Hi: number; z2Lo: number; z1Lo: number; z1Hi: number }>({ ...DEFAULT_Z_VIEW });
 const coordinateScale = ref<VowelCoordinateScale>('logarithmic');
-const scaleOptions: ReadonlyArray<SelectOption<VowelCoordinateScale>> = [
-  { value: 'logarithmic', label: '对数' },
-  { value: 'linear', label: '线性' },
-];
+const scaleOptions = computed<ReadonlyArray<SelectOption<VowelCoordinateScale>>>(() => [
+  { value: 'logarithmic', label: t('research.ipa.vc.scale.log') },
+  { value: 'linear', label: t('research.ipa.vc.scale.linear') },
+]);
 const adaptationMode = ref<VowelAdaptationMode>('raw');
 const adaptationPinnedByUser = ref(false);
-const adaptationOptions: ReadonlyArray<SelectOption<VowelAdaptationMode>> = [
-  { value: 'raw', label: '原始参考' },
-  { value: 'speaker', label: '声纹适配' },
+const adaptationOptions = computed<ReadonlyArray<SelectOption<VowelAdaptationMode>>>(() => [
+  { value: 'raw', label: t('research.ipa.vc.norm.raw') },
+  { value: 'speaker', label: t('research.ipa.vc.norm.speaker') },
   { value: 'lobanov', label: 'Lobanov Z' },
-];
+]);
 const speakerSpace = shallowRef<SpeakerVowelSpace | null>(null);
 const speakerSpaceLoading = ref(false);
 const speakerSpaceError = ref('');
@@ -148,12 +149,15 @@ const recordedRecords = shallowRef<RecordedVowelFormants[]>([]);
 const transferRecords = shallowRef<RecordedVowelFormants[]>([]);
 const recordsLoading = ref(false);
 const recordsLoaded = ref(false);
+const isRecordsEmpty = computed(
+  () => !recordsLoading.value && recordsLoaded.value && !recordedRecords.value.length && !transferRecords.value.length,
+);
 const message = computed(() => {
-  if (recordsLoading.value) return '正在读取元音实测与重建共振峰…';
+  if (recordsLoading.value) return t('research.ipa.vc.loading');
   if (!recordsLoaded.value) return '';
   const activeSet = mode.value === 'recorded' ? recordedRecords.value : transferRecords.value;
-  if (!recordedRecords.value.length && !transferRecords.value.length) return '元音参考点暂未载入';
-  if (!activeSet.length) return '当前来源暂无可用元音参考点';
+  if (!recordedRecords.value.length && !transferRecords.value.length) return t('research.ipa.vc.notLoaded');
+  if (!activeSet.length) return t('research.ipa.vc.noPoints');
   return '';
 });
 const live = shallowRef<LivePoint | null>(null);
@@ -232,7 +236,7 @@ watch(
     } catch {
       if (!active || controller.signal.aborted) return;
       speakerSpace.value = null;
-      speakerSpaceError.value = '声纹标定暂不可用';
+      speakerSpaceError.value = t('research.ipa.vc.calibUnavailable');
     } finally {
       if (active) speakerSpaceLoading.value = false;
     }
@@ -241,9 +245,9 @@ watch(
 );
 
 const speakerAdaptationBadge = computed(() => {
-  if (isLobanov.value) return 'Lobanov Z 归一化';
+  if (isLobanov.value) return t('research.ipa.vc.lobanovTag');
   if (adaptationMode.value === 'speaker') {
-    if (speakerSpaceLoading.value) return '声纹标定中…';
+    if (speakerSpaceLoading.value) return t('research.ipa.vc.calibrating');
     if (speakerSpaceError.value) return speakerSpaceError.value;
     if (speakerSpace.value) {
       const avg = 0.5 * (speakerSpace.value.scale_ratio.f1 + speakerSpace.value.scale_ratio.f2);
@@ -317,12 +321,12 @@ const activePair = computed<VowelPairRow | undefined>(() => {
 
 const referenceReadout = computed(() => {
   const pair = activePair.value;
-  if (!pair) return message.value ? '' : '滚轮缩放 · 按住平移 · 悬停查看 F1/F2/F3 与 ΔF';
+  if (!pair) return message.value ? '' : t('research.ipa.vc.idleHint');
   return [
     `[${formatVowelChartLabel(pair.symbol)}]`,
-    isRoundedVowelSymbol(pair.symbol) ? '圆唇' : '不圆唇',
-    pair.rec && `实测 ${formatF123(pair.rec)}`,
-    pair.tr && `重建 ${formatF123(pair.tr, true)}`,
+    isRoundedVowelSymbol(pair.symbol) ? t('research.ipa.vc.rounded') : t('research.ipa.vc.unrounded'),
+    pair.rec && t('research.ipa.vc.measuredShort', { val: formatF123(pair.rec) }),
+    pair.tr && t('research.ipa.vc.reconShort', { val: formatF123(pair.tr, true) }),
     pair.rec && pair.tr && `Δ(${fmtSigned(pair.dF1)}, ${fmtSigned(pair.dF2)}, ${fmtSigned(pair.dF3)})`,
   ].filter(Boolean).join(' · ');
 });
@@ -341,9 +345,12 @@ const displayedLive = computed<LivePoint | null>(() => {
 
 const liveReadout = computed(() => {
   if (props.dynamicActive && dynamicLive.value) {
-    return `动态帧 (${(props.playbackTime ?? 0).toFixed(2)}s) ${formatF123(dynamicLive.value, true)}`;
+    return t('research.ipa.vc.dynamicFrame', {
+      sec: (props.playbackTime ?? 0).toFixed(2),
+      val: formatF123(dynamicLive.value, true),
+    });
   }
-  return displayedLive.value ? `当前构型 ${formatF123(displayedLive.value, true)}` : liveMessage.value;
+  return displayedLive.value ? t('research.ipa.vc.currentPose', { val: formatF123(displayedLive.value, true) }) : liveMessage.value;
 });
 
 watch([showSilence, () => props.recording ?? selected.value?.id], async ([show, id], _, cleanup) => {
@@ -351,23 +358,24 @@ watch([showSilence, () => props.recording ?? selected.value?.id], async ([show, 
   silenceStatus.value = '';
   if (!show) return;
   if (!id) {
-    silenceStatus.value = '点选一个元音以查看其原录音静音段';
+    silenceStatus.value = t('research.ipa.vc.silencePick');
     return;
   }
   const controller = new AbortController();
   cleanup(() => controller.abort());
-  silenceStatus.value = '正在读取原录音…';
+  silenceStatus.value = t('research.ipa.vc.silenceLoading');
   try {
     const result = await fetch(ipaReferenceUrl(id, 'audio'), { signal: controller.signal });
     if (!result.ok) throw new Error('audio unavailable');
     const data = await measureRecordingSilence(await result.arrayBuffer());
     if (controller.signal.aborted) return;
     silence.value = data;
+    const sep = currentLocale.value === 'en' ? ', ' : '、';
     silenceStatus.value = data.intervals.length
-      ? data.intervals.map(({ start_s, end_s }) => `${start_s.toFixed(2)}–${end_s.toFixed(2)} s`).join('、')
-      : '未检测到静音段';
+      ? data.intervals.map(({ start_s, end_s }) => `${start_s.toFixed(2)}–${end_s.toFixed(2)} s`).join(sep)
+      : t('research.ipa.vc.silenceNone');
   } catch {
-    if (!controller.signal.aborted) silenceStatus.value = '原录音静音段暂不可用';
+    if (!controller.signal.aborted) silenceStatus.value = t('research.ipa.vc.silenceUnavailable');
   }
 });
 
@@ -417,12 +425,12 @@ watch(
         const result = await measureSavedVowelPoses(speaker, [{ symbol, ...pose }], controller.signal);
         if (!controller.signal.aborted && pose === props.pose) {
           live.value = result.records[0] ?? null;
-          liveMessage.value = live.value ? '' : '当前构型无稳定共振峰';
+          liveMessage.value = live.value ? '' : t('research.ipa.vc.noStableFormant');
         }
       } catch {
         if (!controller.signal.aborted) {
           live.value = null;
-          liveMessage.value = '当前构型峰值暂不可用';
+          liveMessage.value = t('research.ipa.vc.peaksUnavailable');
         }
       } finally {
         busy = false;
@@ -498,12 +506,24 @@ const y = (f1: number) => {
 };
 const plotDescription = computed(() => {
   if (isLobanov.value) {
-    return `元音共振峰，Lobanov Z-score 声纹归一化坐标，横轴 Z2 从 ${zView.value.z2Hi.toFixed(1)} 到 ${zView.value.z2Lo.toFixed(1)}，纵轴 Z1 从 ${zView.value.z1Lo.toFixed(1)} 到 ${zView.value.z1Hi.toFixed(1)}`;
+    return t('research.ipa.vc.ariaLobanov', {
+      z2Hi: zView.value.z2Hi.toFixed(1),
+      z2Lo: zView.value.z2Lo.toFixed(1),
+      z1Lo: zView.value.z1Lo.toFixed(1),
+      z1Hi: zView.value.z1Hi.toFixed(1),
+    });
   }
   const { f2Hi, f2Lo, f1Lo, f1Hi } = view.value;
-  const scale = coordinateScale.value === 'logarithmic' ? '对数' : '线性';
-  const prefix = isSpeakerAdapted.value ? `声纹适配（${speakerReferenceName.value}），` : '';
-  return `元音共振峰，${prefix}${scale}坐标，横轴 F2 从 ${Math.round(f2Hi)} 到 ${Math.round(f2Lo)} Hz，纵轴 F1 从 ${Math.round(f1Lo)} 到 ${Math.round(f1Hi)} Hz`;
+  const scale = coordinateScale.value === 'logarithmic' ? t('research.ipa.vc.scale.log') : t('research.ipa.vc.scale.linear');
+  const prefix = isSpeakerAdapted.value ? t('research.ipa.vc.ariaHzPrefix', { speaker: speakerReferenceName.value }) : '';
+  return t('research.ipa.vc.ariaHz', {
+    prefix,
+    scale,
+    f2Hi: Math.round(f2Hi),
+    f2Lo: Math.round(f2Lo),
+    f1Lo: Math.round(f1Lo),
+    f1Hi: Math.round(f1Hi),
+  });
 });
 
 function niceStep(span: number, targetCount: number) {
@@ -673,13 +693,17 @@ function formatF123(pt?: { f1: number; f2: number; f3?: number; nasal?: boolean 
 function tooltipText(id: string, fallbackPoint: RecordedVowelFormants) {
   const pair = pairById.value.get(id);
   const displaySym = formatVowelChartLabel(fallbackPoint.symbol);
-  const lipKind = isRoundedVowelSymbol(fallbackPoint.symbol) ? '圆唇元音' : '不圆唇元音';
+  const lipKind = isRoundedVowelSymbol(fallbackPoint.symbol) ? t('research.ipa.vc.roundedVowel') : t('research.ipa.vc.unroundedVowel');
   const lines = [`[${displaySym}] · ${lipKind}`];
-  if (pair?.rec) lines.push(`原音实测：${formatF123(pair.rec, false)}`);
-  if (pair?.tr) lines.push(`声道重建：${formatF123(pair.tr, true)}`);
+  if (pair?.rec) lines.push(t('research.ipa.vc.tipMeasured', { val: formatF123(pair.rec, false) }));
+  if (pair?.tr) lines.push(t('research.ipa.vc.tipRecon', { val: formatF123(pair.tr, true) }));
   if (pair?.rec && pair?.tr) {
     lines.push(
-      `重建差值：ΔF1 ${fmtSigned(pair.dF1)} · ΔF2 ${fmtSigned(pair.dF2)} · ΔF3 ${fmtSigned(pair.dF3)} Hz`,
+      t('research.ipa.vc.tipDelta', {
+        d1: fmtSigned(pair.dF1),
+        d2: fmtSigned(pair.dF2),
+        d3: fmtSigned(pair.dF3),
+      }),
     );
   }
   return lines.join('\n');
@@ -733,34 +757,34 @@ const hoveredTooltip = computed(() => {
 </script>
 
 <template>
-  <section ref="root" class="ipa-vowel-compare" aria-label="声学元音图">
+  <section ref="root" class="ipa-vowel-compare" :aria-label="t('research.ipa.vc.title')">
     <header class="vc-card-head">
-      <strong>声学元音图</strong>
+      <strong>{{ t('research.ipa.vc.title') }}</strong>
       <div class="head-controls">
-        <div class="seg control-seg sm" aria-label="元音参考来源">
+        <div class="seg control-seg sm" :aria-label="t('research.ipa.vc.sourceAria')">
           <button
             type="button"
             :aria-pressed="mode === 'recorded'"
             :class="{ active: mode === 'recorded' }"
             @click="mode = 'recorded'"
           >
-            原音实测
+            {{ t('research.ipa.vc.sourceMeasured') }}
           </button>
           <button
             type="button"
             :aria-pressed="mode === 'transfer'"
             :class="{ active: mode === 'transfer' }"
-            title="在重建声道的传递函数上测量前三个峰"
+            :title="t('research.ipa.vc.sourceReconTitle')"
             @click="mode = 'transfer'"
           >
-            声道重建
+            {{ t('research.ipa.vc.sourceRecon') }}
           </button>
         </div>
         <CustomSelect
           class="vowel-adapt-select"
           size="sm"
-          aria-label="声纹元音空间归一化模式"
-          title="切换固定参考 Hz、当前声纹自适应偏移 Hz 或 Lobanov Z-score 归一化"
+          :aria-label="t('research.ipa.vc.normAria')"
+          :title="t('research.ipa.vc.normTitle')"
           :min-menu-width="104"
           :model-value="adaptationMode"
           :options="adaptationOptions"
@@ -769,14 +793,14 @@ const hoveredTooltip = computed(() => {
         <span
           v-if="speakerAdaptationBadge"
           class="metric-chip vowel-adapt-chip"
-          :title="isLobanov ? 'Lobanov (1971) 跨声纹 Z-score 归一化' : '已按当前合成声纹四个角元音 [i, æ, ɑ, u] 实测平移缩放'"
+          :title="isLobanov ? t('research.ipa.vc.badgeTitleLobanov') : t('research.ipa.vc.badgeTitleAdapted')"
         >{{ speakerAdaptationBadge }}</span>
         <CustomSelect
           v-if="!isLobanov"
           class="vowel-axis-select"
           size="sm"
-          aria-label="元音图坐标刻度"
-          title="F1 与 F2 可使用对数或线性坐标"
+          :aria-label="t('research.ipa.vc.scaleAria')"
+          :title="t('research.ipa.vc.scaleTitle')"
           :min-menu-width="88"
           :model-value="coordinateScale"
           :options="scaleOptions"
@@ -787,27 +811,27 @@ const hoveredTooltip = computed(() => {
           class="btn sm"
           :aria-pressed="showSilence"
           :class="{ active: showSilence }"
-          title="显示或隐藏所选原录音的低能量区间"
+          :title="t('research.ipa.vc.silenceBtnTitle')"
           @click="showSilence = !showSilence"
-        >显示静音</button>
+        >{{ t('research.ipa.vc.silenceBtn') }}</button>
         <button
           type="button"
           class="btn sm"
           :class="{ active: showCompareList }"
-          title="展开或收起全部元音 F1/F2/F3 实测与重建对比列表"
+          :title="t('research.ipa.vc.tableBtnTitle')"
           @click="showCompareList = !showCompareList"
         >
-          F1–F3 对比表
+          {{ t('research.ipa.vc.tableBtn') }}
         </button>
         <button
           type="button"
           class="btn sm"
           :disabled="!isCustomView"
-          title="恢复默认紧致声学视域 (F2: 2450–450 Hz, F1: 180–860 Hz)"
+          :title="t('research.ipa.vc.resetViewTitle')"
           @click="resetViewport"
         >
           <IconSvg name="refresh" :size="11" />
-          <span>复位视口</span>
+          <span>{{ t('research.ipa.vc.resetView') }}</span>
         </button>
       </div>
     </header>
@@ -868,8 +892,8 @@ const hoveredTooltip = computed(() => {
             <path :d="`M${PLOT.left} ${yTickPos(val)}H${PLOT.right}`" />
             <text :x="PLOT.left - 5" :y="yTickPos(val) + 3" text-anchor="end">{{ formatTick(val) }}</text>
           </g>
-          <text x="5" y="10">{{ isLobanov ? 'Z1 (高→低)' : 'F1 (Hz)' }}</text>
-          <text :x="(PLOT.left + PLOT.right) / 2" y="201" text-anchor="middle">{{ isLobanov ? 'Lobanov Z2 (前 → 后)' : (isSpeakerAdapted ? 'F2 (声纹适配 Hz · 前 → 后)' : 'F2 (Hz · 前 → 后)') }}</text>
+          <text x="5" y="10">{{ isLobanov ? t('research.ipa.vc.axisZ1') : 'F1 (Hz)' }}</text>
+          <text :x="(PLOT.left + PLOT.right) / 2" y="201" text-anchor="middle">{{ isLobanov ? t('research.ipa.vc.axisZ2') : (isSpeakerAdapted ? t('research.ipa.vc.axisF2Adapted') : t('research.ipa.vc.axisF2')) }}</text>
         </g>
 
         <g clip-path="url(#ipa-vowel-plot-clip)">
@@ -908,7 +932,7 @@ const hoveredTooltip = computed(() => {
             role="button"
             tabindex="0"
             translate="no"
-            :aria-label="'选择录音 [' + displaySymbol + ']'"
+            :aria-label="t('research.ipa.vc.selectVowelAria', { symbol: displaySymbol })"
             @mouseenter="hoveredId = point.id"
             @mouseleave="hoveredId === point.id && (hoveredId = null)"
             @click.stop="!panState?.moved && emit('selectRecording', point.id)"
@@ -943,7 +967,7 @@ const hoveredTooltip = computed(() => {
             :transform="`translate(${x(displayedLive.f2)},${y(displayedLive.f1)})`"
             d="M0 -6L6 0 0 6 -6 0Z"
           >
-            <title>{{ props.dynamicActive && dynamicLive ? `动态帧 (${(props.playbackTime ?? 0).toFixed(2)}s)` : '当前构型' }} · {{ formatF123(displayedLive, true) }}</title>
+            <title>{{ props.dynamicActive && dynamicLive ? t('research.ipa.vc.dynamicFrameTitle', { sec: (props.playbackTime ?? 0).toFixed(2) }) : t('research.ipa.vc.currentPoseTitle') }} · {{ formatF123(displayedLive, true) }}</title>
           </path>
         </g>
       </svg>
@@ -961,19 +985,19 @@ const hoveredTooltip = computed(() => {
             class="tip-lip-pill"
             :class="isRoundedVowelSymbol(hoveredTooltip.pair.symbol) ? 'rounded' : 'unrounded'"
           >
-            {{ isRoundedVowelSymbol(hoveredTooltip.pair.symbol) ? '圆唇' : '不圆唇' }}
+            {{ isRoundedVowelSymbol(hoveredTooltip.pair.symbol) ? t('research.ipa.vc.rounded') : t('research.ipa.vc.unrounded') }}
           </span>
           <span v-if="hoveredTooltip.pair.rec && hoveredTooltip.pair.tr" class="tip-delta">
             Δ {{ fmtSigned(hoveredTooltip.pair.dF1) }} / {{ fmtSigned(hoveredTooltip.pair.dF2) }} / {{ fmtSigned(hoveredTooltip.pair.dF3) }} Hz
           </span>
         </div>
-        <div v-if="hoveredTooltip.pair.rec">实测 {{ formatF123(hoveredTooltip.pair.rec, false) }}</div>
-        <div v-if="hoveredTooltip.pair.tr">重建 {{ formatF123(hoveredTooltip.pair.tr, true) }}</div>
+        <div v-if="hoveredTooltip.pair.rec">{{ t('research.ipa.vc.measuredShort', { val: formatF123(hoveredTooltip.pair.rec, false) }) }}</div>
+        <div v-if="hoveredTooltip.pair.tr">{{ t('research.ipa.vc.reconShort', { val: formatF123(hoveredTooltip.pair.tr, true) }) }}</div>
       </div>
     </div>
 
-    <div v-if="showSilence" class="silence-row" aria-label="原录音静音段">
-      <span>原音静音</span>
+    <div v-if="showSilence" class="silence-row" :aria-label="t('research.ipa.vc.silenceRowAria')">
+      <span>{{ t('research.ipa.vc.silenceLabel') }}</span>
       <div v-if="silence" class="silence-track" aria-hidden="true">
         <span
           v-for="{ start_s, end_s } in silence.intervals"
@@ -989,9 +1013,9 @@ const hoveredTooltip = computed(() => {
       <table class="vowel-compare-tbl mono" translate="no">
         <thead>
           <tr>
-            <th>元音</th>
-            <th>实测 F1/F2/F3</th>
-            <th>重建 F1/F2/F3</th>
+            <th>{{ t('research.ipa.vc.colVowel') }}</th>
+            <th>{{ t('research.ipa.vc.colMeasured') }}</th>
+            <th>{{ t('research.ipa.vc.colRecon') }}</th>
             <th>ΔF1 / ΔF2 / ΔF3</th>
           </tr>
         </thead>
@@ -1017,9 +1041,9 @@ const hoveredTooltip = computed(() => {
 
     <footer class="vc-card-foot mono">
       <div class="vowel-foot-top">
-        <span class="vowel-round-legend" aria-label="圆唇与不圆唇颜色图例">
-          <span class="round-key"><i class="gauss-swatch unrounded" />不圆唇</span>
-          <span class="round-key"><i class="gauss-swatch rounded" />圆唇</span>
+        <span class="vowel-round-legend" :aria-label="t('research.ipa.vc.legendAria')">
+          <span class="round-key"><i class="gauss-swatch unrounded" />{{ t('research.ipa.vc.unrounded') }}</span>
+          <span class="round-key"><i class="gauss-swatch rounded" />{{ t('research.ipa.vc.rounded') }}</span>
         </span>
         <span class="vowel-readout" :class="activePair ? 'reference-readout' : 'muted'" :title="referenceReadout" translate="no">
           {{ referenceReadout }}
@@ -1030,8 +1054,8 @@ const hoveredTooltip = computed(() => {
         <span v-else class="vowel-readout" :class="displayedLive ? 'live-readout' : 'muted'" :title="liveReadout" translate="no">
           {{ liveReadout }}
         </span>
-        <button v-if="message.includes('暂未载入')" type="button" class="btn xs" @click="retry++">
-          重试
+        <button v-if="isRecordsEmpty" type="button" class="btn xs" @click="retry++">
+          {{ t('common.retry') }}
         </button>
       </div>
     </footer>

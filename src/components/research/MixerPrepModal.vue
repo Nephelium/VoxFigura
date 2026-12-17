@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import { t } from '@/i18n';
 import { parseTextGrid, SAMPLE_RATE_HZ, stringifyTextGrid, type TextGridDocument } from '@vocalcut/core';
 import type { M27AlignmentLanguage } from '@vocalcut/model-adapters';
 import { alignRecording } from './recording-alignment';
@@ -201,20 +202,20 @@ const dualMatchInfo = computed(() => {
   if (props.mode !== 'dual') return null;
   const da = drafts.value.a;
   const db = drafts.value.b;
-  if (!da.file || !db.file) return { tone: 'muted' as const, text: '双轨均载入音频后可进行标注对齐' };
+  if (!da.file || !db.file) return { tone: 'muted' as const, text: t('research.mixer.prep.dualNeedBoth') };
   if (!da.grid || !db.grid) {
-    return { tone: 'warn' as const, text: '为说话人 A 与 B 均完成标注后，即可精确对齐并启用「时长与韵律」轨' };
+    return { tone: 'warn' as const, text: t('research.mixer.prep.dualNeedGrids') };
   }
   try {
     const anchors = mixerAnchors(da.grid, db.grid, da.duration, db.duration);
     return {
       tone: 'good' as const,
-      text: `A / B 标注已匹配 · ${anchors.length} 个共享边界锚点（已解锁时长与韵律轨）`,
+      text: t('research.mixer.prep.dualMatched', { count: anchors.length }),
     };
   } catch (err) {
     return {
       tone: 'warn' as const,
-      text: err instanceof Error ? err.message : 'A 与 B 的标注序列尚未一致，请微调标签后再保存',
+      text: err instanceof Error ? err.message : t('research.mixer.prep.dualMismatch'),
     };
   }
 });
@@ -785,7 +786,7 @@ async function playRange(fromSec: number, toSec?: number) {
     playRaf = window.requestAnimationFrame(step);
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '音频播放失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errPlay');
   }
 }
 
@@ -817,7 +818,7 @@ async function applyAudioEdit(kind: 'keep' | 'cut') {
       nextFile = sliced.file;
       nextDuration = sliced.duration;
       if (nextGrid) nextGrid = cropTextGridKeepRange(nextGrid, s0, s1);
-      message = `已精准保留选区 ${s0.toFixed(2)}–${s1.toFixed(2)} s（新时长 ${nextDuration.toFixed(2)} s）`;
+      message = t('research.mixer.prep.keptSpan', { start: s0.toFixed(2), end: s1.toFixed(2), dur: nextDuration.toFixed(2) });
     } else {
       const c0 = selStart.value;
       const c1 = selEnd.value;
@@ -825,7 +826,7 @@ async function applyAudioEdit(kind: 'keep' | 'cut') {
       nextFile = cut.file;
       nextDuration = cut.duration;
       if (nextGrid) nextGrid = exciseTextGridRange(nextGrid, c0, c1);
-      message = `已剪切区间 ${c0.toFixed(2)}–${c1.toFixed(2)} s（剩余 ${nextDuration.toFixed(2)} s）`;
+      message = t('research.mixer.prep.cutSpan', { start: c0.toFixed(2), end: c1.toFixed(2), dur: nextDuration.toFixed(2) });
     }
 
     pushUndoSnapshot(slot);
@@ -842,7 +843,7 @@ async function applyAudioEdit(kind: 'keep' | 'cut') {
     void refreshSpectrogram();
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '音频裁剪失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errTrim');
   } finally {
     editingAudio.value = false;
   }
@@ -858,7 +859,7 @@ async function trimSilenceCurrent() {
     const decoded = await decodeBlob(slot.file);
     const bounds = detectLeadingTrailingSilence({ audioBuffer: decoded, grid: slot.grid });
     if (!bounds) {
-      statusText.value = '首尾静音已足够干净，无需裁剪';
+      statusText.value = t('research.mixer.prep.silenceClean');
       return;
     }
     const startSec = bounds.keepStartSmp / SAMPLE_RATE_HZ;
@@ -875,11 +876,15 @@ async function trimSilenceCurrent() {
     selStart.value = null;
     selEnd.value = null;
     selectedIntervalIdx.value = null;
-    statusText.value = `已裁去首部 ${bounds.leadRemovedMs} ms、尾部 ${bounds.trailRemovedMs} ms 静音（剩余 ${measured.duration.toFixed(2)} s）`;
+    statusText.value = t('research.mixer.prep.trimmedSilence', {
+      lead: bounds.leadRemovedMs,
+      trail: bounds.trailRemovedMs,
+      dur: measured.duration.toFixed(2),
+    });
     void refreshSpectrogram();
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '去首尾静音失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errSilence');
   } finally {
     editingAudio.value = false;
   }
@@ -891,20 +896,20 @@ async function denoiseCurrentAudio() {
   stopPlayback();
   denoisingAudio.value = true;
   statusFailed.value = false;
-  statusText.value = '正在使用本地降噪模型处理当前音频…';
+  statusText.value = t('research.mixer.prep.denoising');
   try {
-    const cleaned = await denoiseFile(slot.file, slot.name || '音频.wav');
+    const cleaned = await denoiseFile(slot.file, slot.name || t('research.mixer.prep.defaultWav'));
     pushUndoSnapshot(slot);
     const measured = await computePeaks(cleaned);
     slot.file = cleaned;
     slot.duration = measured.duration;
     slot.peaks = measured.peaks;
     slot.audioChanged = true;
-    statusText.value = '已完成音频降噪，可试听对比或按 Ctrl+Z 撤销';
+    statusText.value = t('research.mixer.prep.denoised');
     void refreshSpectrogram();
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '音频降噪失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errDenoise');
   } finally {
     denoisingAudio.value = false;
   }
@@ -928,7 +933,7 @@ async function undoAudioEdit() {
     selEnd.value = null;
     selectedIntervalIdx.value = null;
     statusFailed.value = false;
-    statusText.value = '已撤销上一步裁剪';
+    statusText.value = t('research.mixer.prep.undone');
     void refreshSpectrogram();
   } finally {
     editingAudio.value = false;
@@ -942,7 +947,7 @@ function parseGuidedAlignment(textgrid: string): TextGridDocument {
     !parsed.ok ||
     !parsed.value.tiers.some((tier) => tier.kind === 'IntervalTier' && tier.intervals.some((iv) => iv.text.trim()))
   ) {
-    throw new Error('模型未返回有效标注区间');
+    throw new Error(t('research.mixer.prep.errNoIntervals'));
   }
   return cleanTextGridWordLabels(parsed.value);
 }
@@ -958,8 +963,8 @@ async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local') {
   transcribingMode.value = mode;
   statusFailed.value = false;
   statusText.value = mode === 'cloud'
-    ? '正在通过 DeepSeek API 识别当前音轨文本…'
-    : '正在使用本地 SenseVoice-Small 识别当前音轨文本…';
+    ? t('research.mixer.prep.asrCloud')
+    : t('research.mixer.prep.asrLocal');
   try {
     const result = await requestTranscription(slot.file, toTranscriptionLang(lang.value), req.signal, {
       mode,
@@ -974,15 +979,15 @@ async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local') {
       if (!drafts.value[other].transcript.trim()) drafts.value[other].transcript = result.text;
     }
     const suffix = isPurePhoneMode.value
-      ? '（当前为纯音素识别模式；如需按原文对齐请切换为自动识别语种或具体语种）'
-      : '，可校对后点击「按原文对齐」';
+      ? t('research.mixer.prep.asrSuffixPure')
+      : t('research.mixer.prep.asrSuffixGuided');
     statusText.value = mode === 'cloud'
-      ? `DeepSeek API 已转写文本${suffix}`
-      : `SenseVoice-Small 已转写文本${suffix}`;
+      ? t('research.mixer.prep.asrDoneCloud', { suffix })
+      : t('research.mixer.prep.asrDoneLocal', { suffix });
   } catch (err) {
     if (asrAbort === req) {
       statusFailed.value = true;
-      statusText.value = '自动识别未完成：' + (err instanceof Error ? err.message : String(err));
+      statusText.value = t('research.mixer.align.asrFailed', { err: err instanceof Error ? err.message : String(err) });
       if (mode === 'local') void localAsr.refresh();
     }
   } finally {
@@ -998,7 +1003,7 @@ async function alignSingleSlot(slotId: PrepSlotId, textOverride?: string) {
   const slot = drafts.value[slotId];
   const purePhone = isPurePhoneMode.value;
   const text = purePhone ? '' : (textOverride ?? slot.transcript).trim();
-  if (!slot.file) throw new Error('当前轨道尚未载入音频');
+  if (!slot.file) throw new Error(t('research.mixer.prep.errNoTrackAudio'));
   const computeDevice = props.device === 'cuda' ? 'cuda' : 'wasm-cpu';
   const alignment = await alignRecording(slot.file, {
     filename: slot.name || `${slotId}.wav`,
@@ -1018,22 +1023,22 @@ async function runAlignCurrent() {
   aligning.value = true;
   statusFailed.value = false;
   statusText.value = purePhone
-    ? '正在执行不限语种纯音素识别…'
+    ? t('research.mixer.align.runPure')
     : hasText
-      ? '正在按原文生成音节与音素边界…'
-      : '正在自动识别音素并生成边界…';
+      ? t('research.mixer.prep.alignRunGuided')
+      : t('research.mixer.prep.alignRunBlind');
   try {
     await alignSingleSlot(activeSlot.value);
     activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
     statusText.value = purePhone
-      ? '已完成不限语种纯音素识别，可直接拖动下方边界线或微调标签'
+      ? t('research.mixer.prep.alignDonePure')
       : hasText
-        ? '已完成原文对齐，可直接拖动下方边界线或双击标签微调'
-        : '已完成自动音素识别对齐，可直接拖动下方边界线或微调标签';
+        ? t('research.mixer.prep.alignDoneGuided')
+        : t('research.mixer.prep.alignDoneBlind');
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '音素对齐失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errAlign');
   } finally {
     aligning.value = false;
   }
@@ -1047,23 +1052,23 @@ async function runAlignBothDual() {
   aligning.value = true;
   statusFailed.value = false;
   statusText.value = purePhone
-    ? '正在同步执行不限语种纯音素识别（说话人 A & B）…'
+    ? t('research.mixer.prep.alignDualRunPure')
     : text
-      ? '正在同步按原文对齐说话人 A 与说话人 B…'
-      : '正在同步自动识别音素并对齐说话人 A 与 B…';
+      ? t('research.mixer.prep.alignDualRunGuided')
+      : t('research.mixer.prep.alignDualRunBlind');
   try {
     await alignSingleSlot('a', text);
     await alignSingleSlot('b', text);
     activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
     statusText.value = purePhone
-      ? '已完成 A / B 双轨纯音素识别，可逐轨微调后保存'
+      ? t('research.mixer.prep.alignDualDonePure')
       : text
-        ? '已完成 A / B 双轨原文对齐，可逐轨检查并拖动边界微调后保存'
-        : '已完成 A / B 双轨自动音素识别对齐，可逐轨微调后保存';
+        ? t('research.mixer.prep.alignDualDoneGuided')
+        : t('research.mixer.prep.alignDualDoneBlind');
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '双轨对齐失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errDualAlign');
   } finally {
     aligning.value = false;
   }
@@ -1077,12 +1082,12 @@ function createManualSegments() {
     ? /[\u4e00-\u9fff]/.test(raw) && !/\s/.test(raw)
       ? Array.from(raw.replace(/[，。！？、；：,.!?;:]/g, '')).filter(Boolean)
       : raw.split(/\s+/).filter(Boolean)
-    : ['音节1', '音节2', '音节3', '音节4'];
+    : [1, 2, 3, 4].map((n) => t('research.mixer.prep.sylDefault', { n }));
   slot.grid = createEqualTextGrid(slot.duration, tokens, 'words');
   activeTierIndex.value = 0;
   selectedIntervalIdx.value = 0;
   statusFailed.value = false;
-  statusText.value = `已按 ${tokens.length} 个区间生成空白标注层，可拖动边界线微调`;
+  statusText.value = t('research.mixer.prep.createdManual', { count: tokens.length });
 }
 
 function copyLabelsFromOtherSpeaker() {
@@ -1093,7 +1098,7 @@ function copyLabelsFromOtherSpeaker() {
   activeTierIndex.value = 0;
   selectedIntervalIdx.value = 0;
   statusFailed.value = false;
-  statusText.value = `已套用对方 ${labels.length} 个标注标签，拖动边界对齐后即可保存`;
+  statusText.value = t('research.mixer.prep.copiedLabels', { count: labels.length });
 }
 
 async function importGridFile(ev: Event) {
@@ -1107,10 +1112,10 @@ async function importGridFile(ev: Event) {
     activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
     statusFailed.value = false;
-    statusText.value = `已导入 TextGrid：${file.name}`;
+    statusText.value = t('research.mixer.prep.importedTg', { name: file.name });
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : 'TextGrid 读取失败';
+    statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errReadTg');
   }
 }
 
@@ -1274,7 +1279,7 @@ onBeforeUnmount(() => {
       class="mx-prep-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="音频精准裁剪与标注对齐"
+      :aria-label="t('research.mixer.prep.title')"
       @pointerdown.capture="backdropGuard.onPointerDown"
       @pointermove.capture="backdropGuard.onPointerMove"
       @pointerup.capture="backdropGuard.onPointerUp"
@@ -1285,8 +1290,8 @@ onBeforeUnmount(() => {
         <header class="p-head mx-prep-head">
           <div class="mx-prep-title-row">
             <IconSvg name="sliders" :size="15" />
-            <strong>音频精准裁剪与标注对齐</strong>
-            <div v-if="mode === 'dual'" class="seg mx-prep-tabs" role="tablist" aria-label="切换说话人">
+            <strong>{{ t('research.mixer.prep.title') }}</strong>
+            <div v-if="mode === 'dual'" class="seg mx-prep-tabs" role="tablist" :aria-label="t('research.mixer.prep.switchSpeakerAria')">
               <button
                 type="button"
                 role="tab"
@@ -1294,7 +1299,7 @@ onBeforeUnmount(() => {
                 :aria-selected="activeSlot === 'a'"
                 @click="activeSlot = 'a'"
               >
-                说话人 A
+                {{ t('research.mixer.prep.speakerA') }}
                 <span class="mx-prep-tab-count mono">{{ countAnnotatedSegments(drafts.a.grid) }}</span>
               </button>
               <button
@@ -1304,12 +1309,12 @@ onBeforeUnmount(() => {
                 :aria-selected="activeSlot === 'b'"
                 @click="activeSlot = 'b'"
               >
-                说话人 B
+                {{ t('research.mixer.prep.speakerB') }}
                 <span class="mx-prep-tab-count mono">{{ countAnnotatedSegments(drafts.b.grid) }}</span>
               </button>
             </div>
           </div>
-          <button type="button" class="btn xs icon-only" aria-label="关闭弹窗" @click="emit('close')">
+          <button type="button" class="btn xs icon-only" :aria-label="t('research.ipa.assign.closeAria')" @click="emit('close')">
             <IconSvg name="close" :size="13" />
           </button>
         </header>
@@ -1320,7 +1325,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="!hasAudio" class="mx-prep-empty">
-            <span>当前轨道尚未载入音频，请先在主界面上传、录制或载入示例音频。</span>
+            <span>{{ t('research.mixer.prep.emptyTrack') }}</span>
           </div>
 
           <template v-else>
@@ -1329,24 +1334,24 @@ onBeforeUnmount(() => {
               <div class="mx-prep-toolbar">
                 <div class="mx-prep-toolbar-left">
                   <span class="mx-prep-file mono" :title="currentDraft.name">
-                    {{ currentDraft.name || '音频' }} · {{ formatAudioTime(currentDraft.duration) }}
+                    {{ currentDraft.name || t('research.mixer.player.audio') }} · {{ formatAudioTime(currentDraft.duration) }}
                   </span>
                   <span v-if="hasSelection && selStart !== null && selEnd !== null" class="tree-tag mono">
-                    选区 {{ selStart.toFixed(2) }}–{{ selEnd.toFixed(2) }} s ({{ (selEnd - selStart).toFixed(2) }} s)
+                    {{ t('research.mixer.prep.selTag', { start: selStart.toFixed(2), end: selEnd.toFixed(2), dur: (selEnd - selStart).toFixed(2) }) }}
                   </span>
-                  <span v-else class="mx-prep-hint">在波形上拖拽以精确框选区间</span>
+                  <span v-else class="mx-prep-hint">{{ t('research.mixer.prep.dragSelectHint') }}</span>
                 </div>
                 <div class="mx-prep-toolbar-right">
-                  <div class="seg control-seg xs" role="group" aria-label="底图切换">
-                    <button type="button" :class="{ active: bgMode === 'waveform' }" @click="bgMode = 'waveform'">波形图</button>
-                    <button type="button" :class="{ active: bgMode === 'spectrogram' }" @click="bgMode = 'spectrogram'">语谱图</button>
+                  <div class="seg control-seg xs" role="group" :aria-label="t('research.mixer.prep.bgAria')">
+                    <button type="button" :class="{ active: bgMode === 'waveform' }" @click="bgMode = 'waveform'">{{ t('research.mixer.prep.waveform') }}</button>
+                    <button type="button" :class="{ active: bgMode === 'spectrogram' }" @click="bgMode = 'spectrogram'">{{ t('research.mixer.prep.spectrogram') }}</button>
                   </div>
-                  <div class="mx-prep-zoom-group" role="group" aria-label="时间轴缩放">
+                  <div class="mx-prep-zoom-group" role="group" :aria-label="t('research.mixer.prep.zoomAria')">
                     <button
                       type="button"
                       class="btn xs icon-only"
-                      title="缩小 X 轴"
-                      aria-label="缩小 X 轴"
+                      :title="t('research.mixer.prep.zoomOut')"
+                      :aria-label="t('research.mixer.prep.zoomOut')"
                       :disabled="viewport.zoom <= WAVE_MIN_ZOOM || !hasAudio"
                       @click="setZoomAt(1 / 1.4)"
                     >
@@ -1355,7 +1360,7 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       class="btn xs mono"
-                      title="点击复位为 1× 全局视图"
+                      :title="t('research.mixer.prep.zoomResetTitle')"
                       :disabled="viewport.zoom <= WAVE_MIN_ZOOM"
                       @click="resetZoom"
                     >
@@ -1364,8 +1369,8 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       class="btn xs icon-only"
-                      title="放大 X 轴"
-                      aria-label="放大 X 轴"
+                      :title="t('research.mixer.prep.zoomIn')"
+                      :aria-label="t('research.mixer.prep.zoomIn')"
                       :disabled="viewport.zoom >= WAVE_MAX_ZOOM || !hasAudio"
                       @click="setZoomAt(1.4)"
                     >
@@ -1378,7 +1383,7 @@ onBeforeUnmount(() => {
                     @click="playing ? stopPlayback() : playRange(0)"
                   >
                     <IconSvg :name="playing ? 'stop' : 'play'" :size="11" />
-                    <span>{{ playing ? '停止' : '播放全段' }}</span>
+                    <span>{{ playing ? t('common.stop') : t('research.mixer.prep.playAll') }}</span>
                   </button>
                   <button
                     type="button"
@@ -1387,57 +1392,57 @@ onBeforeUnmount(() => {
                     @click="selStart !== null && selEnd !== null && playRange(selStart, selEnd)"
                   >
                     <IconSvg name="volume" :size="11" />
-                    <span>试听选区</span>
+                    <span>{{ t('research.mixer.prep.playSel') }}</span>
                   </button>
                   <button
                     type="button"
                     class="btn xs primary"
                     :disabled="!hasSelection || busy"
-                    title="只保留框选区间，精确裁去首尾多余静音"
+                    :title="t('research.mixer.prep.keepTitle')"
                     @click="applyAudioEdit('keep')"
                   >
                     <IconSvg name="trim" :size="11" />
-                    <span>保留选区</span>
+                    <span>{{ t('research.mixer.prep.keep') }}</span>
                   </button>
                   <button
                     type="button"
                     class="btn xs"
                     :disabled="!hasSelection || busy"
-                    title="剪切删除当前框选区间（快捷键 Ctrl+X）"
+                    :title="t('research.mixer.prep.cutTitle')"
                     @click="applyAudioEdit('cut')"
                   >
                     <IconSvg name="scissors" :size="11" />
-                    <span>剪切选区 (Ctrl+X)</span>
+                    <span>{{ t('research.mixer.prep.cut') }}</span>
                   </button>
                   <button
                     type="button"
                     class="btn xs"
                     :disabled="!hasAudio || busy"
-                    title="自动裁去首尾多余静音"
+                    :title="t('research.mixer.prep.trimSilenceTitle')"
                     @click="trimSilenceCurrent"
                   >
                     <IconSvg name="trim" :size="11" />
-                    <span>去首尾静音</span>
+                    <span>{{ t('research.mixer.prep.trimSilence') }}</span>
                   </button>
                   <button
                     type="button"
                     class="btn xs"
                     :disabled="!hasAudio || busy"
-                    title="使用本地 DPDFNet 对当前音频降噪（可按 Ctrl+Z 撤销）"
+                    :title="t('research.mixer.prep.denoiseTitle')"
                     @click="denoiseCurrentAudio"
                   >
                     <IconSvg name="sparkles" :size="11" />
-                    <span>{{ denoisingAudio ? '降噪中…' : '降噪' }}</span>
+                    <span>{{ denoisingAudio ? t('research.mixer.in.denoisingBtn') : t('research.mixer.in.denoiseBtn') }}</span>
                   </button>
                   <button
                     type="button"
                     class="btn xs"
                     :disabled="!currentDraft.undoStack.length || busy"
-                    title="撤销上一步音频编辑（快捷键 Ctrl+Z）"
+                    :title="t('research.mixer.prep.undoTitle')"
                     @click="undoAudioEdit"
                   >
                     <IconSvg name="undo" :size="11" />
-                    <span>撤销</span>
+                    <span>{{ t('research.mixer.prep.undo') }}</span>
                   </button>
                 </div>
               </div>
@@ -1457,7 +1462,7 @@ onBeforeUnmount(() => {
                   <input
                     type="range"
                     class="mx-prep-pan-slider"
-                    aria-label="水平平移时间窗口"
+                    :aria-label="t('research.mixer.prep.panAria')"
                     :min="0"
                     :max="maxViewStartSec"
                     :step="Math.max(0.001, maxViewStartSec / 400)"
@@ -1471,7 +1476,7 @@ onBeforeUnmount(() => {
               <div class="mx-prep-tier-wrap">
                 <div class="mx-prep-tier-head">
                   <div class="mx-prep-tier-tabs">
-                    <strong>标注层微调</strong>
+                    <strong>{{ t('research.mixer.prep.tierHeading') }}</strong>
                     <div v-if="currentTiers.length > 1" class="seg">
                       <button
                         v-for="(tier, idx) in currentTiers"
@@ -1483,7 +1488,7 @@ onBeforeUnmount(() => {
                         {{ tier.label }}
                       </button>
                     </div>
-                    <span v-if="dragBoundaryReadout" class="tree-tag mono">边界 {{ dragBoundaryReadout }}</span>
+                    <span v-if="dragBoundaryReadout" class="tree-tag mono">{{ t('research.mixer.prep.boundReadout', { val: dragBoundaryReadout }) }}</span>
                   </div>
                   <div class="mx-prep-tier-actions">
                     <button
@@ -1491,22 +1496,22 @@ onBeforeUnmount(() => {
                       type="button"
                       class="btn xs"
                       :disabled="busy"
-                      title="按另一位说话人的音节/音素标签生成等分边界，方便直接拖动对齐"
+                      :title="t('research.mixer.prep.copyOtherTitle')"
                       @click="copyLabelsFromOtherSpeaker"
                     >
-                      套用 {{ activeSlot === 'a' ? 'B' : 'A' }} 标签序列
+                      {{ t('research.mixer.prep.copyOtherBtn', { who: activeSlot === 'a' ? 'B' : 'A' }) }}
                     </button>
                     <button type="button" class="btn xs" :disabled="busy" @click="createManualSegments">
-                      新建手调分段
+                      {{ t('research.mixer.prep.newManual') }}
                     </button>
                     <input ref="gridFileInput" type="file" accept=".TextGrid,.txt" hidden @change="importGridFile" />
                     <button type="button" class="btn xs" :disabled="busy" @click="gridFileInput?.click()">
                       <IconSvg name="upload" :size="11" />
-                      <span>导入 TextGrid</span>
+                      <span>{{ t('research.mixer.prep.importTg') }}</span>
                     </button>
                     <button type="button" class="btn xs" :disabled="!currentDraft.grid" @click="exportCurrentGrid">
                       <IconSvg name="download" :size="11" />
-                      <span>导出</span>
+                      <span>{{ t('common.export') }}</span>
                     </button>
                   </div>
                 </div>
@@ -1522,7 +1527,7 @@ onBeforeUnmount(() => {
                         left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%`,
                         width: `${((iv.xmax - iv.xmin) / Math.max(0.001, viewport.spanSec)) * 100}%`,
                       }"
-                      :title="`${iv.text || '(静音/空)'} · ${iv.xmin.toFixed(3)}–${iv.xmax.toFixed(3)} s`"
+                      :title="`${iv.text || t('research.mixer.prep.emptyIv')} · ${iv.xmin.toFixed(3)}–${iv.xmax.toFixed(3)} s`"
                       @click="selectInterval(idx)"
                     >
                       <span class="mx-prep-iv-txt" :class="{ ipa: isPhoneTier }" :translate="isPhoneTier ? 'no' : undefined">{{ iv.text || '·' }}</span>
@@ -1531,13 +1536,13 @@ onBeforeUnmount(() => {
                       v-if="idx > 0 && iv.xmin > viewport.startSec && iv.xmin < viewport.endSec"
                       class="mx-prep-bound"
                       :style="{ left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%` }"
-                      title="左右拖动微调边界"
+                      :title="t('research.mixer.prep.dragBoundTitle')"
                       @pointerdown="startBoundaryDrag(idx, $event)"
                     />
                   </template>
                 </div>
                 <div v-else class="mx-prep-tier-empty">
-                  <span>尚未生成标注区间：可直接点击下方「自动音素识别对齐」，或输入/自动转文字后点击「按原文对齐」，亦可「新建手调分段」。</span>
+                  <span>{{ t('research.mixer.prep.tierEmptyHint') }}</span>
                 </div>
 
                 <!-- Selected Interval Quick Editor -->
@@ -1552,8 +1557,8 @@ onBeforeUnmount(() => {
                     :class="{ ipa: isPhoneTier }"
                     :translate="isPhoneTier ? 'no' : undefined"
                     :value="selectedInterval.text"
-                    placeholder="输入文字或音素标签…"
-                    aria-label="当前标注段标签"
+                    :placeholder="t('research.mixer.prep.ivPh')"
+                    :aria-label="t('research.mixer.prep.ivAria')"
                     @input="onLabelEdit(($event.target as HTMLInputElement).value)"
                   />
                   <button
@@ -1561,18 +1566,18 @@ onBeforeUnmount(() => {
                     class="btn xs"
                     @click="playRange(selectedInterval.xmin, selectedInterval.xmax)"
                   >
-                    试听此段
+                    {{ t('research.mixer.prep.playIv') }}
                   </button>
-                  <button type="button" class="btn xs" @click="splitSelectedInterval">拆分</button>
+                  <button type="button" class="btn xs" @click="splitSelectedInterval">{{ t('research.mixer.prep.splitIv') }}</button>
                   <button
                     type="button"
                     class="btn xs"
                     :disabled="selectedIntervalIdx >= currentIntervals.length - 1"
                     @click="mergeSelectedInterval"
                   >
-                    向右合并
+                    {{ t('research.mixer.prep.mergeRight') }}
                   </button>
-                  <button type="button" class="btn xs" @click="onLabelEdit('')">清空标签</button>
+                  <button type="button" class="btn xs" @click="onLabelEdit('')">{{ t('research.mixer.prep.clearIv') }}</button>
                 </div>
               </div>
             </div>
@@ -1580,7 +1585,7 @@ onBeforeUnmount(() => {
             <!-- 3. Automatic Speech Recognition & Forced / Blind Alignment Panel -->
             <div class="mx-prep-align-card">
               <div class="mx-prep-align-head">
-                <strong>自动识别文本与音素对齐</strong>
+                <strong>{{ t('research.mixer.prep.alignCardHead') }}</strong>
                 <div class="mx-prep-asr-tools">
                   <ReconstructionTranscriptionActions
                     :cloud="!!deepSeekAsrKey"
@@ -1598,10 +1603,10 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="mx-prep-link"
-                    title="在右上角 AI 助手面板配置 DeepSeek API 后可在线转写"
+                    :title="t('research.mixer.prep.deepseekTitle')"
                     @click="openDeepSeekConfig"
                   >
-                    {{ deepSeekAsrKey ? '已启用 DeepSeek' : '配置 DeepSeek' }}
+                    {{ deepSeekAsrKey ? t('research.mixer.prep.deepseekOn') : t('research.mixer.prep.deepseekOff') }}
                   </button>
                 </div>
               </div>
@@ -1612,11 +1617,11 @@ onBeforeUnmount(() => {
                   type="text"
                   class="inp mx-prep-transcript-inp"
                   :disabled="busy"
-                  :placeholder="isPurePhoneMode ? '纯音素识别模式：无需填写原文，直接点击右侧「纯音素识别」（不限语种）…' : '手写文本或点击「本地自动转文字」（留空也可直接点击右侧自动音素识别对齐）…'"
+                  :placeholder="isPurePhoneMode ? t('research.mixer.prep.transcriptPhPure') : t('research.mixer.prep.transcriptPh')"
                 />
                 <CustomSelect
                   v-model="lang"
-                  aria-label="对齐语种"
+                  :aria-label="t('research.mixer.prep.alignLangAria')"
                   size="sm"
                   class="mx-prep-lang"
                   :min-menu-width="160"
@@ -1627,20 +1632,20 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn sm"
                   :disabled="busy || !currentDraft.file"
-                  :title="isPurePhoneMode ? '不限定具体语种，直接识别并切分 252 音标集严式音素' : currentDraft.transcript.trim() ? '按当前原文执行引导音素对齐' : '无原文时直接运行模型自动音素识别对齐'"
+                  :title="isPurePhoneMode ? t('research.mixer.prep.alignBtnTitlePure') : currentDraft.transcript.trim() ? t('research.mixer.prep.alignBtnTitleGuided') : t('research.mixer.prep.alignBtnTitleBlind')"
                   @click="runAlignCurrent"
                 >
-                  {{ aligning ? '对齐中…' : isPurePhoneMode ? '纯音素识别' : currentDraft.transcript.trim() ? '按原文对齐' : '自动音素识别对齐' }}
+                  {{ aligning ? t('research.mixer.align.aligning') : isPurePhoneMode ? t('research.mixer.align.btnPure') : currentDraft.transcript.trim() ? t('research.mixer.align.btnGuided') : t('research.mixer.align.btnBlind') }}
                 </button>
                 <button
                   v-if="mode === 'dual'"
                   type="button"
                   class="btn sm primary"
                   :disabled="busy || !drafts.a.file || !drafts.b.file"
-                  title="同步对齐说话人 A 与说话人 B（填原文按原文对齐，留空或纯音素模式则自动识别音素）"
+                  :title="t('research.mixer.prep.alignBothTitle')"
                   @click="runAlignBothDual"
                 >
-                  {{ aligning ? '同步对齐中…' : isPurePhoneMode ? '一键纯音素识别 A & B' : '一键同步对齐 A & B' }}
+                  {{ aligning ? t('research.mixer.prep.alignBothBusy') : isPurePhoneMode ? t('research.mixer.prep.alignBothPure') : t('research.mixer.prep.alignBothGuided') }}
                 </button>
               </div>
             </div>
@@ -1649,13 +1654,13 @@ onBeforeUnmount(() => {
 
         <footer class="mx-prep-foot">
           <div class="mx-prep-status" :class="{ failed: statusFailed }" role="status">
-            {{ statusText || '提示：在波形图框选区间后可按 Ctrl+X 剪切（Ctrl+Z 撤销），点击「保存并应用」同步到发声调音台。' }}
+            {{ statusText || t('research.mixer.prep.footerTip') }}
           </div>
           <div class="mx-prep-foot-btns">
-            <button type="button" class="btn sm" :disabled="busy" @click="emit('close')">取消</button>
+            <button type="button" class="btn sm" :disabled="busy" @click="emit('close')">{{ t('common.cancel') }}</button>
             <button type="button" class="btn sm primary" :disabled="busy" @click="saveAndClose">
               <IconSvg name="check" :size="12" />
-              <span>保存并应用</span>
+              <span>{{ t('research.mixer.prep.saveApply') }}</span>
             </button>
           </div>
         </footer>

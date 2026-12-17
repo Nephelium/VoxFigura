@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { t } from '@/i18n';
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     acquiring: boolean;
     recording: boolean;
@@ -17,11 +19,12 @@ withDefaults(
   {
     announceQuiet: false,
     size: 'sm',
-    idleLabel: '麦克风录音',
-    activeLabel: '结束录音',
     disabled: false,
   },
 );
+
+const effectiveIdleLabel = computed(() => props.idleLabel ?? t('research.recon.mic.idleDefault'));
+const effectiveActiveLabel = computed(() => props.activeLabel ?? t('research.recon.mic.activeDefault'));
 
 const emit = defineEmits<{ toggle: [] }>();
 </script>
@@ -39,7 +42,7 @@ const emit = defineEmits<{ toggle: [] }>();
       >
         <i v-if="recording" class="record-dot" aria-hidden="true" />
         <IconSvg v-else name="mic" :size="size === 'xs' ? 11 : 12" />
-        <span>{{ recording ? activeLabel : idleLabel }}</span>
+        <span>{{ recording ? effectiveActiveLabel : effectiveIdleLabel }}</span>
         <span v-if="recording" class="mono record-time" aria-hidden="true">{{ elapsed }}</span>
       </button>
     </div>
@@ -47,7 +50,7 @@ const emit = defineEmits<{ toggle: [] }>();
       <i v-for="(bar, index) in bars" :key="index" :style="{ transform: `scaleY(${0.1 + bar * 0.9})` }" />
     </div>
     <small v-if="recording && quiet" class="mic-quiet" :role="announceQuiet ? 'status' : undefined">
-      未检测到声音，请检查麦克风输入
+      {{ t('research.recon.mic.noSignal') }}
     </small>
   </div>
 </template>

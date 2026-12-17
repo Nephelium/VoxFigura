@@ -1,5 +1,8 @@
 # VoxFigura 系统架构规范
 
+> **English:** Layered system architecture specification covering the Vue 3 frontend, Node.js proxy, Python local engine (VTL 2.4 + Core 2.2 M33 ONNX), and headless packages (canonical specification below in Simplified Chinese). Root README: [English](../README.md) · [简体中文](../README.zh-CN.md) · [日本語](../README.ja.md) · Glossary: [i18n-glossary.md](./i18n-glossary.md).
+> **日本語:** Vue 3 フロントエンド・Node.js プロキシ・Python ローカルエンジン（VTL 2.4 + Core 2.2 M33 ONNX）・独立パッケージを網羅するシステムアーキテクチャ仕様書です（正本は下記の簡体字中国語本文）。ルート README：[日本語](../README.ja.md) · [English](../README.md) · [简体中文](../README.zh-CN.md) · 用語集：[i18n-glossary.md](./i18n-glossary.md)。
+
 > 文档版本：2.2 · 更新于 2026-12-07（v1.0.1 · Core 1.0.0 M33 基线）
 > 适用范围：全仓前后端模块、Node 代理（含免安装入口）、Python 推理引擎与独立包
 > **品牌与内部代号边界**：面向用户的界面与正式文档统一使用 **VoxFigura**；`VocalCut` 仅作为内部工程代号保留于包别名（`@vocalcut/*`）、事件名（`vocalcut:*`）、环境变量（`VOCALCUT_*`）与代理服务名（`vocalcut-node-proxy`）。

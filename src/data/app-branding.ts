@@ -1,5 +1,6 @@
 import { ref } from 'vue';
 import { publicAssetUrl } from '@/utils/asset-url';
+import { t } from '@/i18n';
 
 /**
  * Centralized application display naming & theme-matched brand icons for VoxFigura.
@@ -9,6 +10,12 @@ export const APP_BRAND_NAME = 'VoxFigura';
 export const APP_BRAND_ICON = publicAssetUrl('app-icon.png');
 export const APP_BRAND_TAGLINE = '物理声道驱动的语音实验、标注与声乐编曲平台';
 export const APP_WINDOW_TITLE = 'VoxFigura · 语音实验与声乐编曲';
+export function getAppBrandTagline(): string {
+  return t('app.tagline');
+}
+export function getAppWindowTitle(): string {
+  return t('app.windowTitle');
+}
 export const APP_REPO_SLUG = 'Nephelium/VoxFigura';
 export const APP_REPO_URL = 'https://github.com/Nephelium/VoxFigura';
 export const APP_CONTACT_EMAIL = 'jinglw3@mail2.sysu.edu.cn';

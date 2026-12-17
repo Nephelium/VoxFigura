@@ -1,5 +1,6 @@
 import { defaultM27Adapter, type M27AlignRequest, type M27Alignment } from '@vocalcut/model-adapters';
 import { blobToBase64 } from './research-utils';
+import { t } from '@/i18n';
 
 type AlignOptions = Omit<M27AlignRequest, 'wav_base64'> & { signal?: AbortSignal };
 
@@ -15,7 +16,7 @@ export async function alignRecording(file: Blob, options: AlignOptions): Promise
     const samples = await decodeBrowserAnalysisAudio(file);
     const guide = { text: cleanText, lang: rawLang, mode };
     const result = await analyzeBrowserTract50Hz(samples, true, signal, guide);
-    if (!result.alignment) throw new Error(result.alignmentError?.hint || '对齐结果缺少有效的音素边界');
+    if (!result.alignment) throw new Error(result.alignmentError?.hint || t('research.recon.err.noPhoneBounds'));
     return result.alignment;
   }
   const wav_base64 = await blobToBase64(file);

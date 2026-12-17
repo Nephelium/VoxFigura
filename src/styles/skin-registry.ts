@@ -4,6 +4,7 @@
 import { interfaceFontStack, normalizeInterfaceFonts, type InterfaceFonts } from './interface-fonts';
 import { applyAnatomyAppearance, type AnatomyAppearance } from './anatomy-appearance';
 import { syncThemedBrandIcon } from '@/data/app-branding';
+import { currentLocale, t } from '@/i18n';
 import {
   DEFAULT_PALETTE,
   normalizeMode,
@@ -104,75 +105,75 @@ export interface AppearanceConfig {
 export const BUILTIN_SKINS: SkinDefinition[] = [
   {
     id: 'neumorphism',
-    label: '① 轻新拟态 × 磨砂玻璃（默认）',
-    shortName: '轻新拟态',
-    desc: '双侧柔光浮雕 + 通透晶体折射底层极光',
+    get label() { return t('skin.neumorphism.label'); },
+    get shortName() { return t('skin.neumorphism.short'); },
+    get desc() { return t('skin.neumorphism.desc'); },
     builtin: true,
   },
   {
     id: 'clay',
-    label: '② 轻黏土拟态 Clay',
-    shortName: '轻黏土',
-    desc: '大圆角软垫内浮雕与饱满立体微光',
+    get label() { return t('skin.clay.label'); },
+    get shortName() { return t('skin.clay.short'); },
+    get desc() { return t('skin.clay.desc'); },
     builtin: true,
   },
   {
     id: 'glass',
-    label: '③ 液态磨砂玻璃 Glass',
-    shortName: '液态磨砂',
-    desc: '高透低遮罩晶体面板与高光折射边',
+    get label() { return t('skin.glass.label'); },
+    get shortName() { return t('skin.glass.short'); },
+    get desc() { return t('skin.glass.desc'); },
     builtin: true,
   },
   {
     id: 'minimal',
-    label: '④ 精致仪器风 Minimal',
-    shortName: '极简仪器',
-    desc: '极细发丝分隔与高密度科学仪表盘',
+    get label() { return t('skin.minimal.label'); },
+    get shortName() { return t('skin.minimal.short'); },
+    get desc() { return t('skin.minimal.desc'); },
     builtin: true,
   },
   {
     id: 'material',
-    label: '⑤ 现代材质分层 Material 3',
-    shortName: 'Material',
-    desc: '明确层级海拔影深与柔和色调面',
+    get label() { return t('skin.material.label'); },
+    get shortName() { return t('skin.material.short'); },
+    get desc() { return t('skin.material.desc'); },
     builtin: true,
   },
   {
     id: 'swiss',
-    label: '⑥ 瑞士网格编排 Swiss',
-    shortName: '瑞士网格',
-    desc: '锐利工程直边与清晰无糊刊物骨架',
+    get label() { return t('skin.swiss.label'); },
+    get shortName() { return t('skin.swiss.short'); },
+    get desc() { return t('skin.swiss.desc'); },
     builtin: true,
   },
   {
     id: 'bauhaus',
-    label: '⑦ 包豪斯几何 Bauhaus',
-    shortName: '包豪斯',
-    desc: '强秩序结构框线与经典硬朗偏移影',
+    get label() { return t('skin.bauhaus.label'); },
+    get shortName() { return t('skin.bauhaus.short'); },
+    get desc() { return t('skin.bauhaus.desc'); },
     builtin: true,
   },
   {
     id: 'brutal',
-    label: '⑧ 轻新粗野 Soft Brutal',
-    shortName: '轻新粗野',
-    desc: '明快描边轮廓与实体错位触感投影',
+    get label() { return t('skin.brutal.label'); },
+    get shortName() { return t('skin.brutal.short'); },
+    get desc() { return t('skin.brutal.desc'); },
     builtin: true,
   },
 ];
 
 export const BUILTIN_BACKDROPS: BackdropDefinition[] = [
-  { id: 'aurora', label: '折光纸幕', desc: '侧光下的纸张折面', artwork: { basename: 'fold' } },
-  { id: 'spectrum', label: '潮汐海岸', desc: '从上空俯视浅滩与水纹', artwork: { basename: 'tide' } },
-  { id: 'radar', label: '叠色套印', desc: '透明色面交叠的版画底纹' },
-  { id: 'topo', label: '岸边芦影', desc: '水岸边缘的细枝与倒影', artwork: { basename: 'reed' } },
-  { id: 'plain', label: '雾面底色', desc: '轻微染色的哑光表面' },
-  { id: 'red-canyon', label: '赭岩峡谷', desc: '橙红砂岩和斜向峡谷地层', artwork: { basename: 'red-canyon', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
-  { id: 'moss-grove', label: '苔林微光', desc: '苔绿针林与林下蕨丛', artwork: { basename: 'moss-grove', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
-  { id: 'alpine-ice', label: '霜岭长天', desc: '钴蓝雪峰与开阔冰原', artwork: { basename: 'alpine-ice', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
-  { id: 'neon-alley', label: '雨巷霓虹', desc: '玫瑰色旧城和湿地倒影', artwork: { basename: 'neon-alley', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
-  { id: 'lunar-crater', label: '月面环山', desc: '银灰月壤与环形撞击坑', artwork: { basename: 'lunar-crater', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
-  { id: 'glazed-tiles', label: '金釉拼砖', desc: '姜黄与靛蓝的手工陶片', artwork: { basename: 'glazed-tiles', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
-  { id: 'ringed-world', label: '紫暮星环', desc: '淡紫星尘和行星环', artwork: { basename: 'ringed-world', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'aurora', get label() { return t('backdrop.aurora.label'); }, get desc() { return t('backdrop.aurora.desc'); }, artwork: { basename: 'fold' } },
+  { id: 'spectrum', get label() { return t('backdrop.spectrum.label'); }, get desc() { return t('backdrop.spectrum.desc'); }, artwork: { basename: 'tide' } },
+  { id: 'radar', get label() { return t('backdrop.radar.label'); }, get desc() { return t('backdrop.radar.desc'); } },
+  { id: 'topo', get label() { return t('backdrop.topo.label'); }, get desc() { return t('backdrop.topo.desc'); }, artwork: { basename: 'reed' } },
+  { id: 'plain', get label() { return t('backdrop.plain.label'); }, get desc() { return t('backdrop.plain.desc'); } },
+  { id: 'red-canyon', get label() { return t('backdrop.red-canyon.label'); }, get desc() { return t('backdrop.red-canyon.desc'); }, artwork: { basename: 'red-canyon', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'moss-grove', get label() { return t('backdrop.moss-grove.label'); }, get desc() { return t('backdrop.moss-grove.desc'); }, artwork: { basename: 'moss-grove', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'alpine-ice', get label() { return t('backdrop.alpine-ice.label'); }, get desc() { return t('backdrop.alpine-ice.desc'); }, artwork: { basename: 'alpine-ice', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'neon-alley', get label() { return t('backdrop.neon-alley.label'); }, get desc() { return t('backdrop.neon-alley.desc'); }, artwork: { basename: 'neon-alley', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'lunar-crater', get label() { return t('backdrop.lunar-crater.label'); }, get desc() { return t('backdrop.lunar-crater.desc'); }, artwork: { basename: 'lunar-crater', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'glazed-tiles', get label() { return t('backdrop.glazed-tiles.label'); }, get desc() { return t('backdrop.glazed-tiles.desc'); }, artwork: { basename: 'glazed-tiles', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
+  { id: 'ringed-world', get label() { return t('backdrop.ringed-world.label'); }, get desc() { return t('backdrop.ringed-world.desc'); }, artwork: { basename: 'ringed-world', thumbnails: true }, treatment: { blurPx: 0, saturationPct: 100 } },
 ];
 
 export function isPhotoBackdrop(id: BackdropId): boolean {
@@ -231,7 +232,7 @@ export function registerSkin(
   id: string,
   label: string,
   vars: Record<string, string>,
-  desc = '运行时热插拔自定义表面质感',
+  desc = t('skin.customDefaultDesc'),
   darkVars?: Record<string, string>,
 ): SkinDefinition {
   const safeId = id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
@@ -392,7 +393,7 @@ export function applyAppearanceToRoot(cfg: AppearanceConfig): ColorMode {
     }
   }
   const normFonts = normalizeInterfaceFonts(cfg.fonts);
-  root.style.setProperty('--font-ui', interfaceFontStack(normFonts));
+  root.style.setProperty('--font-ui', interfaceFontStack(normFonts, currentLocale.value));
   root.style.setProperty('--fs-body', `${normFonts.fontSizePx}px`);
   root.style.setProperty('--fs-micro', `${Math.max(9.5, Number((normFonts.fontSizePx - 1.5).toFixed(1)))}px`);
   applyAnatomyAppearance(root, cfg.anatomy, mode, tokens['--accent'], cfg.paletteId);

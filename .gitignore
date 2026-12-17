@@ -121,10 +121,15 @@ GEMINI.md
 /docs/specs/VocalCut_Studio_产品与技术设计方案.md
 /website/*
 !/website/index.html
+!/website/credits/
+!/website/credits/**
 !/website/editions/
 /website/editions/*
 !/website/editions/figura-site.css
 !/website/editions/figura-site.js
+!/website/editions/figura-i18n.js
+!/website/editions/locales/
+!/website/editions/locales/*.json
 !/website/media/
 /website/media/*
 !/website/media/app-icon-blue.png

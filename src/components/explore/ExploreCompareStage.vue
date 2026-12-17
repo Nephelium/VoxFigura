@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Clip } from '@vocalcut/core';
+import { t } from '@/i18n';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import {
   DEFAULT_TRACT_EXTRAS,
@@ -49,21 +50,23 @@ const wb = useWorkbenchStore();
 type CompareLayoutMode = 'side' | 'stack' | 'overlay';
 type PlotDisplayMode = 'off' | 'spectrum' | 'area' | 'vowels';
 
-const compareLayoutOptions: SelectOption[] = [
-  { value: 'side', label: '左右对比' },
-  { value: 'stack', label: '上下对比' },
-  { value: 'overlay', label: '重叠对比' },
-];
-const plotDisplayOptions: SelectOption[] = [
-  { value: 'off', label: '隐藏曲线' },
-  { value: 'spectrum', label: 'H(f) 共振谱' },
-  { value: 'area', label: 'A(x) 面积函数' },
-  { value: 'vowels', label: 'F1–F2 元音图' },
-];
-const topicOptions = EXPLORE_CASES.map((item, index) => ({
-  value: index,
-  label: item.chip,
-}));
+const compareLayoutOptions = computed<SelectOption[]>(() => [
+  { value: 'side', label: t('explore.compare.layoutSide') },
+  { value: 'stack', label: t('explore.compare.layoutStack') },
+  { value: 'overlay', label: t('explore.compare.layoutOverlay') },
+]);
+const plotDisplayOptions = computed<SelectOption[]>(() => [
+  { value: 'off', label: t('explore.compare.plotOff') },
+  { value: 'spectrum', label: t('explore.compare.plotSpectrum') },
+  { value: 'area', label: t('explore.compare.plotArea') },
+  { value: 'vowels', label: t('explore.compare.plotVowels') },
+]);
+const topicOptions = computed<SelectOption<number>[]>(() =>
+  EXPLORE_CASES.map((item, index) => ({
+    value: index,
+    label: item.chip,
+  })),
+);
 
 const activeCaseIndex = ref(0);
 const activeCase = computed(() => EXPLORE_CASES[activeCaseIndex.value] ?? EXPLORE_CASES[0]);
@@ -171,7 +174,7 @@ const audio = useExploreAudio({
 });
 
 const contrastLabel = computed(() =>
-  contrastIpa.value ? `音 B · [${contrastIpa.value}]` : activeCase.value.labelB,
+  contrastIpa.value ? t('explore.compare.sideBLabel', { ipa: contrastIpa.value }) : activeCase.value.labelB,
 );
 const sourceReference = computed(() =>
   sourceSound.value ? '' : referenceSamples.value.a,
@@ -331,7 +334,7 @@ defineExpose({
     <div class="p-head ecs-head">
       <div class="ecs-head-left">
         <CustomSelect
-          aria-label="选择对比专题"
+          :aria-label="t('explore.compare.topicSelectAria')"
           :model-value="activeCaseIndex"
           :options="topicOptions"
           size="sm"
@@ -343,34 +346,34 @@ defineExpose({
         <CustomSelect
           v-model="plotDisplayMode"
           size="sm"
-          aria-label="声学图模式"
+          :aria-label="t('explore.compare.plotSelectAria')"
           :options="plotDisplayOptions"
         />
         <CustomSelect
           v-model="compareLayout"
           size="sm"
-          aria-label="对比排版方式"
+          :aria-label="t('explore.compare.layoutSelectAria')"
           :options="compareLayoutOptions"
         />
         <button type="button" class="btn sm" @click="openExploreCardStudio">
           <IconSvg name="card" :size="13" />
-          <span>生成对比发音卡</span>
+          <span>{{ t('explore.compare.genCardBtn') }}</span>
         </button>
         <button type="button" class="btn sm primary" @click="sendCurrentToSynthesis">
           <IconSvg name="send" :size="13" />
-          <span>带入语音合成</span>
+          <span>{{ t('explore.compare.sendSynthBtn') }}</span>
         </button>
       </div>
     </div>
 
     <div class="ecs-fill-bar">
-      <div class="seg control-seg sm" role="group" aria-label="从左侧文章填入对比槽位">
+      <div class="seg control-seg sm" role="group" :aria-label="t('explore.compare.fillSlotGroupAria')">
         <button
           type="button"
           :class="{ active: activeFillSlot === 'A' }"
           @click="emit('update:active-fill-slot', 'A')"
         >
-          <span>填入音 A</span>
+          <span>{{ t('explore.compare.fillSlotA') }}</span>
           <span v-if="sourceSound" class="ipa ecs-slot-tag">[{{ sourceSound.ipa }}]</span>
         </button>
         <button
@@ -378,18 +381,18 @@ defineExpose({
           :class="{ active: activeFillSlot === 'B' }"
           @click="emit('update:active-fill-slot', 'B')"
         >
-          <span>填入音 B</span>
+          <span>{{ t('explore.compare.fillSlotB') }}</span>
           <span v-if="contrastIpa" class="ipa ecs-slot-tag">[{{ contrastIpa }}]</span>
         </button>
       </div>
-      <span class="muted ecs-fill-hint">点击左侧文章音标直接填入当前槽位，或右键指定 A / B</span>
+      <span class="muted ecs-fill-hint">{{ t('explore.compare.fillHint') }}</span>
       <button
         v-if="sourceSound || contrastIpa"
         type="button"
         class="btn xs"
         @click="selectExploreCase(activeCaseIndex)"
       >
-        恢复预设专题
+        {{ t('explore.compare.restorePresetBtn') }}
       </button>
     </div>
 
@@ -399,15 +402,15 @@ defineExpose({
           <div class="ecs-dual-head">
             <div class="seg control-seg sm">
               <button type="button" :class="{ active: overlayListenSide === 'A' }" @click="overlayListenSide = 'A'">
-                听音 A（实线）· {{ sourceSound ? `[${sourceSound.ipa}]` : activeCase.labelA }}
+                {{ t('explore.compare.listenSideA', { label: sourceSound ? `[${sourceSound.ipa}]` : activeCase.labelA }) }}
               </button>
               <button type="button" :class="{ active: overlayListenSide === 'B' }" @click="overlayListenSide = 'B'">
-                听音 B（虚线）· {{ contrastLabel }}
+                {{ t('explore.compare.listenSideB', { label: contrastLabel }) }}
               </button>
             </div>
             <label class="ecs-head-chk">
               <input v-model="overlayShowHead" type="checkbox">
-              <span>头部外廓</span>
+              <span>{{ t('explore.compare.showHeadLabel') }}</span>
             </label>
           </div>
           <div class="ecs-overlay-plane">
@@ -451,7 +454,7 @@ defineExpose({
       <div v-else class="ecs-dual-grid" :class="{ 'is-stack': compareLayout === 'stack' }">
         <div class="ecs-dual-card">
           <div class="ecs-dual-head">
-            <strong>{{ sourceSound ? `音 A · [${sourceSound.ipa}]` : activeCase.labelA }}</strong>
+            <strong>{{ sourceSound ? t('explore.compare.sideALabel', { ipa: sourceSound.ipa }) : activeCase.labelA }}</strong>
             <span class="mono muted">F1 {{ metricsA.f1_hz }} · F2 {{ metricsA.f2_hz }} Hz</span>
           </div>
           <div class="ecs-plane-fill">
@@ -506,14 +509,14 @@ defineExpose({
 
     <div class="ecs-island">
       <div class="ecs-island-row">
-        <button type="button" class="btn sm primary" @click="audio.auditionSide('A')">试听音 A</button>
-        <button type="button" class="btn sm primary" @click="audio.auditionSide('B')">试听音 B</button>
-        <button type="button" class="btn sm" @click="audio.auditionSequentialAb()">A → B 交替试听</button>
-        <button v-if="showPhonationDemo" type="button" class="btn sm" @click="audio.auditionCreakyDemo()">听嘎裂 [a̰]</button>
+        <button type="button" class="btn sm primary" @click="audio.auditionSide('A')">{{ t('explore.compare.playSideA') }}</button>
+        <button type="button" class="btn sm primary" @click="audio.auditionSide('B')">{{ t('explore.compare.playSideB') }}</button>
+        <button type="button" class="btn sm" @click="audio.auditionSequentialAb()">{{ t('explore.compare.playAbSeq') }}</button>
+        <button v-if="showPhonationDemo" type="button" class="btn sm" @click="audio.auditionCreakyDemo()">{{ t('explore.compare.playCreakyDemo') }}</button>
         <span class="muted ecs-tip">{{ audio.voiceReadout.value || activeCase.tip }}</span>
       </div>
       <CompactSlider
-        label="A → B 构音平滑过渡"
+        :label="t('explore.compare.morphSliderLabel')"
         :model-value="morphPct"
         :min="0"
         :max="100"

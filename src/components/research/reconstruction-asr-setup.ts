@@ -6,6 +6,7 @@ import {
   type WhisperInstallStatus,
   type WhisperModelId,
 } from '@/data/whisper-models';
+import { t } from '@/i18n';
 
 async function fetchInstallStatus(
   method: 'GET' | 'POST',
@@ -24,11 +25,11 @@ async function fetchInstallStatus(
     { signal: cancel, timeoutMs: 8000, action },
   );
   if (!res.ok) {
-    throw new Error(res.error.hint || '无法连接本地语音识别服务，请检查本地引擎是否已启动');
+    throw new Error(res.error.hint || t('research.recon.asr.errConnect'));
   }
   const data = res.value;
   if (!Array.isArray(data.models) || !['ready', 'missing', 'installing', 'failed'].includes(data.state)) {
-    throw new Error('无法连接本地语音识别服务，请检查本地引擎是否已启动');
+    throw new Error(t('research.recon.asr.errConnect'));
   }
   return data;
 }
@@ -66,13 +67,13 @@ export function useLocalAsrSetup(
       status.value = next;
       if (method === 'POST' && action !== 'remove') selectModel(next.model);
       if (action === 'remove') {
-        message.value = '已移除本地 SenseVoice-Small 模型缓存';
+        message.value = t('research.recon.asr.removedCache');
       } else if (next.state === 'ready') {
-        message.value = wasInstalling ? 'SenseVoice-Small 已安装就绪，可以点击自动转文字' : '';
+        message.value = wasInstalling ? t('research.recon.asr.readyAfterInstall') : '';
       } else if (next.state === 'installing') {
-        message.value = next.hint ?? '正在下载 SenseVoice-Small…';
+        message.value = next.hint ?? t('research.recon.asr.downloading');
       } else if (next.state === 'failed') {
-        message.value = next.hint ?? 'SenseVoice-Small 下载未完成，请重试';
+        message.value = next.hint ?? t('research.recon.asr.incomplete');
       } else {
         message.value = next.models.length ? '' : (next.hint ?? '');
       }
@@ -84,7 +85,7 @@ export function useLocalAsrSetup(
       message.value =
         error instanceof Error && method === 'POST'
           ? error.message
-          : '无法查询本地语音转文字服务状态，请检查本地引擎后重试';
+          : t('research.recon.asr.errStatus');
       if (status.value?.installing_model || status.value?.state === 'installing') {
         poll = setTimeout(() => void update('GET', targetModel), 2500);
       }

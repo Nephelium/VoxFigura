@@ -144,7 +144,7 @@
       <img class="icon" src="app-icon.png" alt="VoxFigura" />
       <div>
         <div class="title">VoxFigura</div>
-        <div class="subtitle">物理声道驱动的语音实验、标注与声乐编曲平台</div>
+        <div id="subtitle" class="subtitle">物理声道驱动的语音实验、标注与声乐编曲平台</div>
       </div>
     </div>
     <div id="bar" class="bar"><div class="bar-fill"></div></div>
@@ -153,6 +153,112 @@
   </main>
   <script>
     (function() {
+      var I18N = {
+        'zh-CN': {
+          title: 'VoxFigura · 正在启动',
+          subtitle: '物理声道驱动的语音实验、标注与声乐编曲平台',
+          initialStatus: '正在准备本地声道运行环境…',
+          hint: '首次启动需自动解压模型与运行时，大约需要数秒，后续启动将直接复用缓存。',
+          errorHint: '请关闭窗口后重试；若提示端口占用或重复启动，请先关闭已运行的 VoxFigura 实例。',
+          minTitle: '最小化',
+          minAria: '最小化窗口',
+          closeTitle: '关闭',
+          closeAria: '关闭窗口',
+          font: '"Noto Serif SC", "SimSun", "Microsoft YaHei", serif',
+          messages: {}
+        },
+        'en': {
+          title: 'VoxFigura · Starting',
+          subtitle: 'Articulatory Vocal Tract Studio for Phonetics, Annotation & Vocal Arrangement',
+          initialStatus: 'Preparing local vocal tract runtime…',
+          hint: 'First launch unpacks local models and runtime automatically (a few seconds). Subsequent launches reuse the cache.',
+          errorHint: 'Please close this window and retry. If a port conflict or duplicate instance is reported, close any running VoxFigura window first.',
+          minTitle: 'Minimize',
+          minAria: 'Minimize window',
+          closeTitle: 'Close',
+          closeAria: 'Close window',
+          font: '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif',
+          messages: {
+            '首次启动，正在校验并解压本地声道运行环境与模型…': 'First launch: verifying and unpacking local vocal tract runtime and models…',
+            '正在启动本地物理声道与神经推理引擎…': 'Starting local physical vocal tract & neural inference engine…',
+            '检测到同版本的 VoxFigura 实例正在运行，请切换回已有窗口或关闭后再重新启动。': 'Another VoxFigura instance of the same edition is already running. Switch to the existing window or close it before restarting.',
+            '本地引擎启动超时（60 秒），请关闭后重试或检查本机安全软件拦截。': 'Local engine startup timed out (60 s). Close and retry, or check if security software blocked the process.',
+            '本地引擎启动失败或端口被占用，请检查是否已有 VoxFigura 实例正在运行。': 'Local engine failed to start or the port is in use. Check whether another VoxFigura instance is already running.'
+          }
+        },
+        'ja': {
+          title: 'VoxFigura · 起動中',
+          subtitle: '物理声道駆動の音声実験・アノテーション・ボーカル編曲プラットフォーム',
+          initialStatus: 'ローカル声道ランタイム環境を準備しています…',
+          hint: '初回起動時はモデルとランタイムを自動展開するため数秒かかります。次回以降はキャッシュを再利用します。',
+          errorHint: 'ウィンドウを閉じて再試行してください。ポート競合や重複起動が表示される場合は、起動中の VoxFigura を先に終了してください。',
+          minTitle: '最小化',
+          minAria: 'ウィンドウを最小化',
+          closeTitle: '閉じる',
+          closeAria: 'ウィンドウを閉じる',
+          font: '"Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif',
+          messages: {
+            '首次启动，正在校验并解压本地声道运行环境与模型…': '初回起動のため、ローカル声道ランタイムとモデルを検証・展開しています…',
+            '正在启动本地物理声道与神经推理引擎…': 'ローカル物理声道・ニューラル推論エンジンを起動しています…',
+            '检测到同版本的 VoxFigura 实例正在运行，请切换回已有窗口或关闭后再重新启动。': '同じエディションの VoxFigura がすでに起動しています。既存のウィンドウに切り替えるか、終了してから再起動してください。',
+            '本地引擎启动超时（60 秒），请关闭后重试或检查本机安全软件拦截。': 'ローカルエンジンの起動がタイムアウトしました（60秒）。閉じて再試行するか、セキュリティソフトの制限を確認してください。',
+            '本地引擎启动失败或端口被占用，请检查是否已有 VoxFigura 实例正在运行。': 'ローカルエンジンの起動に失敗したか、ポートが使用中です。別の VoxFigura が起動していないか確認してください。'
+          }
+        }
+      };
+
+      function normalizeLocale(raw) {
+        if (!raw || typeof raw !== 'string') return 'zh-CN';
+        var lower = raw.trim().toLowerCase();
+        if (lower === 'en' || lower.indexOf('en-') === 0) return 'en';
+        if (lower === 'ja' || lower.indexOf('ja-') === 0) return 'ja';
+        return 'zh-CN';
+      }
+
+      var currentLocale = 'zh-CN';
+      var lastRawMessage = null;
+      var lastIsError = false;
+
+      function translateMessage(text) {
+        var pack = I18N[currentLocale] || I18N['zh-CN'];
+        if (pack.messages && Object.prototype.hasOwnProperty.call(pack.messages, text)) {
+          return pack.messages[text];
+        }
+        return text;
+      }
+
+      function applyLocale(rawLocale) {
+        currentLocale = normalizeLocale(rawLocale);
+        var pack = I18N[currentLocale] || I18N['zh-CN'];
+        document.documentElement.lang = currentLocale;
+        document.title = pack.title;
+        document.documentElement.style.fontFamily = pack.font;
+        document.body.style.fontFamily = pack.font;
+        var subtitleEl = document.getElementById('subtitle');
+        if (subtitleEl) subtitleEl.textContent = pack.subtitle;
+        var minBtnEl = document.getElementById('btn-min');
+        if (minBtnEl) { minBtnEl.title = pack.minTitle; minBtnEl.setAttribute('aria-label', pack.minAria); }
+        var closeBtnEl = document.getElementById('btn-close');
+        if (closeBtnEl) { closeBtnEl.title = pack.closeTitle; closeBtnEl.setAttribute('aria-label', pack.closeAria); }
+        var hintEl = document.getElementById('hint');
+        if (hintEl) hintEl.textContent = lastIsError ? pack.errorHint : pack.hint;
+        var statusEl = document.getElementById('status');
+        if (statusEl) {
+          statusEl.textContent = lastRawMessage === null ? pack.initialStatus : translateMessage(lastRawMessage);
+        }
+      }
+
+      function detectInitialLocale() {
+        try {
+          var q = new URLSearchParams(window.location.search).get('lang');
+          if (q) return normalizeLocale(q);
+        } catch (e) {}
+        if (typeof window.__vfLocale === 'string' && window.__vfLocale) {
+          return normalizeLocale(window.__vfLocale);
+        }
+        return normalizeLocale(navigator.language || 'zh-CN');
+      }
+
       function invokeWindow(cmd) {
         if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
           window.__TAURI_INTERNALS__.invoke('plugin:window|' + cmd).catch(function() {});
@@ -162,28 +268,40 @@
       var closeBtn = document.getElementById('btn-close');
       if (minBtn) minBtn.addEventListener('click', function() { invokeWindow('minimize'); });
       if (closeBtn) closeBtn.addEventListener('click', function() { invokeWindow('close'); });
-    })();
-    window.__vfSetStatus = function(text) {
-      var el = document.getElementById('status');
-      if (el) { el.className = 'status'; el.textContent = text; }
-    };
-    window.__vfSetError = function(text) {
-      var el = document.getElementById('status');
-      var bar = document.getElementById('bar');
-      var hint = document.getElementById('hint');
-      if (bar) bar.style.display = 'none';
-      if (hint) hint.textContent = '请关闭窗口后重试；若提示端口占用或重复启动，请先关闭已运行的 VoxFigura 实例。';
-      if (el) { el.className = 'status error'; el.textContent = text; }
-    };
-    if (Array.isArray(window.__vfPending)) {
-      var pending = window.__vfPending.splice(0, window.__vfPending.length);
-      for (var i = 0; i < pending.length; i++) {
-        var item = pending[i];
-        if (Array.isArray(item) && typeof window[item[0]] === 'function') {
-          window[item[0]](item[1]);
+
+      window.__vfSetLocale = function(locale) {
+        applyLocale(locale);
+      };
+      window.__vfSetStatus = function(text) {
+        lastRawMessage = text;
+        lastIsError = false;
+        var el = document.getElementById('status');
+        if (el) { el.className = 'status'; el.textContent = translateMessage(text); }
+      };
+      window.__vfSetError = function(text) {
+        lastRawMessage = text;
+        lastIsError = true;
+        var pack = I18N[currentLocale] || I18N['zh-CN'];
+        var el = document.getElementById('status');
+        var bar = document.getElementById('bar');
+        var hint = document.getElementById('hint');
+        if (bar) bar.style.display = 'none';
+        if (hint) hint.textContent = pack.errorHint;
+        if (el) { el.className = 'status error'; el.textContent = translateMessage(text); }
+      };
+
+      applyLocale(detectInitialLocale());
+
+      if (Array.isArray(window.__vfPending)) {
+        var pending = window.__vfPending.splice(0, window.__vfPending.length);
+        for (var i = 0; i < pending.length; i++) {
+          var item = pending[i];
+          if (Array.isArray(item) && typeof window[item[0]] === 'function') {
+            window[item[0]](item[1]);
+          }
         }
       }
-    }
+    })();
   </script>
 </body>
 </html>

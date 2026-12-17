@@ -20,6 +20,7 @@ import {
   sliceSortedBySampleRange,
   type HorizontalRenderWindow,
 } from './piano-roll-window';
+import { useI18n } from '@/i18n';
 
 export type PianoKeyLabelMode = 'note' | 'jianpu' | 'hz';
 
@@ -171,11 +172,12 @@ const maxMidi = computed(() => {
 
 const keys = computed(() => Array.from({ length: maxMidi.value - minMidi.value + 1 }, (_, i) => maxMidi.value - i));
 
-const keyModes: ReadonlyArray<{ id: PianoKeyLabelMode; short: string; title: string }> = [
-  { id: 'note', short: '音名', title: '音名刻度 (C4, D4, E4…)' },
-  { id: 'jianpu', short: '简谱', title: '首调简谱刻度 (按当前记谱法与主音换算)' },
-  { id: 'hz', short: '频率', title: '十二平均律精确频率 (Hz)' },
-];
+const { t } = useI18n();
+const keyModes = computed<ReadonlyArray<{ id: PianoKeyLabelMode; short: string; title: string }>>(() => [
+  { id: 'note', short: t('studio.roll.keyMode.note.short'), title: t('studio.roll.keyMode.note.title') },
+  { id: 'jianpu', short: t('studio.roll.keyMode.jianpu.short'), title: t('studio.roll.keyMode.jianpu.title') },
+  { id: 'hz', short: t('studio.roll.keyMode.hz.short'), title: t('studio.roll.keyMode.hz.title') },
+]);
 
 const rowH = computed(() => Math.max(14, Math.min(42, Math.round(props.rowHeight || 24))));
 const bodyHeight = computed(() => keys.value.length * rowH.value);
@@ -546,7 +548,25 @@ function keyDisplayLabel(midi: number): string {
 }
 
 function keyTooltip(midi: number): string {
-  return `${noteName(midi)} · 简谱 ${jianpuKeyLabel(midi, props.tonic, props.notation)} (1=${props.tonic}) · ${midiHz(midi).toFixed(1)} Hz`;
+  return t('studio.roll.keyTooltip', {
+    note: noteName(midi),
+    jianpu: jianpuKeyLabel(midi, props.tonic, props.notation),
+    tonic: props.tonic,
+    hz: midiHz(midi).toFixed(1),
+  });
+}
+
+function noteTitle(note: RollNote): string {
+  return t('studio.roll.noteTitle', {
+    head: note.breath ? t('studio.roll.noteBreath') : (note.char || t('studio.roll.noteInst')),
+    tremolo: note.tremolo ? t('studio.roll.noteTremoloSuffix') : '',
+    note: noteName(note.midi),
+    jianpu: jianpuKeyLabel(note.midi, props.tonic, props.notation),
+    hz: midiHz(note.midi).toFixed(1),
+    sec: (note.startSmp / SAMPLE_RATE_HZ).toFixed(3),
+    selected: noteInRange(note, rollRange.value) ? t('studio.roll.noteSelectedSuffix') : '',
+    dbl: !props.locked && note.eventId ? t('studio.roll.noteDblEditSuffix') : '',
+  });
 }
 
 const referencePath = computed(() => {
@@ -1257,7 +1277,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 </script>
 
 <template>
-  <div ref="scroller" class="piano-scroll" :class="{ compact: rowH < 19, 'hz-mode': keyLabelMode === 'hz' }" aria-label="钢琴卷帘" tabindex="0" @wheel="zoomAt" @scroll.passive="scheduleScrollSync">
+  <div ref="scroller" class="piano-scroll" :class="{ compact: rowH < 19, 'hz-mode': keyLabelMode === 'hz' }" :aria-label="t('studio.roll.aria')" tabindex="0" @wheel="zoomAt" @scroll.passive="scheduleScrollSync">
     <div
       class="piano-layout"
       :class="{ 'expressive-grid': !!gridBeats || eventTrack, 'note-pencil': pencil }"
@@ -1274,8 +1294,8 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
     >
       <div class="piano-corner">
         <div ref="cornerTools" class="corner-tools">
-          <div class="corner-caption">琴键 · 小节</div>
-          <div class="key-mode-pills seg control-seg xs" role="group" aria-label="琴键刻度切换">
+          <div class="corner-caption">{{ t('studio.roll.cornerCaption') }}</div>
+          <div class="key-mode-pills seg control-seg xs" role="group" :aria-label="t('studio.roll.keyModeAria')">
             <button
               v-for="mode in keyModes"
               :key="mode.id"
@@ -1294,8 +1314,8 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 
       <div
         class="piano-ruler"
-        :aria-label="`时间标尺，每小节 ${beatsPerMeasure} 拍`"
-        title="点击跳播，横向拖动选段"
+        :aria-label="t('studio.roll.rulerAria', { beats: beatsPerMeasure })"
+        :title="t('studio.roll.rulerTitle')"
         @pointerdown="beginRange"
         @pointermove="movePitchGesture"
         @pointerup="releasePitchGesture"
@@ -1304,7 +1324,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
       >
         <i v-for="(beat, index) in visibleExpressiveBeats" :key="beat.x + ':' + index" class="tempo-beat" :class="{ measure: beat.measure }" :style="{ left: beat.x + 'px' }" />
         <span v-for="m in visibleMeasureLabels" :key="m.index" :style="{ left: m.left + 'px' }">{{ m.index + 1 }}</span>
-        <div v-if="lyricTimes?.length" class="sung-tier" aria-label="实际演唱字界" @pointerdown.stop @click.stop>
+        <div v-if="lyricTimes?.length" class="sung-tier" :aria-label="t('studio.roll.sungTierAria')" @pointerdown.stop @click.stop>
           <div
             v-for="word in visibleLyricTimes"
             :key="word.id"
@@ -1312,15 +1332,15 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :class="{ 'is-clickable': Boolean(word.rowId), 'has-phonation': Boolean(word.phonationBadge), 'is-missing': Boolean(word.missing) }"
             :style="{ left: x(word.start) + 'px', width: Math.max(1, x(word.end - word.start)) + 'px' }"
             :title="word.missing
-              ? `「${word.text}」缺少读音 · 点击打开补音助手`
-              : (word.rowId ? `演唱字界 · ${word.text} · 点击微调发声态` : `演唱字界 · ${word.text}`)"
+              ? t('studio.roll.sungMissingTitle', { text: word.text })
+              : (word.rowId ? t('studio.roll.sungClickTitle', { text: word.text }) : t('studio.roll.sungPlainTitle', { text: word.text }))"
             @click.stop="word.rowId && (word.missing ? emit('missingIpa', word.rowId) : emit('phonationControls', word.rowId, $event.currentTarget as HTMLElement))"
           >
             <span class="sung-word-text">{{ word.text }}</span>
             <span v-if="word.phonationBadge" class="phonation-badge" translate="no">{{ word.phonationBadge }}</span>
           </div>
         </div>
-        <div v-if="phones?.length" class="phone-tier" aria-label="音素" @pointerdown.stop @click.stop>
+        <div v-if="phones?.length" class="phone-tier" :aria-label="t('studio.roll.phoneTierAria')" @pointerdown.stop @click.stop>
           <div
             v-for="phone in visiblePhones"
             :key="phone.rowId + ':' + phone.index"
@@ -1328,10 +1348,10 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :class="{ 'is-missing': Boolean(phone.missing), 'is-silent': Boolean(phone.silent) }"
             :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
             :title="phone.missing
-              ? '缺少读音 · 点击打开补音助手（同音字替换或直接输入 IPA）'
+              ? t('studio.roll.phoneMissingTitle')
               : phone.silent
-                ? '静音占位（已消音） · 可在「音素批处理」中一键恢复原音标'
-                : (locked ? phone.ipa : `${phone.ipa} · 单击微调发声态 · 双击修改音素`)"
+                ? t('studio.roll.phoneSilentTitle')
+                : (locked ? phone.ipa : t('studio.roll.phoneEditTitle', { ipa: phone.ipa }))"
             translate="no"
             @click.stop="phone.missing ? emit('missingIpa', phone.rowId) : emit('phonationControls', phone.rowId, $event.currentTarget as HTMLElement)"
             @dblclick.stop.prevent="phone.missing ? emit('missingIpa', phone.rowId) : (!phone.silent && beginPhoneEdit(phone))"
@@ -1342,7 +1362,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             v-model="phoneEdit.ipa"
             type="text"
             class="inp ipa roll-inline-phone"
-            aria-label="编辑音素 IPA"
+            :aria-label="t('studio.roll.phoneEditAria')"
             placeholder="IPA"
             translate="no"
             :style="{
@@ -1360,7 +1380,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :key="'boundary:' + phone.rowId + ':' + phone.index"
             class="phone-boundary"
             type="button"
-            :aria-label="'音素边界 ' + phone.ipa"
+            :aria-label="t('studio.roll.phoneBoundaryAria', { ipa: phone.ipa })"
             :style="{ left: x(phoneDrag?.rowId === phone.rowId && phoneDrag.index === phone.index ? phoneDrag.sample : phone.startSmp) + 'px' }"
             @pointerdown.stop="movePhoneBoundary($event, phone)"
             @pointermove="movePhoneBoundary($event, phone)"
@@ -1476,7 +1496,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           :height="bodyHeight"
           :viewBox="`${renderWindowPx.left} 0 ${renderWindowWidth} ${bodyHeight}`"
           role="img"
-          aria-label="原音频 F0 参考曲线"
+          :aria-label="t('studio.roll.refF0Aria')"
         >
           <path :d="referencePath" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="4 3" />
         </svg>
@@ -1485,7 +1505,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           :key="rest.startSmp"
           class="piano-rest"
           :style="{ left: x(rest.startSmp) + 'px', width: Math.max(1, x(rest.endSmp - rest.startSmp)) + 'px' }"
-          title="休止"
+          :title="t('studio.roll.restTitle')"
         />
         <button
           v-for="note in visibleNotes"
@@ -1505,8 +1525,8 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           :data-midi="note.midi"
           :data-arranger-syllable-target="note.instrumental ? undefined : ''"
           :tabindex="pitchTool === 'notes' || (pitchTool === 'range' && noteInRange(note, selectedRange)) ? undefined : -1"
-          :aria-description="noteInRange(note, rollRange) ? '已选中，上下拖动或按方向键可整体移调' : undefined"
-          :title="`${note.breath ? '换气 (br)' : (note.char || '器乐')}${note.tremolo ? ' · 轮指' : ''} · ${noteName(note.midi)} (${jianpuKeyLabel(note.midi, tonic, notation)}) · ${midiHz(note.midi).toFixed(1)} Hz · ${(note.startSmp / SAMPLE_RATE_HZ).toFixed(3)} 秒${noteInRange(note, rollRange) ? ' · 已选中' : ''}${!locked && note.eventId ? ' · 双击改词' : ''}`"
+          :aria-description="noteInRange(note, rollRange) ? t('studio.roll.rangeSelectedDesc') : undefined"
+          :title="noteTitle(note)"
           :style="{
             left: x(currentDrag(note)?.eventStart ?? note.startSmp) + 'px',
             top: y(displayedMidi(note)) + (rowH < 18 ? 1.5 : 2.5) + 'px',
@@ -1527,7 +1547,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
         >
           <span v-if="note.eventId" class="note-start" aria-hidden="true" />
           <span class="note-label">{{ note.noteIndex > 0 ? '-' : (note.char || (rowH >= 20 ? noteName(displayedMidi(note)) : '')) }}</span>
-          <span v-if="note.tremolo" class="note-tremolo-tag" aria-label="轮指">轮</span>
+          <span v-if="note.tremolo" class="note-tremolo-tag" :aria-label="t('studio.roll.tremoloAria')">{{ t('studio.roll.tremoloShort') }}</span>
           <span class="note-vel-bar" aria-hidden="true" />
           <span class="note-end" aria-hidden="true" />
         </button>
@@ -1537,8 +1557,8 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           v-model="noteEdit.text"
           type="text"
           class="inp roll-inline-note"
-          aria-label="编辑音符歌词"
-          placeholder="字 / - / br / [IPA]"
+          :aria-label="t('studio.roll.noteEditAria')"
+          :placeholder="t('studio.roll.noteEditPlaceholder')"
           :style="{
             left: x(noteEdit.startSmp) + 'px',
             top: y(noteEdit.midi) + (rowH < 18 ? 1.5 : 2.5) + 'px',
@@ -1559,7 +1579,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           :height="bodyHeight"
           :viewBox="`${renderWindowPx.left} 0 ${renderWindowWidth} ${bodyHeight}`"
           role="img"
-          :aria-label="synthF0Kind === 'actual' ? '合成人声实际 50 Hz F0 曲线' : 'qTA 预览基频曲线'"
+          :aria-label="synthF0Kind === 'actual' ? t('studio.roll.actualF0Aria') : t('studio.roll.previewF0Aria')"
         >
           <path class="f0-halo" :d="synthF0Path" fill="none" stroke-linecap="round" stroke-linejoin="round" />
           <path class="f0-stroke" :d="synthF0Path" fill="none" stroke-linecap="round" stroke-linejoin="round" />

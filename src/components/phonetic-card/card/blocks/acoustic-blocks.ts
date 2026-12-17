@@ -32,6 +32,7 @@ import {
   fitTextEllipsis,
   roundRectPath,
 } from '../draw-primitives';
+import { t } from '@/i18n';
 
 export type RasterCardImage = HTMLImageElement | HTMLCanvasElement;
 export type SubPaneDirection = 'auto' | 'row' | 'col';
@@ -267,7 +268,7 @@ export function paintGlottisModelIntoRect(
 export function drawGlottisModelBlock(b: AcousticBlockContext): void {
   const { ctx, box, theme, u, fontFamily, textScale, glottis } = b;
   const badge = `F0 ${Math.round(glottis.f0_hz)}Hz · ${Math.round(glottis.pr_pa)}Pa`;
-  const inner = drawModuleShell(ctx, box, '声门与声带模型', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.glottisTitle'), badge, theme, u, fontFamily, textScale);
 
   ctx.save();
   roundRectPath(ctx, inner.x, inner.y, inner.w, inner.h, Math.max(4, 6 * u));
@@ -285,9 +286,9 @@ export function drawGlottisModelBlock(b: AcousticBlockContext): void {
 export function drawTractProfileBlock(b: AcousticBlockContext): { a: CardBox; b?: CardBox } {
   const { ctx, box, theme, u, fontFamily, textScale, compare } = b;
   const badge = compare
-    ? 'A / B 对照'
+    ? t('card.canvas.tractCompareBadge')
     : `F1 ${b.metricsA.f1_hz} · F2 ${b.metricsA.f2_hz} Hz`;
-  const inner = drawModuleShell(ctx, box, compare ? '声道双音构型对照' : '声道几何剖面', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, compare ? t('card.canvas.tractCompareTitle') : t('card.canvas.tractSingleTitle'), badge, theme, u, fontFamily, textScale);
 
   const stacked = compare && inner.w / Math.max(1, inner.h) < 0.85;
   const gap = 8 * u;
@@ -355,7 +356,7 @@ export function drawTractProfileBlock(b: AcousticBlockContext): { a: CardBox; b?
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const cleanName = name.replace(/^音\s*[AB]\s*[·：:]?\s*/u, '').trim();
-      const headLbl = fitTextEllipsis(ctx, `${role} · ${cleanName || '构型'}`, slot.w * 0.56);
+      const headLbl = fitTextEllipsis(ctx, `${role} · ${cleanName || t('card.canvas.poseFallback')}`, slot.w * 0.56);
       ctx.fillText(headLbl, slot.x + 8 * u, slot.y + subHead / 2);
       if (ipa) {
         ctx.font = `${Math.max(10.5, 12.5 * u * textScale)}px ${IPA_TYPEFACE}`;
@@ -374,9 +375,9 @@ export function drawTractProfileBlock(b: AcousticBlockContext): { a: CardBox; b?
       ctx.fillStyle = theme.muted;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('上', cx, cy - stepY);
-      ctx.fillText('后—前', cx, cy);
-      ctx.fillText('下', cx, cy + stepY);
+      ctx.fillText(t('card.canvas.compassUp'), cx, cy - stepY);
+      ctx.fillText(t('card.canvas.compassBackFront'), cx, cy);
+      ctx.fillText(t('card.canvas.compassDown'), cx, cy + stepY);
     }
     ctx.restore();
   };
@@ -409,11 +410,13 @@ export function drawTractProfileBlock(b: AcousticBlockContext): { a: CardBox; b?
 export function drawCrossLipBlock(b: AcousticBlockContext): void {
   const { ctx, box, theme, u, fontFamily, textScale, snapshotA, paramsA, extrasA } = b;
   const lipData = buildPtbLipFrontData(snapshotA, paramsA);
-  const nasalLabel = lipData.nasalOpen ? `鼻腔连通 ${lipData.portAreaCm2.toFixed(2)} cm²` : '软腭闭塞';
+  const nasalLabel = lipData.nasalOpen
+    ? t('card.canvas.nasalOpen', { area: lipData.portAreaCm2.toFixed(2) })
+    : t('card.canvas.velumClosed');
   const inner = drawModuleShell(
     ctx,
     box,
-    '横截面 & 正面唇形',
+    t('card.canvas.crossLipTitle'),
     snapshotA ? nasalLabel : '',
     theme,
     u,
@@ -467,7 +470,7 @@ export function drawCrossLipBlock(b: AcousticBlockContext): void {
   const lcy = lipBox.y + lipBox.h * 0.45;
   if (!lipData.isRealMesh) {
     ctx.font = `${capFs}px ${fontFamily}`;
-    ctx.fillText('暂无唇形网格', lcx, lcy, lipBox.w * 0.9);
+    ctx.fillText(t('card.canvas.noLipMesh'), lcx, lcy, lipBox.w * 0.9);
     return;
   }
   ctx.save();
@@ -504,7 +507,7 @@ export function drawCrossLipBlock(b: AcousticBlockContext): void {
   ctx.fillStyle = theme.muted;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`唇宽 ${(snapshotA?.lip_width ?? extrasA.lip_width).toFixed(2)}×`, lcx, lipBox.y + lipBox.h - capFs, lipBox.w * 0.9);
+  ctx.fillText(t('card.canvas.lipWidth', { val: (snapshotA?.lip_width ?? extrasA.lip_width).toFixed(2) }), lcx, lipBox.y + lipBox.h - capFs, lipBox.w * 0.9);
 }
 
 interface AxisPlotSpec {
@@ -582,7 +585,7 @@ function drawPlotGrid(
 export function drawAreaFnBlock(b: AcousticBlockContext): void {
   const { ctx, box, theme, u, fontFamily, textScale, metricsA, metricsB, compare } = b;
   const badge = `Amin ${metricsA.amin_cm2.toFixed(2)} cm² · @${metricsA.amin_x_cm.toFixed(1)}cm`;
-  const inner = drawModuleShell(ctx, box, 'A(x) 声道面积函数', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.areaFnTitle'), badge, theme, u, fontFamily, textScale);
 
   const list = compare && metricsB ? [metricsA, metricsB] : [metricsA];
   const allPts = list.flatMap((m) => m.area_fn);
@@ -597,7 +600,7 @@ export function drawAreaFnBlock(b: AcousticBlockContext): void {
       yDomain: [ymax, 0],
       xTicks: [0, Math.round(xmax / 2), xmax],
       yTicks: [0, Math.round(ymax / 2), ymax],
-      xUnitLabel: 'cm (声门→唇)',
+      xUnitLabel: t('card.canvas.areaFnXUnit'),
       yUnitLabel: 'cm²',
     },
     theme,
@@ -674,7 +677,7 @@ export function drawTransferFnBlock(b: AcousticBlockContext): void {
     compare && metricsB
       ? `A ${metricsA.f1_hz}/${metricsA.f2_hz} · B ${metricsB.f1_hz}/${metricsB.f2_hz} Hz`
       : `F1 ${metricsA.f1_hz} · F2 ${metricsA.f2_hz} · F3 ${metricsA.f3_hz}`;
-  const inner = drawModuleShell(ctx, box, 'H(f) 声道传递函数', fSummary, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.transferFnTitle'), fSummary, theme, u, fontFamily, textScale);
 
   const list = compare && metricsB ? [metricsA, metricsB] : [metricsA];
   const xmax = 5000;
@@ -813,7 +816,7 @@ export function drawVowelSpaceBlock(b: AcousticBlockContext): void {
   const showB = compare && isVowelOrApproximant(b.vowelSymbolB);
   const badgeMetrics = showA ? metricsA : showB ? metricsB : null;
   const badge = badgeMetrics ? `F1 ${badgeMetrics.f1_hz} · F2 ${badgeMetrics.f2_hz} Hz` : undefined;
-  const inner = drawModuleShell(ctx, box, 'F1–F2 声学元音图', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.vowelSpaceTitle'), badge, theme, u, fontFamily, textScale);
 
   const markers = [
     { metrics: showA ? metricsA : null, symbol: b.vowelSymbolA },
@@ -883,9 +886,9 @@ export function drawVowelSpaceBlock(b: AcousticBlockContext): void {
   ctx.fillStyle = theme.muted;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'bottom';
-  ctx.fillText('F1 (Hz · 对数)', plot.x, plot.y - 2.5 * u);
+  ctx.fillText(t('card.canvas.vowelF1Axis'), plot.x, plot.y - 2.5 * u);
   ctx.textAlign = 'center';
-  ctx.fillText('F2 (Hz · 前 ← 对数 → 后)', plot.x + plot.w / 2, inner.y + inner.h - 1 * u);
+  ctx.fillText(t('card.canvas.vowelF2Axis'), plot.x + plot.w / 2, inner.y + inner.h - 1 * u);
 
   // Clip plot interior
   ctx.beginPath();
@@ -1141,7 +1144,7 @@ export function drawArticMetricsBlock(b: AcousticBlockContext): void {
   const inner = drawModuleShell(
     ctx,
     box,
-    '构音与声门关键参数',
+    t('card.canvas.articMetricsTitle'),
     `F0 ${Math.round(glottis.f0_hz)} Hz · ${Math.round(glottis.pr_pa)} Pa`,
     theme,
     u,
@@ -1152,9 +1155,9 @@ export function drawArticMetricsBlock(b: AcousticBlockContext): void {
   const tileGap = 6 * u;
   const tileH = Math.min(inner.h * 0.32, 42 * u * Math.min(1.2, textScale * 0.85));
   const tiles = [
-    { k: '基频 F0', v: `${Math.round(glottis.f0_hz)} Hz` },
-    { k: '声门下压 PR', v: `${Math.round(glottis.pr_pa)} Pa` },
-    { k: '最窄面积', v: `${metricsA.amin_cm2.toFixed(2)} cm²` },
+    { k: t('card.canvas.tileF0'), v: `${Math.round(glottis.f0_hz)} Hz` },
+    { k: t('card.canvas.tilePR'), v: `${Math.round(glottis.pr_pa)} Pa` },
+    { k: t('card.canvas.tileAmin'), v: `${metricsA.amin_cm2.toFixed(2)} cm²` },
     { k: 'F1 / F2', v: `${metricsA.f1_hz}/${metricsA.f2_hz}` },
   ];
   const tileW = (inner.w - tileGap * 3) / 4;
@@ -1213,7 +1216,7 @@ export function drawArticMetricsBlock(b: AcousticBlockContext): void {
     ctx.fillStyle = theme.text;
     ctx.textAlign = 'left';
     const maxLblW = Math.max(18 * u, colW - valW - 6 * u);
-    ctx.fillText(fitTextEllipsis(ctx, meta.label, maxLblW), rx, textY);
+    ctx.fillText(fitTextEllipsis(ctx, t(`card.vtlParam.${meta.key}`, undefined, meta.label), maxLblW), rx, textY);
 
     const barY = ry + rowH * 0.7;
     const barH = Math.max(3.5, 5 * u);

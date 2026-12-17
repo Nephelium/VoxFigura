@@ -1,4 +1,5 @@
 import type { ArrangerExampleSpec } from './arranger-examples';
+import { t } from '@/i18n';
 
 /**
  * 《琵琶行》（白居易词 · 徒有琴曲 · 桃李醉春风记谱）
@@ -495,10 +496,10 @@ function joinBars(bars: readonly string[], perLine = 4): string {
 
 export const pipaXingExample: ArrangerExampleSpec = {
   id: 'pipa-xing',
-  title: '琵琶行',
+  get title() { return t('arranger.example.pipaXingTitle'); },
   badge: 'JE · E3 · 90 BPM',
-  group: '人声与伴奏示范',
-  credit: '白居易词 · 徒有琴曲 · 桃李醉春风记谱 · 默认女声 · 洞箫与琵琶同步伴奏',
+  get group() { return t('arranger.example.groupVocal'); },
+  get credit() { return t('arranger.example.pipaXingCredit'); },
   notation: 'je',
   lyrics: `浔阳江头夜送客，枫叶荻花秋瑟瑟，主人下马客在船，举酒欲饮无管弦，醉不成欢惨将别，
 别时茫茫江浸月，忽闻水上琵琶声，主人忘归客不发，寻声暗问弹者谁，琵琶声停欲语迟。
@@ -563,13 +564,13 @@ export const pipaXingExample: ArrangerExampleSpec = {
   score: joinBars(vocalBars),
   accompaniments: [
     {
-      name: '琵琶行 · 洞箫伴奏',
+      get name() { return t('arranger.example.pipaXingXiao'); },
       instrument: 'xiao',
       gain: 0.92,
       score: joinBars(xiaoBars),
     },
     {
-      name: '琵琶行 · 琵琶伴奏',
+      get name() { return t('arranger.example.pipaXingPipa'); },
       instrument: 'pipa',
       gain: 0.90,
       score: joinBars(pipaBars),

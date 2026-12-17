@@ -1,6 +1,8 @@
 # `@vocalcut/g2p` — Multilingual Text-to-IPA & Numbered-Score Parser
 
-Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialect romanization, Tokyo Japanese pitch-accent planner, and Jianpu score parser for **VoxFigura**. Runs identically in browser ES modules (respecting Vite's `BASE_URL` for subpath deployments) and Node.js / Vitest tests (with automatic filesystem fallback).
+> Part of **VoxFigura v1.1.2 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
+
+Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialect & historical Chinese romanization, Tokyo Japanese pitch-accent planner, and Jianpu score parser for **VoxFigura**. Runs identically in browser ES modules (respecting Vite's `BASE_URL` for subpath deployments) and Node.js / Vitest tests (with automatic filesystem fallback).
 
 ---
 
@@ -10,8 +12,10 @@ Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialec
 | --- | --- | --- |
 | **Mandarin Chinese** | 4 IPA mapping standards + Hanyu Pinyin, automatic erhua rules, tone sandhi, parenthetical Pinyin overrides | `state.ts`, `unt.ts`, `unt-rules.json`, `ipa-data.json`, `reading-repairs.ts` |
 | **English** | Word-to-CMUdict Arpabet lookup, syllabic IPA conversion, stressed syllable split, phrase-end & linking checks | `text-readings.ts`, `text-prosody.ts`, `text-sandhi.ts`, `public/vocal-tract/assets/cmudict.dict` |
-| **Japanese** | Kana-to-mora narrow IPA (`ɯᵝ`, `t͡ɕ`, `ŋ`, geminates), Romaji conversion, sharded lexical kanji readings, **Tokyo高低音调 (High/Low pitch accent)** contour synthesis | `kana-readings.ts`, `romaji-readings.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, `ja-mfa-v3/*`, `ja-accent-v1/*` (16 shards, 408,422 entries, 2.34 MB) |
+| **Japanese** | Kana-to-mora narrow IPA (`ɯᵝ`, `t͡ɕ`, `ŋ`, geminates), Romaji conversion, sharded lexical kanji readings, **Tokyo High/Low pitch accent** contour synthesis | `kana-readings.ts`, `romaji-readings.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, `ja-mfa-v3/*`, `ja-accent-v1/*` (16 shards, 408,422 entries, 2.34 MB) |
+| **Korean** | Hangul narrow-IPA lookup (43 phonemes aligned to M33 Seoul Corpus) and phonological assimilation rules | `korean-dictionary.ts`, `korean-g2p.ts`, `ko-mfa-v2/*` (16 shards, 55,260 entries) |
 | **Cantonese** | Simplified/Traditional character choices, longest-match polyphone word disambiguation (5→2 chars), Jyutping-to-narrow-IPA with tone contours & checked finals | `cantonese-dictionary.ts`, `multilang-g2p.ts`, `yue-jyutping-v1/{chars,words}.tsv.gz` (32,694 chars / 31,952 words) |
+| **Historical Chinese & Sinitic Dialects** | 20 diachronic reconstruction schemes (Old Chinese through Early Republican) and flagship modern Sinitic dialect lexicons (Taiwanese Hokkien, Hakka, Sichuanese, Shanghainese) | `historical-chinese-dictionary.ts`, `sinitic-dialect-dictionary.ts`, `mc-qieyun-v1/*`, `sinitic-dialects-v1/*` |
 | **Spanish** | Orthographic stress assignment, syllabification, lenition & narrow IPA transcription | `multilang-g2p.ts` (`spanishWordToNarrowIpaSyllables`, `reviewSpanishWord`) |
 | **Raw `[IPA]` & Pausing Grammar** | Mixed prose + bracketed/bare `[IPA]` tokenization, VoQS `{F ... F}` scope preservation, IPA/extIPA pause grammar (`0 ms` `.` syllable break / space / `‿` linking, `80 ms` `(.)`, `180 ms` `\|` / `(..)` / `,`, `350 ms` `‖` / `(...)` / outside `.`, timed pauses `(0.5s)` / `(250ms)` / `(1.3 sec)` up to `5000 ms`) | `text-tokens.ts` (`mixedSpeechTokens`, `splitIpaSpanTokens`, `parseExtIpaPause`, `extractChunkOnlyPause`, `IPA_SPACE_PAUSE_MS`, `IPA_SHORT_PAUSE_MS`, `IPA_MEDIUM_PAUSE_MS`, `IPA_LONG_PAUSE_MS`) |
 | **Jianpu Numbered Score** | Universal keyboard Jianpu bridge re-exported for lyrics + notation sync | `numbered-score.ts` (`readNumberedScore`) |

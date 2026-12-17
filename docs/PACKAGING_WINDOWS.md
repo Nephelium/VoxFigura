@@ -18,7 +18,7 @@
 
 | 文件组 | 来源和用途 |
 | --- | --- |
-| 网页 | 当次目标版本的 Vite 输出。保留生成的 JS/CSS、字体、词典分片（含 `cmudict.dict`、`ja-mfa-v3/*`、精简日语声调词典 `ja-accent-v1/*`、韩语词典 `ko-mfa-v2/*`、粤语词典 `yue-jyutping-v1/*`、二十套古汉语拟音 `mc-qieyun-v1/*` 与汉语方言词典 `sinitic-dialects-v1/*`）、内置示例曲目（含默认《琵琶行.mid》）、三维声道、MediaPipe、预渲染与其他正常网页资源。生产 source map 走单独内部调试流程。 |
+| 网页 | 当次目标版本的 Vite 输出。保留生成的 JS/CSS、三语应用语言块与 `vocal-tract/locales/{zh-CN,en,ja,loaders}.mjs`、字体、词典分片（含 `cmudict.dict`、`ja-mfa-v3/*`、精简日语声调词典 `ja-accent-v1/*`、韩语词典 `ko-mfa-v2/*`、粤语词典 `yue-jyutping-v1/*`、二十套古汉语拟音 `mc-qieyun-v1/*` 与汉语方言词典 `sinitic-dialects-v1/*`）、内置示例曲目（含默认《琵琶行.mid》）、三维声道、MediaPipe、预渲染与其他正常网页资源。生产 source map 走单独内部调试流程。 |
 | Node 与代理 | 固定官方 Windows x64 Node 二进制及许可。只装入本机启动器、共用代理（`proxy.mjs`）、共享配额逻辑（`hosted-quota.mjs`，不内置密钥）、便携缓存管理（`portable-cache.mjs`）、发音卡编码（`card-encoding.mjs`）、剪辑编码（`studio-encoding.mjs`）。 |
 | Python | 官方嵌入式 CPython x64 及受控的 `._pth`。只装入锁定的 wheel 闭包、按 `inputs.lock.json`（`vendor_packages` / `vendor_files`）逐文件校验拷贝的 Pillow 运行文件和原生 ABI 依赖；入包时排除 `direct_url.json` 并清理 `.dist-info/RECORD` 中对应行以防泄露本机路径。`._pth` 与启动器禁止从宿主用户 site-packages、外部虚拟环境或 `PYTHONPATH` 加载。 |
 | 声道与语音模型 | 注册表的全部 9 个 Core 2.2（M33）ONNX 文件（`Vox2Tract-Lite` M33 Student XL、`Vox2Align-Lite v2` `v3_robust` 252 严式抗房噪对齐、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.1、`IPA2Tract-Lite` v4、`Text2Prosody-Lite` v3、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`，共 `80.28 M` / `159.34 MiB`，逐项在 `inputs.lock.json` `onnx_models` 锁定 SHA-256），配套 `canonical_m33_poses_narrow.json`、`ref_dynamic_m33_bank.json`、M33 sidecar JSONs（`tract2vox_m33_24k_nsf_params.json`、`vox2align_m33_vocab.json` 等）、模型与来源清单、必需 NumPy SDK 子集、构型、声纹、VTL DLL、speaker、factory、词表。已被新训练版本替代的旧权重与已删除的 V6 HiFiGAN 严禁入包。范围变更须联动核对 `engine/model_registry_runtime.py`、延迟导入和测试。 |
@@ -44,12 +44,12 @@
 ```powershell
 npm run typecheck
 npm test
+npm run check:i18n
 # 任选已安装 onnxruntime/scipy/soundfile 的 Python 3.11+ 环境执行引擎单测
 python -B -m unittest discover -s engine/tests
 # 若使用独立训练只读虚拟环境，亦可：& 'F:/TensorTract3_Train/.venv/Scripts/python.exe' -B -m unittest discover -s engine/tests
 npm run portable:public -- --stage-only
 npm run portable:public
-npm run portable:hackathon
 ```
 
 - 包装脚本只读取锁定输入，下载及核验缓存位于 `build/portable-inputs/`。`--offline` 要求缓存已完整。`--stage-only` 仅组装目录（并产出 `size-report.json`）。`build_tauri_shell` 使用 `cargo build --release --locked`，仅在图标/启动页缺失或哈希不同时临时同步并在 `try/finally` 中安全还原，避免污染工作区。原历史 ASR 编译脚本（`build_asr_cpu.py`）与构建输入（`asr_build_wheels`）及旧启动器（`Launcher.cs`）已清理移除。
@@ -67,7 +67,7 @@ py -3.11 -B -X utf8 scripts/portable/verify.py "<成品 EXE 或仅组装的目�
 | 阶段 | 必验内容与通过条件 |
 | --- | --- |
 | 单文件 EXE | 指定版本、x64、CPU、哈希命中。逐文件清单、9 个 Core 2.2（M33）ONNX 槽位（含 `canonical_m33_poses_narrow.json`、`tract2vox_m33_24k_nsf_params.json` 等 sidecars）与 `server/` 对应版本的允许文件精确匹配；`check-edition.mjs` 通过知乎凭据字符串扫描与开源版导入白名单断言；开源版无 `contest-routes.mjs`/`hosted-zhihu.mjs`/`repo-knowledge.mjs`/`zhihu-cli.mjs`/`zhihu-author-defaults.mjs`/`zhihu-oauth.mjs`、无 `direct_url.json` 与本机路径泄露；输出 `cache_unpacked_bytes`、`size_breakdown` 与 `mp3_verification`。 |
-| 启停 | 双击 EXE 校验内嵌 `7zr.exe` 哈希并自动准备运行文件，不弹黑色终端窗口，直接在独立桌面窗口打开所属端口，任务栏图标默认蓝色并在加载工作台后随配色/自定义图标实时同步。在独立桌面窗口内实测顶栏最小化/最大化/关闭按钮（`.win-ctrl`）及各弹出菜单、下拉面板、悬浮提示位置，确认不会因额外窗控按钮导致提示或菜单向右偏移与遮挡。再次启动核验关键 DLL/模型长度后复用运行目录。从不同当前目录启动。单实例互斥量与端口冲突时清楚报错且早期错误不丢失。关闭桌面窗口后代理与自有 Python 引擎自动退出。 |
+| 启停 | 双击 EXE 校验内嵌 `7zr.exe` 哈希并自动准备运行文件，不弹黑色终端窗口，直接在独立桌面窗口打开所属端口，任务栏图标默认蓝色并在加载工作台后随配色/自定义图标实时同步。在独立桌面窗口内实测简体中文 / English / 日本語三语切换、顶栏最小化/最大化/关闭按钮（`.win-ctrl`）及各弹出菜单、下拉面板、悬浮提示位置，确认不会因额外窗控按钮或外文文案变长导致提示或菜单偏移、遮挡或裁切，并确认窗口标题与 2D/3D 声道视口语言实时同步。再次启动核验关键 DLL/模型长度后复用运行目录。从不同当前目录启动。单实例互斥量与端口冲突时清楚报错且早期错误不丢失。关闭桌面窗口后代理与自有 Python 引擎自动退出。 |
 | 本地推理 | 9 个 M33 核心 ONNX 槽位有文件，真实 CPU 装载并过推理回归。测试 VTL、M33 33 维声道重建、`Vox2Align-Lite v2` `v3_robust` 252 音标集强制对齐与抗室内噪声门控、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz 合成（确认无 HiFiGAN 回退）、韵律（含 `[IPA]` 8 语种与长音对比）、说话人、连续统、降噪、F0 和模型挂载/卸载。 |
 | 素材 | 三维视图、模型和字体加载。逐条核对录音编码清单与全量内置 `.mp3` 帧头（192 kbps、采样率、声道）及源 WAV 时长。检查 MP3 来源的 IPA、VoQS 实录，颤音样例、TextGrid、轨迹、参考音及包含声带视频的导出。另验全库归档的流式下载。 |
 | 转写和原文对齐 | 包内不含转写权重，`/api/m27/asr-install` 状态接口可用（默认 `missing`），界面提供按需一键下载 `SenseVoice-Small`（带进度条与自动切换国内镜像/Hugging Face）。无网络时手动输入普通话、英语原文均可按原文对齐。有授权的在线测试 Key 时验证 DeepSeek 转写。 |

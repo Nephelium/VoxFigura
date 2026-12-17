@@ -2,6 +2,7 @@ import { shallowReactive } from 'vue';
 import type { AssetRef } from '@vocalcut/core';
 import { publicAssetUrl } from '@/utils/asset-url';
 import type { VocalSourceKind } from './nle-timeline';
+import { t } from '@/i18n';
 
 export interface SessionMedia {
   url: string;
@@ -57,7 +58,7 @@ export async function importMedia(file: File, renderedAudio?: AudioBuffer): Prom
   else if (file.type.startsWith('video/') || /^(mp4|webm|mov)$/.test(ext)) kind = 'video';
   else if (file.type.startsWith('image/') && !file.type.includes('svg') || /^(gif|png|jpe?g|webp)$/.test(ext)) kind = 'image';
   else if (/^(txt|jianpu)$/.test(ext)) kind = 'score';
-  else throw new Error('不支持此素材格式');
+  else throw new Error(t('studio.media.unsupportedFormat'));
   let url = URL.createObjectURL(file);
   const asset: AssetRef = { id, kind, sha256, path: file.name };
   const media: SessionMedia = { url };
@@ -71,13 +72,13 @@ export async function importMedia(file: File, renderedAudio?: AudioBuffer): Prom
       const probe = document.createElement('video');
       try {
         await new Promise<void>((resolve, reject) => {
-          const timer = window.setTimeout(() => reject(new Error('读取视频元数据超时')), 12000);
+          const timer = window.setTimeout(() => reject(new Error(t('studio.media.videoMetaTimeout'))), 12000);
           probe.onloadedmetadata = () => { clearTimeout(timer); resolve(); };
-          probe.onerror = () => { clearTimeout(timer); reject(new Error('浏览器无法解码此视频')); };
+          probe.onerror = () => { clearTimeout(timer); reject(new Error(t('studio.media.videoDecodeFailed'))); };
           probe.preload = 'metadata';
           probe.src = url;
         });
-        if (!Number.isFinite(probe.duration) || probe.duration <= 0) throw new Error('视频时长无效');
+        if (!Number.isFinite(probe.duration) || probe.duration <= 0) throw new Error(t('studio.media.invalidVideoDuration'));
         asset.width_px = probe.videoWidth;
         asset.height_px = probe.videoHeight;
         asset.duration_smp = Math.round(probe.duration * 48000);

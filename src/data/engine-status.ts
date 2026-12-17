@@ -1,4 +1,5 @@
 import type { EngineStatus } from '@/stores/workbench';
+import { t } from '@/i18n';
 
 export interface EngineStatusPresentation {
   tone: 'ok' | 'checking' | 'warn';
@@ -7,13 +8,13 @@ export interface EngineStatusPresentation {
 
 export function describeEngineStatus(status: EngineStatus): EngineStatusPresentation {
   if (status === 'python-vtl') {
-    return { tone: 'ok', label: 'VTL 2.4 本地物理引擎已就绪' };
+    return { tone: 'ok', label: t('engine.status.pythonReady') };
   }
   if (status === 'wasm-vtl') {
-    return { tone: 'ok', label: 'VTL 2.4 浏览器 WASM 已就绪' };
+    return { tone: 'ok', label: t('engine.status.wasmReady') };
   }
   if (status === 'checking') {
-    return { tone: 'checking', label: '正在探测物理声道引擎…' };
+    return { tone: 'checking', label: t('engine.status.checking') };
   }
-  return { tone: 'warn', label: '离线预渲染模式' };
+  return { tone: 'warn', label: t('engine.status.offline') };
 }

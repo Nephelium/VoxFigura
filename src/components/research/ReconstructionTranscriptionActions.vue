@@ -9,6 +9,7 @@ import {
   type WhisperModelId,
 } from '@/data/whisper-models';
 import type { TranscriptionMode } from './reconstruction-transcription';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   cloud: boolean;
@@ -92,17 +93,17 @@ function runAfterReady() {
       :disabled="blocked && !isInstalling"
       :title="
         isReady
-          ? '使用已下载的本地 SenseVoice-Small 模型离线自动转文字'
+          ? t('research.recon.tr.tipReady')
           : isInstalling
-            ? '正在下载 SenseVoice-Small 模型，点击查看下载进度'
-            : '点击下载 SenseVoice-Small 本地语音转文字模型（约 228 MB）'
+            ? t('research.recon.tr.tipDownloading')
+            : t('research.recon.tr.tipInstall')
       "
       @click="handleLocalClick"
     >
       <IconSvg :name="isInstalling ? 'download' : 'sparkles'" :size="11" />
-      <span v-if="transcribing && transcribingMode !== 'cloud'">本地识别中…</span>
-      <span v-else-if="isInstalling">下载中 {{ progressPct }}%</span>
-      <span v-else>本地自动转文字</span>
+      <span v-if="transcribing && transcribingMode !== 'cloud'">{{ t('research.recon.tr.localBusy') }}</span>
+      <span v-else-if="isInstalling">{{ t('research.recon.tr.dlPct', { pct: progressPct }) }}</span>
+      <span v-else>{{ t('research.recon.tr.localBtn') }}</span>
     </button>
 
     <!-- Manage / remove local model button once installed -->
@@ -111,8 +112,8 @@ function runAfterReady() {
       type="button"
       class="btn xs icon-only"
       :disabled="blocked"
-      title="查看或管理本地 SenseVoice-Small 模型"
-      aria-label="管理本地语音转文字模型"
+      :title="t('research.recon.tr.manageTitle')"
+      :aria-label="t('research.recon.tr.manageAria')"
       @click="openManager"
     >
       <IconSvg name="settings" :size="11" />
@@ -124,11 +125,11 @@ function runAfterReady() {
       type="button"
       class="btn xs"
       :disabled="blocked"
-      title="将当前录音发送给已配置的 DeepSeek API 在线转文字"
+      :title="t('research.recon.tr.apiTitle')"
       @click="$emit('transcribe', 'cloud')"
     >
       <IconSvg name="link" :size="11" />
-      <span>{{ transcribing && transcribingMode === 'cloud' ? 'API 识别中…' : 'API 转文字' }}</span>
+      <span>{{ transcribing && transcribingMode === 'cloud' ? t('research.recon.tr.apiBusy') : t('research.recon.tr.apiBtn') }}</span>
     </button>
 
     <!-- In-page modal for downloading / managing SenseVoice-Small with live progress bar -->
@@ -138,16 +139,16 @@ function runAfterReady() {
         class="export-modal-mask"
         role="dialog"
         aria-modal="true"
-        aria-label="本地语音转文字模型下载"
+        :aria-label="t('research.recon.tr.modalAria')"
         @click.self="modalOpen = false"
       >
         <div class="export-modal-card asr-modal-card">
           <div class="asr-modal-head">
             <div class="asr-modal-title">
               <IconSvg name="sparkles" :size="14" />
-              <strong>本地自动转文字 · {{ modelMeta.name }}</strong>
+              <strong>{{ t('research.recon.tr.modalTitle', { name: modelMeta.name }) }}</strong>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭" @click="modalOpen = false">
+            <button type="button" class="btn xs icon-only" :aria-label="t('common.close')" @click="modalOpen = false">
               <IconSvg name="close" :size="12" />
             </button>
           </div>
@@ -156,8 +157,8 @@ function runAfterReady() {
             <p class="asr-modal-desc">
               {{
                 isReady
-                  ? '本地 SenseVoice-Small 模型已安装就绪，可直接在当前页面离线转写录音，无需联网。'
-                  : '尚未下载本地语音转文字模型。下载 SenseVoice-Small（int8 ONNX）后即可在本软件内一键离线自动转文字，不占用在线 API 额度。'
+                  ? t('research.recon.tr.readyDesc')
+                  : t('research.recon.tr.notReadyDesc')
               }}
             </p>
 
@@ -168,7 +169,7 @@ function runAfterReady() {
               </div>
               <small class="asr-model-sub">{{ modelMeta.detail }}</small>
               <small class="asr-model-sub">
-                自动按公网地区切换国内镜像（hf-mirror / ModelScope）或 Hugging Face，下载完成后自动校验 SHA-256 并就绪。
+                {{ t('research.recon.tr.mirrorHint') }}
               </small>
             </div>
 
@@ -178,7 +179,7 @@ function runAfterReady() {
                   {{
                     install?.hint ||
                       installMessage ||
-                      (isReady ? 'SenseVoice-Small 已安装就绪' : '准备下载…')
+                      (isReady ? t('research.recon.tr.readyShort') : t('research.recon.tr.prepDl'))
                   }}
                 </span>
                 <strong class="asr-progress-pct">{{ progressPct }}%</strong>
@@ -201,7 +202,7 @@ function runAfterReady() {
                   {{ formatBytes(install.downloaded_bytes ?? (isReady ? install.total_bytes : 0)) }} /
                   {{ formatBytes(install.total_bytes) }}
                 </small>
-                <small v-if="install?.source">当前源：{{ install.source }}</small>
+                <small v-if="install?.source">{{ t('research.recon.tr.sourcePrefix', { source: install.source }) }}</small>
               </div>
             </div>
 
@@ -210,7 +211,7 @@ function runAfterReady() {
 
           <div class="asr-modal-foot">
             <button type="button" class="btn sm" @click="modalOpen = false">
-              {{ isInstalling ? '后台继续下载' : '关闭' }}
+              {{ isInstalling ? t('research.recon.tr.bgDl') : t('common.close') }}
             </button>
             <button
               v-if="isReady"
@@ -219,7 +220,7 @@ function runAfterReady() {
               :disabled="blocked || isInstalling"
               @click="$emit('remove', DEFAULT_LOCAL_ASR_MODEL)"
             >
-              卸载模型
+              {{ t('research.recon.tr.uninstall') }}
             </button>
             <button
               v-if="isReady"
@@ -229,7 +230,7 @@ function runAfterReady() {
               @click="runAfterReady"
             >
               <IconSvg name="sparkles" :size="12" />
-              <span>立即自动转文字</span>
+              <span>{{ t('research.recon.tr.runNow') }}</span>
             </button>
             <button
               v-else
@@ -239,7 +240,7 @@ function runAfterReady() {
               @click="startDownload"
             >
               <IconSvg name="download" :size="12" />
-              <span>{{ isInstalling ? `下载安装中 ${progressPct}%…` : `一键下载并安装（${formatBytes(modelMeta.sizeBytes)}）` }}</span>
+              <span>{{ isInstalling ? t('research.recon.tr.dlProgressBtn', { pct: progressPct }) : t('research.recon.tr.oneClickInstall', { size: formatBytes(modelMeta.sizeBytes) }) }}</span>
             </button>
           </div>
         </div>

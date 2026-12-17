@@ -1,7 +1,8 @@
 import type { MethodReference } from './references';
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 
 // 训练与验证用途依据项目模型训练报告；数据集的许可和模型分发权利分别核查。
-export const additionalReferences: MethodReference[] = [
+const RAW_ADDITIONAL_REFERENCES: MethodReference[] = [
   {
     id: 'SRC-MEDIAPIPE-LANDMARKER', title: 'MediaPipe Face Landmarker / Tasks Vision', modules: ['声道动态重建'], importance: 85.5, acknowledgement_group: 'software',
     authors: 'Google；MediaPipe contributors', license: 'Tasks Vision：Apache-2.0；模型包各组成部分的授权范围需分别核实',
@@ -321,3 +322,17 @@ export const additionalReferences: MethodReference[] = [
     reference_note: '将其非保留说话人子集用于 24 kHz 稀有发声态建模，另留出 7 语种 161 条保留说话人作独立生理对比门禁评测。',
   },
 ];
+
+export const additionalReferences: MethodReference[] = RAW_ADDITIONAL_REFERENCES.map((raw) => {
+  const rawNote = raw.reference_note;
+  return {
+    ...raw,
+    get reference_note() {
+      if (!rawNote) return '';
+      if (currentLocale.value !== 'zh-CN') {
+        void ensureNamespace('prose');
+      }
+      return t(`ref.note.${raw.id}`, undefined, rawNote);
+    },
+  };
+});

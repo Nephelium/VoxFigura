@@ -4,6 +4,7 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import TourAppearancePicker from '@/components/onboarding/TourAppearancePicker.vue';
 import TourDisableAllModal from '@/components/onboarding/TourDisableAllModal.vue';
 import type { TourPlacement } from '@/data/onboarding-tours';
+import { useI18n } from '@/i18n';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { useWorkbenchStore } from '@/stores/workbench';
 
@@ -17,6 +18,7 @@ interface SpotBox {
 
 const onboarding = useOnboardingStore();
 const workbench = useWorkbenchStore();
+const { t, locale, ensureNamespace } = useI18n();
 
 const isDark = computed(() => workbench.resolvedColorMode.value === 'dark');
 const tour = computed(() => onboarding.currentTour.value);
@@ -442,11 +444,7 @@ function closeDisableAllConfirm(): void {
 function confirmDisableAllAuto(): void {
   confirmDisableAllOpen.value = false;
   onboarding.disableAllAutoAndClose();
-  workbench.pushToast(
-    '已关闭全站首次操作指引，随时可在右上角「帮助与关于」中点击「重播本页操作指引」',
-    'info',
-    3600,
-  );
+  workbench.pushToast(t('tour.ui.disabledAllToast'), 'info', 3600);
 }
 
 function isEditingElement(target: EventTarget | null): boolean {
@@ -546,13 +544,25 @@ watch(
 
 watch(
   () => onboarding.activePageId.value,
-  () => {
+  (pageId) => {
     completedActions.value = {};
     confirmDisableAllOpen.value = false;
+    if (pageId) {
+      void ensureNamespace('prose', locale.value);
+    }
   },
 );
 
+watch(locale, (loc) => {
+  if (onboarding.isActive.value) {
+    void ensureNamespace('prose', loc);
+  }
+});
+
 onMounted(() => {
+  if (onboarding.isActive.value) {
+    void ensureNamespace('prose', locale.value);
+  }
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => scheduleMeasure());
     cardResizeObserver = new ResizeObserver(() => measureCardSize());
@@ -686,7 +696,7 @@ onBeforeUnmount(() => {
           :style="cardStyle"
           role="dialog"
           aria-modal="false"
-          :aria-label="`${tour.title} 操作指引：${step.title}`"
+          :aria-label="t('tour.ui.dialogAria', { tour: tour.title, step: step.title })"
         >
           <header class="vc-tour-head">
             <div class="vc-tour-badge">
@@ -698,8 +708,8 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="vc-tour-icon-close"
-                title="跳过本页指引 (Esc)"
-                aria-label="跳过本页指引"
+                :title="t('tour.ui.skipTitle')"
+                :aria-label="t('tour.ui.skipAria')"
                 @click="onboarding.skipTour()"
               >
                 <IconSvg name="close" :size="13" />
@@ -729,9 +739,9 @@ onBeforeUnmount(() => {
                 <span>
                   {{
                     onboarding.actionBusy.value
-                      ? '正在载入案例…'
+                      ? t('tour.ui.loadingAction')
                       : completedActions[step.action.id]
-                        ? `${step.action.label}（已触发）`
+                        ? t('tour.ui.actionDone', { label: step.action.label })
                         : step.action.label
                   }}
                 </span>
@@ -741,14 +751,14 @@ onBeforeUnmount(() => {
 
           <footer class="vc-tour-footer">
             <div class="vc-tour-footer-main">
-              <div class="vc-tour-dots" role="tablist" aria-label="指引步骤">
+              <div class="vc-tour-dots" role="tablist" :aria-label="t('tour.ui.stepsAria')">
                 <button
                   v-for="(item, idx) in tour.steps"
                   :key="item.id"
                   type="button"
                   class="vc-tour-dot"
                   :class="{ active: idx === stepIndex, passed: idx < stepIndex }"
-                  :aria-label="`第 ${idx + 1} 步：${item.title}`"
+                  :aria-label="t('tour.ui.stepDotAria', { index: idx + 1, title: item.title })"
                   :aria-selected="idx === stepIndex"
                   @click="onboarding.goToStep(idx)"
                 />
@@ -762,14 +772,14 @@ onBeforeUnmount(() => {
                   @click="onboarding.prevStep()"
                 >
                   <IconSvg name="chevron-left" :size="12" />
-                  <span>上一步</span>
+                  <span>{{ t('tour.ui.prev') }}</span>
                 </button>
                 <button
                   type="button"
                   class="btn xs primary"
                   @click="onboarding.nextStep()"
                 >
-                  <span>{{ isLastStep ? '完成指引' : (step.nextLabel ?? '下一步') }}</span>
+                  <span>{{ isLastStep ? t('tour.ui.finish') : (step.nextLabel ?? t('tour.ui.next')) }}</span>
                   <IconSvg :name="isLastStep ? 'check' : 'chevron-right'" :size="12" />
                 </button>
               </div>
@@ -779,19 +789,19 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="vc-tour-quiet-action"
-                title="仅关闭本页首次进入自动弹出，其他未访问模块仍会默认指引；可在右上角帮助与关于或设置中随时重播"
+                :title="t('tour.ui.mutePageTitle')"
                 @click="onboarding.disableCurrentPageAutoAndClose()"
               >
-                本页不再弹出
+                {{ t('tour.ui.mutePage') }}
               </button>
               <span class="vc-tour-quiet-sep" aria-hidden="true">·</span>
               <button
                 type="button"
                 class="vc-tour-quiet-action is-global"
-                title="关闭全站所有模块的首次自动弹出（需二次确认）"
+                :title="t('tour.ui.muteAllTitle')"
                 @click="openDisableAllConfirm"
               >
-                关闭全站所有指引
+                {{ t('tour.ui.muteAll') }}
               </button>
             </div>
           </footer>

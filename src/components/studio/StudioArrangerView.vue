@@ -124,7 +124,19 @@ import {
   parseBatchLyricsSlots,
   type BatchLyricSlot,
 } from './batch-lyrics';
-import { encodeArrangement, mixBuffers, type AudioFormat, type AudioStem } from './arranger-export';
+import {
+  StereoMixAccumulator,
+  encodeArrangement,
+  encodeArrangementMix,
+  encodeArrangementStemsZip,
+  isMemoryAllocationError,
+  prepareTrackStem,
+  preparedStemToAudioBuffer,
+  type AudioFormat,
+  type AudioStem,
+  type MixInput,
+  type PreparedArrangementStem,
+} from './arranger-export';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { publishPanelSnapshot } from '@/data/panel-snapshots';
 import {
@@ -187,7 +199,6 @@ import {
 } from '@/data/user-lexicon';
 import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
 import {
-  CONSONANT_FLOOR_MODE_OPTIONS,
   CONSONANT_FLOOR_MS_RANGE,
   CONSONANT_FLOOR_RATIO_PCT_RANGE,
   isConsonantFloorMode,
@@ -327,6 +338,7 @@ import {
 } from './nle-timeline';
 import { companionOf, cropStageFrames, cropStagePhrase } from './stage-voice-clips';
 import { importMedia, sessionMedia, studioAudioContext } from './studio-media';
+import { useI18n } from '@/i18n';
 
 type VoiceDraft = StoredVoiceDraft;
 type VoiceAction = 'audition' | 'syllable' | 'send';
@@ -350,6 +362,20 @@ interface VoiceRenderJob {
 }
 
 const store = useWorkbenchStore();
+const { t, locale: currentLocale } = useI18n();
+const instrumentOptions = computed(() => {
+  void currentLocale.value;
+  return instruments.map((opt) => ({ value: opt.value, label: opt.label }));
+});
+const phonemeBatchPresets = computed(() => {
+  void currentLocale.value;
+  return PHONEME_BATCH_PRESETS.map((p) => ({ ...p, label: p.label, title: p.title }));
+});
+const consonantFloorModeOptions = computed(() => [
+  { value: 'off' as const, label: t('studio.arranger.ui.consFloorOff'), badge: t('studio.arranger.ui.consFloorDefault') },
+  { value: 'min_ms' as const, label: t('studio.arranger.ui.consFloorMs'), badge: t('studio.arranger.ui.consFloorMinDur') },
+  { value: 'min_ratio' as const, label: t('studio.arranger.ui.consFloorPct'), badge: t('studio.arranger.ui.consFloorMinRatio') },
+]);
 const FRAME_SMP = SAMPLE_RATE_HZ / 50; // 960 samples @ 48 kHz
 const LEAD_MS = 75;
 const leadingSmp = msToSamples(LEAD_MS + 30);
@@ -465,14 +491,20 @@ const pitchClipId = !wsTransfer && !explicitSourceId && requestPitch?.projectId 
   ? requestPitch.clipId
   : null;
 
-function ensureIsolatedArrangerClipId(): string {
-  const preferred = store.activeArrangerClipId.value || 'clip_arranger_1';
-  if (store.project.value.clips[preferred]) return preferred;
-  if (store.project.value.clips.clip_arranger_1) return 'clip_arranger_1';
+function findProjectArrangementClipId(): string | undefined {
+  const arrangements = store.project.value.arrangements;
+  if (!arrangements) return undefined;
+  const preferred = store.activeArrangerClipId.value;
+  if (preferred && arrangements[preferred]?.version === 2) return preferred;
+  if (arrangements.clip_arranger_1?.version === 2) return 'clip_arranger_1';
+  return Object.keys(arrangements).find((id) => arrangements[id]?.version === 2);
+}
+
+function ensureClipExistsInProject(targetId: string): string {
+  if (store.project.value.clips[targetId]) return targetId;
   const fallbackVoice = store.activeVoiceId.value || store.project.value.voice_order[0] || 'voice_lead';
-  const createdId = 'clip_arranger_1';
-  store.project.value.clips[createdId] = {
-    id: createdId,
+  store.project.value.clips[targetId] = {
+    id: targetId,
     kind: 'phrase',
     voice_id: fallbackVoice,
     start_smp: 0,
@@ -482,10 +514,19 @@ function ensureIsolatedArrangerClipId(): string {
     syllable_order: [],
     syllables: {},
   };
-  if (!store.project.value.clip_order.includes(createdId)) {
-    store.project.value.clip_order.push(createdId);
+  if (!store.project.value.clip_order.includes(targetId)) {
+    store.project.value.clip_order.push(targetId);
   }
-  return createdId;
+  return targetId;
+}
+
+function ensureIsolatedArrangerClipId(): string {
+  const savedArrangementId = findProjectArrangementClipId();
+  if (savedArrangementId) return ensureClipExistsInProject(savedArrangementId);
+  const preferred = store.activeArrangerClipId.value || 'clip_arranger_1';
+  if (store.project.value.clips[preferred]) return preferred;
+  if (store.project.value.clips.clip_arranger_1) return 'clip_arranger_1';
+  return ensureClipExistsInProject('clip_arranger_1');
 }
 
 const returnToPart = arrangerReturn.value;
@@ -586,7 +627,7 @@ const initialReconBundle = ((): {
     if (slicedRows.length > 0) {
       return {
         ref: buildReconstructedRef(
-          placement?.label ?? asset?.path ?? '重建人声轨',
+          placement?.label ?? asset?.path ?? t('studio.arranger.reconstructedVoiceTrack'),
           initialSourceClip,
           slicedRows,
           slicedFrames,
@@ -683,7 +724,7 @@ function buildVoicePartFromSource(
     const midi = Math.max(36, Math.min(83, Math.round(69 + 12 * Math.log2(medHz / 440))));
     const row: LyricRow = {
       id: crypto.randomUUID(),
-      char: '啦',
+      char: t('studio.arranger.defaultLaChar'),
       ipa: 'la',
       choices: ['la'],
       preferredSmp: reconRef.durationSmp,
@@ -746,7 +787,7 @@ function buildVoicePartFromSource(
 
   return {
     id: 'part-1',
-    name: trackKind === 'instrument' ? '乐器轨 1' : '主唱轨',
+    name: trackKind === 'instrument' ? t('studio.arranger.defaultInstTrack', { n: 1 }) : t('studio.arranger.defaultLeadTrack'),
     trackKind,
     events,
     beatMap,
@@ -824,7 +865,7 @@ if (wsTransfer?.file) {
     if (!store.project.value.assets[asset.id]) store.project.value.asset_order.push(asset.id);
     store.project.value.assets[asset.id] = asset;
     sourcePart.referenceAssetId = asset.id;
-  }).catch(() => store.pushToast('原始录音无法解码，已保留接收到的标注', 'warning'));
+  }).catch(() => store.pushToast(t('studio.arranger.toastDecodeRefFailed'), 'warning'));
 }
 
 const activeId = ref<string>(wsTransfer ? incomingPart.id : returnToPart?.partId ?? savedDraft?.active ?? parts.value[0]?.id ?? '');
@@ -846,12 +887,12 @@ const lyricsOpen = ref<boolean>(inferTrackKind(active.value) === 'vocal' || acti
 const allTracks = ref(true);
 
 const trackInstrument = computed<Instrument>(() => active.value.interludeInstrument ?? instrument.value);
-const instrumentLabel = computed(() => instruments.find((option) => option.value === trackInstrument.value)?.label ?? '钢琴');
+const instrumentLabel = computed(() => instrumentOptions.value.find((option) => option.value === trackInstrument.value)?.label ?? t('studio.instrument.piano'));
 
 function selectInstrument(value: string | number) {
   const next = value as Instrument;
   stopInstrumentPreview();
-  editArranger('设置本轨音色', () => {
+  editArranger(t('studio.arranger.cmdSetInstrument'), () => {
     active.value.interludeInstrument = next;
     active.value.midiProgram = instrumentPrograms[next];
     active.value.instrumentRegions = undefined;
@@ -860,7 +901,7 @@ function selectInstrument(value: string | number) {
 }
 
 const rangeInstrument = ref<Instrument>(instrument.value);
-const rangeInstrumentLabel = computed(() => instruments.find((option) => option.value === rangeInstrument.value)?.label ?? '钢琴');
+const rangeInstrumentLabel = computed(() => instrumentOptions.value.find((option) => option.value === rangeInstrument.value)?.label ?? t('studio.instrument.piano'));
 
 // Mutually exclusive roll tool state
 const pitchTool = ref<PitchTool>('notes');
@@ -885,7 +926,7 @@ const activeRollTool = computed<'notes' | 'pencil' | 'draw' | 'erase' | 'range'>
 function setRollTool(tool: 'notes' | 'pencil' | 'draw' | 'erase' | 'range') {
   if (tool === 'pencil') {
     if (active.value.locked) {
-      store.pushToast('当前轨道已锁定', 'info');
+      store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
       return;
     }
     const next = !pencil.value;
@@ -901,13 +942,13 @@ function setRollTool(tool: 'notes' | 'pencil' | 'draw' | 'erase' | 'range') {
   pitchTool.value = tool;
 }
 
-const rollToolButtons: ReadonlyArray<{ id: 'notes' | 'pencil' | 'draw' | 'erase' | 'range'; label: string; title: string }> = [
-  { id: 'notes', label: '选择', title: '拖动音符改音高与位置，拖左右缘改时值，双击空白添音' },
-  { id: 'pencil', label: '画音符', title: '在卷帘空白处拖画音符（再次点击退出画笔）' },
-  { id: 'draw', label: '手绘 F0', title: '在有人声音符的区间拖动，手绘自由基频曲线' },
-  { id: 'erase', label: '擦除 F0', title: '横向拖动擦除所选时间内的手绘 F0' },
-  { id: 'range', label: '选段', title: '横向拖拽选中时段，用于移调、试听、改音色或批量删除' },
-];
+const rollToolButtons = computed<ReadonlyArray<{ id: 'notes' | 'pencil' | 'draw' | 'erase' | 'range'; label: string; title: string }>>(() => [
+  { id: 'notes', label: t('studio.arranger.tool.notes.label'), title: t('studio.arranger.tool.notes.title') },
+  { id: 'pencil', label: t('studio.arranger.tool.pencil.label'), title: t('studio.arranger.tool.pencil.title') },
+  { id: 'draw', label: t('studio.arranger.tool.draw.label'), title: t('studio.arranger.tool.draw.title') },
+  { id: 'erase', label: t('studio.arranger.tool.erase.label'), title: t('studio.arranger.tool.erase.title') },
+  { id: 'range', label: t('studio.arranger.tool.range.label'), title: t('studio.arranger.tool.range.title') },
+]);
 
 // Live slider preview draft so CompactSlider updates immediately while dragging and commits 1 undo step on @change
 const dragSliders = ref<Record<string, number>>({});
@@ -980,7 +1021,7 @@ function updateNotation(val: string | number) {
   }
   mirrorPrimaryPartToProjectClip();
   if (hadDraft) {
-    store.pushToast(`已切换为 ${getScoreNotationMeta(val).shortLabel}，简谱区已同步最新音符`, 'info', 2200);
+    store.pushToast(t('studio.arranger.toastSwitchedNotation', { label: getScoreNotationMeta(val).shortLabel }), 'info', 2200);
   }
 }
 
@@ -1012,7 +1053,7 @@ function finishRename(part: VoiceDraft, save: boolean, returnFocus = false) {
   renamingId.value = '';
   const name = nameDraft.value.trim();
   if (save && part === active.value && !part.locked && name && name !== (part.midiTrackName || part.name)) {
-    editArranger('重命名轨道', () => {
+    editArranger(t('studio.arranger.cmdRenameTrack'), () => {
       if (!part.exampleId) {
         const matchedExample = ARRANGER_EXAMPLES.find((item) => item.title === part.name);
         if (matchedExample && (matchedExample.id !== 'everlasting-regret' || (part.midiSource && part.midiLyrics?.length))) {
@@ -1184,7 +1225,7 @@ const activeMeterKey = computed<MeterKey>(() => {
 function updateMeter(val: string | number) {
   const opt = meterOptions.find((o) => o.value === String(val));
   if (!opt || opt.value === activeMeterKey.value) return;
-  editArranger('修改拍号', () => {
+  editArranger(t('studio.arranger.cmdChangeMeter'), () => {
     active.value.beatsPerMeasure = opt.numerator;
     const rest = (active.value.meters ?? []).filter((m) => m.beat > 0);
     active.value.meters = [{ beat: 0, numerator: opt.numerator, denominator: opt.denominator }, ...rest];
@@ -1220,7 +1261,7 @@ const ltcDictionaryOptions = computed(() => [
     })),
   ...userLexiconBooks.value
     .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
-    .map((book) => ({ value: book.id, label: `外挂 / 古音 · ${book.name}` })),
+    .map((book) => ({ value: book.id, label: t('studio.dict.extHistoricalItem', { name: book.name }) })),
 ]);
 const missingSaveTargetBookName = computed(() => {
   const ctx = resolveRowLexiconContext({ language: selectedMissingRow.value?.language }, activeDictionaryId.value);
@@ -1248,11 +1289,11 @@ const enDictionarySelectValue = computed(() => {
   return `book:${id}`;
 });
 const enDictionaryOptions = computed(() => [
-  { value: 'english:personal', label: 'CMUdict + 个人词典优先' },
-  { value: 'english:only', label: '仅 CMUdict 标准词典' },
+  { value: 'english:personal', label: t('studio.arranger.dictEnPersonal') },
+  { value: 'english:only', label: t('studio.arranger.dictEnOnly') },
   ...userLexiconBooks.value
     .filter((b) => isBookCompatibleWithLanguage(b, 'en'))
-    .map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+    .map((book) => ({ value: `book:${book.id}`, label: t('studio.arranger.dictPersonalFirst', { name: book.name }) })),
 ]);
 
 const jaDictionarySelectValue = computed(() => {
@@ -1262,13 +1303,13 @@ const jaDictionarySelectValue = computed(() => {
   return `book:${id}`;
 });
 const jaDictionaryOptions = computed(() => [
-  { value: 'japanese:personal', label: 'MFA 词典 + 个人词典优先' },
-  { value: 'japanese:only', label: '仅 MFA 词典' },
-  { value: 'kana:personal', label: '标准假名 + 个人词典优先' },
-  { value: 'kana:only', label: '仅标准假名' },
+  { value: 'japanese:personal', label: t('studio.arranger.dictJaMfaPersonal') },
+  { value: 'japanese:only', label: t('studio.arranger.dictJaMfaOnly') },
+  { value: 'kana:personal', label: t('studio.arranger.dictJaKanaPersonal') },
+  { value: 'kana:only', label: t('studio.arranger.dictJaKanaOnly') },
   ...userLexiconBooks.value
     .filter((b) => isBookCompatibleWithLanguage(b, 'ja'))
-    .map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+    .map((book) => ({ value: `book:${book.id}`, label: t('studio.arranger.dictPersonalFirst', { name: book.name }) })),
 ]);
 
 function buildPartDictionaryKey(
@@ -1339,10 +1380,10 @@ async function refreshVocalPartsForDictionary(
   if (!candidates.length) {
     if (opts.onCommit && !active.value.locked) {
       if (editArranger(label, opts.onCommit) && opts.nextStandard && opts.nextStandard !== prevStandard) {
-        store.pushToast(`已切换词典为「${arrangerDictionaryFullName(opts.nextStandard)}」`, 'info', 1800);
+        store.pushToast(t('studio.arranger.toastSwitchedDict', { name: arrangerDictionaryFullName(opts.nextStandard) }), 'info', 1800);
       }
     } else if (active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
-      store.pushToast('当前轨道已锁定，解锁后切换词典或点击「解析歌词」可刷新 IPA', 'info', 2400);
+      store.pushToast(t('studio.arranger.toastLockedDict'), 'info', 2400);
     }
     return;
   }
@@ -1439,25 +1480,25 @@ async function refreshVocalPartsForDictionary(
       const targetName = arrangerDictionaryFullName(opts.nextStandard ?? activeDictionaryId.value);
       if (totalUnresolved > 0) {
         store.pushToast(
-          `已按「${targetName}」更新 ${totalChanged} 个音节 IPA，另有 ${totalUnresolved} 个未收录字已标为待补`,
+          t('studio.arranger.toastDictUpdatedWithMissing', { name: targetName, changed: totalChanged, missing: totalUnresolved }),
           'info',
           3000,
         );
       } else if (totalChanged > 0) {
         store.pushToast(
           opts.languageChanged
-            ? `已按轨道语种设置更新 ${totalChanged} 个音节 IPA`
-            : `已按「${targetName}」更新 ${totalChanged} 个音节 IPA`,
+            ? t('studio.arranger.toastLangUpdatedIpa', { changed: totalChanged })
+            : t('studio.arranger.toastDictUpdatedIpa', { name: targetName, changed: totalChanged }),
           'success',
           2200,
         );
       } else if (opts.nextStandard && opts.nextStandard !== prevStandard) {
-        store.pushToast(`已切换词典为「${targetName}」`, 'info', 1800);
+        store.pushToast(t('studio.arranger.toastSwitchedDict', { name: targetName }), 'info', 1800);
       }
     }
   } catch (error) {
     if (request === pronunciationRequest) {
-      store.pushToast(error instanceof Error ? error.message : '词典重解析失败', 'warning');
+      store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastDictReparseFailed'), 'warning');
     }
   } finally {
     if (request === pronunciationRequest) busyLyrics.value = false;
@@ -1500,7 +1541,7 @@ function onStandardChange(val: string | number) {
   const nextSecondaryLang: LyricsLanguage | '' =
     active.value.secondaryLang === nextPrimaryLang ? '' : (active.value.secondaryLang ?? '');
   const languageChanged = nextPrimaryLang !== currentPrimary;
-  void refreshVocalPartsForDictionary('切换发音词典', {
+  void refreshVocalPartsForDictionary(t('studio.arranger.cmdSwitchDict'), {
     prevStandard: prev,
     nextStandard: next,
     targetParts: [active.value],
@@ -1523,7 +1564,7 @@ function onStandardChange(val: string | number) {
 
 function onDictionaryPrefChange(patch: Parameters<typeof updateDictionaryPrefs>[0]) {
   updateDictionaryPrefs(patch);
-  void refreshVocalPartsForDictionary('更新词典偏好', {});
+  void refreshVocalPartsForDictionary(t('studio.arranger.cmdUpdateDictPrefs'), {});
 }
 
 function onEnDictionaryChange(val: string): void {
@@ -1558,7 +1599,7 @@ function onJaDictionaryChange(val: string): void {
     onStandardChange(nextTrackDict);
     return;
   }
-  void refreshVocalPartsForDictionary('更新日语词典偏好', {});
+  void refreshVocalPartsForDictionary(t('studio.arranger.cmdUpdateJaPrefs'), {});
 }
 
 function onLtcDictionaryPrefChange(val: string): void {
@@ -1569,7 +1610,7 @@ function onLtcDictionaryPrefChange(val: string): void {
     onStandardChange(nextLtc);
     return;
   }
-  void refreshVocalPartsForDictionary('更新古汉语拟音偏好', {
+  void refreshVocalPartsForDictionary(t('studio.arranger.cmdUpdateLtcPrefs'), {
     targetParts: [active.value],
   });
 }
@@ -1604,7 +1645,7 @@ function isRowSavedInLexicon(row: LyricRow): boolean {
 function saveRowToUserLexicon(row: LyricRow) {
   const phones = splitIpaToPhonemes(row.ipa);
   if (!phones.length) {
-    store.pushToast(`请先为「${row.char}」填写有效 IPA`, 'warning');
+    store.pushToast(t('studio.arranger.toastFillValidIpa', { char: row.char }), 'warning');
     return;
   }
   const spk = voice.value?.speaker ?? 'JD2';
@@ -1638,10 +1679,10 @@ function saveRowToUserLexicon(row: LyricRow) {
     if (!row.choices.includes(saved.ipaJoined)) {
       row.choices = [saved.ipaJoined, ...row.choices];
     }
-    const unit = saved.syllableIndex === undefined ? '' : ` · 第 ${saved.syllableIndex + 1} 音节`;
-    store.pushToast(`已存入个人词典「${saved.word}」${unit} [${saved.ipaJoined}]`, 'success', 2200);
+    const unit = saved.syllableIndex === undefined ? '' : t('studio.arranger.unitSyllable', { index: saved.syllableIndex + 1 });
+    store.pushToast(t('studio.arranger.toastSavedLexicon', { word: saved.word, unit, ipa: saved.ipaJoined }), 'success', 2200);
   } else {
-    store.pushToast('个人词典写入失败，请检查字词与浏览器本地存储', 'warning');
+    store.pushToast(t('studio.arranger.toastSaveLexiconFailed'), 'warning');
   }
 }
 
@@ -1904,24 +1945,24 @@ function serializeDraftForProject(draft: StoredArrangerDraft): Record<string, un
   return JSON.parse(JSON.stringify(lightweight)) as Record<string, unknown>;
 }
 
-const UNLOCKED_OPERATIONS = new Set([
-  '切换轨道锁定',
-  '切换轨道显隐',
-  '复制轨道',
-  '启用或静音轨道',
-  '切换轨道独奏',
-  '调整轨道音量',
-  '导入 MIDI 轨道',
-  '导入歌声工程',
-  '新建乐器轨',
-  '新建人声轨',
-  '载入示例',
-  '载入长恨歌',
-]);
+function isUnlockedOperation(label: string): boolean {
+  return label === t('studio.arranger.cmdToggleLock')
+    || label === t('studio.arranger.cmdToggleHidden')
+    || label === t('studio.arranger.cmdDuplicateTrack')
+    || label === t('studio.arranger.cmdToggleMute')
+    || label === t('studio.arranger.cmdToggleSolo')
+    || label === t('studio.arranger.cmdAdjustGain')
+    || label === t('studio.arranger.cmdImportMidi')
+    || label === t('studio.arranger.cmdImportSinging', { format: 'SVP' })
+    || label === t('studio.arranger.cmdImportSinging', { format: 'VSQX' })
+    || label === t('studio.arranger.cmdNewInstTrack')
+    || label === t('studio.arranger.cmdNewVocalTrack')
+    || label === t('studio.arranger.cmdLoadExample');
+}
 
 function editArranger(label: string, edit: () => void, appliedEditor?: 'lyrics' | 'score') {
-  if (active.value.locked && !UNLOCKED_OPERATIONS.has(label)) {
-    store.pushToast('当前轨道已锁定，请先解锁后再编辑', 'info');
+  if (active.value.locked && !isUnlockedOperation(label)) {
+    store.pushToast(t('studio.arranger.toastUnlockFirst'), 'info');
     return false;
   }
   stopMixPreview();
@@ -2009,9 +2050,12 @@ watch(
   { deep: true },
 );
 
+let lastRestoredRevision = -1;
+
 watch(
   () => [store.revision.value, store.project.value.id] as const,
-  ([, nextPid], [, prevPid]) => {
+  ([nextRev, nextPid], [, prevPid]) => {
+    if (nextRev === lastRestoredRevision) return;
     if (nextPid !== prevPid) {
       const nextCid = ensureIsolatedArrangerClipId();
       clipId.value = nextCid;
@@ -2020,6 +2064,8 @@ watch(
       if (incoming) {
         arrangerDrafts.set(currentDraftKey.value, incoming);
         onArrangerHistory(new CustomEvent('restore', { detail: currentDraftKey.value }));
+        knownExternalStamp = clipSignatureStamp(store.project.value.clips[nextCid]);
+        void nextTick(() => roll.value?.centerPitch());
       } else {
         hydrateFromExternalClip(nextCid, true);
       }
@@ -2030,18 +2076,32 @@ watch(
 );
 
 function restoreImportedProject() {
+  if (persistTimer !== undefined) {
+    window.clearTimeout(persistTimer);
+    persistTimer = undefined;
+  }
+  lastRestoredRevision = store.revision.value;
   const id = ensureIsolatedArrangerClipId();
   clipId.value = id;
   store.activeArrangerClipId.value = id;
+  arrangerDrafts.delete(currentDraftKey.value);
   const draft = projectDraft();
   if (draft) {
     arrangerDrafts.set(currentDraftKey.value, draft);
     onArrangerHistory(new CustomEvent('restore', { detail: currentDraftKey.value }));
+    knownExternalStamp = clipSignatureStamp(store.project.value.clips[id]);
+    void nextTick(() => roll.value?.centerPitch());
   } else {
-    const main = buildVoicePartFromSource(store.project.value.clips[id], initialTonic, initialBpm, initialNotation);
+    const nonEmptyClip = store.project.value.clips[id]?.syllable_order.length
+      ? store.project.value.clips[id]
+      : Object.values(store.project.value.clips).find((c) => c.syllable_order.length > 0) ?? store.project.value.clips[id];
+    const targetId = nonEmptyClip?.id ?? id;
+    clipId.value = targetId;
+    store.activeArrangerClipId.value = targetId;
+    const main = buildVoicePartFromSource(nonEmptyClip, initialTonic, initialBpm, initialNotation);
     parts.value = [main];
     activeId.value = main.id;
-    hydrateFromExternalClip(id, true);
+    hydrateFromExternalClip(targetId, true);
   }
 }
 
@@ -2253,7 +2313,7 @@ async function handleArrangerTourAction(e: Event) {
           addVocalPart();
         }
         if (!active.value.lyrics.trim()) {
-          active.value.lyrics = '春风吹又生';
+          active.value.lyrics = t('studio.arranger.tourDemoLyrics');
         }
         await applyLyrics();
         await nextTick();
@@ -2291,27 +2351,52 @@ onMounted(() => {
   }
 });
 
-function selectPart(part: VoiceDraft) {
+function selectPart(part: VoiceDraft, opts?: { stopPlayback?: boolean }) {
   if (activeId.value === part.id) return;
-  stopInstrumentPreview();
-  stopVoicePreview();
+  const shouldStop = Boolean(opts?.stopPlayback);
+  const playingNow = Boolean(
+    mixState.value || instrumentPlaying.value || voicePlaybackSource.value || store.isPlaying.value,
+  );
+  if (shouldStop) {
+    stopInstrumentPreview();
+    stopVoicePreview();
+  }
+  const preserveRange = !shouldStop && Boolean(
+    (mixState.value && mixRangeActive.value) || (instrumentPlaying.value && playingInstrumentRange),
+  );
   pencil.value = false;
   lyricPencil.value = false;
   rangeLyrics.value = false;
   voicePopupAnchor.value = undefined;
+  phonationPopupAnchor.value = undefined;
   scoreDraft.value = null;
   pronunciationRequest++;
   busyLyrics.value = false;
   activeId.value = part.id;
   activeRowId.value = part.rows[0]?.id ?? null;
   activeNoteIndex.value = 0;
-  cursorSmp.value = 0;
-  selectedRange.value = undefined;
+  if (shouldStop || !playingNow) {
+    cursorSmp.value = 0;
+  }
+  if (!preserveRange) {
+    selectedRange.value = undefined;
+  }
+  const cachedReady = voiceJobs.get(voiceRenderKey(part))?.ready;
+  renderedVoice.value = cachedReady && cachedReady.signature === renderSignature(part) ? cachedReady : undefined;
   pitchTool.value = 'notes';
   if (inferTrackKind(part) === 'vocal' || part.rows.length > 0) {
     lyricsOpen.value = true;
   }
-  void nextTick(() => roll.value?.centerPitch());
+  const focusSmp = !shouldStop ? playheadSmp.value : null;
+  void nextTick(() => {
+    const focusMidi = focusSmp !== null
+      ? (
+        timing.value.notes.find((n) => n.startSmp <= focusSmp && focusSmp < n.endSmp)?.midi
+        ?? timing.value.notes.find((n) => n.startSmp >= focusSmp)?.midi
+      )
+      : undefined;
+    roll.value?.centerPitch(focusMidi);
+  });
 }
 
 const referencePart = computed(() => parts.value.find((p) => p.id === referencePartId.value && p !== active.value));
@@ -2323,15 +2408,15 @@ const trackRows = computed(() => parts.value.map((part, index) => {
   const timeline = trackTimelines.value.get(part.id)!;
   const source = part.midiSource;
   const program = part.midiProgram ?? source?.program ?? instrumentPrograms[part.interludeInstrument ?? 'piano'];
-  const timbre = instruments.find((option) => option.value === (part.interludeInstrument ?? instrument.value))?.label ?? '钢琴';
+  const timbre = instrumentOptions.value.find((option) => option.value === (part.interludeInstrument ?? instrument.value))?.label ?? t('studio.instrument.piano');
   const isPureVocal = inferTrackKind(part) === 'vocal' && !part.instrumentRegions?.length;
   const sung = isPureVocal || (timeline.notes.length
     ? timeline.notes.some((note) => !note.instrumental)
     : inferTrackKind(part) === 'vocal');
   const instrumental = !isPureVocal && timeline.notes.some((note) => note.instrumental);
-  const channel = source ? `通道 ${source.channel}` : '自动通道';
+  const channel = source ? t('studio.arranger.channelNum', { ch: source.channel }) : t('studio.arranger.channelAuto');
   const gm = `${gmProgramNames[program]} #${program + 1}`;
-  const type = sung ? (instrumental ? `人声 + ${timbre}` : '人声') : source?.channel === 10 ? '鼓轨' : timbre;
+  const type = sung ? (instrumental ? t('studio.arranger.typeVocalAndInst', { timbre }) : t('studio.arranger.typeVocal')) : source?.channel === 10 ? t('studio.arranger.typeDrum') : timbre;
   const midiInfo = `MIDI ${channel} · GM ${gm}`;
   const duration = timeline.notes.length ? `${(Math.max(0, timeline.endSmp - leadingSmp) / SAMPLE_RATE_HZ).toFixed(1)}s` : '';
   return { part, label: part.midiTrackName || part.name, type, midiInfo, count: timeline.notes.length, duration, color: trackColor(index) };
@@ -2345,21 +2430,21 @@ const ghostNotes = computed(() => parts.value.flatMap((part, index) => {
 }));
 
 const referenceOptions = computed(() => [
-  { value: '', label: '无（用本轨）' },
+  { value: '', label: t('studio.arranger.refNone') },
   ...parts.value.filter((p) => p !== active.value).map((p) => ({ value: p.id, label: p.midiTrackName || p.name })),
 ]);
-const divisionOptions = [4, 8, 12, 16, 24, 32, 48, 64, 128, 0].map((value) => ({
+const divisionOptions = computed(() => [4, 8, 12, 16, 24, 32, 48, 64, 128, 0].map((value) => ({
   value,
   label: value === 0
-    ? '自由'
+    ? t('studio.arranger.snapFree')
     : value === 12
-      ? '1/8 三连音'
+      ? t('studio.arranger.snapTriplet8')
       : value === 24
-        ? '1/16 三连音'
+        ? t('studio.arranger.snapTriplet16')
         : value === 48
-          ? '1/32 三连音'
+          ? t('studio.arranger.snapTriplet32')
           : `1/${value}`,
-}));
+})));
 const visibleEndSmp = computed(() => ghostNotes.value.reduce((end, n) => Math.max(end, n.endSmp), timing.value.endSmp));
 const referenceBeats = computed(() => referencePart.value?.beatMap);
 const sharedBeatSource = computed(() => {
@@ -2380,6 +2465,7 @@ const hasUnboundLyrics = computed(() => !isLyricsDirty.value && unboundLyrics.va
 const isTotallyEmpty = computed(() => parts.value.every(isEmptyPart));
 
 const midiInput = ref<HTMLInputElement>();
+const projectInput = ref<HTMLInputElement>();
 const pendingMidi = shallowRef<ReturnType<typeof readMidiParts>>();
 const importIndexes = ref<number[]>([]);
 
@@ -2395,14 +2481,14 @@ const primaryLangOptions = LYRICS_LANGUAGE_OPTIONS.map((o) => ({ value: o.id, la
 const primaryLangShortOptions = LYRICS_LANGUAGE_OPTIONS.map((o) => ({ value: o.id, label: o.shortLabel }));
 
 const singingSecondaryLangOptions = computed(() => [
-  { value: '', label: '无（单语种）' },
+  { value: '', label: t('studio.arranger.langNoneSingle') },
   ...LYRICS_LANGUAGE_OPTIONS
     .filter((o) => o.id !== singingPrimaryLang.value)
     .map((o) => ({ value: o.id, label: o.label })),
 ]);
 
 const activeSecondaryLangOptions = computed(() => [
-  { value: '', label: '无' },
+  { value: '', label: t('studio.arranger.langNone') },
   ...LYRICS_LANGUAGE_OPTIONS
     .filter((o) => o.id !== (active.value.primaryLang ?? 'zh'))
     .map((o) => ({ value: o.id, label: o.shortLabel })),
@@ -2416,7 +2502,7 @@ function setTrackPrimaryLang(value: string) {
   const nextDict = dictionaryIdForTrackLanguage(next, currentDict);
   if (next === currentPrimary && nextDict === currentDict) return;
   const nextSecondary = active.value.secondaryLang === next ? '' : (active.value.secondaryLang ?? '');
-  void refreshVocalPartsForDictionary('切换轨道语言一', {
+  void refreshVocalPartsForDictionary(t('studio.arranger.cmdSwitchLang1'), {
     prevStandard: currentDict,
     nextStandard: nextDict,
     targetParts: [active.value],
@@ -2442,7 +2528,7 @@ function setTrackSecondaryLang(value: string) {
   if (next === (active.value.secondaryLang ?? '')) return;
   if (next && next === (active.value.primaryLang ?? 'zh')) return;
   const currentDict = activeDictionaryId.value;
-  void refreshVocalPartsForDictionary('切换轨道语言二', {
+  void refreshVocalPartsForDictionary(t('studio.arranger.cmdSwitchLang2'), {
     prevStandard: currentDict,
     nextStandard: currentDict,
     targetParts: [active.value],
@@ -2456,7 +2542,7 @@ function setTrackSecondaryLang(value: string) {
 }
 
 function setTrackRenderBreath(enabled: boolean) {
-  editArranger('切换换气声渲染', () => {
+  editArranger(t('studio.arranger.cmdToggleBreath'), () => {
     active.value.renderBreath = enabled;
     mirrorPrimaryPartToProjectClip();
   });
@@ -2473,7 +2559,7 @@ const batchFillBusy = ref(false);
 let batchFillPreviewSeq = 0;
 
 const batchFillSecondaryLangOptions = computed(() => [
-  { value: '', label: '无（单语种）' },
+  { value: '', label: t('studio.arranger.langNoneSingle') },
   ...LYRICS_LANGUAGE_OPTIONS
     .filter((o) => o.id !== batchFillPrimaryLang.value)
     .map((o) => ({ value: o.id, label: o.shortLabel })),
@@ -2486,7 +2572,7 @@ const batchFillOrderedEvents = computed(() =>
 const batchFillStartOptions = computed(() =>
   batchFillOrderedEvents.value.map((ev, idx) => {
     const row = ev.lyricId ? active.value.rows.find((r) => r.id === ev.lyricId) : undefined;
-    const tag = row?.char ? `「${row.char}」` : '（未填词）';
+    const tag = row?.char ? `「${row.char}」` : t('studio.arranger.unfilledLyric');
     return { value: String(idx), label: `#${idx + 1} · ${jianpuKeyLabel(ev.midi, tonic.value, notation.value)} ${tag}` };
   }),
 );
@@ -2525,12 +2611,12 @@ watch([batchFillText, batchFillPrimaryLang, batchFillSecondaryLang, batchFillOpe
 
 function openBatchFill() {
   if (active.value.locked) {
-    store.pushToast('当前轨道已锁定', 'info');
+    store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
     return;
   }
   const ordered = batchFillOrderedEvents.value;
   if (!ordered.length) {
-    store.pushToast('请先在钢琴卷帘添加或导入音符，再批量填词', 'info');
+    store.pushToast(t('studio.arranger.toastNeedNotesForBatchFill'), 'info');
     return;
   }
   const selIdx = selectedEvent.value ? ordered.findIndex((e) => e.id === selectedEvent.value) : 0;
@@ -2557,12 +2643,12 @@ async function confirmBatchFill() {
     },
   );
   if (!slots.length) {
-    store.pushToast('未解析到可填入的歌词音节', 'warning');
+    store.pushToast(t('studio.arranger.toastNoParsedSyllables'), 'warning');
     return;
   }
   const part = active.value;
   const applied = applyBatchLyricsToEvents(part.events, part.rows, batchFillStartIndex.value, slots);
-  editArranger('批量填入歌词', () => {
+  editArranger(t('studio.arranger.cmdBatchFill'), () => {
     part.primaryLang = batchFillPrimaryLang.value;
     part.secondaryLang = batchFillSecondaryLang.value === batchFillPrimaryLang.value ? '' : batchFillSecondaryLang.value;
     part.dictionaryId = batchDictId;
@@ -2581,17 +2667,26 @@ async function confirmBatchFill() {
   });
   batchFillOpen.value = false;
   const trimNote = applied.trimmedOverlapCount > 0
-    ? `，已自动微调 ${applied.trimmedOverlapCount} 处 ≤30 ms 的音符边缘重叠`
+    ? t('studio.arranger.batchFillTrimSuffix', { count: applied.trimmedOverlapCount })
     : '';
   if (applied.remainingOverlapCount > 0) {
     store.pushToast(
-      `已从第 ${batchFillStartIndex.value + 1} 个音符起覆盖填入 ${applied.appliedCount} 个音符歌词${trimNote}，另有 ${applied.remainingOverlapCount} 处同时发声或较长重叠，人声试听前请在卷帘错开或另建轨道`,
+      t('studio.arranger.toastBatchFillWithOverlap', {
+        start: batchFillStartIndex.value + 1,
+        applied: applied.appliedCount,
+        trim: trimNote,
+        overlap: applied.remainingOverlapCount,
+      }),
       'warning',
       4200,
     );
   } else {
     store.pushToast(
-      `已从第 ${batchFillStartIndex.value + 1} 个音符起覆盖填入 ${applied.appliedCount} 个音符歌词${trimNote}`,
+      t('studio.arranger.toastBatchFillDone', {
+        start: batchFillStartIndex.value + 1,
+        applied: applied.appliedCount,
+        trim: trimNote,
+      }),
       'success',
       applied.trimmedOverlapCount > 0 ? 3200 : 2400,
     );
@@ -2613,7 +2708,7 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
       (e) => e.id !== eventId && Boolean(e.lyricId) && targetBeforeEdit.startSmp < e.endSmp && e.startSmp < targetBeforeEdit.endSmp,
     );
     if (vocalOverlap) {
-      store.pushToast('该音符与其他人声音符时段重叠，请先错开或保留为器乐', 'warning');
+      store.pushToast(t('studio.arranger.toastNoteOverlapVocal'), 'warning');
       return;
     }
   }
@@ -2666,7 +2761,7 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
   };
 
   if (!text) {
-    editArranger('清除音符歌词', () => {
+    editArranger(t('studio.arranger.cmdClearNoteLyric'), () => {
       const nextEvents = part.events.map((e) => (e.id === eventId ? { ...e, lyricId: undefined, sourceLyric: undefined, sourcePhones: undefined } : e));
       rebuildFromEvents(nextEvents);
     });
@@ -2682,10 +2777,10 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
       }
     }
     if (!prevRowId) {
-      store.pushToast('前面没有可延长的歌词音符', 'warning');
+      store.pushToast(t('studio.arranger.toastNoPrevLyric'), 'warning');
       return;
     }
-    editArranger('设为连音延长 (-)', () => {
+    editArranger(t('studio.arranger.cmdSetMelisma'), () => {
       const nextEvents = part.events.map((e) => (e.id === eventId ? { ...e, lyricId: prevRowId, sourceLyric: '-', sourcePhones: undefined } : e));
       rebuildFromEvents(nextEvents);
     });
@@ -2709,7 +2804,7 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
     : false;
   const existingRow = targetEvent.lyricId ? part.rows.find((r) => r.id === targetEvent.lyricId) : undefined;
 
-  editArranger('双击修改音符歌词', () => {
+  editArranger(t('studio.arranger.cmdInlineEditLyric'), () => {
     if (existingRow && !sharedByOthers) {
       const updatedRow: LyricRow = {
         ...existingRow,
@@ -2763,7 +2858,7 @@ function onEditPhoneIpa(rowId: string, phoneIndex: number, rawIpa: string) {
   const nextPhones = [...phones];
   if (!cleanNew) {
     if (nextPhones.length <= 1) {
-      store.pushToast('音节至少需保留一个音素', 'warning');
+      store.pushToast(t('studio.arranger.toastMinOnePhone'), 'warning');
       return;
     }
     nextPhones.splice(phoneIndex, 1);
@@ -2773,7 +2868,7 @@ function onEditPhoneIpa(rowId: string, phoneIndex: number, rawIpa: string) {
   const nextIpa = nextPhones.join('') + trailingTone;
   if (nextIpa === row.ipa) return;
 
-  editArranger('双击修改音素', () => {
+  editArranger(t('studio.arranger.cmdInlineEditPhone'), () => {
     row.ipa = nextIpa;
     row.choices = [nextIpa, ...row.choices.filter((c) => c !== nextIpa)];
     row.experimentSourceIpa = undefined;
@@ -2805,7 +2900,7 @@ function setVelocity(value: number) {
   const n = inspectedNote.value;
   const rounded = Math.round(value);
   if (!n || active.value.locked || rounded < 1 || rounded > 127 || n.velocity === rounded) return;
-  editArranger('设置音符力度', () => {
+  editArranger(t('studio.arranger.cmdSetVelocity'), () => {
     n.velocity = rounded;
     mirrorPrimaryPartToProjectClip();
   });
@@ -2816,7 +2911,7 @@ function setNoteTremolo(enabled: boolean) {
   if (!n || active.value.locked || !canToggleTremolo.value) return;
   const next = enabled ? true : undefined;
   if (Boolean(n.tremolo) === Boolean(next)) return;
-  editArranger(enabled ? '开启单音轮指' : '关闭单音轮指', () => {
+  editArranger(enabled ? t('studio.arranger.cmdEnableTremolo') : t('studio.arranger.cmdDisableTremolo'), () => {
     n.tremolo = next;
     mirrorPrimaryPartToProjectClip();
   });
@@ -2853,7 +2948,7 @@ function fitReferenceMelody() {
     }));
     const remaining = source === active.value ? [] : active.value.events;
     if (!acceptNotes(notes, remaining, true)) return;
-    editArranger('按旋律配词', () => {
+    editArranger(t('studio.arranger.cmdFitMelody'), () => {
       active.value.events = [...remaining, ...notes];
       active.value.beatMap = source.beatMap ? source.beatMap.map((b) => ({ ...b })) : undefined;
       active.value.meters = source.meters ? source.meters.map((m) => ({ ...m })) : undefined;
@@ -2861,9 +2956,9 @@ function fitReferenceMelody() {
       mirrorPrimaryPartToProjectClip();
     });
     lyricPencil.value = false;
-    store.pushToast(`已按旋律分配 ${active.value.rows.length} 个音节`, 'success');
+    store.pushToast(t('studio.arranger.toastFitDone', { count: active.value.rows.length }), 'success');
   } catch (e) {
-    store.pushToast(e instanceof Error ? e.message : '配词失败', 'warning');
+    store.pushToast(e instanceof Error ? e.message : t('studio.arranger.toastFitFailed'), 'warning');
   }
 }
 
@@ -2891,13 +2986,13 @@ function newEventPart(name: string, kind: TrackKind = 'instrument'): VoiceDraft 
 }
 
 function addInstrumentPart() {
-  editArranger('新建乐器轨', () => {
+  editArranger(t('studio.arranger.cmdNewInstTrack'), () => {
     let idx = 1;
-    while (parts.value.some((p) => p.name === `乐器轨 ${idx}`)) idx++;
+    while (parts.value.some((p) => p.name === t('studio.arranger.defaultInstTrack', { n: idx }))) idx++;
     const inheritedBeatMap = pencilBeatMap.value?.map((b) => ({ ...b }));
     const inheritedMeters = activeMeters.value?.map((m) => ({ ...m }));
     const part: VoiceDraft = {
-      ...newEventPart(`乐器轨 ${idx}`, 'instrument'),
+      ...newEventPart(t('studio.arranger.defaultInstTrack', { n: idx }), 'instrument'),
       ...(inheritedBeatMap?.length ? { beatMap: inheritedBeatMap } : {}),
       ...(inheritedMeters?.length ? { meters: inheritedMeters } : {}),
     };
@@ -2909,13 +3004,13 @@ function addInstrumentPart() {
 }
 
 function addVocalPart() {
-  editArranger('新建人声轨', () => {
+  editArranger(t('studio.arranger.cmdNewVocalTrack'), () => {
     let idx = 1;
-    while (parts.value.some((p) => p.id === `part-${idx}` || p.name === `人声轨 ${idx}`)) idx++;
+    while (parts.value.some((p) => p.id === `part-${idx}` || p.name === t('studio.arranger.defaultVocalTrack', { n: idx }))) idx++;
     const inheritedBeatMap = pencilBeatMap.value?.map((b) => ({ ...b }));
     const inheritedMeters = activeMeters.value?.map((m) => ({ ...m }));
     const part: VoiceDraft = {
-      ...newEventPart(`人声轨 ${idx}`, 'vocal'),
+      ...newEventPart(t('studio.arranger.defaultVocalTrack', { n: idx }), 'vocal'),
       id: `part-${idx}`,
       ...(inheritedBeatMap?.length ? { beatMap: inheritedBeatMap } : {}),
       ...(inheritedMeters?.length ? { meters: inheritedMeters } : {}),
@@ -2926,7 +3021,7 @@ function addVocalPart() {
     pencil.value = false;
     lyricPencil.value = false;
   });
-  store.pushToast('已新建人声轨：请先在左侧输入歌词并点击「解析歌词」，再点击「逐字画旋律」画音符', 'info', 3600);
+  store.pushToast(t('studio.arranger.toastNewVocalGuide'), 'info', 3600);
   void nextTick(() => {
     const el = document.getElementById('arranger-lyrics');
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.focus();
@@ -2935,12 +3030,13 @@ function addVocalPart() {
 
 function duplicatePart(source: VoiceDraft) {
   let duplicated: VoiceDraft | null = null;
-  editArranger('复制轨道', () => {
-    const baseName = (source.midiTrackName || source.name || '轨道').replace(/\s*\(副本(?:\s*\d+)?\)\s*$/u, '');
-    let copyName = `${baseName} (副本)`;
+  editArranger(t('studio.arranger.cmdDuplicateTrack'), () => {
+    const baseName = (source.midiTrackName || source.name || t('studio.arranger.copyTrackFallback')).replace(/\s*\((?:副本|Copy|コピー)(?:\s*\d+)?\)\s*$/u, '');
+    const copyTag = t('studio.arranger.copyTag');
+    let copyName = `${baseName} (${copyTag})`;
     let suffix = 2;
     while (parts.value.some((p) => (p.midiTrackName || p.name) === copyName)) {
-      copyName = `${baseName} (副本 ${suffix++})`;
+      copyName = `${baseName} (${copyTag} ${suffix++})`;
     }
     const copy = cloneVoiceDraft(source);
     copy.id = crypto.randomUUID();
@@ -2955,15 +3051,60 @@ function duplicatePart(source: VoiceDraft) {
     mirrorPrimaryPartToProjectClip();
   });
   if (duplicated) {
-    store.pushToast(`已复制轨道「${(duplicated as VoiceDraft).name}」`, 'success', 2200);
+    store.pushToast(t('studio.arranger.toastDuplicatedTrack', { name: (duplicated as VoiceDraft).name }), 'success', 2200);
   }
 }
 
 let scoreImportRequest = 0;
+
+async function openVcProjectFile(file: File): Promise<void> {
+  const request = ++scoreImportRequest;
+  if (persistTimer !== undefined) {
+    window.clearTimeout(persistTimer);
+    persistTimer = undefined;
+  }
+  try {
+    const raw = await file.text();
+    if (!alive || request !== scoreImportRequest) return;
+    if (!/\.vcproj$/i.test(file.name)) {
+      let parsed: { schema?: unknown } | null = null;
+      try {
+        parsed = JSON.parse(raw) as { schema?: unknown };
+      } catch {
+        parsed = null;
+      }
+      if (!parsed || parsed.schema !== 'vocalcut/project') {
+        store.pushToast(t('studio.arranger.toastInvalidProjectFile'), 'warning');
+        return;
+      }
+    }
+    stopInstrumentPreview();
+    stopVoicePreview(true);
+    pendingMidi.value = undefined;
+    pendingSinging.value = undefined;
+    store.importProjectJson(raw);
+  } catch (error) {
+    if (alive && request === scoreImportRequest) {
+      store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastOpenProjectFailed'), 'warning');
+    }
+  }
+}
+
+async function importProjectFile(input: HTMLInputElement) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  await openVcProjectFile(file);
+}
+
 async function importMidi(input: HTMLInputElement) {
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
+  if (/\.(vcproj|json)$/i.test(file.name)) {
+    await openVcProjectFile(file);
+    return;
+  }
   const request = ++scoreImportRequest;
   const draftKey = currentDraftKey.value;
   const current = () => alive && request === scoreImportRequest && draftKey === currentDraftKey.value;
@@ -2986,7 +3127,7 @@ async function importMidi(input: HTMLInputElement) {
     pendingMidi.value = result;
     importIndexes.value = result.parts.map((_, i) => i);
   } catch (error) {
-    if (current()) store.pushToast(error instanceof Error ? error.message : '乐谱导入失败', 'warning');
+    if (current()) store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastImportScoreFailed'), 'warning');
   }
 }
 
@@ -3009,7 +3150,7 @@ async function confirmSinging() {
     );
     if (!alive) return;
     const formatLabel = result.format === 'svp' ? 'SVP' : 'VSQX';
-    editArranger(`导入 ${formatLabel} 歌声工程`, () => {
+    editArranger(t('studio.arranger.cmdImportSinging', { format: formatLabel }), () => {
       const noScoredNotes = parts.value.every((p) => p.events.length === 0);
       if (noScoredNotes && result.bpm >= 40 && result.bpm <= 240) bpm.value = result.bpm;
       const imported = result.parts.map((p) => {
@@ -3036,20 +3177,25 @@ async function confirmSinging() {
         }
       }
       parts.value.push(...imported);
-      selectPart(imported.find((p) => p.events.length) ?? imported[0]);
+      selectPart(imported.find((p) => p.events.length) ?? imported[0], { stopPlayback: true });
       lyricsOpen.value = true;
       allTracks.value = true;
       mirrorPrimaryPartToProjectClip();
     });
     const missing = result.parts.flatMap((p) => p.rows.filter((row) => !row.ipa)).length;
-    const warnSuffix = result.warnings.length ? `（${result.warnings[0]}）` : '';
+    const warnSuffix = result.warnings.length ? ` (${result.warnings[0]})` : '';
     store.pushToast(
-      `已导入 ${result.parts.length} 条 ${formatLabel} 人声轨${missing ? `，请补充 ${missing} 处 IPA` : ''}${warnSuffix}`,
+      t('studio.arranger.toastImportedSinging', {
+        count: result.parts.length,
+        format: formatLabel,
+        missing: missing ? t('studio.arranger.missingIpaSuffix', { count: missing }) : '',
+        warn: warnSuffix,
+      }),
       missing || result.warnings.length ? 'warning' : 'success',
     );
     pendingSinging.value = undefined;
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '歌声工程导入失败', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastImportSingingFailed'), 'warning');
   } finally {
     singingImporting.value = false;
   }
@@ -3058,7 +3204,7 @@ async function confirmSinging() {
 function confirmMidi() {
   const result = pendingMidi.value;
   if (!result || !importIndexes.value.length) return;
-  editArranger('导入 MIDI 轨道', () => {
+  editArranger(t('studio.arranger.cmdImportMidi'), () => {
     const noScoredNotes = parts.value.every((p) => p.events.length === 0);
     if (noScoredNotes && result.bpm >= 40 && result.bpm <= 240) bpm.value = Math.round(result.bpm);
     const shiftedBeatMap = result.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
@@ -3088,27 +3234,27 @@ function confirmMidi() {
       return part;
     });
     parts.value.push(...imported);
-    selectPart(imported[0]);
+    selectPart(imported[0], { stopPlayback: true });
     allTracks.value = true;
     mirrorPrimaryPartToProjectClip();
   });
-  const warnHint = result.warnings.length ? `；${result.warnings[0]}` : '';
-  store.pushToast(`已导入 ${importIndexes.value.length} 条 MIDI 轨道（鼓轨默认静音）${warnHint}`, result.warnings.length ? 'warning' : 'success');
+  const warnHint = result.warnings.length ? ` · ${result.warnings[0]}` : '';
+  store.pushToast(t('studio.arranger.toastImportedMidi', { count: importIndexes.value.length, warn: warnHint }), result.warnings.length ? 'warning' : 'success');
   pendingMidi.value = undefined;
 }
 
 function acceptNotes(notes: readonly NoteSpan[], existing: readonly EventNote[], vocal = false) {
   for (const n of notes) {
     if (n.endSmp <= n.startSmp || n.startSmp < leadingSmp || n.endSmp > MAX_ARRANGER_SMP) {
-      store.pushToast('音符须位于 15 分钟编曲范围内', 'warning');
+      store.pushToast(t('studio.arranger.toastNoteRange15Min'), 'warning');
       return false;
     }
     if (n.midi < 0 || n.midi > 127 || !isValidF0Hz(midiHz(n.midi))) {
-      store.pushToast(`当前音高 (${midiHz(n.midi).toFixed(1)} Hz) 超出 MIDI 0–127 范围`, 'warning');
+      store.pushToast(t('studio.arranger.toastMidiOutOfRange', { hz: midiHz(n.midi).toFixed(1) }), 'warning');
       return false;
     }
     if (conflictsWithNote(existing, n, undefined, vocal)) {
-      store.pushToast(vocal ? '该时段已有演唱音符或同音音符' : '同一琴键已有音符，请错开时段', 'warning');
+      store.pushToast(vocal ? t('studio.arranger.toastNoteConflictVocal') : t('studio.arranger.toastNoteConflictInst'), 'warning');
       return false;
     }
   }
@@ -3127,7 +3273,7 @@ function validLyricPosition(row: LyricRow, spans: readonly NoteSpan[], events: r
     const other = n.lyricId ? rank.get(n.lyricId) : undefined;
     return other !== undefined && ((other < index && n.endSmp > minStart) || (other > index && n.startSmp < maxEnd));
   })) {
-    store.pushToast('人声音符必须严格按歌词前后顺序排列', 'warning');
+    store.pushToast(t('studio.arranger.toastVocalOrderStrict'), 'warning');
     return false;
   }
   return true;
@@ -3138,7 +3284,7 @@ function createNotes(spans: NoteSpan[]) {
   if (isVocalTrack.value) {
     if (!active.value.rows.length || isLyricsDirty.value) {
       lyricsOpen.value = true;
-      store.pushToast('人声轨请先在左侧输入歌词并点击「解析歌词」，再点击「逐字画旋律」画音符', 'warning', 3200);
+      store.pushToast(t('studio.arranger.toastParseLyricsFirst'), 'warning', 3200);
       void nextTick(() => {
         const el = document.getElementById('arranger-lyrics');
         if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.focus();
@@ -3146,7 +3292,7 @@ function createNotes(spans: NoteSpan[]) {
       return;
     }
     if (!nextLyric.value) {
-      store.pushToast('当前人声轨歌词已全部定音，请先在左侧补充歌词并解析', 'warning', 3000);
+      store.pushToast(t('studio.arranger.toastAllLyricsBound'), 'warning', 3000);
       return;
     }
   }
@@ -3157,7 +3303,7 @@ function createNotes(spans: NoteSpan[]) {
   if (row && !validLyricPosition(row, spans, existing)) return;
   const notes: EventNote[] = spans.map((n) => ({ ...n, id: crypto.randomUUID(), velocity: 86, lyricId: row?.id }));
   const map = pencilBeatMap.value;
-  editArranger(bindLyric ? '逐字画旋律' : '画音符', () => {
+  editArranger(bindLyric ? t('studio.arranger.cmdDrawMelody') : t('studio.arranger.cmdDrawNotes'), () => {
     if (!existing.length && map) {
       active.value.beatMap = map.map((b) => ({ ...b }));
       active.value.meters = sharedBeatSource.value?.meters?.map((m) => ({ ...m })) ?? active.value.meters;
@@ -3200,12 +3346,12 @@ function assignSelectedLyrics(hits: RollNote[]) {
   selected.sort((a, b) => a.startSmp - b.startSmp);
   if (!selected.length) return;
   if (selected.some((n, i) => n.lyricId || (i > 0 && n.startSmp < selected[i - 1].endSmp))) {
-    store.pushToast('请选择依次发声的未配词音符', 'warning');
+    store.pushToast(t('studio.arranger.toastSelectSequentialNotes'), 'warning');
     return;
   }
   const outside = source ? events : events.filter((n) => !selected.includes(n));
   if (!validLyricPosition(row, selected, outside) || !acceptNotes(selected, outside, true)) return;
-  editArranger('拖选音符配词', () => {
+  editArranger(t('studio.arranger.cmdDragAssignLyrics'), () => {
     for (const n of selected) n.lyricId = row.id;
     if (source) {
       if (!events.length) {
@@ -3236,7 +3382,7 @@ function changeEvent(id: string, midi: number, startSmp: number, endSmp: number)
       if (!validLyricPosition(row, groupSpans, others.filter((n) => n.lyricId !== row.id))) return;
     }
   }
-  editArranger('移动或调整音符', () => {
+  editArranger(t('studio.arranger.cmdMoveResizeNote'), () => {
     Object.assign(event, { midi, startSmp, endSmp });
     scoreDraft.value = null;
     mirrorPrimaryPartToProjectClip();
@@ -3246,7 +3392,7 @@ function changeEvent(id: string, midi: number, startSmp: number, endSmp: number)
 function deleteEvent(id: string) {
   if (active.value.locked) return;
   if (!active.value.events.some((n) => n.id === id)) return;
-  editArranger('删除音符', () => {
+  editArranger(t('studio.arranger.cmdDeleteNote'), () => {
     active.value.events = active.value.events.filter((n) => n.id !== id);
     active.value.pitchPins = restrictArrangerPitchPins(active.value.pitchPins ?? [], active.value.events.filter((n) => n.lyricId));
     scoreDraft.value = null;
@@ -3265,14 +3411,18 @@ function isEmptyPart(part: VoiceDraft) {
   return !part.events.length && !part.lyrics.trim() && !part.scoreEditor.trim() && !part.rows.length && !part.reconstructedRef;
 }
 
-const exampleOptions = computed(() => ARRANGER_EXAMPLES.map((item) => ({
-  value: item.id,
-  label: item.title,
-  badge: item.badge,
-  group: item.group,
-})));
+const exampleOptions = computed(() => {
+  void currentLocale.value;
+  return ARRANGER_EXAMPLES.map((item) => ({
+    value: item.id,
+    label: item.title,
+    badge: item.badge,
+    group: item.group,
+  }));
+});
 
 const activeExampleCredit = computed(() => {
+  void currentLocale.value;
   const byId = getArrangerExample(active.value.exampleId)?.credit;
   if (byId) return byId;
   return ARRANGER_EXAMPLES.find((item) => item.title === active.value.name)?.credit ?? '';
@@ -3321,10 +3471,10 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
     // Pure multi-track MIDI example (e.g. 逐字旋律与和弦.mid)
     if (song.midiOnly && song.midiFile) {
       const resp = await fetch(`${import.meta.env.BASE_URL}examples/${song.midiFile}`);
-      if (!resp.ok) throw new Error(`无法读取示例文件 ${song.midiFile}`);
+      if (!resp.ok) throw new Error(t('studio.arranger.errReadExampleMidi', { file: song.midiFile }));
       const midiResult = readMidiParts(new Uint8Array(await resp.arrayBuffer()));
       if (!alive || request !== pronunciationRequest || active.value !== original) return;
-      editArranger('载入示例', () => {
+      editArranger(t('studio.arranger.cmdLoadExample'), () => {
         const noScoredNotes = parts.value.every((p) => p.events.length === 0);
         if (noScoredNotes && midiResult.bpm >= 40 && midiResult.bpm <= 240) bpm.value = Math.round(midiResult.bpm);
         const shiftedBeatMap = midiResult.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
@@ -3359,12 +3509,12 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         } else {
           parts.value.push(...imported);
         }
-        selectPart(imported[0]);
+        selectPart(imported[0], { stopPlayback: true });
         allTracks.value = true;
         mirrorPrimaryPartToProjectClip();
       });
       void nextTick(() => roll.value?.centerPitch());
-      store.pushToast(`已载入示例《${song.title}》（${midiResult.parts.length} 条 MIDI 轨道）`, 'success', 2200);
+      store.pushToast(t('studio.arranger.toastLoadedMidiExample', { title: song.title, count: midiResult.parts.length }), 'success', 2200);
       return;
     }
 
@@ -3401,11 +3551,11 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
       const melodyNotes = fitMelody(vocalRows, melody.notes, melody.lyrics);
       const offset = (n: EventNote): EventNote => ({ ...n, startSmp: n.startSmp + leadingSmp, endSmp: n.endSmp + leadingSmp });
       const beatMap = midiResult.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
-      editArranger('载入示例', () => {
+      editArranger(t('studio.arranger.cmdLoadExample'), () => {
         if (!isEmptyPart(original) || original.referenceAssetId) {
           const fresh = newEventPart(song.title, 'vocal');
           parts.value.push(fresh);
-          selectPart(fresh);
+          selectPart(fresh, { stopPlayback: true });
         }
         if (useExampleSettings) {
           for (const existingPart of parts.value) {
@@ -3446,7 +3596,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
           const resolvedInstrument = accSpec?.instrument
             ?? (extra.instrument !== 'piano' ? extra.instrument : (song.interludeInstrument ?? 'piano'));
           const extraPart: VoiceDraft = {
-            ...newEventPart(extra.name || accSpec?.name || `${song.title} · 间奏`, 'instrument'),
+            ...newEventPart(extra.name || accSpec?.name || t('studio.arranger.exampleInterludeName', { title: song.title }), 'instrument'),
             exampleId: song.id,
             events: applyAccompanimentTremolo(extra.notes.map(offset), resolvedInstrument, accSpec?.tremoloMinBeats, beatMap),
             beatMap: beatMap.map((b) => ({ ...b })),
@@ -3494,11 +3644,11 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         });
         return res.ok ? [{ acc, events: res.events }] : [];
       });
-      editArranger('载入示例', () => {
+      editArranger(t('studio.arranger.cmdLoadExample'), () => {
         if (!isEmptyPart(original) || original.referenceAssetId) {
           const fresh = newEventPart(song.title, instrumentalOnly ? 'instrument' : 'vocal');
           parts.value.push(fresh);
-          selectPart(fresh);
+          selectPart(fresh, { stopPlayback: true });
         }
         const part = active.value;
         tonic.value = nextTonic;
@@ -3552,10 +3702,10 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
       });
     }
     void nextTick(() => roll.value?.centerPitch());
-    store.pushToast(`已载入示例《${song.title}》（${getScoreNotationMeta(song.notation).shortLabel}）`, 'success', 2200);
+    store.pushToast(t('studio.arranger.toastLoadedExample', { title: song.title, notation: getScoreNotationMeta(song.notation).shortLabel }), 'success', 2200);
   } catch (error) {
     if (request === pronunciationRequest) {
-      store.pushToast(error instanceof Error ? error.message : '载入示例失败', 'warning');
+      store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastLoadExampleFailed'), 'warning');
     }
   } finally {
     if (request === pronunciationRequest) busyLyrics.value = false;
@@ -3565,8 +3715,8 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
 function removePart(partToRemove: VoiceDraft = active.value) {
   if (!parts.value.length || partToRemove.locked) return;
   const nextPart = parts.value.find((part) => part.id !== partToRemove.id);
-  editArranger('移除轨道', () => {
-    if (active.value.id === partToRemove.id) selectPart(nextPart ?? emptyView);
+  editArranger(t('studio.arranger.cmdRemoveTrack'), () => {
+    if (active.value.id === partToRemove.id) selectPart(nextPart ?? emptyView, { stopPlayback: true });
     if (referencePartId.value === partToRemove.id) referencePartId.value = '';
     parts.value = parts.value.filter((part) => part.id !== partToRemove.id);
     renderedVoice.value = undefined;
@@ -3577,7 +3727,7 @@ function removePart(partToRemove: VoiceDraft = active.value) {
 async function applyLyrics(): Promise<boolean> {
   const part = active.value;
   if (part.lyrics.length > 3000) {
-    store.pushToast('请将歌词分成不超过 3000 字的片段', 'warning');
+    store.pushToast(t('studio.arranger.toastLyricsTooLong'), 'warning');
     return false;
   }
   const id = ++pronunciationRequest;
@@ -3601,7 +3751,7 @@ async function applyLyrics(): Promise<boolean> {
       keepToneWhenMissing: false,
     });
     const validIds = new Set(merged.map((r) => r.id));
-    editArranger('解析歌词', () => {
+    editArranger(t('studio.arranger.cmdParseLyrics'), () => {
       part.rows = merged;
       part.appliedLyrics = lyrics;
       part.appliedDictionaryKey = dictKey;
@@ -3617,11 +3767,11 @@ async function applyLyrics(): Promise<boolean> {
     }, 'lyrics');
     const unread = part.rows.filter((row) => !row.instrumental && !row.ipa.trim());
     if (unread.length) {
-      store.pushToast(`请补充 IPA · ${unread.map((row) => row.char).slice(0, 5).join('、')}`, 'warning');
+      store.pushToast(t('studio.arranger.toastFillIpaList', { chars: unread.map((row) => row.char).slice(0, 5).join(', ') }), 'warning');
     }
     return true;
   } catch (error) {
-    if (id === pronunciationRequest) store.pushToast(error instanceof Error ? error.message : '歌词解析失败', 'warning');
+    if (id === pronunciationRequest) store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastParseLyricsFailed'), 'warning');
     return false;
   } finally {
     if (id === pronunciationRequest) busyLyrics.value = false;
@@ -3630,7 +3780,7 @@ async function applyLyrics(): Promise<boolean> {
 
 function updateRowScore(row: LyricRow, text: string) {
   if (active.value.locked) {
-    store.pushToast('当前轨道已锁定', 'info');
+    store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
     return;
   }
   const replaced = replaceSyllableEventsFromCell(
@@ -3653,7 +3803,7 @@ function updateRowScore(row: LyricRow, text: string) {
     if (!acceptNotes(replaced.inserted, otherEvents, true)) return;
     if (!validLyricPosition(row, replaced.inserted, otherEvents)) return;
   }
-  editArranger('编辑逐字简谱', () => {
+  editArranger(t('studio.arranger.cmdEditCellScore'), () => {
     active.value.events = replaced.events;
     row.score = text.trim();
     scoreDraft.value = null;
@@ -3666,11 +3816,11 @@ function updateRowScore(row: LyricRow, text: string) {
 function wrapScoreDraft() {
   const raw = scoreInput.value.trim();
   if (!raw) {
-    store.pushToast('简谱区为空，请先粘贴或输入音符', 'info');
+    store.pushToast(t('studio.arranger.toastScoreEmpty'), 'info');
     return;
   }
   if (/[《〈]/u.test(raw)) {
-    store.pushToast('当前简谱已包含《》音节分组', 'info');
+    store.pushToast(t('studio.arranger.toastScoreAlreadyWrapped'), 'info');
     return;
   }
   const res = wrapRawScoreAsSyllables(raw, tonic.value, bpm.value, notation.value);
@@ -3679,31 +3829,31 @@ function wrapScoreDraft() {
     return;
   }
   scoreDraft.value = res.score;
-  store.pushToast(`已将 ${res.count} 个音符逐个套上《》单字包裹`, 'success', 2200);
+  store.pushToast(t('studio.arranger.toastWrappedScore', { count: res.count }), 'success', 2200);
 }
 
 async function copyInlineScore() {
   const text = eventNotation.value.inlineFull || scoreInput.value.trim();
   if (!text) {
-    store.pushToast('当前轨道尚无可复制的简谱', 'info');
+    store.pushToast(t('studio.arranger.toastNoCopyableScore'), 'info');
     return;
   }
   try {
     await navigator.clipboard.writeText(text);
-    store.pushToast(`已复制带字 ${activeNotationMeta.value.shortLabel} 简谱（可直接发送给 AI）`, 'success', 2200);
+    store.pushToast(t('studio.arranger.toastCopiedInlineScore', { notation: activeNotationMeta.value.shortLabel }), 'success', 2200);
   } catch {
-    store.pushToast('剪贴板写入受限，请手动全选简谱框复制', 'warning');
+    store.pushToast(t('studio.arranger.toastCopyFallback'), 'warning');
   }
 }
 
 async function applyScore() {
   if (active.value.locked) {
-    store.pushToast('当前轨道已锁定', 'info');
+    store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
     return;
   }
   const raw = scoreInput.value.trim();
   if (!raw) {
-    editArranger('清空本轨音符', () => {
+    editArranger(t('studio.arranger.cmdClearTrackNotes'), () => {
       active.value.events = [];
       active.value.beatMap = undefined;
       active.value.scoreEditor = '';
@@ -3748,7 +3898,7 @@ async function applyScore() {
         store.pushToast(bound.message, 'warning');
         return;
       }
-      editArranger('应用带字简谱', () => {
+      editArranger(t('studio.arranger.cmdApplyInlineScore'), () => {
         currentPart.trackKind = 'vocal';
         currentPart.lyrics = joined;
         currentPart.appliedLyrics = joined;
@@ -3763,10 +3913,10 @@ async function applyScore() {
         mirrorPrimaryPartToProjectClip();
       }, 'score');
       void nextTick(() => roll.value?.centerPitch());
-      store.pushToast(`已从带字简谱生成 ${readings.length} 个音节与 ${bound.events.length} 个音符`, 'success', 2200);
+      store.pushToast(t('studio.arranger.toastAppliedInlineScore', { syllables: readings.length, notes: bound.events.length }), 'success', 2200);
       return;
     }
-    store.pushToast('简谱包含《》人声分组，请先在上方填写歌词，或在《前加字（如 汉《[3]/》）', 'warning');
+    store.pushToast(t('studio.arranger.toastInlineNeedLyrics'), 'warning');
     return;
   }
 
@@ -3785,7 +3935,7 @@ async function applyScore() {
     return;
   }
 
-  editArranger('应用简谱', () => {
+  editArranger(t('studio.arranger.cmdApplyScore'), () => {
     currentPart.events = parsed.events;
     currentPart.beatMap = parsed.beatMap;
     currentPart.pitchPins = restrictArrangerPitchPins(currentPart.pitchPins ?? [], parsed.events.filter((n) => n.lyricId));
@@ -3900,35 +4050,35 @@ function closePhonationPopup() {
   phonationPopupAnchor.value = undefined;
 }
 
-const ARRANGER_PHONATION_OPTIONS: ReadonlyArray<{
+const ARRANGER_PHONATION_OPTIONS = computed<ReadonlyArray<{
   id: ArrangerPhonationMode;
   label: string;
   short: string;
   voqs: string;
-}> = [
-  { id: 'modal', label: '常态浊声', short: '', voqs: 'V' },
-  { id: 'breathy', label: '气声', short: '气', voqs: 'V̤' },
-  { id: 'voiceless', label: '清化', short: '清', voqs: 'V̥' },
-  { id: 'pressed', label: '紧声', short: '紧', voqs: 'V͈' },
-  { id: 'falsetto', label: '假声', short: '假', voqs: 'F' },
-  { id: 'creaky', label: '嘎裂', short: '裂', voqs: 'V̰' },
-];
+}>>(() => [
+  { id: 'modal', label: t('studio.arranger.phonation.modal'), short: '', voqs: 'V' },
+  { id: 'breathy', label: t('studio.arranger.phonation.breathy'), short: t('studio.arranger.phonation.breathyShort'), voqs: 'V̤' },
+  { id: 'voiceless', label: t('studio.arranger.phonation.voiceless'), short: t('studio.arranger.phonation.voicelessShort'), voqs: 'V̥' },
+  { id: 'pressed', label: t('studio.arranger.phonation.pressed'), short: t('studio.arranger.phonation.pressedShort'), voqs: 'V͈' },
+  { id: 'falsetto', label: t('studio.arranger.phonation.falsetto'), short: t('studio.arranger.phonation.falsettoShort'), voqs: 'F' },
+  { id: 'creaky', label: t('studio.arranger.phonation.creaky'), short: t('studio.arranger.phonation.creakyShort'), voqs: 'V̰' },
+]);
 
-const LARYNX_PRESETS: ReadonlyArray<{ label: string; value: number }> = [
-  { label: '喉位偏低', value: -0.6 },
-  { label: '常态喉位', value: 0 },
-  { label: '喉位偏高', value: 0.6 },
-];
+const LARYNX_PRESETS = computed<ReadonlyArray<{ label: string; value: number }>>(() => [
+  { label: t('studio.arranger.larynx.low'), value: -0.6 },
+  { label: t('studio.arranger.larynx.neutral'), value: 0 },
+  { label: t('studio.arranger.larynx.high'), value: 0.6 },
+]);
 
 function rowPhonationBadge(row?: LyricRow): string | undefined {
   if (!row || !hasCustomArrangerPhonation(row)) return undefined;
   const partsBadge: string[] = [];
   if (row.phonation && row.phonation !== 'modal') {
-    const opt = ARRANGER_PHONATION_OPTIONS.find((o) => o.id === row.phonation);
+    const opt = ARRANGER_PHONATION_OPTIONS.value.find((o) => o.id === row.phonation);
     if (opt?.short) partsBadge.push(opt.short);
   }
   if (typeof row.larynxHeightCm === 'number' && Math.abs(row.larynxHeightCm) > 0.05) {
-    partsBadge.push(row.larynxHeightCm > 0 ? '喉↑' : '喉↓');
+    partsBadge.push(row.larynxHeightCm > 0 ? t('studio.arranger.larynx.upShort') : t('studio.arranger.larynx.downShort'));
   }
   return partsBadge.length ? partsBadge.join('·') : undefined;
 }
@@ -3947,10 +4097,10 @@ const activeRowPhonationOutOfRange = computed<string | null>(() => {
   const hz = activeRowMedianHz.value;
   if (!row?.phonation || row.phonation === 'modal') return null;
   if (row.phonation === 'falsetto' && !isArrangerPhonationAllowed('falsetto', hz)) {
-    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 低于假声推荐音域（≥ ${ARRANGER_FALSETTO_MIN_HZ} Hz / B3），合成时将暂按常态浊声`;
+    return t('studio.arranger.warnFalsettoLow', { hz: hz ? hz.toFixed(0) + ' Hz' : '--', min: ARRANGER_FALSETTO_MIN_HZ });
   }
   if (row.phonation === 'creaky' && !isArrangerPhonationAllowed('creaky', hz)) {
-    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 高于嘎裂推荐音域（≤ ${ARRANGER_CREAKY_MAX_HZ} Hz / B2），合成时将暂按常态浊声`;
+    return t('studio.arranger.warnCreakyHigh', { hz: hz ? hz.toFixed(0) + ' Hz' : '--', max: ARRANGER_CREAKY_MAX_HZ });
   }
   return null;
 });
@@ -3962,21 +4112,21 @@ function phonationOptionDisabled(mode: ArrangerPhonationMode): boolean {
 
 function phonationOptionTitle(mode: ArrangerPhonationMode): string {
   const hz = activeRowMedianHz.value;
-  const hzLabel = hz ? `当前 ${hz.toFixed(0)} Hz` : '当前尚无音符';
+  const hzLabel = hz ? t('studio.arranger.currentHzLabel', { hz: hz.toFixed(0) }) : t('studio.arranger.noNoteYet');
   if (mode === 'falsetto' && !isArrangerPhonationAllowed('falsetto', hz)) {
-    return `假声仅适用于高音区（≥ ${ARRANGER_FALSETTO_MIN_HZ} Hz / B3，${hzLabel}）`;
+    return t('studio.arranger.falsettoOnlyHigh', { min: ARRANGER_FALSETTO_MIN_HZ, hzLabel });
   }
   if (mode === 'creaky' && !isArrangerPhonationAllowed('creaky', hz)) {
-    return `嘎裂仅适用于低音区（≤ ${ARRANGER_CREAKY_MAX_HZ} Hz / B2，${hzLabel}）`;
+    return t('studio.arranger.creakyOnlyLow', { max: ARRANGER_CREAKY_MAX_HZ, hzLabel });
   }
-  const opt = ARRANGER_PHONATION_OPTIONS.find((o) => o.id === mode);
-  return opt ? `设为${opt.label}（VoQS ${opt.voqs}）` : '';
+  const opt = ARRANGER_PHONATION_OPTIONS.value.find((o) => o.id === mode);
+  return opt ? t('studio.arranger.setPhonationTitle', { label: opt.label, voqs: opt.voqs }) : '';
 }
 
 function setRowPhonation(row: LyricRow, mode: ArrangerPhonationMode) {
   if (active.value.locked) return;
   if (!isArrangerPhonationAllowed(mode, activeRowMedianHz.value)) return;
-  editArranger('调整单字发声态', () => {
+  editArranger(t('studio.arranger.cmdCharPhonation'), () => {
     row.phonation = mode === 'modal' ? undefined : mode;
     if (mode !== 'modal' && row.phonationBlend === undefined) {
       row.phonationBlend = 80;
@@ -3990,7 +4140,7 @@ function setRowPhonationBlend(row: LyricRow, blend: number) {
   if (active.value.locked) return;
   const next = Math.max(0, Math.min(100, Math.round(blend)));
   if ((row.phonationBlend ?? 80) === next) return;
-  editArranger('调整单字发声强度', () => {
+  editArranger(t('studio.arranger.cmdCharPhonationBlend'), () => {
     row.phonationBlend = next;
     stopVoicePreview();
     mirrorPrimaryPartToProjectClip();
@@ -4002,7 +4152,7 @@ function setRowLarynxHeight(row: LyricRow, cm: number) {
   const clamped = Math.max(ARRANGER_LARYNX_HEIGHT_RANGE.min, Math.min(ARRANGER_LARYNX_HEIGHT_RANGE.max, Number(cm.toFixed(1))));
   const normalized = Math.abs(clamped) < 0.05 ? undefined : clamped;
   if (row.larynxHeightCm === normalized) return;
-  editArranger('调整单字喉位高度', () => {
+  editArranger(t('studio.arranger.cmdCharLarynx'), () => {
     row.larynxHeightCm = normalized;
     stopVoicePreview();
     mirrorPrimaryPartToProjectClip();
@@ -4011,7 +4161,7 @@ function setRowLarynxHeight(row: LyricRow, cm: number) {
 
 function resetRowPhonation(row: LyricRow) {
   if (active.value.locked || !hasCustomArrangerPhonation(row)) return;
-  editArranger('恢复单字常态浊声', () => {
+  editArranger(t('studio.arranger.cmdCharResetPhonation'), () => {
     row.phonation = undefined;
     row.phonationBlend = undefined;
     row.larynxHeightCm = undefined;
@@ -4076,7 +4226,7 @@ function timingForPart(part: VoiceDraft) {
   }
   for (const row of part.rows) {
     if (!row.instrumental && !counts.has(row.id)) {
-      issues.set(row.id, '待定音');
+      issues.set(row.id, t('studio.arranger.unpitchedPlaceholder'));
     }
   }
   return { notes, rests, issues, endSmp, gridBeats: undefined as number[] | undefined };
@@ -4105,7 +4255,7 @@ const rowInstrumentLabels = computed(() => {
   }
   return new Map([...byRow].map(([id, voices]) => [
     id,
-    [...voices].map((v) => instruments.find((option) => option.value === v)?.label ?? v).join(' / '),
+    [...voices].map((v) => instrumentOptions.value.find((option) => option.value === v)?.label ?? v).join(' / '),
   ]));
 });
 
@@ -4175,7 +4325,7 @@ const rollPhones = computed<RollPhone[]>(() => {
       return [{
         rowId: targetRow.id,
         index: 0,
-        ipa: '待补',
+        ipa: t('studio.arranger.missingPlaceholder'),
         missing: true,
         startSmp: syl.start_smp,
         endSmp: syl.end_smp,
@@ -4202,7 +4352,7 @@ function editPhoneBoundary(rowId: string, index: number, sample: number) {
   if (sample < minSmp || sample > maxSmp || sample === syllable.segments[index].start_smp) return;
   const nextBoundaries = buildEditedPhoneBoundaries(row.ipa, syllable.segments, index, sample);
   if (!nextBoundaries) return;
-  editArranger('移动音素分界', () => {
+  editArranger(t('studio.arranger.cmdMovePhoneBoundary'), () => {
     row.phoneBoundaries = nextBoundaries;
     activeRowId.value = rowId;
     mirrorPrimaryPartToProjectClip();
@@ -4222,7 +4372,7 @@ function updateTonic(value: SongTonic) {
   }
   const activeBefore = timing.value.notes;
   const keepScoreDraft = isScoreDirty.value;
-  const committed = editArranger('调整主音', () => {
+  const committed = editArranger(t('studio.arranger.cmdChangeTonic'), () => {
     for (const part of parts.value) {
       const update = plan.updates.get(part.id);
       if (update) {
@@ -4255,14 +4405,14 @@ function updateBpm(event: Event) {
   const value = element.valueAsNumber;
   if (!Number.isFinite(value) || value < 40 || value > 240) {
     element.value = String(bpm.value);
-    store.pushToast('BPM 须在 40–240 之间', 'warning');
+    store.pushToast(t('studio.arranger.toastBpmRange'), 'warning');
     return;
   }
   if (bpm.value === value) return;
   const lockedPart = parts.value.find((p) => p.locked && p.events.length > 0);
   if (lockedPart) {
     element.value = String(bpm.value);
-    store.pushToast(`轨道「${lockedPart.name}」已锁定，解锁后才可调整全曲速度`, 'warning');
+    store.pushToast(t('studio.arranger.toastLockedTempo', { name: lockedPart.name }), 'warning');
     return;
   }
   const factor = bpm.value / value;
@@ -4273,10 +4423,10 @@ function updateBpm(event: Event) {
   );
   if (projectedMax > MAX_ARRANGER_SMP) {
     element.value = String(bpm.value);
-    store.pushToast('降速后编曲总时长将超过 15 分钟上限', 'warning');
+    store.pushToast(t('studio.arranger.toastSlowExceeds15Min'), 'warning');
     return;
   }
-  const committed = editArranger('调整速度', () => {
+  const committed = editArranger(t('studio.arranger.cmdChangeTempo'), () => {
     for (const part of parts.value) {
       part.events = part.events.map((n) => {
         const s = Math.max(leadingSmp, scale(n.startSmp));
@@ -4302,18 +4452,18 @@ function updateBpm(event: Event) {
 }
 
 const poseSourceOptions = computed(() => [
-  { value: 'ipa-synth', label: 'IPA 合成', badge: '按音标生成声道构型' },
+  { value: 'ipa-synth', label: t('studio.arranger.poseSource.ipaLabel'), badge: t('studio.arranger.poseSource.ipaBadge') },
   {
     value: 'audio-reconstruct',
-    label: '声道重建',
-    badge: active.value.reconstructedRef ? '沿用原录音的动态构型' : '需先从声道重建导入轨迹',
+    label: t('studio.arranger.poseSource.reconLabel'),
+    badge: active.value.reconstructedRef ? t('studio.arranger.poseSource.reconHasRef') : t('studio.arranger.poseSource.reconNoRef'),
     disabled: !active.value.reconstructedRef,
   },
 ]);
 
 function setPoseSource(kind: string | number) {
   if (!active.value.reconstructedRef || (kind !== 'ipa-synth' && kind !== 'audio-reconstruct')) return;
-  updateVoiceControl(active.value, 'useReconstructedPose', kind === 'audio-reconstruct', '改变声道构型来源');
+  updateVoiceControl(active.value, 'useReconstructedPose', kind === 'audio-reconstruct', t('studio.arranger.cmdChangePoseSource'));
 }
 
 const targetVoiceId = computed(() => vocalTracks.value.find((track) => track.id === target.value)?.voiceId ?? speakerId.value);
@@ -4509,18 +4659,18 @@ function applyPhonemeBatchTransform() {
     return;
   }
   if (!plan.changedCount || !plan.patches.size) {
-    store.pushToast('目标范围内没有需要变更的音节', 'info', 2400);
+    store.pushToast(t('studio.arranger.toastPbatchNone'), 'info', 2400);
     return;
   }
   const op = currentBatchOperation.value;
   const labelMap: Record<PhonemeBatchOperation['kind'], string> = {
-    delete_onset: '批量删除音节首声母',
-    replace_onset: '批量替换音节首声母',
-    replace_syllable: '批量替换整音节',
-    keep_nucleus_only: '批量仅保留韵腹',
-    delete_coda: '批量删除韵尾',
-    replace_coda: '批量替换韵尾',
-    mute_syllable: '批量消音占位',
+    delete_onset: t('studio.arranger.pbatchOp.deleteOnset'),
+    replace_onset: t('studio.arranger.pbatchOp.replaceOnset'),
+    replace_syllable: t('studio.arranger.pbatchOp.replaceSyllable'),
+    keep_nucleus_only: t('studio.arranger.pbatchOp.keepNucleus'),
+    delete_coda: t('studio.arranger.pbatchOp.deleteCoda'),
+    replace_coda: t('studio.arranger.pbatchOp.replaceCoda'),
+    mute_syllable: t('studio.arranger.pbatchOp.muteSyllable'),
   };
   editArranger(labelMap[op.kind], () => {
     for (const row of active.value.rows) {
@@ -4540,18 +4690,18 @@ function applyPhonemeBatchTransform() {
   });
   batchPhoneMenuOpen.value = false;
   rollMoreOpen.value = false;
-  const scopeDesc = effectiveBatchPhoneScope.value === 'range' ? '选区内' : '当前轨';
-  store.pushToast(`已对${scopeDesc} ${plan.changedCount} 个音节执行「${labelMap[op.kind]}」（跳过 ${plan.skippedCount} 字）`, 'success', 3200);
+  const scopeDesc = effectiveBatchPhoneScope.value === 'range' ? t('studio.arranger.scopeRange') : t('studio.arranger.scopeTrack');
+  store.pushToast(t('studio.arranger.toastPbatchDone', { scope: scopeDesc, changed: plan.changedCount, op: labelMap[op.kind], skipped: plan.skippedCount }), 'success', 3200);
 }
 
 function restorePhonemeBatchOriginal() {
   if (active.value.locked) return;
   const plan = planRestoreExperimentIpa(active.value.rows, batchTargetIds.value);
   if (!plan.ok || !plan.changedCount) {
-    store.pushToast('目标范围内没有可恢复的实验改写记录', 'info', 2200);
+    store.pushToast(t('studio.arranger.toastPbatchNoRestore'), 'info', 2200);
     return;
   }
-  editArranger('恢复实验前原音标', () => {
+  editArranger(t('studio.arranger.cmdRestoreExpIpa'), () => {
     for (const row of active.value.rows) {
       const patch = plan.patches.get(row.id);
       if (!patch) continue;
@@ -4569,7 +4719,7 @@ function restorePhonemeBatchOriginal() {
   });
   batchPhoneMenuOpen.value = false;
   rollMoreOpen.value = false;
-  store.pushToast(`已无损恢复 ${plan.changedCount} 个音节的实验前原音标`, 'success', 2600);
+  store.pushToast(t('studio.arranger.toastPbatchRestored', { count: plan.changedCount }), 'success', 2600);
 }
 
 const effectiveEqualizeScope = computed<'range' | 'all'>(() =>
@@ -4623,7 +4773,7 @@ function applyEqualizePhoneDurations() {
   if (active.value.locked) return;
   const clip = phonePlan.value;
   if (!clip) {
-    store.pushToast('当前轨道暂无可均分的人声音节', 'warning');
+    store.pushToast(t('studio.arranger.toastNoEqualizeSyllables'), 'warning');
     return;
   }
   const useRange = effectiveEqualizeScope.value === 'range';
@@ -4643,11 +4793,11 @@ function applyEqualizePhoneDurations() {
   });
 
   if (!updates.length) {
-    store.pushToast('目标范围内没有含 2 个及以上可均分音素的音节（可取消部分排除项后再试）', 'info', 2600);
+    store.pushToast(t('studio.arranger.toastNoEqualizeMulti'), 'info', 2600);
     return;
   }
 
-  editArranger('平均分配音素时长', () => {
+  editArranger(t('studio.arranger.cmdEqualizePhones'), () => {
     for (const item of updates) {
       item.row.phoneBoundaries = item.boundaries;
     }
@@ -4657,12 +4807,12 @@ function applyEqualizePhoneDurations() {
   rollMoreOpen.value = false;
 
   const excludedNames: string[] = [];
-  if (opts.excludeStops) excludedNames.push('塞音');
-  if (opts.excludeFricatives) excludedNames.push('擦音');
-  if (opts.excludeAffricates) excludedNames.push('塞擦音');
-  const scopeDesc = useRange ? '选区内' : '当前轨';
-  const exclDesc = excludedNames.length ? `保留${excludedNames.join('、')}` : '全部音素等分';
-  store.pushToast(`已均分${scopeDesc} ${updates.length} 个音节的音素时长（${exclDesc}）`, 'success', 2400);
+  if (opts.excludeStops) excludedNames.push(t('studio.arranger.classStop'));
+  if (opts.excludeFricatives) excludedNames.push(t('studio.arranger.classFricative'));
+  if (opts.excludeAffricates) excludedNames.push(t('studio.arranger.classAffricate'));
+  const scopeDesc = useRange ? t('studio.arranger.scopeRange') : t('studio.arranger.scopeTrack');
+  const exclDesc = excludedNames.length ? t('studio.arranger.exclKeep', { classes: excludedNames.join(', ') }) : t('studio.arranger.exclAllEqual');
+  store.pushToast(t('studio.arranger.toastEqualized', { scope: scopeDesc, count: updates.length, desc: exclDesc }), 'success', 2400);
 }
 
 function resetEqualizePhoneDurations() {
@@ -4675,7 +4825,7 @@ function resetEqualizePhoneDurations() {
     return true;
   });
   if (!targets.length) return;
-  editArranger('恢复默认音素时长', () => {
+  editArranger(t('studio.arranger.cmdResetPhoneDur'), () => {
     for (const row of targets) {
       row.phoneBoundaries = undefined;
     }
@@ -4683,7 +4833,7 @@ function resetEqualizePhoneDurations() {
   });
   equalizeMenuOpen.value = false;
   rollMoreOpen.value = false;
-  store.pushToast(`已恢复${useRange ? '选区内' : '当前轨'} ${targets.length} 个音节的默认音素时长`, 'info', 2000);
+  store.pushToast(t('studio.arranger.toastResetPhoneDur', { scope: useRange ? t('studio.arranger.scopeRange') : t('studio.arranger.scopeTrack'), count: targets.length }), 'info', 2000);
 }
 
 function updateArrangerConsonantFloorMode(rawMode: string | number) {
@@ -4692,7 +4842,7 @@ function updateArrangerConsonantFloorMode(rawMode: string | number) {
   const cur = activeConsonantFloor.value;
   if (cur.mode === mode) return;
   const next: ConsonantFloorConfig = { ...cur, mode };
-  updateVoiceControl(active.value, 'consonantFloor', next, '切换送气音与擦音下限模式');
+  updateVoiceControl(active.value, 'consonantFloor', next, t('studio.arranger.cmdConsFloorMode'));
 }
 
 function updateArrangerConsonantFloorValue(event: Event) {
@@ -4708,7 +4858,7 @@ function updateArrangerConsonantFloorValue(event: Event) {
     }
     const rounded = Math.round(chk.value);
     if (cur.minMs === rounded) return;
-    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minMs: rounded }, '调整送气音与擦音最小时长');
+    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minMs: rounded }, t('studio.arranger.cmdConsFloorMs'));
     return;
   }
   if (cur.mode === 'min_ratio') {
@@ -4720,7 +4870,7 @@ function updateArrangerConsonantFloorValue(event: Event) {
     }
     const rounded = Math.round(chk.value);
     if (cur.minRatioPct === rounded) return;
-    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minRatioPct: rounded }, '调整送气音与擦音最小比例');
+    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minRatioPct: rounded }, t('studio.arranger.cmdConsFloorPct'));
   }
 }
 
@@ -4730,7 +4880,7 @@ function applyPitchStroke(points: F0PinPoint[]) {
     store.pushToast(result.error.hint, 'warning');
     return;
   }
-  editArranger('手绘基频', () => {
+  editArranger(t('studio.arranger.cmdDrawF0'), () => {
     showF0Overlay.value = true;
     active.value.pitchPins = result.value;
     mirrorPrimaryPartToProjectClip();
@@ -4740,7 +4890,7 @@ function applyPitchStroke(points: F0PinPoint[]) {
 function erasePitchStroke(startSmp: number, endSmp: number) {
   const pins = active.value.pitchPins ?? [];
   if (!pins.some((pin) => pin.start_smp < endSmp && pin.end_smp > startSmp)) return;
-  editArranger('擦除手绘基频', () => {
+  editArranger(t('studio.arranger.cmdEraseF0'), () => {
     active.value.pitchPins = eraseArrangerPitch(pins, startSmp, endSmp);
     mirrorPrimaryPartToProjectClip();
   });
@@ -4775,14 +4925,14 @@ watch(localModelsRevision, () => {
 function setPartSpeakerRef(part: VoiceDraft, nextId: string) {
   if (part.locked) return;
   if (effectivePartSpeakerRefId(part) === nextId && part.speakerReferenceId === nextId) return;
-  editArranger('切换轨道说话人音色', () => {
+  editArranger(t('studio.arranger.cmdSwitchSpeaker'), () => {
     part.speakerReferenceId = nextId;
     invalidatePartVoiceCache(part);
     stopVoicePreview();
     stopMixPreview();
   });
   store.pushToast(
-    `已将轨道「${part.name}」的说话人音色切换为「${speakerReferenceLabelById(nextId)}」`,
+    t('studio.arranger.toastSwitchedSpeaker', { track: part.name, speaker: speakerReferenceLabelById(nextId) }),
     'info',
     2400,
   );
@@ -4873,23 +5023,23 @@ function compilationIssue(
   timeline = timing.value,
   opts?: { allowMissingIpa?: boolean },
 ): string | undefined {
-  if (part.lyrics !== part.appliedLyrics) return '请先点击「解析歌词」';
-  if (part === active.value && isScoreDirty.value) return '简谱有未应用的改动，请先点击「应用简谱」';
-  if (!part.events.length) return '请先输入简谱、在卷帘画音符或导入 MIDI';
+  if (part.lyrics !== part.appliedLyrics) return t('studio.arranger.readyNeedParse');
+  if (part === active.value && isScoreDirty.value) return t('studio.arranger.readyScoreDirty');
+  if (!part.events.length) return t('studio.arranger.readyNoNotes');
   if (forVoice) {
     const sung = timeline.notes.filter((note) => !note.instrumental);
-    if (!sung.length) return '此轨未绑定歌词，请使用乐器试听';
+    if (!sung.length) return t('studio.arranger.readyNoBoundLyrics');
     if (!opts?.allowMissingIpa) {
       const missingSummary = collectMissingIpaSummary(voiceRowsFor(part));
       if (missingSummary.occurrences.length > 0) {
-        return `还有 ${missingSummary.occurrences.length} 处缺少读音（${formatMissingCharsPreview(missingSummary.groups)}），请先补全 IPA`;
+        return t('studio.arranger.readyMissingIpa', { count: missingSummary.occurrences.length, preview: formatMissingCharsPreview(missingSummary.groups) });
       }
     }
     if (sung.some((note, i) => i > 0 && (note.startSmp < sung[i - 1].endSmp || note.rowIndex < sung[i - 1].rowIndex))) {
-      return '人声音符须按歌词顺序演唱，同时发声的音请保留为器乐或另建轨道';
+      return t('studio.arranger.readyOrderConflict');
     }
     if (sung.some((note) => !isValidF0Hz(note.hz))) {
-      return '人声音符包含无效基频，请检查音高';
+      return t('studio.arranger.readyInvalidF0');
     }
   }
   return undefined;
@@ -4969,7 +5119,7 @@ function openMissingIpaModal(part: VoiceDraft = active.value, targetRowId?: stri
   const runOpen = () => {
     const summary = activeMissingSummary.value;
     if (!summary.occurrences.length) {
-      store.pushToast('当前轨所有歌词均已有读音 IPA', 'success', 1800);
+      store.pushToast(t('studio.arranger.toastAllHaveIpa'), 'success', 1800);
       return;
     }
     const target =
@@ -4988,7 +5138,7 @@ function promptMissingIpaForPart(part: VoiceDraft): boolean {
   if (!summary.occurrences.length) return false;
   const first = summary.occurrences[0];
   store.pushToast(
-    `「${part.name}」还有 ${summary.occurrences.length} 处缺少读音（${formatMissingCharsPreview(summary.groups)}），请先补全读音后再合成`,
+    t('studio.arranger.toastMissingBeforeSynth', { name: part.name, count: summary.occurrences.length, preview: formatMissingCharsPreview(summary.groups) }),
     'warning',
     3600,
   );
@@ -5049,7 +5199,7 @@ function pickHomophoneReading(ipa: string) {
 
 function confirmMissingIpaFix() {
   if (active.value.locked) {
-    store.pushToast('当前轨道已锁定，请先解锁后再编辑 IPA', 'warning');
+    store.pushToast(t('studio.arranger.toastLockedIpaEdit'), 'warning');
     return;
   }
   const row = selectedMissingRow.value;
@@ -5062,7 +5212,7 @@ function confirmMissingIpaFix() {
     return;
   }
   const updatedCount = res.updatedIds.length;
-  editArranger('补全缺字读音', () => {
+  editArranger(t('studio.arranger.cmdFillMissingIpa'), () => {
     active.value.rows = res.rows;
     invalidatePartVoiceCache(active.value);
     mirrorPrimaryPartToProjectClip();
@@ -5075,14 +5225,14 @@ function confirmMissingIpaFix() {
   if (!remaining.length) {
     missingModalOpen.value = false;
     store.pushToast(
-      `已补全「${row.char}」[${res.ipa}]（共 ${updatedCount} 处），当前轨所有缺字读音已补齐`,
+      t('studio.arranger.toastFilledMissingAllDone', { char: row.char, ipa: res.ipa, count: updatedCount }),
       'success',
       2800,
     );
     locateRow(row.id);
   } else {
     store.pushToast(
-      `已补全「${row.char}」[${res.ipa}]（${updatedCount} 处），还剩 ${activeMissingSummary.value.occurrences.length} 处`,
+      t('studio.arranger.toastFilledMissingRemain', { char: row.char, ipa: res.ipa, count: updatedCount, remain: activeMissingSummary.value.occurrences.length }),
       'success',
       2200,
     );
@@ -5106,7 +5256,7 @@ function buildScoreMidi() {
   for (const part of included) {
     const timeline = timingForPart(part);
     if (part.lyrics !== part.appliedLyrics || (part === active.value && isScoreDirty.value)) {
-      throw new Error(`${part.name} 有未应用的歌词或简谱改动`);
+      throw new Error(t('studio.arranger.errUnappliedChanges', { name: part.name }));
     }
     if (!timeline.notes.length) continue;
     map ??= part.beatMap;
@@ -5137,7 +5287,7 @@ function collectSingingExportData() {
   for (const part of included) {
     const timeline = timingForPart(part);
     if (part.lyrics !== part.appliedLyrics || (part === active.value && isScoreDirty.value)) {
-      throw new Error(`${part.name} 有未应用的歌词或简谱改动`);
+      throw new Error(t('studio.arranger.errUnappliedChanges', { name: part.name }));
     }
     if (!timeline.notes.length) continue;
     map ??= part.beatMap;
@@ -5196,11 +5346,17 @@ async function renderSoloVoice(format: AudioFormat, signal: AbortSignal) {
   if (issue) throw new Error(issue);
   const rendered = await getVoiceRender(part, timing.value, targetVoiceId.value).job.task;
   signal.throwIfAborted();
-  if (!rendered) throw new Error('人声渲染未完成');
-  return encodeArrangement([{ name: part.name, audio: rendered.audio }], format, false, signal);
+  if (!rendered) throw new Error(t('studio.arranger.errVocalIncomplete'));
+  try {
+    return await encodeArrangement([{ name: part.name, audio: rendered.audio }], format, false, signal);
+  } catch (error) {
+    if (isMemoryAllocationError(error)) throw new Error(t('studio.arranger.errMemoryBudget'));
+    throw error;
+  }
 }
 
 function openArrangerExport(): void {
+  flushProjectArrangementPersist();
   const preview = voiceJobs.get(voiceRenderKey(active.value))?.ready;
   const rendered = preview?.signature === renderSignature() ? preview : undefined;
   const clip = rendered?.clip ?? (compilationIssue(true) ? undefined : compileActiveVoice(clipId.value, targetVoiceId.value).clip);
@@ -5255,7 +5411,7 @@ const sendableTracks = computed(() => parts.value.filter((part) => {
   return !compilationIssue(voiceRowsFor(part).length > 0, part, trackTimelines.value.get(part.id));
 }));
 
-async function renderArrangementStems(signal: AbortSignal, selected = parts.value.filter(includedInMix)) {
+function collectArrangementRenderTracks(selected: VoiceDraft[]) {
   const tracks = selected.map((part) => {
     const timeline = timingForPart(part);
     const hasVoice = voiceRowsFor(part).length > 0;
@@ -5273,54 +5429,99 @@ async function renderArrangementStems(signal: AbortSignal, selected = parts.valu
     const gain = Math.max(0, Math.min(2, part.gain ?? 1));
     return { part, timeline, voice: hasVoice, timbre, range, cues, gain };
   });
-  if (!tracks.length) throw new Error('没有启用的非空轨道');
+  if (!tracks.length) throw new Error(t('studio.arranger.toastNoActiveAnyShort'));
 
-  const voices = tracks.filter((t) => t.voice).length;
-  const instCount = tracks.filter((t) => t.cues.length).length;
+  const voices = tracks.filter((tr) => tr.voice).length;
+  const instCount = tracks.filter((tr) => tr.cues.length).length;
   const instrumentGainBase = (voices ? 0.48 : 1) / Math.sqrt(Math.max(1, instCount));
-  const stems: (AudioStem & { partId: string; voice?: RenderedVoice })[] = [];
-  const samples = tracks.reduce((max, t) => Math.max(max, t.timeline.endSmp), 0) + Math.ceil(1.35 * SAMPLE_RATE_HZ);
-  if (samples * 8 * (tracks.length + 4) > 850_000_000) {
-    throw new Error('此次离线渲染超过内存预算，请分批启用轨道导出或缩短乐曲');
+  const samples = tracks.reduce((max, tr) => Math.max(max, tr.timeline.endSmp), 0) + Math.ceil(1.35 * SAMPLE_RATE_HZ);
+  return { tracks, voices, instrumentGainBase, samples };
+}
+
+async function renderSingleArrangementTrack(
+  track: ReturnType<typeof collectArrangementRenderTracks>['tracks'][number],
+  samples: number,
+  voices: number,
+  instrumentGainBase: number,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  const inputs: MixInput[] = [];
+  let renderedVoiceTrack: RenderedVoice | undefined;
+  if (track.voice) {
+    const rendered = await getVoiceRender(track.part, track.timeline, targetVoiceId.value).job.task;
+    if (!rendered) throw new Error(t('studio.arranger.errTrackVocalIncomplete', { name: track.part.name }));
+    renderedVoiceTrack = rendered;
+    inputs.push({
+      audio: rendered.audio,
+      startSmp: rendered.clip.start_smp,
+      gain: (voicePlaybackGain(rendered.audio) / Math.sqrt(voices)) * track.gain,
+    });
   }
-  for (const t of tracks) {
-    signal.throwIfAborted();
-    const inputs = [];
-    let renderedVoiceTrack: RenderedVoice | undefined;
-    if (t.voice) {
-      const rendered = await getVoiceRender(t.part, t.timeline, targetVoiceId.value).job.task;
-      if (!rendered) throw new Error(`${t.part.name} 人声合成未完成`);
-      renderedVoiceTrack = rendered;
-      inputs.push({ audio: rendered.audio, startSmp: rendered.clip.start_smp, gain: (voicePlaybackGain(rendered.audio) / Math.sqrt(voices)) * t.gain });
-    }
-    if (t.cues.length) {
-      inputs.push({ audio: await renderInstrumentTimeline(t.timbre, t.cues, samples, SAMPLE_RATE_HZ, signal), gain: instrumentGainBase * t.gain });
-    }
-    const length = inputs.reduce((max, i) => Math.max(max, Math.ceil(i.audio.duration * SAMPLE_RATE_HZ) + (i.startSmp ?? 0)), samples);
-    const mixed = await mixBuffers(inputs, length);
-    // Prevent hard clipping when voicePlaybackGain + track gain pushes peaks above 0 dBFS.
-    let peak = 0;
-    for (let ch = 0; ch < mixed.numberOfChannels; ch++) {
-      const data = mixed.getChannelData(ch);
-      for (let i = 0; i < data.length; i++) {
-        const v = Math.abs(data[i]);
-        if (v > peak) peak = v;
-      }
-    }
-    if (peak > 0.96) {
-      const scale = 0.95 / peak;
-      for (let ch = 0; ch < mixed.numberOfChannels; ch++) {
-        const data = mixed.getChannelData(ch);
-        for (let i = 0; i < data.length; i++) data[i] *= scale;
-      }
-    }
-    stems.push({ name: t.part.name, partId: t.part.id, voice: renderedVoiceTrack, audio: mixed });
+  if (track.cues.length) {
+    const lastCueEndSmp = track.cues.reduce(
+      (max, cue) => Math.max(max, Math.ceil((cue.at + cue.duration) * SAMPLE_RATE_HZ)),
+      0,
+    );
+    const instSamples = Math.max(1, Math.min(samples, lastCueEndSmp + Math.ceil(4.5 * SAMPLE_RATE_HZ)));
+    inputs.push({
+      audio: await renderInstrumentTimeline(track.timbre, track.cues, instSamples, SAMPLE_RATE_HZ, signal),
+      gain: instrumentGainBase * track.gain,
+      mutable: true,
+    });
   }
-  return stems;
+  const stem = await prepareTrackStem(track.part.name, inputs, signal);
+  return { stem, partId: track.part.id, voice: renderedVoiceTrack };
+}
+
+async function renderArrangementStems(signal: AbortSignal, selected = parts.value.filter(includedInMix)) {
+  try {
+    const { tracks, voices, instrumentGainBase, samples } = collectArrangementRenderTracks(selected);
+    const stems: (AudioStem & { partId: string; voice?: RenderedVoice })[] = [];
+    for (const track of tracks) {
+      const { stem, partId, voice } = await renderSingleArrangementTrack(track, samples, voices, instrumentGainBase, signal);
+      const audio = preparedStemToAudioBuffer(stem, Math.max(samples, stem.endSmp));
+      stems.push({ name: track.part.name, partId, voice, audio });
+    }
+    return stems;
+  } catch (error) {
+    if (isMemoryAllocationError(error)) throw new Error(t('studio.arranger.errMemoryBudget'));
+    throw error;
+  }
 }
 
 async function exportArrangementAudio(format: AudioFormat, separate: boolean, signal: AbortSignal) {
-  return encodeArrangement(await renderArrangementStems(signal), format, separate, signal);
+  try {
+    const { tracks, voices, instrumentGainBase, samples } = collectArrangementRenderTracks(parts.value.filter(includedInMix));
+    const mix = new StereoMixAccumulator(samples);
+    try {
+      if (!separate) {
+        for (const track of tracks) {
+          const { stem } = await renderSingleArrangementTrack(track, samples, voices, instrumentGainBase, signal);
+          mix.addPreparedStem(stem);
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+        return await encodeArrangementMix(mix, format, signal);
+      }
+
+      const prepared: (PreparedArrangementStem | null)[] = [];
+      for (const track of tracks) {
+        const { stem } = await renderSingleArrangementTrack(track, samples, voices, instrumentGainBase, signal);
+        mix.addPreparedStem(stem);
+        prepared.push(stem);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      const totalLength = Math.max(samples, mix.length);
+      const peak = Math.max(1, mix.peak());
+      mix.release();
+      return await encodeArrangementStemsZip(prepared, totalLength, peak, format, signal);
+    } finally {
+      mix.release();
+    }
+  } catch (error) {
+    if (isMemoryAllocationError(error)) throw new Error(t('studio.arranger.errMemoryBudget'));
+    throw error;
+  }
 }
 
 let stageBatchRequest: AbortController | undefined;
@@ -5345,7 +5546,14 @@ async function sendArrangementStems() {
     }));
     sendWorkspaceAudio('studio', { file: stems[0].file, stems });
   } catch (error) {
-    if (!request.signal.aborted) store.pushToast(error instanceof Error ? error.message : '发送失败', 'warning');
+    if (!request.signal.aborted) {
+      const msg = isMemoryAllocationError(error)
+        ? t('studio.arranger.errMemoryBudget')
+        : error instanceof Error
+          ? error.message
+          : t('studio.arranger.toastSendFailed');
+      store.pushToast(msg, 'warning');
+    }
   } finally {
     stageBatchRequest = undefined;
     rendering.value = null;
@@ -5390,7 +5598,7 @@ async function ringKey(midi: number, tremolo = false, voiceOverride?: Instrument
     if (context.state !== 'running') await context.resume();
     await strikeInstrument(context, voiceOverride ?? trackInstrument.value, midiHz(midi), 0.29, 0.95, tremolo);
   } catch {
-    if (alive) store.pushToast('乐器音色未能播放', 'warning');
+    if (alive) store.pushToast(t('studio.arranger.toastInstPlayFailed'), 'warning');
   }
 }
 
@@ -5408,7 +5616,7 @@ function editPitch(id: string, note: number, midi: number) {
   const startSmp = Math.max(leadingSmp, cursorSmp.value);
   const span: NoteSpan = { midi, startSmp, endSmp: startSmp + durSmp };
   if (!acceptNotes([span], active.value.events, true) || !validLyricPosition(row, [span], active.value.events)) return;
-  editArranger('为歌词定音', () => {
+  editArranger(t('studio.arranger.cmdPitchLyric'), () => {
     active.value.events = [...active.value.events, { id: crypto.randomUUID(), ...span, velocity: 86, lyricId: row.id }];
     scoreDraft.value = null;
     mirrorPrimaryPartToProjectClip();
@@ -5420,18 +5628,18 @@ function editPitch(id: string, note: number, midi: number) {
 
 function transposeRange(semitones: number) {
   if (active.value.locked) {
-    store.pushToast('当前轨道已锁定', 'info');
+    store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
     return;
   }
   const notes = rangeNotes.value;
   if (!notes.length || !semitones || !Number.isInteger(semitones)) return;
   if (notes.some((n) => n.midi + semitones < 0 || n.midi + semitones > 127)) {
-    store.pushToast('所选音符移调后超出 MIDI 0–127 范围', 'warning');
+    store.pushToast(t('studio.arranger.toastTransposeMidiLimit'), 'warning');
     return;
   }
   const { min, max } = noteTranspositionLimits(notes, true);
   if (semitones < min || semitones > max) {
-    store.pushToast(`选区音符移调会超出音域，允许范围 ${min} 至 ${max} 个半音`, 'warning');
+    store.pushToast(t('studio.arranger.toastTransposeRangeLimit', { min, max }), 'warning');
     return;
   }
   const ids = new Set(notes.map((n) => n.eventId));
@@ -5441,10 +5649,10 @@ function transposeRange(semitones: number) {
   }
   const nextPins = transposeArrangerPitchPins(active.value.pitchPins ?? [], notes.filter((n) => !n.instrumental), semitones);
   if (!nextPins) {
-    store.pushToast('移调会让选区内的手绘基频变为无效值', 'warning');
+    store.pushToast(t('studio.arranger.toastTransposeF0Invalid'), 'warning');
     return;
   }
-  editArranger('移调选区', () => {
+  editArranger(t('studio.arranger.cmdTransposeRange'), () => {
     active.value.events.forEach((n) => {
       if (ids.has(n.id)) n.midi += semitones;
     });
@@ -5481,7 +5689,7 @@ function strikeKey(midi: number, allowAssign: boolean) {
     const dur = row.preferredSmp ?? Math.round((SAMPLE_RATE_HZ * 60) / bpm.value);
     const span: NoteSpan = { midi, startSmp: start, endSmp: start + dur };
     if (acceptNotes([span], active.value.events, true) && validLyricPosition(row, [span], active.value.events)) {
-      editArranger('琴键定音', () => {
+      editArranger(t('studio.arranger.cmdKeyAssignPitch'), () => {
         active.value.events = [...active.value.events, { id: crypto.randomUUID(), ...span, velocity: 86, lyricId: row.id }];
         scoreDraft.value = null;
         mirrorPrimaryPartToProjectClip();
@@ -5512,7 +5720,8 @@ function seekPlayback(sample: number) {
     const withinRange = range && cursorSmp.value >= range.startSmp && cursorSmp.value < range.endSmp;
     void previewInstrument(playingInstrumentRange && Boolean(withinRange), cursorSmp.value);
   } else if (voicePlaybackSource.value && (store.isPlaying.value || rendering.value === 'audition' || rendering.value === 'syllable')) {
-    void renderVoice('audition', voicePlaybackSource.value, cursorSmp.value);
+    const playingPart = (voicePlaybackPartId.value ? parts.value.find((p) => p.id === voicePlaybackPartId.value) : undefined) ?? active.value;
+    void renderVoice('audition', voicePlaybackSource.value, cursorSmp.value, 'studio', playingPart);
   }
 }
 
@@ -5527,7 +5736,7 @@ function deleteRangeNotes() {
   if (part.locked || !selectedRange.value || !rangeNotes.value.length) return;
   const range = selectedRange.value;
   const remaining = part.events.filter((n) => !noteInRange(n, range));
-  editArranger('删除选区音符', () => {
+  editArranger(t('studio.arranger.cmdDeleteRangeNotes'), () => {
     part.events = remaining;
     part.pitchPins = restrictArrangerPitchPins(part.pitchPins ?? [], remaining.filter((n) => n.lyricId));
     scoreDraft.value = null;
@@ -5566,10 +5775,10 @@ function assignRangeInstrument() {
   const range = selectedRange.value;
   if (!range) return;
   const assigned = { ...range, instrument: rangeInstrument.value };
-  editArranger('指定选段乐器', () => {
+  editArranger(t('studio.arranger.cmdAssignRangeInst'), () => {
     active.value.instrumentRegions = [...(active.value.instrumentRegions ?? []), assigned];
   });
-  store.pushToast(`已将选段设为 ${rangeInstrumentLabel.value}`, 'success');
+  store.pushToast(t('studio.arranger.toastRangeInstSet', { label: rangeInstrumentLabel.value }), 'success');
 }
 
 async function previewInstrument(selectionOnly = false, seekSmp?: number) {
@@ -5596,7 +5805,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
     endSmp = Math.min(range.endSmp, timing.value.endSmp);
     const sourceNotes = timing.value.notes.filter((note) => note.endSmp > startSmp && note.startSmp < endSmp);
     if (!sourceNotes.length) {
-      store.pushToast('选段内没有音符', 'warning');
+      store.pushToast(t('studio.arranger.toastRangeNoNotes'), 'warning');
       return;
     }
     chosenVoice = rangeInstrument.value;
@@ -5612,7 +5821,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       };
     });
     if (!enabledTracks.length) {
-      store.pushToast(hasSoloTrack.value ? '当前独奏轨道没有可试听音符' : '没有启用的非空轨道', 'warning');
+      store.pushToast(hasSoloTrack.value ? t('studio.arranger.toastSoloNoNotes') : t('studio.arranger.toastNoActiveAnyShort'), 'warning');
       return;
     }
     endSmp = Math.max(...enabledTracks.map((t) => t.timeline.endSmp));
@@ -5652,7 +5861,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       return [{ ...cue, at: at - startSec, duration: end - at, volume: cue.volume * gainScale * gain, lane: part.id }];
     }));
     if (!cues.length) {
-      store.pushToast('播放起点之后没有可播放的乐器音符，请点击标尺重新定位', 'warning');
+      store.pushToast(t('studio.arranger.toastNoInstAfterCursor'), 'warning');
       return;
     }
     chosenVoice = targetTracks[0]?.timbre ?? trackInstrument.value;
@@ -5666,7 +5875,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
   const reportFailure = () => {
     if (gen !== instrumentGeneration) return;
     stopInstrumentPreview();
-    store.pushToast('乐器试听未能播放', 'warning');
+    store.pushToast(t('studio.arranger.toastInstPreviewFailed'), 'warning');
   };
   try {
     const audio = studioAudioContext();
@@ -5695,6 +5904,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
 let voiceRequest: AbortController | undefined;
 let voicePreviewGeneration = 0;
 const voicePlaybackSource = ref<VocalSourceKind>();
+const voicePlaybackPartId = ref<string>();
 let voicePlaybackAction: 'audition' | 'syllable' | undefined;
 
 const voiceRenderKey = (part: VoiceDraft) =>
@@ -5934,8 +6144,8 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
   if (!tracks.length) {
     store.pushToast(
       mode === 'vocals'
-        ? (hasSoloTrack.value ? '当前独奏轨道不含人声' : '没有启用的非空人声轨，请先解析歌词并画音符')
-        : '没有启用的非空轨道，请先输入简谱或画音符',
+        ? (hasSoloTrack.value ? t('studio.arranger.toastSoloNoVocal') : t('studio.arranger.toastNoActiveVocal'))
+        : t('studio.arranger.toastNoActiveAny'),
       'warning',
     );
     return;
@@ -5959,7 +6169,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
     ? Math.max(rangeStart, Math.min(seekSmp ?? rangeStart, Math.max(rangeStart, boundedEndSmp - 1)))
     : Math.min(seekSmp ?? cursorSmp.value, Math.max(0, totalEndSmp - 1));
   if (boundedEndSmp <= boundedStartSmp) {
-    store.pushToast('选区内没有可试听的音符', 'warning');
+    store.pushToast(t('studio.arranger.toastRangeNoAudible'), 'warning');
     return;
   }
 
@@ -6159,7 +6369,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
           firstSettled = true;
           rejectFirstChunk(err);
         } else if (isCurrent()) {
-          store.pushToast(err instanceof Error ? err.message : `${part.name} 后续段落合成中断`, 'warning');
+          store.pushToast(err instanceof Error ? err.message : t('studio.arranger.toastStreamChunkFailed', { name: part.name }), 'warning');
         }
       });
 
@@ -6178,7 +6388,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
     })));
     if (!initialStems.length && !cues.length) {
       stopMixPreview();
-      store.pushToast(isRange ? '选区内没有可播放的音符' : '播放起点之后没有可播放的内容', 'warning');
+      store.pushToast(isRange ? t('studio.arranger.toastRangeNoPlayable') : t('studio.arranger.toastNoContentAfterCursor'), 'warning');
       return;
     }
     mixState.value = 'starting';
@@ -6192,7 +6402,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
       isCurrent,
       () => {
         stopMixPreview();
-        store.pushToast('合奏乐器未能播放', 'warning');
+        store.pushToast(t('studio.arranger.toastMixInstFailed'), 'warning');
       },
       initialStems,
       backgroundTasks.length
@@ -6212,7 +6422,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
   } catch (error) {
     if (!isCurrent()) return;
     stopMixPreview();
-    store.pushToast(error instanceof Error ? error.message : '合奏试听未能播放', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastMixFailed'), 'warning');
   }
 }
 
@@ -6231,6 +6441,7 @@ function stopVoicePreview(all = false) {
   voicePreviewGeneration++;
   voicePlaybackAction = undefined;
   voicePlaybackSource.value = undefined;
+  voicePlaybackPartId.value = undefined;
   store.stopPlayback();
 }
 
@@ -6239,57 +6450,57 @@ const arrangerSendItems = computed<SendAudioMenuItem[]>(() => {
   const items: SendAudioMenuItem[] = [
     {
       id: 'studio',
-      label: '发送到剪辑（当前轨）',
+      label: t('studio.arranger.send.stageCurrent'),
       icon: 'stage',
       disabled: noNotes,
-      title: `将当前轨道「${active.value.name}」发送到剪辑`,
+      title: t('studio.arranger.send.stageCurrentTitle', { name: active.value.name }),
     },
   ];
   if (parts.value.length > 1) {
     items.push({
       id: 'studio-all',
-      label: '发送全轨到剪辑',
+      label: t('studio.arranger.send.stageAll'),
       icon: 'layers',
       disabled: Boolean(rendering.value) || !sendableTracks.value.length,
-      title: `将已启用且就绪的 ${sendableTracks.value.length} 条轨道一起发送到剪辑`,
+      title: t('studio.arranger.send.stageAllTitle', { count: sendableTracks.value.length }),
     });
   }
   items.push(
     {
       id: 'annotation',
-      label: '发送到标注页',
+      label: t('studio.arranger.send.annotation'),
       icon: 'timeline',
       dividerBefore: true,
       disabled: noNotes,
-      title: '将当前轨道合成结果发送到标注页',
+      title: t('studio.arranger.send.annotationTitle'),
     },
     {
       id: 'mixer',
-      label: '发送到发声调音台（单人调制）',
+      label: t('studio.arranger.send.mixerSingle'),
       icon: 'sliders',
       dividerBefore: true,
       disabled: noNotes,
-      title: '将当前轨道音频送入发声调音台进行发声态调制',
+      title: t('studio.arranger.send.mixerSingleTitle'),
     },
     {
       id: 'mixerA',
-      label: '发送到发声调音台 · 说话人 A',
+      label: t('studio.arranger.send.mixerA'),
       icon: 'sliders',
       badge: 'A',
       disabled: noNotes,
-      title: '将当前轨道音频送入发声调音台双人器官混合的说话人 A 槽位',
+      title: t('studio.arranger.send.mixerATitle'),
     },
     {
       id: 'mixerB',
-      label: '发送到发声调音台 · 说话人 B',
+      label: t('studio.arranger.send.mixerB'),
       icon: 'sliders',
       badge: 'B',
       disabled: noNotes,
-      title: '将当前轨道音频送入发声调音台双人器官混合的说话人 B 槽位',
+      title: t('studio.arranger.send.mixerBTitle'),
     },
     {
       id: 'continuumA',
-      label: '发送到连续统端点 A',
+      label: t('studio.arranger.send.continuumA'),
       icon: 'sliders',
       badge: 'A',
       dividerBefore: true,
@@ -6297,7 +6508,7 @@ const arrangerSendItems = computed<SendAudioMenuItem[]>(() => {
     },
     {
       id: 'continuumB',
-      label: '发送到连续统端点 B',
+      label: t('studio.arranger.send.continuumB'),
       icon: 'sliders',
       badge: 'B',
       disabled: noNotes,
@@ -6330,7 +6541,7 @@ async function previewAllVocals(seekSmp?: number) {
   }
   const vocalParts = parts.value.filter((part) => includedInMix(part) && voiceRowsFor(part).length > 0);
   if (!vocalParts.length) {
-    store.pushToast(hasSoloTrack.value ? '当前独奏轨道不含人声' : '没有启用的非空人声轨', 'warning');
+    store.pushToast(hasSoloTrack.value ? t('studio.arranger.toastSoloNoVocal') : t('studio.arranger.toastNoActiveVocalShort'), 'warning');
     return;
   }
   if (vocalParts.length === 1 && vocalParts[0] === active.value) {
@@ -6345,6 +6556,7 @@ async function renderVoice(
   source?: VocalSourceKind,
   seekSmp?: number,
   sendDestination: AudioDestination = 'studio',
+  partOverride?: VoiceDraft,
 ) {
   const transport = action === 'audition' || action === 'syllable';
   if (
@@ -6359,17 +6571,20 @@ async function renderVoice(
     return;
   }
   if (rendering.value && (!transport || (rendering.value !== 'audition' && rendering.value !== 'syllable'))) return;
-  const hasVoice = vocalRows.value.length > 0;
+  const part = partOverride ?? active.value;
+  const partTimeline = part === active.value ? timing.value : timingForPart(part);
+  const partVocalRows = voiceRowsFor(part);
+  const hasVoice = partVocalRows.length > 0;
   const needsVoiceCheck = action !== 'send' || hasVoice;
-  if (needsVoiceCheck && !compilationIssue(true, active.value, timing.value, { allowMissingIpa: true })) {
-    if (promptMissingIpaForPart(active.value)) return;
+  if (needsVoiceCheck && !compilationIssue(true, part, partTimeline, { allowMissingIpa: true })) {
+    if (promptMissingIpaForPart(part)) return;
   }
-  const issue = compilationIssue(needsVoiceCheck);
+  const issue = compilationIssue(needsVoiceCheck, part, partTimeline);
   if (issue) {
     store.pushToast(issue, 'warning');
     return;
   }
-  const rowIndex = action === 'syllable' ? vocalRows.value.findIndex((row) => row.id === activeRowId.value) : -1;
+  const rowIndex = action === 'syllable' ? partVocalRows.findIndex((row) => row.id === activeRowId.value) : -1;
   if (action === 'syllable' && rowIndex < 0) return;
   stopInstrumentPreview();
   if (action === 'send') stopMixPreview();
@@ -6380,21 +6595,23 @@ async function renderVoice(
   const currentProjectId = store.project.value.id;
   const targetTrack = target.value;
   const renderVoiceId = targetVoiceId.value;
-  const part = active.value;
   if (source && part.reconstructedRef) part.useReconstructedPose = source === 'audio-reconstruct';
   const useRecon = Boolean(part.reconstructedRef && (source ? source === 'audio-reconstruct' : part.useReconstructedPose !== false));
-  const fromSmp = action === 'audition' ? Math.min(seekSmp ?? cursorSmp.value, Math.max(0, timing.value.endSmp - 1)) : 0;
+  const fromSmp = action === 'audition' ? Math.min(seekSmp ?? cursorSmp.value, Math.max(0, partTimeline.endSmp - 1)) : 0;
   const outSourceKind: VocalSourceKind = useRecon ? 'audio-reconstruct' : 'ipa-synth';
   if (transport) {
     voicePlaybackAction = action;
     voicePlaybackSource.value = outSourceKind;
+    voicePlaybackPartId.value = part.id;
   }
-  const signature = renderSignature();
-  const isCurrent = () => alive && !request.signal.aborted && store.project.value.id === currentProjectId && signature === renderSignature();
+  const signature = renderSignature(part);
+  const isCurrent = () => alive && !request.signal.aborted && store.project.value.id === currentProjectId
+    && parts.value.includes(part) && signature === renderSignature(part);
   const ended = () => {
     if (generation !== voicePreviewGeneration) return;
     voicePlaybackAction = undefined;
     voicePlaybackSource.value = undefined;
+    voicePlaybackPartId.value = undefined;
     playheadSmp.value = null;
   };
   rendering.value = action;
@@ -6405,19 +6622,19 @@ async function renderVoice(
       const regions = instrumentRegions.value;
       const currentSend = () => isCurrent() && active.value === part && trackInst === trackInstrument.value && regions === instrumentRegions.value;
       const cues = arrangementInstrumentCues(timeline.notes, { startSmp: 0, endSmp: timeline.endSmp }, trackInst, regions, false);
-      stageSendStatus.value = hasVoice ? '正在合成人声…' : '正在生成伴奏…';
+      stageSendStatus.value = hasVoice ? t('studio.arranger.statusSynthVocal') : t('studio.arranger.statusRenderAcc');
       const context = studioAudioContext();
       if (context.state === 'suspended') void context.resume().catch(() => {});
       const rendered = hasVoice ? await getVoiceRender(part, timeline, renderVoiceId).job.task : undefined;
       if (!currentSend() || (hasVoice && !rendered)) return;
       if (sendDestination === 'studio' && rendered && !targetOptions.value.some((option) => option.value === targetTrack)) {
-        store.pushToast('目标人声轨已变化，请重新选择', 'warning');
+        store.pushToast(t('studio.arranger.toastTargetVoiceChanged'), 'warning');
         return;
       }
       let accompaniment: NonNullable<WorkspaceAudio['arrangement']>['accompaniment'];
       if (cues.length && (sendDestination === 'studio' || !rendered)) {
-        stageSendStatus.value = '正在生成伴奏…';
-        const label = hasVoice ? `${part.name} · 伴奏` : part.name;
+        stageSendStatus.value = t('studio.arranger.statusRenderAcc');
+        const label = hasVoice ? t('studio.arranger.accSuffix', { name: part.name }) : part.name;
         const lastCueEnd = Math.max(...cues.map((cue) => cue.at + cue.duration));
         const length = Math.max(timeline.endSmp, Math.ceil((lastCueEnd + 1.35) * SAMPLE_RATE_HZ));
         const audio = await renderInstrumentTimeline(
@@ -6431,7 +6648,7 @@ async function renderVoice(
         accompaniment = { audio, file: audioBufferFile(audio, label), label };
       }
       if (!rendered && !accompaniment) return;
-      stageSendStatus.value = sendDestination === 'studio' ? '正在准备剪辑素材…' : '正在发送音频…';
+      stageSendStatus.value = sendDestination === 'studio' ? t('studio.arranger.statusPrepStage') : t('studio.arranger.statusSendingAudio');
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       if (!currentSend()) return;
       const basePayload: WorkspaceAudio = {
@@ -6464,12 +6681,12 @@ async function renderVoice(
       return;
     }
     if (action === 'syllable') {
-      const key = `${voiceRenderKey(part)}/${vocalRows.value[rowIndex].id}`;
+      const key = `${voiceRenderKey(part)}/${partVocalRows[rowIndex].id}`;
       let cached = syllableAudio.get(key);
       if (cached?.signature !== signature) {
         const ready = voiceJobs.get(voiceRenderKey(part))?.ready;
         const full = ready?.signature === signature ? ready : undefined;
-        const result = full ? { clip: full.clip } : compileActiveVoice(`arranged-${crypto.randomUUID()}`, renderVoiceId);
+        const result = full ? { clip: full.clip } : compileVoicePart(`arranged-${crypto.randomUUID()}`, renderVoiceId, part, partTimeline);
         if (!result.clip) {
           store.pushToast(result.issue, 'warning');
           return;
@@ -6503,7 +6720,7 @@ async function renderVoice(
     }
     const readyFull = voiceJobs.get(voiceRenderKey(part))?.ready;
     if (readyFull && readyFull.signature === signature) {
-      renderedVoice.value = readyFull;
+      if (active.value === part) renderedVoice.value = readyFull;
       await store.playAudioBuffer(readyFull.audio, {
         voiceAutoGain: synthesisGainMode.value === 'peak',
         offsetSeconds: Math.max(0, fromSmp - readyFull.clip.start_smp) / SAMPLE_RATE_HZ,
@@ -6515,11 +6732,11 @@ async function renderVoice(
 
     // Seeking mid-song on an uncached long track: stream directly from `fromSmp` instead of rendering 0..fromSmp first
     if (fromSmp > 0) {
-      const prepared = await prepareCompiledVoice(part, timing.value, renderVoiceId, request.signal, signature);
+      const prepared = await prepareCompiledVoice(part, partTimeline, renderVoiceId, request.signal, signature);
       if (!prepared || !isCurrent()) return;
       const { clip, partSpeakerWav } = prepared;
       if (fromSmp >= clip.end_smp) {
-        store.pushToast('播放起点之后没有可播放的人声', 'warning');
+        store.pushToast(t('studio.arranger.toastNoVocalAfterCursor'), 'warning');
         return;
       }
       const { options } = voiceSynthesisOptions(part, clip, request.signal, partSpeakerWav);
@@ -6555,13 +6772,13 @@ async function renderVoice(
 
     const { job, startsStream } = getVoiceRender(
       part,
-      timing.value,
+      partTimeline,
       renderVoiceId,
       { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent },
     );
     const current = await job.task;
     if (!current || !isCurrent()) return;
-    renderedVoice.value = current;
+    if (active.value === part) renderedVoice.value = current;
     if (!startsStream || !store.consumeStreamPlayed(current.audio)) {
       await store.playAudioBuffer(current.audio, {
         voiceAutoGain: synthesisGainMode.value === 'peak',
@@ -6571,7 +6788,7 @@ async function renderVoice(
       });
     }
   } catch (error) {
-    if (alive && !request.signal.aborted) store.pushToast(error instanceof Error ? error.message : '人声合成失败', 'warning');
+    if (alive && !request.signal.aborted) store.pushToast(error instanceof Error ? error.message : t('studio.arranger.toastVocalSynthFailed'), 'warning');
   } finally {
     if (voiceRequest === request) {
       voiceRequest = undefined;
@@ -6666,58 +6883,58 @@ onBeforeUnmount(() => {
           type="button"
           class="btn sm primary"
           :disabled="rendering === 'send'"
-          title="从标尺位置合奏试听全部已启用轨道（若开启轨道独奏 S 则仅播独奏轨；Space 播放/暂停）"
+          :title="t('studio.arranger.ui.mixPlayTitle')"
           @click="previewMix(undefined, 'all')"
         >
           <IconSvg :name="mixState && !mixRangeActive && mixMode === 'all' ? 'stop' : 'play'" :size="13" />
-          <span class="lbl-pri">{{ mixState && !mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? '停止合奏' : '准备合奏…') : '合奏试听' }}</span>
+          <span class="lbl-pri">{{ mixState && !mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? t('studio.arranger.ui.stopMix') : t('studio.arranger.ui.prepMix')) : t('studio.arranger.ui.mixPlay') }}</span>
         </button>
         <button
           type="button"
           class="btn sm"
           :class="{ active: voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && !mixRangeActive && mixMode === 'vocals') }"
           :disabled="rendering === 'send' || !hasEnabledVocalTracks"
-          title="试听全部已启用人声轨（若开启轨道独奏 S 则仅播独奏轨，不叠加乐器伴奏）"
+          :title="t('studio.arranger.ui.vocalPlayTitle')"
           @click="previewAllVocals()"
         >
           <IconSvg :name="voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && !mixRangeActive && mixMode === 'vocals') ? 'stop' : 'volume'" :size="13" />
           <span class="lbl-mid">
             {{
               voicePlaybackSource === 'ipa-synth'
-                ? (store.isPlaying.value ? '停止人声' : '合成中…')
+                ? (store.isPlaying.value ? t('studio.arranger.ui.stopVocal') : t('studio.arranger.ui.synthesizing'))
                 : mixState && !mixRangeActive && mixMode === 'vocals'
-                  ? (mixState === 'playing' ? '停止人声' : '合成中…')
-                  : '人声试听'
+                  ? (mixState === 'playing' ? t('studio.arranger.ui.stopVocal') : t('studio.arranger.ui.synthesizing'))
+                  : t('studio.arranger.ui.vocalPlay')
             }}
           </span>
         </button>
         <button
-          v-if="active.reconstructedRef"
+          v-if="active.reconstructedRef || voicePlaybackSource === 'audio-reconstruct'"
           type="button"
           class="btn sm"
           :class="{ active: voicePlaybackSource === 'audio-reconstruct' }"
           :disabled="rendering === 'send'"
-          title="沿用录音重建的声道轨迹，按当前音高和节奏重合成"
+          :title="t('studio.arranger.ui.reconRetuneTitle')"
           @click="renderVoice('audition', 'audio-reconstruct')"
         >
           <IconSvg :name="voicePlaybackSource === 'audio-reconstruct' ? 'stop' : 'reconstruct'" :size="13" />
-          <span class="lbl-mid">{{ voicePlaybackSource === 'audio-reconstruct' ? (store.isPlaying.value ? '停止重建' : '合成中…') : '重建改调' }}</span>
+          <span class="lbl-mid">{{ voicePlaybackSource === 'audio-reconstruct' ? (store.isPlaying.value ? t('studio.arranger.ui.stopRecon') : t('studio.arranger.ui.synthesizing')) : t('studio.arranger.ui.reconRetune') }}</span>
         </button>
         <button
           type="button"
           class="btn sm"
           :class="{ active: instrumentPlaying && !playingInstrumentRange }"
-          title="试听全部已启用乐器轨（若开启轨道独奏 S 则仅播独奏轨）"
+          :title="t('studio.arranger.ui.instPlayTitle')"
           @click="previewInstrument()"
         >
           <IconSvg :name="instrumentPlaying && !playingInstrumentRange ? 'stop' : 'piano'" :size="13" />
-          <span class="lbl-mid">{{ instrumentPlaying && !playingInstrumentRange ? (instrumentPreparing ? '合成中…' : '停止乐器') : '乐器试听' }}</span>
+          <span class="lbl-mid">{{ instrumentPlaying && !playingInstrumentRange ? (instrumentPreparing ? t('studio.arranger.ui.synthesizing') : t('studio.arranger.ui.stopInst')) : t('studio.arranger.ui.instPlay') }}</span>
         </button>
         <CustomSelect
           :model-value="trackInstrument"
-          :options="instruments"
+          :options="instrumentOptions"
           :disabled="active.locked"
-          aria-label="乐器音色"
+          :aria-label="t('studio.arranger.ui.instTimbreAria')"
           size="sm"
           class="inst-select"
           @update:model-value="selectInstrument"
@@ -6733,8 +6950,8 @@ onBeforeUnmount(() => {
           :model-value="activeEffectiveSourceKind"
           :options="poseSourceOptions"
           :disabled="Boolean(rendering)"
-          aria-label="声道构型来源"
-          title="切换沿用原录音动态构型或按音标生成的 IPA 构型"
+          :aria-label="t('studio.arranger.ui.poseSourceAria')"
+          :title="t('studio.arranger.ui.poseSourceTitle')"
           size="sm"
           class="pose-source-select"
           @update:model-value="setPoseSource"
@@ -6742,7 +6959,7 @@ onBeforeUnmount(() => {
         <SpeakerReferenceSelect
           v-if="voiceRenderMode === 'neural' && isVocalTrack"
           :model-value="effectivePartSpeakerRefId(active)"
-          :scope-label="`轨道「${active.name}」`"
+          :scope-label="t('studio.arranger.ui.trackScopeLabel', { name: active.name })"
           size="sm"
           :disabled="Boolean(rendering) || active.locked"
           class="speaker-ref-select"
@@ -6753,29 +6970,29 @@ onBeforeUnmount(() => {
       <span class="toolbar-divider" aria-hidden="true" />
 
       <div class="toolbar-group toolbar-score" data-tour="arranger-notation">
-        <label class="inline-control" title="选择简谱记谱法，卷帘与简谱区即时双向换算">
-          <span class="ctrl-prefix">记谱法</span>
+        <label class="inline-control" :title="t('studio.arranger.ui.notationTitle')">
+          <span class="ctrl-prefix">{{ t('studio.arranger.ui.notation') }}</span>
           <CustomSelect
             :model-value="notation"
             :options="notationOptions"
-            aria-label="简谱记谱法"
+            :aria-label="t('studio.arranger.ui.notationAria')"
             size="sm"
             class="notation-select"
             @update:model-value="updateNotation"
           />
         </label>
-        <label class="inline-control" title="设置全曲主音调号（C2–G3），切换后全曲音符与手绘基频同步移调">
-          <span class="ctrl-prefix">主音</span>
+        <label class="inline-control" :title="t('studio.arranger.ui.tonicTitle')">
+          <span class="ctrl-prefix">{{ t('studio.arranger.ui.tonic') }}</span>
           <CustomSelect
             :model-value="tonic"
             :options="tonicOptions"
             size="sm"
             class="tonic-control"
-            aria-label="主音"
+            :aria-label="t('studio.arranger.ui.tonic')"
             @update:model-value="updateTonic($event as SongTonic)"
           />
         </label>
-        <label class="inline-control" title="全曲速度 BPM（40–240），调整后按比例缩放音符与基频">
+        <label class="inline-control" :title="t('studio.arranger.ui.bpmTitle')">
           <span class="ctrl-prefix-bpm">BPM</span>
           <input
             :value="bpm"
@@ -6787,12 +7004,12 @@ onBeforeUnmount(() => {
             @change="updateBpm"
           />
         </label>
-        <label class="inline-control" title="设置当前小节拍号">
-          <span class="ctrl-prefix">拍号</span>
+        <label class="inline-control" :title="t('studio.arranger.ui.meterTitle')">
+          <span class="ctrl-prefix">{{ t('studio.arranger.ui.meter') }}</span>
           <CustomSelect
             :model-value="activeMeterKey"
             :options="meterOptions"
-            aria-label="拍号"
+            :aria-label="t('studio.arranger.ui.meter')"
             size="sm"
             class="meter-control"
             @update:model-value="updateMeter"
@@ -6801,23 +7018,28 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="stage-send" data-tour="arranger-send">
-        <span v-if="vocalRows.length" class="inline-control target-control" title="单独发送人声时落入的目标剪辑轨道">
-          <span class="ctrl-prefix">送至</span>
-          <CustomSelect v-model="target" :options="targetOptions" size="sm" class="target-select" aria-label="剪辑目标人声轨" />
+        <span v-if="vocalRows.length" class="inline-control target-control" :title="t('studio.arranger.ui.sendTargetTitle')">
+          <span class="ctrl-prefix">{{ t('studio.arranger.ui.sendTo') }}</span>
+          <CustomSelect v-model="target" :options="targetOptions" size="sm" class="target-select" :aria-label="t('studio.arranger.ui.stageTargetAria')" />
         </span>
         <SendAudioMenu
           :items="arrangerSendItems"
           :disabled="Boolean(rendering) || (!timing.notes.length && !sendableTracks.length)"
           :busy="rendering === 'send'"
-          :busy-label="stageSendStatus || '发送中…'"
+          :busy-label="stageSendStatus || t('studio.arranger.ui.sending')"
           size="sm"
           align="right"
-          title="将当前编曲音频发送到剪辑、发声调音台或其他工作区"
+          :title="t('studio.arranger.ui.sendMenuTitle')"
           @select="onSelectArrangerSend"
         />
-        <button type="button" class="btn sm" title="导出 MIDI / VSQX / SVP 乐谱、人声、混音音频或 TextGrid" @click="openArrangerExport">
+        <input ref="projectInput" type="file" accept=".vcproj,.json" hidden @change="importProjectFile($event.target as HTMLInputElement)" />
+        <button type="button" class="btn sm" :title="t('studio.arranger.ui.openProjectTitle')" @click="projectInput?.click()">
+          <IconSvg name="folder-open" :size="13" />
+          <span class="lbl-sec">{{ t('studio.arranger.ui.openProject') }}</span>
+        </button>
+        <button type="button" class="btn sm" :title="t('studio.arranger.ui.exportTitle')" @click="openArrangerExport">
           <IconSvg name="download" :size="13" />
-          <span class="lbl-sec">导出</span>
+          <span class="lbl-sec">{{ t('studio.arranger.ui.export') }}</span>
         </button>
         <ModuleGuideButton module-id="arranger" size="sm" class="guide-compact" />
       </div>
@@ -6830,43 +7052,43 @@ onBeforeUnmount(() => {
       <!-- Left Sidebar: Tracks + Lyrics & Multi-Notation Score -->
       <aside class="lyrics-panel panel" data-tour="arranger-lyrics">
         <div class="tracks-tour-group" data-tour="arranger-tracks">
-          <div class="track-actions" aria-label="轨道新建与导入">
-            <input ref="midiInput" type="file" accept=".mid,.midi,.vsqx,.svp" hidden @change="importMidi($event.target as HTMLInputElement)" />
-            <button type="button" class="btn sm" title="导入 MIDI、VOCALOID VSQX 或 Synthesizer V SVP" @click="midiInput?.click()">
+          <div class="track-actions" :aria-label="t('studio.arranger.ui.trackActionsAria')">
+            <input ref="midiInput" type="file" accept=".vcproj,.mid,.midi,.vsqx,.svp" hidden @change="importMidi($event.target as HTMLInputElement)" />
+            <button type="button" class="btn sm" :title="t('studio.arranger.ui.importScoreTitle')" @click="midiInput?.click()">
               <IconSvg name="upload" :size="12" />
-              <span>导入乐谱</span>
+              <span>{{ t('studio.arranger.ui.importScore') }}</span>
             </button>
             <CustomSelect
               model-value=""
               :options="exampleOptions"
               :disabled="busyLyrics || Boolean(rendering)"
               size="sm"
-              placeholder="载入示例"
-              aria-label="选择内置编曲示例"
-              title="选择并载入内置编曲示例"
+              :placeholder="t('studio.arranger.ui.loadExample')"
+              :aria-label="t('studio.arranger.ui.loadExampleAria')"
+              :title="t('studio.arranger.ui.loadExampleTitle')"
               :min-menu-width="236"
               class="example-select"
               @update:model-value="onSelectExample"
             />
             <button type="button" class="btn sm" @click="addVocalPart">
               <IconSvg name="plus" :size="12" />
-              <span>新人声轨</span>
+              <span>{{ t('studio.arranger.ui.newVocal') }}</span>
             </button>
             <button type="button" class="btn sm" @click="addInstrumentPart">
               <IconSvg name="plus" :size="12" />
-              <span>新乐器轨</span>
+              <span>{{ t('studio.arranger.ui.newInst') }}</span>
             </button>
           </div>
 
-          <section v-if="parts.length" class="tracks-section" aria-label="轨道列表">
+          <section v-if="parts.length" class="tracks-section" :aria-label="t('studio.arranger.ui.tracksSectionAria')">
             <div class="tracks-header">
-              <span class="section-title">轨道 ({{ parts.length }})</span>
+              <span class="section-title">{{ t('studio.arranger.ui.tracksCount', { count: parts.length }) }}</span>
               <label v-if="parts.length > 1" class="check-inline">
                 <input v-model="allTracks" type="checkbox" />
-                <span>同屏叠显</span>
+                <span>{{ t('studio.arranger.ui.overlayAll') }}</span>
               </label>
             </div>
-            <div ref="trackList" class="part-strip" role="list" aria-label="编曲轨道">
+            <div ref="trackList" class="part-strip" role="list" :aria-label="t('studio.arranger.ui.tracksStripAria')">
               <div
                 v-for="row in trackRows"
                 :key="row.part.id"
@@ -6878,7 +7100,7 @@ onBeforeUnmount(() => {
                   v-if="renamingId === row.part.id"
                   v-model="nameDraft"
                   class="inp track-name-input"
-                  aria-label="轨道名称"
+                  :aria-label="t('studio.arranger.ui.trackNameAria')"
                   @keydown="renameKey($event, row.part)"
                   @blur="finishRename(row.part, true)"
                 />
@@ -6887,7 +7109,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="track-select-area"
                     :aria-pressed="row.part === active"
-                    :title="[row.label, row.count + ' 音', row.duration, row.type, row.midiInfo, row.part.locked ? '已锁定' : '双击或按 F2 重命名'].filter(Boolean).join(' · ')"
+                    :title="[row.label, t('studio.arranger.ui.noteCountShort', { count: row.count }), row.duration, row.type, row.midiInfo, row.part.locked ? t('studio.arranger.ui.locked') : t('studio.arranger.ui.renameHint')].filter(Boolean).join(' · ')"
                     @click="selectPart(row.part)"
                     @dblclick="beginRename(row.part)"
                     @keydown.f2.prevent="beginRename(row.part)"
@@ -6897,7 +7119,7 @@ onBeforeUnmount(() => {
                       <span class="part-label">{{ row.label }}</span>
                     </span>
                     <span class="part-facts">
-                      {{ row.count }} 音<span v-if="row.duration"> · {{ row.duration }}</span> · {{ row.type }}<span v-if="voiceRenderMode === 'neural' && row.part.trackKind !== 'instrument'"> · {{ speakerReferenceLabelById(effectivePartSpeakerRefId(row.part)) }}</span>
+                      {{ t('studio.arranger.ui.noteCountShort', { count: row.count }) }}<span v-if="row.duration"> · {{ row.duration }}</span> · {{ row.type }}<span v-if="voiceRenderMode === 'neural' && row.part.trackKind !== 'instrument'"> · {{ speakerReferenceLabelById(effectivePartSpeakerRefId(row.part)) }}</span>
                     </span>
                   </button>
                   <div class="track-flags">
@@ -6906,9 +7128,9 @@ onBeforeUnmount(() => {
                       class="btn xs icon-only"
                       :class="{ active: row.part.hidden }"
                       :aria-pressed="Boolean(row.part.hidden)"
-                      :title="row.part.hidden ? '在卷帘中显示此轨' : '在卷帘中隐藏此轨（避免遮挡重叠音符）'"
-                      :aria-label="row.part.hidden ? '显示此轨' : '隐藏此轨'"
-                      @click.stop="editArranger('切换轨道显隐', () => { row.part.hidden = !row.part.hidden; })"
+                      :title="row.part.hidden ? t('studio.arranger.ui.showTrackInRoll') : t('studio.arranger.ui.hideTrackInRoll')"
+                      :aria-label="row.part.hidden ? t('studio.arranger.ui.showTrackAria') : t('studio.arranger.ui.hideTrackAria')"
+                      @click.stop="editArranger(t('studio.arranger.cmdToggleHidden'), () => { row.part.hidden = !row.part.hidden; })"
                     >
                       <IconSvg :name="row.part.hidden ? 'eye-off' : 'eye'" :size="11" />
                     </button>
@@ -6917,30 +7139,30 @@ onBeforeUnmount(() => {
                       class="btn xs track-flag"
                       :class="{ danger: row.part.muted }"
                       :aria-pressed="Boolean(row.part.muted)"
-                      title="静音此轨 (Mute)"
-                      @click.stop="editArranger('启用或静音轨道', () => { row.part.muted = !row.part.muted; })"
+                      :title="t('studio.arranger.ui.muteTrackTitle')"
+                      @click.stop="editArranger(t('studio.arranger.cmdToggleMute'), () => { row.part.muted = !row.part.muted; })"
                     >M</button>
                     <button
                       type="button"
                       class="btn xs track-flag"
                       :class="{ primary: row.part.solo }"
                       :aria-pressed="Boolean(row.part.solo)"
-                      title="独奏此轨 (Solo)"
-                      @click.stop="editArranger('切换轨道独奏', () => { row.part.solo = !row.part.solo; })"
+                      :title="t('studio.arranger.ui.soloTrackTitle')"
+                      @click.stop="editArranger(t('studio.arranger.cmdToggleSolo'), () => { row.part.solo = !row.part.solo; })"
                     >S</button>
                     <button
                       type="button"
                       class="btn xs track-flag"
                       :class="{ active: row.part.locked }"
                       :aria-pressed="Boolean(row.part.locked)"
-                      title="锁定编辑"
-                      @click.stop="editArranger('切换轨道锁定', () => { row.part.locked = !row.part.locked; })"
-                    >锁</button>
+                      :title="t('studio.arranger.ui.lockEditTitle')"
+                      @click.stop="editArranger(t('studio.arranger.cmdToggleLock'), () => { row.part.locked = !row.part.locked; })"
+                    >{{ t('studio.arranger.ui.lockShort') }}</button>
                     <button
                       type="button"
                       class="btn xs icon-only"
-                      title="复制此轨道（含歌词、音符与音色设置）"
-                      aria-label="复制此轨道"
+                      :title="t('studio.arranger.ui.duplicateTrackTitle')"
+                      :aria-label="t('studio.arranger.ui.duplicateTrackAria')"
                       @click.stop="duplicatePart(row.part)"
                     >
                       <IconSvg name="copy" :size="11" />
@@ -6950,8 +7172,8 @@ onBeforeUnmount(() => {
                       type="button"
                       class="btn xs icon-only"
                       :disabled="row.part.locked"
-                      title="删除此轨道"
-                      aria-label="删除此轨道"
+                      :title="t('studio.arranger.ui.deleteTrackTitle')"
+                      :aria-label="t('studio.arranger.ui.deleteTrackTitle')"
                       @click.stop="removePart(row.part)"
                     >
                       <IconSvg name="trash" :size="11" />
@@ -6963,7 +7185,7 @@ onBeforeUnmount(() => {
 
             <div class="track-gain-row">
               <CompactSlider
-                label="当前轨音量"
+                :label="t('studio.arranger.ui.currentTrackGain')"
                 :model-value="Math.round(sliderVal('track-gain-' + active.id, (active.gain ?? 1) * 100))"
                 :min="0"
                 :max="200"
@@ -6972,15 +7194,15 @@ onBeforeUnmount(() => {
                 :default-value="100"
                 unit="%"
                 @update:model-value="previewSlider('track-gain-' + active.id, $event)"
-                @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger('调整轨道音量', () => { active.gain = v / 100; }))"
+                @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger(t('studio.arranger.cmdAdjustGain'), () => { active.gain = v / 100; }))"
               />
             </div>
 
             <div v-if="voiceRenderMode === 'neural' && isVocalTrack" class="track-speaker-row">
-              <span class="track-speaker-label">当前轨音色</span>
+              <span class="track-speaker-label">{{ t('studio.arranger.ui.currentTrackSpeaker') }}</span>
               <SpeakerReferenceSelect
                 :model-value="effectivePartSpeakerRefId(active)"
-                :scope-label="`轨道「${active.name}」`"
+                :scope-label="t('studio.arranger.ui.trackScopeLabel', { name: active.name })"
                 size="xs"
                 :disabled="Boolean(rendering) || active.locked"
                 class="track-speaker-select"
@@ -6995,7 +7217,7 @@ onBeforeUnmount(() => {
           controls
           class="ref-audio-player"
           :src="sessionMedia.get(active.referenceAssetId)?.url"
-          aria-label="原始录音参考"
+          :aria-label="t('studio.arranger.ui.origAudioRefAria')"
         />
 
         <button
@@ -7007,35 +7229,35 @@ onBeforeUnmount(() => {
           @click="lyricsOpen = !lyricsOpen"
         >
           <IconSvg name="chevron-right" :size="12" class="disclosure-chevron" />
-          <span>歌词与简谱编辑</span>
-          <small class="mono">{{ activeNotationMeta.shortLabel }}<template v-if="active.rows.length"> · {{ active.rows.length }} 字</template></small>
+          <span>{{ t('studio.arranger.ui.lyricsScoreHeader') }}</span>
+          <small class="mono">{{ activeNotationMeta.shortLabel }}<template v-if="active.rows.length">{{ t('studio.arranger.ui.charCount', { count: active.rows.length }) }}</template></small>
         </button>
 
         <div v-if="parts.length && lyricsOpen" id="arranger-lyric-editors" class="track-editors" data-tour="arranger-score-box" :inert="active.locked">
           <!-- Lyrics Input -->
           <div class="editor-head">
-            <label class="edit-label" for="arranger-lyrics">歌词</label>
+            <label class="edit-label" for="arranger-lyrics">{{ t('studio.arranger.ui.lyricsLabel') }}</label>
             <div class="editor-head-actions">
               <button
                 v-if="active.midiLyrics?.length"
                 type="button"
                 class="btn xs"
-                @click="editArranger('填入 MIDI 歌词', () => { active.lyrics = active.midiLyrics!.filter((l) => l.text.trim() !== '-').map((l) => l.text).join(''); })"
-              >填入 MIDI 歌词</button>
+                @click="editArranger(t('studio.arranger.ui.fillMidiLyrics'), () => { active.lyrics = active.midiLyrics!.filter((l) => l.text.trim() !== '-').map((l) => l.text).join(''); })"
+              >{{ t('studio.arranger.ui.fillMidiLyrics') }}</button>
               <button
                 type="button"
                 class="btn xs"
                 :disabled="!active.events.length"
-                title="从选中音符起批量覆盖填词（支持空格分词、- 延音、br 换气、cl 促音）"
+                :title="t('studio.arranger.ui.batchFillTitle')"
                 @click="openBatchFill"
-              >批量填词</button>
+              >{{ t('studio.arranger.ui.batchFillBtn') }}</button>
               <button
                 ref="dictTriggerRef"
                 type="button"
                 class="btn xs dict-trigger"
                 :class="{ active: dictMenuOpen }"
                 :aria-expanded="dictMenuOpen"
-                :title="dictMenuOpen ? undefined : `当前词典：${dictionaryFullName}（点击切换任意词典与多语种偏好）`"
+                :title="dictMenuOpen ? undefined : t('studio.arranger.ui.dictBtnTitle', { name: dictionaryFullName })"
                 @click="toggleDictMenu"
               >
                 <IconSvg name="book" :size="12" />
@@ -7048,38 +7270,38 @@ onBeforeUnmount(() => {
                 :class="{ primary: isLyricsDirty }"
                 :disabled="busyLyrics"
                 @click="applyLyrics"
-              >{{ busyLyrics ? '解析中…' : '解析歌词' }}</button>
+              >{{ busyLyrics ? t('studio.arranger.ui.parsing') : t('studio.arranger.ui.parseLyrics') }}</button>
             </div>
           </div>
 
-          <div class="track-lang-bar" role="group" aria-label="轨道歌词语种设置（最多选 2 种）">
-            <label class="track-lang-item" title="语言一优先用于消歧汉字（普通话/古汉语拟音/粤语/日语）及拉丁词（英语/日语罗马字/西语/粤拼）">
-              <span class="muted">语言一</span>
+          <div class="track-lang-bar" role="group" :aria-label="t('studio.arranger.ui.trackLangBarAria')">
+            <label class="track-lang-item" :title="t('studio.arranger.ui.lang1Title')">
+              <span class="muted">{{ t('studio.arranger.ui.lang1') }}</span>
               <CustomSelect
                 :model-value="active.primaryLang ?? 'zh'"
                 :options="primaryLangShortOptions"
                 size="xs"
-                aria-label="轨道语言一"
+                :aria-label="t('studio.arranger.ui.lang1Aria')"
                 @update:model-value="setTrackPrimaryLang(String($event))"
               />
             </label>
-            <label class="track-lang-item" title="可选语言二（双语混唱时用于回退解析，最多 2 种语言）">
-              <span class="muted">语言二</span>
+            <label class="track-lang-item" :title="t('studio.arranger.ui.lang2Title')">
+              <span class="muted">{{ t('studio.arranger.ui.lang2') }}</span>
               <CustomSelect
                 :model-value="active.secondaryLang ?? ''"
                 :options="activeSecondaryLangOptions"
                 size="xs"
-                aria-label="轨道语言二"
+                :aria-label="t('studio.arranger.ui.lang2Aria')"
                 @update:model-value="setTrackSecondaryLang(String($event))"
               />
             </label>
-            <label class="track-breath-toggle" title="开启时 br 换气音符渲染轻柔无声带气息声；关闭时按静音休止处理">
+            <label class="track-breath-toggle" :title="t('studio.arranger.ui.breathTitle')">
               <input
                 type="checkbox"
                 :checked="active.renderBreath !== false"
                 @change="setTrackRenderBreath(($event.target as HTMLInputElement).checked)"
               />
-              <span>换气声</span>
+              <span>{{ t('studio.arranger.ui.breath') }}</span>
             </label>
           </div>
 
@@ -7088,7 +7310,7 @@ onBeforeUnmount(() => {
             v-model="active.lyrics"
             :rows="3"
             :span="playingLyricSpan"
-            placeholder="输入歌词（可留空作纯器乐轨）。支持普通话、古汉语拟音、日语、英语、粤语、韩语、西语及 [IPA]"
+            :placeholder="t('studio.arranger.ui.lyricsPlaceholder')"
             @apply="applyLyrics"
           />
           <small v-if="activeExampleCredit" class="muted credit-line">
@@ -7098,37 +7320,37 @@ onBeforeUnmount(() => {
           <!-- Multi-Notation Score Input -->
           <div class="editor-head">
             <label class="edit-label" for="arranger-score">
-              <span>简谱</span>
+              <span>{{ t('studio.arranger.ui.scoreLabel') }}</span>
               <span class="notation-badge">{{ activeNotationMeta.shortLabel }}</span>
             </label>
             <div class="editor-head-actions">
               <button
                 type="button"
                 class="btn xs"
-                title="将粘贴的未包裹音符逐个套上《》单字音节包裹"
+                :title="t('studio.arranger.ui.wrapScoreTitle')"
                 @click="wrapScoreDraft"
-              >套用《》</button>
+              >{{ t('studio.arranger.ui.wrapScoreBtn') }}</button>
               <button
                 type="button"
                 class="btn xs"
-                title="复制「字《音高》」内联格式，方便直接发给 AI 对位"
+                :title="t('studio.arranger.ui.copyInlineTitle')"
                 @click="copyInlineScore"
               >
                 <IconSvg name="copy" :size="11" />
-                <span>带字谱</span>
+                <span>{{ t('studio.arranger.ui.copyInlineBtn') }}</span>
               </button>
               <button
                 type="button"
                 class="btn xs"
                 :class="{ primary: isScoreDirty }"
-                title="按当前记谱法解析简谱并同步到钢琴卷帘（Ctrl+Enter）"
+                :title="t('studio.arranger.ui.applyScoreTitle')"
                 @click="applyScore"
-              >应用简谱</button>
+              >{{ t('studio.arranger.ui.applyScoreBtn') }}</button>
               <button
                 type="button"
                 class="btn xs icon-only"
-                title="打开使用说明查看五种记谱法完整语法速查"
-                aria-label="查看简谱语法速查"
+                :title="t('studio.arranger.ui.scoreHelpTitle')"
+                :aria-label="t('studio.arranger.ui.scoreHelpAria')"
                 @click="store.openModuleGuide('arranger')"
               >
                 <IconSvg name="help" :size="11" />
@@ -7148,39 +7370,39 @@ onBeforeUnmount(() => {
 
           <div class="score-meta-row">
             <span class="muted mono">
-              {{ vocalRows.length ? vocalRows.length + '/' + active.rows.length + ' 音节 · ' : '' }}{{ timing.notes.length }} 音符
+              {{ vocalRows.length ? t('studio.arranger.ui.syllablesAndNotes', { vocal: vocalRows.length, total: active.rows.length }) : '' }}{{ t('studio.arranger.ui.notesCount', { count: timing.notes.length }) }}
             </span>
-            <span v-if="isScoreDirty" class="dirty-tag">未应用</span>
+            <span v-if="isScoreDirty" class="dirty-tag">{{ t('studio.arranger.ui.dirtyTag') }}</span>
           </div>
 
           <div
             v-if="activeMissingSummary.occurrences.length > 0"
             class="missing-ipa-bar"
             role="status"
-            aria-label="缺少读音定位条"
+            :aria-label="t('studio.arranger.ui.missingBarAria')"
           >
             <span class="missing-ipa-count">
-              缺读音 <b>{{ activeMissingSummary.occurrences.length }}</b> 处（{{ activeMissingSummary.groups.length }} 字）
+              {{ t('studio.arranger.ui.missingSummary', { occ: activeMissingSummary.occurrences.length, chars: activeMissingSummary.groups.length }) }}
             </span>
             <div class="missing-ipa-actions">
               <button
                 type="button"
                 class="btn xs"
-                title="定位到上一处缺少读音的字（同时定位歌词表与钢琴卷帘）"
+                :title="t('studio.arranger.ui.prevMissingTitle')"
                 @click="locateAdjacentMissing(-1)"
-              >上一处</button>
+              >{{ t('studio.arranger.ui.prevMissing') }}</button>
               <button
                 type="button"
                 class="btn xs"
-                title="定位到下一处缺少读音的字（同时定位歌词表与钢琴卷帘）"
+                :title="t('studio.arranger.ui.nextMissingTitle')"
                 @click="locateAdjacentMissing(1)"
-              >下一处</button>
+              >{{ t('studio.arranger.ui.nextMissing') }}</button>
               <button
                 type="button"
                 class="btn xs primary"
-                title="打开缺字补音助手（支持同音字替换或直接输入 IPA）"
+                :title="t('studio.arranger.ui.missingAssistTitle')"
                 @click="openMissingIpaModal(active)"
-              >补音助手</button>
+              >{{ t('studio.arranger.ui.missingAssist') }}</button>
             </div>
           </div>
 
@@ -7195,7 +7417,7 @@ onBeforeUnmount(() => {
               </colgroup>
               <thead>
                 <tr>
-                  <th>字 / 音节</th>
+                  <th>{{ t('studio.arranger.ui.colCharSyl') }}</th>
                   <th class="ipa-column" translate="no">
                     IPA
                     <SplitPane
@@ -7206,11 +7428,11 @@ onBeforeUnmount(() => {
                       :max="170"
                       storage-key="arranger-ipa-column"
                       :default-value="70"
-                      title="左右拖动调整 IPA 列宽，双击复位"
+                      :title="t('studio.arranger.ui.resizeIpaColTitle')"
                     />
                   </th>
-                  <th>单字简谱 ({{ activeNotationMeta.shortLabel }})</th>
-                  <th class="col-lex" title="存入个人发音词典">词典</th>
+                  <th>{{ t('studio.arranger.ui.colCharScore', { notation: activeNotationMeta.shortLabel }) }}</th>
+                  <th class="col-lex" :title="t('studio.arranger.ui.colLexTitle')">{{ t('studio.arranger.ui.colLex') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -7229,7 +7451,7 @@ onBeforeUnmount(() => {
                       class="word"
                       :data-arranger-syllable-target="row.instrumental ? undefined : ''"
                       :title="row.sourceWord && row.sourceWord !== row.char ? `${row.sourceWord} → ${rowDisplayText(row)}` : rowDisplayText(row)"
-                      :aria-label="'选择第 ' + (rowIndex + 1) + ' 项 ' + rowDisplayText(row)"
+                      :aria-label="t('studio.arranger.ui.selectRowAria', { index: rowIndex + 1, text: rowDisplayText(row) })"
                     >
                       {{ rowDisplayText(row) }}
                     </button>
@@ -7244,9 +7466,9 @@ onBeforeUnmount(() => {
                       :aria-label="row.char + ' IPA'"
                       :class="{ missing: !row.ipa }"
                       :list="row.choices.length > 1 ? 'arranger-ipa-' + row.id : undefined"
-                      placeholder="待补"
+                      :placeholder="t('studio.arranger.missingPlaceholder')"
                       spellcheck="false"
-                      @change="updateVoiceControl(row, 'ipa', ($event.target as HTMLInputElement).value, '编辑 IPA')"
+                      @change="updateVoiceControl(row, 'ipa', ($event.target as HTMLInputElement).value, t('studio.arranger.ui.cmdEditIpa'))"
                     />
                     <datalist v-if="row.choices.length > 1" :id="'arranger-ipa-' + row.id">
                       <option v-for="choice in row.choices" :key="choice" :value="choice" />
@@ -7259,8 +7481,8 @@ onBeforeUnmount(() => {
                       :class="{ missing: timing.issues.has(row.id) }"
                       spellcheck="false"
                       :title="timing.issues.get(row.id) ?? eventRowScore(row)"
-                      :aria-label="row.char + ' 简谱'"
-                      placeholder="待定音"
+                      :aria-label="t('studio.arranger.ui.charScoreAria', { char: row.char })"
+                      :placeholder="t('studio.arranger.unpitchedPlaceholder')"
                       @change="updateRowScore(row, ($event.target as HTMLInputElement).value)"
                       @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
                     />
@@ -7273,8 +7495,8 @@ onBeforeUnmount(() => {
                       :class="{ saved: isRowSavedInLexicon(row) }"
                       :disabled="!row.ipa.trim()"
                       :title="isRowSavedInLexicon(row)
-                        ? `「${row.char}」[${row.ipa}] 已在个人词典中（点击更新）`
-                        : `将「${row.char}」[${row.ipa}] 存入个人发音词典`"
+                        ? t('studio.arranger.ui.lexSavedTitle', { char: row.char, ipa: row.ipa })
+                        : t('studio.arranger.ui.lexSaveTitle', { char: row.char, ipa: row.ipa })"
                       @click.stop="saveRowToUserLexicon(row)"
                     >
                       <IconSvg name="book" :size="11" />
@@ -7284,7 +7506,7 @@ onBeforeUnmount(() => {
               </tbody>
             </table>
             <p v-if="!active.rows.length" class="lyrics-empty">
-              输入歌词并解析后可逐字校对 IPA 与单字简谱，或直接输入带字简谱如 <code class="mono">{{ activeNotationMeta.inlineExample }}</code>。
+              {{ t('studio.arranger.ui.emptyTableHint') }} <code class="mono">{{ activeNotationMeta.inlineExample }}</code>
             </p>
           </div>
         </div>
@@ -7297,7 +7519,7 @@ onBeforeUnmount(() => {
         :max="660"
         :default-value="384"
         storage-key="arranger-lyrics-panel"
-        title="左右拖动调整左栏宽度，双击复位"
+        :title="t('studio.arranger.ui.resizeSidebarTitle')"
       />
 
       <!-- Right Main Canvas: Roll Tool Strip + Contextual Bars + Piano Roll + Footer -->
@@ -7310,7 +7532,7 @@ onBeforeUnmount(() => {
       >
         <!-- Single-Row Roll Tool & Phoneme Timing Strip -->
         <div ref="rollToolbarRef" class="roll-edit-toolbar" data-tour="arranger-roll-tools" :inert="!parts.length">
-          <div class="seg control-seg roll-tools-seg" role="group" aria-label="钢琴卷帘编辑工具">
+          <div class="seg control-seg roll-tools-seg" role="group" :aria-label="t('studio.arranger.ui.rollToolsAria')">
             <button
               v-for="tool in rollToolButtons"
               :key="tool.id"
@@ -7327,29 +7549,29 @@ onBeforeUnmount(() => {
             <span class="roll-divider" aria-hidden="true" />
 
             <div class="roll-extras-group">
-              <label class="inline-control" title="设置钢琴卷帘音符网格吸附精度">
-                <span class="ctrl-prefix">吸附</span>
+              <label class="inline-control" :title="t('studio.arranger.ui.snapTitle')">
+                <span class="ctrl-prefix">{{ t('studio.arranger.ui.snap') }}</span>
                 <CustomSelect
                   :model-value="gridDivision"
                   :options="divisionOptions"
-                  aria-label="音符吸附网格"
+                  :aria-label="t('studio.arranger.ui.snapAria')"
                   size="xs"
                   class="snap-select"
                   @update:model-value="gridDivision = Number($event)"
                 />
               </label>
 
-              <label v-if="pencil || lyricPencil" class="check-inline" title="按住鼠标跨过网格垂直换音高，松开结束本次绘制">
+              <label v-if="pencil || lyricPencil" class="check-inline" :title="t('studio.arranger.ui.verticalPitchTitle')">
                 <input v-model="pencilChangesPitch" type="checkbox" />
-                <span>纵向换音</span>
+                <span>{{ t('studio.arranger.ui.verticalPitch') }}</span>
               </label>
 
-              <label v-if="parts.length > 1" class="inline-control" title="选择用于对照或自动配词的参考轨">
-                <span class="ctrl-prefix">参考轨</span>
+              <label v-if="parts.length > 1" class="inline-control" :title="t('studio.arranger.ui.refTrackTitle')">
+                <span class="ctrl-prefix">{{ t('studio.arranger.ui.refTrack') }}</span>
                 <CustomSelect
                   :model-value="referencePart?.id ?? ''"
                   :options="referenceOptions"
-                  aria-label="参考轨"
+                  :aria-label="t('studio.arranger.ui.refTrack')"
                   size="xs"
                   class="ref-part-select"
                   @update:model-value="referencePartId = String($event); allTracks = false"
@@ -7357,23 +7579,23 @@ onBeforeUnmount(() => {
               </label>
 
               <template v-if="vocalRows.length">
-                <label class="check-inline" title="仅清音字头（清塞音、清擦音、清塞擦音及清化辅音等连续清音前缀）提前排在拍点前；介音（w/j/ɥ）与浊辅音（浊阻塞音、鼻音、边音、近音）从拍点开始">
+                <label class="check-inline" :title="t('studio.arranger.ui.consLeadTitle')">
                   <input
                     type="checkbox"
                     :checked="active.consonantLead !== false"
-                    @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, '切换辅音抢拍')"
+                    @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, t('studio.arranger.ui.cmdToggleConsLead'))"
                   />
-                  <span>辅音抢拍</span>
+                  <span>{{ t('studio.arranger.ui.consLead') }}</span>
                 </label>
 
                 <div
                   class="consonant-floor-control"
-                  title="为所有送气音（带 ʰ/ʱ 的塞音、塞擦音等）和擦音设置最小时长（ms）或最小音节比例（%），默认关闭"
+                  :title="t('studio.arranger.ui.consFloorTitle')"
                 >
                   <CustomSelect
                     :model-value="activeConsonantFloor.mode"
-                    :options="CONSONANT_FLOOR_MODE_OPTIONS"
-                    aria-label="送气音与擦音下限模式"
+                    :options="consonantFloorModeOptions"
+                    :aria-label="t('studio.arranger.ui.consFloorModeAria')"
                     size="xs"
                     class="consonant-floor-select"
                     @update:model-value="updateArrangerConsonantFloorMode"
@@ -7385,7 +7607,7 @@ onBeforeUnmount(() => {
                       :min="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
                       :max="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
                       :step="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
-                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? '送气音与擦音最小时长（毫秒）' : '送气音与擦音最小比例（百分比）'"
+                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? t('studio.arranger.ui.consFloorMsAria') : t('studio.arranger.ui.consFloorPctAria')"
                       class="inp consonant-floor-inp mono"
                       @change="updateArrangerConsonantFloorValue"
                     />
@@ -7401,11 +7623,11 @@ onBeforeUnmount(() => {
                   :disabled="active.locked || !allEqualizableVocalCount"
                   :aria-expanded="equalizeMenuOpen"
                   aria-haspopup="dialog"
-                  title="将选定范围或当前轨全部音节内的音素时长平均分配（默认保留塞音、擦音与塞擦音时长，可自由勾选）"
+                  :title="t('studio.arranger.ui.equalizeTitle')"
                   @click="toggleEqualizeMenu($event)"
                 >
                   <IconSvg name="clock" :size="11" />
-                  <span>{{ rangeVocalRowIds.size > 0 ? '均分音素·选区' : '均分音素' }}</span>
+                  <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.equalizeRange') : t('studio.arranger.ui.equalize') }}</span>
                 </button>
 
                 <button
@@ -7416,11 +7638,11 @@ onBeforeUnmount(() => {
                   :disabled="active.locked || !allBatchableVocalCount"
                   :aria-expanded="batchPhoneMenuOpen"
                   aria-haspopup="dialog"
-                  title="语音学实验快捷批处理：一键删除或替换音节首声母、替换整音节、仅留韵腹、删换韵尾或消音占位"
+                  :title="t('studio.arranger.ui.pbatchTitle')"
                   @click="toggleBatchPhoneMenu($event)"
                 >
                   <IconSvg name="wand" :size="11" />
-                  <span>{{ rangeVocalRowIds.size > 0 ? '音素批处理·选区' : '音素批处理' }}</span>
+                  <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.pbatchRange') : t('studio.arranger.ui.pbatch') }}</span>
                 </button>
               </template>
 
@@ -7429,7 +7651,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="btn xs"
                 @click="saveRowToUserLexicon(activeRow)"
-              >音素比例存词典 · {{ activeRow.char }}</button>
+              >{{ t('studio.arranger.ui.saveRatioToDict', { char: activeRow.char }) }}</button>
             </div>
           </template>
 
@@ -7441,11 +7663,11 @@ onBeforeUnmount(() => {
             :class="{ active: rollMoreOpen }"
             :aria-expanded="rollMoreOpen"
             aria-haspopup="dialog"
-            title="展开网格吸附、参考轨、辅音抢拍、送气音/擦音设置与音素均分"
+            :title="t('studio.arranger.ui.moreTitle')"
             @click="toggleRollMore"
           >
             <IconSvg name="sliders" :size="12" />
-            <span class="roll-more-lbl">更多</span>
+            <span class="roll-more-lbl">{{ t('studio.arranger.ui.more') }}</span>
           </button>
         </div>
 
@@ -7455,38 +7677,38 @@ onBeforeUnmount(() => {
           ref="rollMorePopoverRef"
           class="roll-more-popover"
           role="dialog"
-          aria-label="卷帘节奏与歌唱表现设置"
+          :aria-label="t('studio.arranger.ui.rollMoreAria')"
         >
           <div class="roll-more-head">
-            <strong>节奏与表现控制</strong>
-            <button type="button" class="btn xs icon-only" aria-label="关闭设置面板" @click="rollMoreOpen = false">
+            <strong>{{ t('studio.arranger.ui.rollMoreTitle') }}</strong>
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.ui.closeSettingsAria')" @click="rollMoreOpen = false">
               <IconSvg name="close" :size="11" />
             </button>
           </div>
           <div class="roll-more-body">
             <div class="roll-more-row">
               <label class="inline-control">
-                <span>吸附</span>
+                <span>{{ t('studio.arranger.ui.snap') }}</span>
                 <CustomSelect
                   :model-value="gridDivision"
                   :options="divisionOptions"
-                  aria-label="音符吸附网格"
+                  :aria-label="t('studio.arranger.ui.snapAria')"
                   size="xs"
                   @update:model-value="gridDivision = Number($event)"
                 />
               </label>
-              <label v-if="pencil || lyricPencil" class="check-inline" title="按住鼠标跨过网格垂直换音高，松开结束本次绘制">
+              <label v-if="pencil || lyricPencil" class="check-inline" :title="t('studio.arranger.ui.verticalPitchTitle')">
                 <input v-model="pencilChangesPitch" type="checkbox" />
-                <span>纵向换音</span>
+                <span>{{ t('studio.arranger.ui.verticalPitch') }}</span>
               </label>
             </div>
 
             <label v-if="parts.length > 1" class="roll-more-field">
-              <span>参考轨</span>
+              <span>{{ t('studio.arranger.ui.refTrack') }}</span>
               <CustomSelect
                 :model-value="referencePart?.id ?? ''"
                 :options="referenceOptions"
-                aria-label="参考轨"
+                :aria-label="t('studio.arranger.ui.refTrack')"
                 size="xs"
                 class="roll-more-full"
                 @update:model-value="referencePartId = String($event); allTracks = false"
@@ -7494,22 +7716,22 @@ onBeforeUnmount(() => {
             </label>
 
             <template v-if="vocalRows.length">
-              <label class="check-inline" title="仅清音字头（清塞音、清擦音、清塞擦音及清化辅音等连续清音前缀）提前排在拍点前；介音（w/j/ɥ）与浊辅音（浊阻塞音、鼻音、边音、近音）从拍点开始">
+              <label class="check-inline" :title="t('studio.arranger.ui.consLeadTitle')">
                 <input
                   type="checkbox"
                   :checked="active.consonantLead !== false"
-                  @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, '切换辅音抢拍')"
+                  @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, t('studio.arranger.ui.cmdToggleConsLead'))"
                 />
-                <span>辅音抢拍（清音字头提前、浊音/介音踩拍）</span>
+                <span>{{ t('studio.arranger.ui.consLeadFull') }}</span>
               </label>
 
               <div class="roll-more-field">
-                <span>送气音与擦音下限</span>
+                <span>{{ t('studio.arranger.ui.consFloorLabel') }}</span>
                 <div class="roll-more-row">
                   <CustomSelect
                     :model-value="activeConsonantFloor.mode"
-                    :options="CONSONANT_FLOOR_MODE_OPTIONS"
-                    aria-label="送气音与擦音下限模式"
+                    :options="consonantFloorModeOptions"
+                    :aria-label="t('studio.arranger.ui.consFloorModeAria')"
                     size="xs"
                     class="consonant-floor-select"
                     @update:model-value="updateArrangerConsonantFloorMode"
@@ -7521,7 +7743,7 @@ onBeforeUnmount(() => {
                       :min="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
                       :max="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
                       :step="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
-                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? '送气音与擦音最小时长（毫秒）' : '送气音与擦音最小比例（百分比）'"
+                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? t('studio.arranger.ui.consFloorMsAria') : t('studio.arranger.ui.consFloorPctAria')"
                       class="inp consonant-floor-inp mono"
                       @change="updateArrangerConsonantFloorValue"
                     />
@@ -7538,7 +7760,7 @@ onBeforeUnmount(() => {
                 @click="toggleEqualizeMenu($event)"
               >
                 <IconSvg name="clock" :size="11" />
-                <span>{{ rangeVocalRowIds.size > 0 ? '音素时长均分（选区 / 整轨）' : '音素时长均分' }}</span>
+                <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.equalizeMoreRange') : t('studio.arranger.ui.equalizeMore') }}</span>
               </button>
 
               <button
@@ -7549,7 +7771,7 @@ onBeforeUnmount(() => {
                 @click="toggleBatchPhoneMenu($event)"
               >
                 <IconSvg name="wand" :size="11" />
-                <span>{{ rangeVocalRowIds.size > 0 ? '音素批处理（声母 / 音节内部）' : '音素批处理（实验快捷）' }}</span>
+                <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.pbatchMoreRange') : t('studio.arranger.ui.pbatchMore') }}</span>
               </button>
             </template>
 
@@ -7558,15 +7780,15 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs roll-more-full"
               @click="saveRowToUserLexicon(activeRow)"
-            >音素比例存词典 · {{ activeRow.char }}</button>
+            >{{ t('studio.arranger.ui.saveRatioToDict', { char: activeRow.char }) }}</button>
           </div>
         </div>
 
         <!-- Contextual Lyric-Binding Assistant Strip (only when vocal track has unscored syllables) -->
-        <div v-if="hasUnboundLyrics && nextLyric" class="context-bar lyric-assist-bar" data-tour="arranger-lyric-assist" aria-label="配词助手">
+        <div v-if="hasUnboundLyrics && nextLyric" class="context-bar lyric-assist-bar" data-tour="arranger-lyric-assist" :aria-label="t('studio.arranger.ui.lyricAssistAria')">
           <span class="context-label">
-            待定音：<b>{{ nextLyric.char }}</b>
-            <small class="muted">（剩余 {{ unboundLyrics.length }} 字）</small>
+            {{ t('studio.arranger.ui.nextUnbound') }}<b>{{ nextLyric.char }}</b>
+            <small class="muted">{{ t('studio.arranger.ui.remainingChars', { count: unboundLyrics.length }) }}</small>
           </span>
           <button
             type="button"
@@ -7575,14 +7797,14 @@ onBeforeUnmount(() => {
             :aria-pressed="lyricPencil"
             :disabled="active.locked"
             @click="toggleLyricPencil"
-          >逐字画旋律</button>
+          >{{ t('studio.arranger.ui.drawMelodyBtn') }}</button>
           <label
             v-if="lyricPencil"
             class="check-inline"
-            title="开启后按住鼠标上下拖动可随时变音高，关闭则锁定单音高画水平长音"
+            :title="t('studio.arranger.ui.verticalPitchAssistTitle')"
           >
             <input v-model="pencilChangesPitch" type="checkbox" />
-            <span>纵向换音</span>
+            <span>{{ t('studio.arranger.ui.verticalPitch') }}</span>
           </label>
           <button
             v-if="trackRows.some((r) => r.count > 0)"
@@ -7591,15 +7813,15 @@ onBeforeUnmount(() => {
             :class="{ primary: rangeLyrics }"
             :aria-pressed="rangeLyrics"
             :disabled="active.locked"
-            :title="referencePart ? '框选参考轨音符并复制到当前字' : '框选本轨未配词音符绑定到当前字'"
+            :title="referencePart ? t('studio.arranger.ui.boxSelectRefTitle') : t('studio.arranger.ui.boxSelectSelfTitle')"
             @click="toggleRangeLyrics"
-          >拖选音符配词</button>
+          >{{ t('studio.arranger.ui.boxSelectBtn') }}</button>
           <label v-if="referencePart" class="inline-control">
-            <span>移调</span>
+            <span>{{ t('studio.arranger.ui.transpose') }}</span>
             <CustomSelect
               :model-value="fitTranspose"
-              :options="[{ value: 0, label: '原调' }, { value: -12, label: '低八度' }, { value: 12, label: '高八度' }]"
-              aria-label="配词移调"
+              :options="[{ value: 0, label: t('studio.arranger.ui.transposeOrig') }, { value: -12, label: t('studio.arranger.ui.transposeOctDown') }, { value: 12, label: t('studio.arranger.ui.transposeOctUp') }]"
+              :aria-label="t('studio.arranger.ui.transposeAria')"
               size="xs"
               @update:model-value="fitTranspose = Number($event)"
             />
@@ -7610,54 +7832,54 @@ onBeforeUnmount(() => {
             class="btn xs"
             :disabled="active.locked"
             @click="fitReferenceMelody"
-          >{{ referencePart ? '按参考轨自动配词' : '按本轨自动配词' }}</button>
-          <span class="muted context-hint">也可在左侧点击琴键直接定音，或在简谱框输入《》简谱</span>
+          >{{ referencePart ? t('studio.arranger.ui.autoFitRef') : t('studio.arranger.ui.autoFitSelf') }}</button>
+          <span class="muted context-hint">{{ t('studio.arranger.ui.assistHint') }}</span>
         </div>
 
         <!-- Contextual Selection Action Bar (never hidden in horizontal overflow) -->
-        <div v-if="selectedRange" class="context-bar range-bar" data-tour="arranger-range" role="group" aria-label="选区操作">
-          <span class="context-label" aria-live="polite">选区：<b>{{ rangeNotes.length }}</b> 音符</span>
+        <div v-if="selectedRange" class="context-bar range-bar" data-tour="arranger-range" role="group" :aria-label="t('studio.arranger.ui.rangeBarAria')">
+          <span class="context-label" aria-live="polite">{{ t('studio.arranger.ui.rangeSummary', { count: rangeNotes.length }) }}</span>
           <div class="range-group">
-            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(12)">+8 度</button>
-            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(1)">+1 半音</button>
-            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-1)">-1 半音</button>
-            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-12)">-8 度</button>
+            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(12)">{{ t('studio.arranger.ui.octUp') }}</button>
+            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(1)">{{ t('studio.arranger.ui.stUp') }}</button>
+            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-1)">{{ t('studio.arranger.ui.stDown') }}</button>
+            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-12)">{{ t('studio.arranger.ui.octDown') }}</button>
           </div>
           <div class="range-group">
             <button
               type="button"
               class="btn xs primary"
               :disabled="!rangeHasEnabledTracks || rendering === 'send'"
-              title="仅合成并合奏试听选区内的全部已启用轨道（人声 + 伴奏）"
+              :title="t('studio.arranger.ui.rangeMixTitle')"
               @click="previewSelectionMix('all')"
             >
               <IconSvg :name="mixState && mixRangeActive && mixMode === 'all' ? 'stop' : 'play'" :size="11" />
-              <span>{{ mixState && mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? '停止选区合奏' : '合成选区…') : '选区合奏' }}</span>
+              <span>{{ mixState && mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? t('studio.arranger.ui.stopRangeMix') : t('studio.arranger.ui.synthRange')) : t('studio.arranger.ui.rangeMix') }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               :class="{ primary: Boolean(mixState) && mixRangeActive && mixMode === 'vocals' }"
               :disabled="!rangeHasEnabledVocals || rendering === 'send'"
-              title="仅合成并试听选区内已启用的人声轨（不叠加乐器伴奏）"
+              :title="t('studio.arranger.ui.rangeVocalTitle')"
               @click="previewSelectionMix('vocals')"
             >
               <IconSvg :name="mixState && mixRangeActive && mixMode === 'vocals' ? 'stop' : 'volume'" :size="11" />
-              <span>{{ mixState && mixRangeActive && mixMode === 'vocals' ? (mixState === 'playing' ? '停止选区人声' : '合成选区…') : '选区人声' }}</span>
+              <span>{{ mixState && mixRangeActive && mixMode === 'vocals' ? (mixState === 'playing' ? t('studio.arranger.ui.stopRangeVocal') : t('studio.arranger.ui.synthRange')) : t('studio.arranger.ui.rangeVocal') }}</span>
             </button>
           </div>
           <div class="range-group">
             <CustomSelect
               :model-value="rangeInstrument"
-              :options="instruments"
-              aria-label="选段乐器"
+              :options="instrumentOptions"
+              :aria-label="t('studio.arranger.ui.rangeInstAria')"
               size="xs"
               @update:model-value="rangeInstrument = $event as Instrument"
             />
             <button type="button" class="btn xs" :class="{ primary: instrumentPlaying && playingInstrumentRange }" :disabled="!rangeNotes.length" @click="previewInstrument(true)">
-              {{ instrumentPlaying && playingInstrumentRange ? (instrumentPreparing ? '合成中…' : '停止选区乐器') : '选区乐器' }}
+              {{ instrumentPlaying && playingInstrumentRange ? (instrumentPreparing ? t('studio.arranger.ui.synthesizing') : t('studio.arranger.ui.stopRangeInst')) : t('studio.arranger.ui.rangeInst') }}
             </button>
-            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="assignRangeInstrument">应用音色</button>
+            <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="assignRangeInstrument">{{ t('studio.arranger.ui.applyTimbre') }}</button>
           </div>
           <div v-if="rangeVocalRowIds.size > 0" class="range-group">
             <button
@@ -7665,22 +7887,22 @@ onBeforeUnmount(() => {
               class="btn xs"
               :class="{ active: equalizeMenuOpen }"
               :disabled="active.locked"
-              title="将选区内音节中的音素时长平均分配（默认保留塞音、擦音与塞擦音）"
+              :title="t('studio.arranger.ui.rangeEqualizeTitle')"
               @click="toggleEqualizeMenu($event)"
             >
               <IconSvg name="clock" :size="11" />
-              <span>均分音素 ({{ rangeVocalRowIds.size }} 字)</span>
+              <span>{{ t('studio.arranger.ui.rangeEqualizeBtn', { count: rangeVocalRowIds.size }) }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               :class="{ active: batchPhoneMenuOpen }"
               :disabled="active.locked"
-              title="批量删除或替换选区内音节首声母或音节内部音素"
+              :title="t('studio.arranger.ui.rangePbatchTitle')"
               @click="toggleBatchPhoneMenu($event)"
             >
               <IconSvg name="wand" :size="11" />
-              <span>音素批处理 ({{ rangeVocalRowIds.size }} 字)</span>
+              <span>{{ t('studio.arranger.ui.rangePbatchBtn', { count: rangeVocalRowIds.size }) }}</span>
             </button>
           </div>
           <div class="range-group range-right">
@@ -7688,32 +7910,32 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs danger"
               :disabled="!rangeNotes.length || active.locked"
-              title="删除本轨与选区相交的音符（Delete）"
+              :title="t('studio.arranger.ui.deleteRangeTitle')"
               @click="deleteRangeNotes"
-            >删除音符</button>
-            <button type="button" class="btn xs" title="取消选区（Esc）" @click="clearRange">取消选区</button>
+            >{{ t('studio.arranger.ui.deleteNotes') }}</button>
+            <button type="button" class="btn xs" :title="t('studio.arranger.ui.clearRangeTitle')" @click="clearRange">{{ t('studio.arranger.ui.clearRange') }}</button>
           </div>
         </div>
 
         <!-- Non-blocking Quick-Start Banner when project has no notes/lyrics yet -->
         <div v-if="isTotallyEmpty" class="starter-banner">
-          <span>当前编曲为空：请在左栏输入歌词并点「解析歌词」，再点「逐字画旋律」在卷帘画音符（或写 {{ activeNotationMeta.shortLabel }} 简谱），也可快速开始：</span>
+          <span>{{ t('studio.arranger.ui.emptyArrHint', { notation: activeNotationMeta.shortLabel }) }}</span>
           <CustomSelect
             model-value=""
             :options="exampleOptions"
             :disabled="busyLyrics || Boolean(rendering)"
             size="xs"
-            placeholder="载入示例曲目"
-            aria-label="载入示例曲目"
+            :placeholder="t('studio.arranger.ui.loadExampleSong')"
+            :aria-label="t('studio.arranger.ui.loadExampleSong')"
             :min-menu-width="236"
             @update:model-value="onSelectExample"
           />
-          <button type="button" class="btn xs" @click="midiInput?.click()">导入 MIDI / VSQX / SVP</button>
+          <button type="button" class="btn xs" @click="midiInput?.click()">{{ t('studio.arranger.ui.importMidiSinging') }}</button>
         </div>
 
         <!-- Vocal-first workflow reminder when active vocal track has no parsed lyrics yet -->
         <div v-if="!isTotallyEmpty && isVocalTrack && !active.rows.length && !active.events.length" class="starter-banner">
-          <span>人声轨请先在左侧输入歌词并点击「解析歌词」，再点击「逐字画旋律」在钢琴卷帘画音符或输入简谱（纯人声轨不会自动附带钢琴声）。</span>
+          <span>{{ t('studio.arranger.ui.emptyVocalHint') }}</span>
         </div>
 
         <AlignedPianoRoll
@@ -7801,7 +8023,7 @@ onBeforeUnmount(() => {
           ref="voicePopup"
           class="voice-popup"
           role="region"
-          :aria-label="activeRow ? '人声微调' : '音符微调'"
+          :aria-label="activeRow ? t('studio.arranger.ui.voicePopupAria') : t('studio.arranger.ui.notePopupAria')"
           :class="{ 'opens-above': voicePopupPosition.above }"
           :style="{ left: voicePopupPosition.left, top: voicePopupPosition.top, '--voice-popup-arrow': voicePopupPosition.arrow }"
         >
@@ -7809,17 +8031,17 @@ onBeforeUnmount(() => {
             <div class="voice-popup-word">
               <b>{{ activeRow?.char || (inspectedNote ? jianpuKeyLabel(inspectedNote.midi, tonic, notation) : '') }}</b>
               <span v-if="activeRow" class="ipa muted" translate="no">[{{ activeRow.ipa }}]</span>
-              <span v-if="inspectedNote?.sourcePhones" class="muted" :title="inspectedNote.sourceAlphabet">原音素 {{ inspectedNote.sourcePhones }}</span>
+              <span v-if="inspectedNote?.sourcePhones" class="muted" :title="inspectedNote.sourceAlphabet">{{ t('studio.arranger.ui.sourcePhones', { phones: inspectedNote.sourcePhones }) }}</span>
               <span v-if="selectedNotes[activeNoteIndex]" class="mono muted">{{ selectedNotes[activeNoteIndex].hz.toFixed(1) }} Hz</span>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭微调面板" title="关闭（Esc）" @click="closeVoicePopup">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.ui.closePopupAria')" :title="t('studio.arranger.ui.closeEscTitle')" @click="closeVoicePopup">
               <IconSvg name="close" :size="13" />
             </button>
           </header>
           <div class="voice-popup-body" :inert="active.locked">
             <div v-if="inspectedNote" class="expression-fields">
               <CompactSlider
-                label="音符力度"
+                :label="t('studio.arranger.ui.noteVelocity')"
                 :model-value="Math.round(sliderVal('vel-' + inspectedNote.id, inspectedNote.velocity))"
                 :min="1"
                 :max="127"
@@ -7830,20 +8052,20 @@ onBeforeUnmount(() => {
                 @change="commitSlider('vel-' + inspectedNote.id, $event, (v) => setVelocity(v))"
               />
               <div v-if="canToggleTremolo" class="voice-popup-articulation">
-                <span class="phonation-section-label">拨弦技法</span>
-                <div class="seg control-seg xs" role="group" aria-label="单音拨弦技法">
+                <span class="phonation-section-label">{{ t('studio.arranger.ui.pluckArticulation') }}</span>
+                <div class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.ui.pluckAria')">
                   <button
                     type="button"
                     :class="{ active: !inspectedNote.tremolo }"
                     :aria-pressed="!inspectedNote.tremolo"
                     @click="setNoteTremolo(false)"
-                  >单弹</button>
+                  >{{ t('studio.arranger.ui.singlePluck') }}</button>
                   <button
                     type="button"
                     :class="{ active: Boolean(inspectedNote.tremolo) }"
                     :aria-pressed="Boolean(inspectedNote.tremolo)"
                     @click="setNoteTremolo(true)"
-                  >{{ inspectedNoteInstrument === 'guzheng' ? '摇指 / 轮指' : '轮指' }}</button>
+                  >{{ inspectedNoteInstrument === 'guzheng' ? t('studio.arranger.ui.guzhengTremolo') : t('studio.arranger.ui.pipaTremolo') }}</button>
                 </div>
               </div>
             </div>
@@ -7851,19 +8073,19 @@ onBeforeUnmount(() => {
             <template v-if="activeRow && !activeRow.instrumental">
               <div class="expression-fields">
                 <CompactSlider
-                  label="单字揉音（Vibrato）"
+                  :label="t('studio.arranger.ui.charVibrato')"
                   :model-value="Math.round(sliderVal('vib-' + activeRow.id, activeRow.vibratoCents ?? active.vibratoCents ?? 25))"
                   :min="0"
                   :max="100"
                   :step="1"
                   :decimals="0"
                   :default-value="active.vibratoCents ?? 25"
-                  unit="音分"
+                  :unit="t('studio.arranger.ui.centsUnit')"
                   @update:model-value="previewSlider('vib-' + activeRow.id, $event)"
-                  @change="commitSlider('vib-' + activeRow.id, $event, (v) => updateVoiceControl(activeRow!, 'vibratoCents', v, '调整单字揉音'))"
+                  @change="commitSlider('vib-' + activeRow.id, $event, (v) => updateVoiceControl(activeRow!, 'vibratoCents', v, t('studio.arranger.ui.cmdCharVib')))"
                 />
                 <CompactSlider
-                  label="单字渐弱"
+                  :label="t('studio.arranger.ui.charDim')"
                   :model-value="Math.round(sliderVal('dim-' + activeRow.id, activeRow.diminuendo ?? 0))"
                   :min="0"
                   :max="100"
@@ -7872,7 +8094,7 @@ onBeforeUnmount(() => {
                   :default-value="0"
                   unit="%"
                   @update:model-value="previewSlider('dim-' + activeRow.id, $event)"
-                  @change="commitSlider('dim-' + activeRow.id, $event, (v) => updateVoiceControl(activeRow!, 'diminuendo', v, '调整单字渐弱'))"
+                  @change="commitSlider('dim-' + activeRow.id, $event, (v) => updateVoiceControl(activeRow!, 'diminuendo', v, t('studio.arranger.ui.cmdCharDim')))"
                 />
               </div>
               <div class="voice-popup-actions">
@@ -7880,39 +8102,39 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn xs primary"
                   :disabled="!canPreviewSyllable"
-                  title="试听此字（Shift+Space）"
+                  :title="t('studio.arranger.ui.auditionCharTitle')"
                   @click="renderVoice('syllable')"
-                >试听此字</button>
+                >{{ t('studio.arranger.ui.auditionChar') }}</button>
                 <button
                   v-if="activeRow.vibratoCents !== undefined"
                   type="button"
                   class="btn xs"
-                  @click="updateVoiceControl(activeRow, 'vibratoCents', undefined, '恢复单字揉音')"
-                >揉音随整段</button>
+                  @click="updateVoiceControl(activeRow, 'vibratoCents', undefined, t('studio.arranger.ui.cmdResetCharVib'))"
+                >{{ t('studio.arranger.ui.vibFollowPhrase') }}</button>
                 <button
                   v-if="inspectedNote"
                   type="button"
                   class="btn xs danger popup-del"
                   @click="deleteEvent(inspectedNote.id)"
-                >删除音符</button>
+                >{{ t('studio.arranger.ui.deleteNotes') }}</button>
               </div>
               <details class="voice-popup-phrase" @toggle="positionVoicePopup">
-                <summary>整段人声表情</summary>
+                <summary>{{ t('studio.arranger.ui.phraseExpression') }}</summary>
                 <div class="expression-fields">
                   <CompactSlider
-                    label="整段揉音（Vibrato）"
+                    :label="t('studio.arranger.ui.phraseVibrato')"
                     :model-value="Math.round(sliderVal('pvib-' + active.id, active.vibratoCents ?? 25))"
                     :min="0"
                     :max="100"
                     :step="1"
                     :decimals="0"
                     :default-value="25"
-                    unit="音分"
+                    :unit="t('studio.arranger.ui.centsUnit')"
                     @update:model-value="previewSlider('pvib-' + active.id, $event)"
-                    @change="commitSlider('pvib-' + active.id, $event, (v) => updateVoiceControl(active, 'vibratoCents', v, '调整整段揉音'))"
+                    @change="commitSlider('pvib-' + active.id, $event, (v) => updateVoiceControl(active, 'vibratoCents', v, t('studio.arranger.ui.cmdPhraseVib')))"
                   />
                   <CompactSlider
-                    label="基频低频微颤（Flutter）"
+                    :label="t('studio.arranger.ui.flutter')"
                     :model-value="Math.round(sliderVal('flut-' + active.id, active.flutter ?? 0))"
                     :min="0"
                     :max="100"
@@ -7921,10 +8143,10 @@ onBeforeUnmount(() => {
                     :default-value="0"
                     unit="%"
                     @update:model-value="previewSlider('flut-' + active.id, $event)"
-                    @change="commitSlider('flut-' + active.id, $event, (v) => updateVoiceControl(active, 'flutter', v, '调整基频低频微颤'))"
+                    @change="commitSlider('flut-' + active.id, $event, (v) => updateVoiceControl(active, 'flutter', v, t('studio.arranger.ui.cmdFlutter')))"
                   />
                   <CompactSlider
-                    label="振幅微扰"
+                    :label="t('studio.arranger.ui.shimmer')"
                     :model-value="Math.round(sliderVal('shim-' + active.id, active.shimmer ?? 0))"
                     :min="0"
                     :max="100"
@@ -7933,13 +8155,13 @@ onBeforeUnmount(() => {
                     :default-value="0"
                     unit="%"
                     @update:model-value="previewSlider('shim-' + active.id, $event)"
-                    @change="commitSlider('shim-' + active.id, $event, (v) => updateVoiceControl(active, 'shimmer', v, '调整振幅微扰'))"
+                    @change="commitSlider('shim-' + active.id, $event, (v) => updateVoiceControl(active, 'shimmer', v, t('studio.arranger.ui.cmdShimmer')))"
                   />
                 </div>
               </details>
             </template>
             <div v-else-if="inspectedNote" class="voice-popup-actions">
-              <button type="button" class="btn xs danger" @click="deleteEvent(inspectedNote.id)">删除此音符</button>
+              <button type="button" class="btn xs danger" @click="deleteEvent(inspectedNote.id)">{{ t('studio.arranger.ui.deleteThisNote') }}</button>
             </div>
           </div>
         </section>
@@ -7950,7 +8172,7 @@ onBeforeUnmount(() => {
           ref="phonationPopup"
           class="voice-popup phonation-popup"
           role="region"
-          aria-label="单字发声态微调"
+          :aria-label="t('studio.arranger.ui.phonationPopupAria')"
           :style="{ left: phonationPopupPosition.left, top: phonationPopupPosition.top, '--voice-popup-arrow': phonationPopupPosition.arrow }"
         >
           <header class="voice-popup-header">
@@ -7959,13 +8181,13 @@ onBeforeUnmount(() => {
               <span class="ipa muted" translate="no">[{{ activeRow.ipa }}]</span>
               <span v-if="activeRowMedianHz" class="mono muted">{{ activeRowMedianHz.toFixed(1) }} Hz</span>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭发声微调面板" title="关闭（Esc）" @click="closePhonationPopup">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.ui.closePhonationAria')" :title="t('studio.arranger.ui.closeEscTitle')" @click="closePhonationPopup">
               <IconSvg name="close" :size="13" />
             </button>
           </header>
           <div class="voice-popup-body" :inert="active.locked">
-            <div class="phonation-section-label">发声态</div>
-            <div class="phonation-mode-grid" role="group" aria-label="单字发声态">
+            <div class="phonation-section-label">{{ t('studio.arranger.ui.phonationSection') }}</div>
+            <div class="phonation-mode-grid" role="group" :aria-label="t('studio.arranger.ui.charPhonationAria')">
               <button
                 v-for="opt in ARRANGER_PHONATION_OPTIONS"
                 :key="opt.id"
@@ -7981,12 +8203,12 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="activeRowPhonationOutOfRange" class="phonation-range-warn">{{ activeRowPhonationOutOfRange }}</p>
             <p v-else class="phonation-range-hint muted">
-              假声需 ≥ {{ ARRANGER_FALSETTO_MIN_HZ }} Hz（B3）· 嘎裂需 ≤ {{ ARRANGER_CREAKY_MAX_HZ }} Hz（B2）
+              {{ t('studio.arranger.ui.phonationRangeHint', { falsetto: ARRANGER_FALSETTO_MIN_HZ, creaky: ARRANGER_CREAKY_MAX_HZ }) }}
             </p>
 
             <div v-if="activeRow.phonation && activeRow.phonation !== 'modal'" class="expression-fields">
               <CompactSlider
-                label="发声强度"
+                :label="t('studio.arranger.ui.phonationStrength')"
                 :model-value="Math.round(sliderVal('phb-' + activeRow.id, activeRow.phonationBlend ?? 80))"
                 :min="10"
                 :max="100"
@@ -7999,11 +8221,11 @@ onBeforeUnmount(() => {
               />
             </div>
 
-            <div class="phonation-section-label">喉位高度</div>
-            <div class="seg control-seg phonation-larynx-seg" role="group" aria-label="喉位快捷档位">
+            <div class="phonation-section-label">{{ t('studio.arranger.ui.larynxHeight') }}</div>
+            <div class="seg control-seg phonation-larynx-seg" role="group" :aria-label="t('studio.arranger.ui.larynxPresetAria')">
               <button
                 v-for="preset in LARYNX_PRESETS"
-                :key="preset.label"
+                :key="preset.value"
                 type="button"
                 :class="{ active: Math.abs((activeRow.larynxHeightCm ?? 0) - preset.value) < 0.15 }"
                 @click="setRowLarynxHeight(activeRow, preset.value)"
@@ -8011,7 +8233,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="expression-fields">
               <CompactSlider
-                label="喉位偏移"
+                :label="t('studio.arranger.ui.larynxOffset')"
                 :model-value="sliderVal('lh-' + activeRow.id, activeRow.larynxHeightCm ?? 0)"
                 :min="ARRANGER_LARYNX_HEIGHT_RANGE.min"
                 :max="ARRANGER_LARYNX_HEIGHT_RANGE.max"
@@ -8029,15 +8251,15 @@ onBeforeUnmount(() => {
                 type="button"
                 class="btn xs primary"
                 :disabled="!canPreviewSyllable"
-                title="试听此字（Shift+Space）"
+                :title="t('studio.arranger.ui.auditionCharTitle')"
                 @click="renderVoice('syllable')"
-              >试听此字</button>
+              >{{ t('studio.arranger.ui.auditionChar') }}</button>
               <button
                 v-if="hasCustomArrangerPhonation(activeRow)"
                 type="button"
                 class="btn xs"
                 @click="resetRowPhonation(activeRow)"
-              >恢复常态浊声</button>
+              >{{ t('studio.arranger.ui.resetModal') }}</button>
             </div>
           </div>
         </section>
@@ -8054,30 +8276,30 @@ onBeforeUnmount(() => {
                 'is-preview': showF0Overlay && synthF0Overlay.kind === 'preview',
               }"
               :aria-pressed="showF0Overlay"
-              title="切换钢琴卷帘上方的连续合成基频曲线显隐"
+              :title="t('studio.arranger.ui.toggleSynthF0Title')"
               @click="showF0Overlay = !showF0Overlay"
             >
               <span class="legend-swatch" aria-hidden="true" />
-              <span>{{ synthF0Overlay.kind === 'actual' ? '实际合成 F0' : 'qTA 预览 F0' }}</span>
+              <span>{{ synthF0Overlay.kind === 'actual' ? t('studio.arranger.ui.actualSynthF0') : t('studio.arranger.ui.previewQtaF0') }}</span>
             </button>
             <span v-if="activeReferencePoints?.length" class="pitch-ref-label">
               <span class="ref-swatch" aria-hidden="true" />
-              <span>{{ active.reconstructedRef ? '原音 F0' : '标注 F0' }}</span>
+              <span>{{ active.reconstructedRef ? t('studio.arranger.ui.origAudioF0') : t('studio.arranger.ui.annF0') }}</span>
             </span>
           </div>
 
           <span class="roll-shortcuts">
-            <template v-if="pitchTool === 'draw'">在音符区间拖动绘制自由基频曲线</template>
-            <template v-else-if="pitchTool === 'erase'">横向拖动擦除手绘 F0</template>
-            <template v-else-if="pencil">按住空白处拖画音符 · Delete 删除选中</template>
-            <template v-else-if="pitchTool === 'range'">横向拖拽选段以移调、试听或指定音色</template>
-            <template v-else>Space 播放/暂停 · 双击音符改词 · 双击音素改 IPA · 双击空白添音 · Ctrl/Alt+滚轮缩放</template>
+            <template v-if="pitchTool === 'draw'">{{ t('studio.arranger.ui.hintDraw') }}</template>
+            <template v-else-if="pitchTool === 'erase'">{{ t('studio.arranger.ui.hintErase') }}</template>
+            <template v-else-if="pencil">{{ t('studio.arranger.ui.hintPencil') }}</template>
+            <template v-else-if="pitchTool === 'range'">{{ t('studio.arranger.ui.hintRange') }}</template>
+            <template v-else>{{ t('studio.arranger.ui.hintDefault') }}</template>
           </span>
 
           <div class="footer-zooms">
-            <div v-if="vocalRows.length" class="zoom-slider-item" title="调整音符间基频滑音过渡速率 λ（越高切音越干脆，越低滑音越柔和）">
+            <div v-if="vocalRows.length" class="zoom-slider-item" :title="t('studio.arranger.ui.dampingTitle')">
               <CompactSlider
-                label="滑音 λ"
+                :label="t('studio.arranger.ui.dampingLabel')"
                 :model-value="sliderVal('damping-' + active.id, dampingRate)"
                 :min="PORTAMENTO_RATE.min"
                 :max="PORTAMENTO_RATE.max"
@@ -8086,12 +8308,12 @@ onBeforeUnmount(() => {
                 :default-value="PORTAMENTO_RATE.initial"
                 unit="s⁻¹"
                 @update:model-value="previewSlider('damping-' + active.id, $event)"
-                @change="commitSlider('damping-' + active.id, $event, (v) => updateVoiceControl(active, 'dampingRate', v, '调整滑音速率'))"
+                @change="commitSlider('damping-' + active.id, $event, (v) => updateVoiceControl(active, 'dampingRate', v, t('studio.arranger.ui.cmdDamping')))"
               />
             </div>
             <div class="zoom-slider-item">
               <CompactSlider
-                label="横缩"
+                :label="t('studio.arranger.ui.zoomH')"
                 :model-value="Math.round(zoom * 100)"
                 :min="30"
                 :max="1200"
@@ -8104,7 +8326,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="zoom-slider-item">
               <CompactSlider
-                label="纵缩"
+                :label="t('studio.arranger.ui.zoomV')"
                 :model-value="rowHeight"
                 :min="14"
                 :max="42"
@@ -8127,28 +8349,28 @@ onBeforeUnmount(() => {
         ref="dictPopoverRef"
         class="dict-popover panel"
         role="dialog"
-        aria-label="多语种词典设置"
+        :aria-label="t('studio.arranger.dictMenu.title')"
         :style="{ left: dictMenuPos.left, top: dictMenuPos.top }"
       >
         <div class="dict-pop-head">
-          <strong>多语种词典设置</strong>
+          <strong>{{ t('studio.arranger.dictMenu.title') }}</strong>
           <div class="dict-pop-actions">
             <button
               type="button"
               class="btn xs"
-              title="前往发音词典管理页编辑词条与固定常用"
+              :title="t('studio.arranger.dictMenu.manageTitle')"
               @click="dictMenuOpen = false; openPronunciationDictionaryManager(activeDictionaryId)"
             >
               <IconSvg name="external-link" :size="11" />
-              <span>词典管理</span>
+              <span>{{ t('studio.arranger.dictMenu.manage') }}</span>
             </button>
-            <button type="button" class="btn xs icon-only" aria-label="关闭词典设置" @click="dictMenuOpen = false">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.dictMenu.closeAria')" @click="dictMenuOpen = false">
               <IconSvg name="close" :size="11" />
             </button>
           </div>
         </div>
         <div v-if="pinnedQuickDictionaries.length" class="dict-pinned-sec">
-          <span class="dict-pinned-label">常用 / 已固定（点选切换当前轨）</span>
+          <span class="dict-pinned-label">{{ t('studio.arranger.dictMenu.pinnedLabel') }}</span>
           <div class="dict-pinned-chips">
             <button
               v-for="item in pinnedQuickDictionaries"
@@ -8161,15 +8383,15 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <label class="dict-field">
-          <span>当前轨词典（可选任意词典）</span>
+          <span>{{ t('studio.arranger.dictMenu.trackDict') }}</span>
           <CustomSelect
             :model-value="activeDictionaryId"
             :options="arrangerDictionaryOptions"
             :min-menu-width="296"
             size="sm"
             searchable
-            search-placeholder="搜索词典、方言或 nulll / PBOC..."
-            aria-label="当前轨词典"
+            :search-placeholder="t('studio.arranger.dictMenu.trackDictSearch')"
+            :aria-label="t('studio.arranger.dictMenu.trackDictAria')"
             @update:model-value="onStandardChange"
           />
         </label>
@@ -8179,60 +8401,60 @@ onBeforeUnmount(() => {
             :checked="dictionaryPrefs.zhUsePersonal"
             @change="onDictionaryPrefChange({ zhUsePersonal: ($event.target as HTMLInputElement).checked })"
           />
-          <span>汉语优先采用个人自定义词典</span>
+          <span>{{ t('studio.arranger.dictMenu.zhPersonalFirst') }}</span>
         </label>
         <label class="dict-field">
-          <span>英语 CMUdict（多音节词自动对位）</span>
+          <span>{{ t('studio.arranger.dictMenu.enCmu') }}</span>
           <CustomSelect
             :model-value="enDictionarySelectValue"
             class="dict-select"
             size="sm"
-            aria-label="英语发音词典"
+            :aria-label="t('studio.arranger.dictMenu.enAria')"
             :options="enDictionaryOptions"
             @update:model-value="onEnDictionaryChange(String($event))"
           />
         </label>
         <label class="dict-field">
-          <span>日语假名 / MFA 词典</span>
+          <span>{{ t('studio.arranger.dictMenu.jaMfa') }}</span>
           <CustomSelect
             :model-value="jaDictionarySelectValue"
             class="dict-select"
             size="sm"
-            aria-label="日语发音词典"
+            :aria-label="t('studio.arranger.dictMenu.jaAria')"
             :options="jaDictionaryOptions"
             @update:model-value="onJaDictionaryChange(String($event))"
           />
         </label>
         <label class="dict-field">
           <span class="dict-field-head">
-            <span>古汉语拟音（上古至近代）</span>
+            <span>{{ t('studio.arranger.dictMenu.ltcLabel') }}</span>
             <button
               v-if="activeDictionaryId !== routedLanguageDictionaryId('ltc')"
               type="button"
               class="btn xs"
               @click="onStandardChange(routedLanguageDictionaryId('ltc'))"
-            >套用到当前轨</button>
+            >{{ t('studio.arranger.dictMenu.applyToTrack') }}</button>
           </span>
           <CustomSelect
             :model-value="routedLanguageDictionaryId('ltc')"
             class="dict-select"
             size="sm"
             searchable
-            search-placeholder="搜索上古/中古拟音（如 nulll）..."
-            aria-label="古汉语拟音词典"
+            :search-placeholder="t('studio.arranger.dictMenu.ltcSearch')"
+            :aria-label="t('studio.arranger.dictMenu.ltcAria')"
             :options="ltcDictionaryOptions"
             @update:model-value="onLtcDictionaryPrefChange(String($event))"
           />
         </label>
         <label class="dict-field">
           <span class="dict-field-head">
-            <span>方言词典（内置与自定义方言）</span>
+            <span>{{ t('studio.arranger.dictMenu.dialectLabel') }}</span>
             <button
               v-if="activeDictionaryId !== selectedDialectDictionaryId"
               type="button"
               class="btn xs"
               @click="onStandardChange(selectedDialectDictionaryId)"
-            >套用到当前轨</button>
+            >{{ t('studio.arranger.dictMenu.applyToTrack') }}</button>
           </span>
           <CustomSelect
             :model-value="selectedDialectDictionaryId"
@@ -8240,27 +8462,27 @@ onBeforeUnmount(() => {
             :min-menu-width="296"
             size="sm"
             searchable
-            search-placeholder="搜索方言词典..."
-            aria-label="方言词典"
+            :search-placeholder="t('studio.arranger.dictMenu.dialectSearch')"
+            :aria-label="t('studio.arranger.dictMenu.dialectAria')"
             :options="arrangerDialectOptions"
             @update:model-value="onDialectDictionaryPrefChange(String($event))"
           />
         </label>
         <label class="dict-field">
           <span class="dict-field-head">
-            <span>当前个人词典本（{{ activeUserEntryCount }} 词条）</span>
+            <span>{{ t('studio.arranger.dictMenu.personalBook', { count: activeUserEntryCount }) }}</span>
             <button
               v-if="activeDictionaryId !== activeUserLexiconBook.id"
               type="button"
               class="btn xs"
               @click="onStandardChange(activeUserLexiconBook.id)"
-            >套用到当前轨</button>
+            >{{ t('studio.arranger.dictMenu.applyToTrack') }}</button>
           </span>
           <CustomSelect
             :model-value="activeUserLexiconBook.id"
             class="dict-select"
             size="sm"
-            aria-label="当前个人词典本"
+            :aria-label="t('studio.arranger.dictMenu.personalBookAria')"
             :options="personalOverrideBookOptions"
             @update:model-value="onActiveBookPrefChange(String($event))"
           />
@@ -8275,55 +8497,55 @@ onBeforeUnmount(() => {
         ref="equalizePopoverRef"
         class="equalize-popover panel"
         role="dialog"
-        aria-label="音素时长平均分配"
+        :aria-label="t('studio.arranger.eq.title')"
         :style="{ left: equalizeMenuPos.left, top: equalizeMenuPos.top }"
       >
         <div class="equalize-pop-head">
-          <strong>音素时长平均分配</strong>
-          <button type="button" class="btn xs icon-only" aria-label="关闭音素均分面板" @click="equalizeMenuOpen = false">
+          <strong>{{ t('studio.arranger.eq.title') }}</strong>
+          <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.eq.closeAria')" @click="equalizeMenuOpen = false">
             <IconSvg name="close" :size="11" />
           </button>
         </div>
 
         <div class="equalize-scope-row">
-          <span class="equalize-sec-label">作用范围</span>
-          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" aria-label="音素均分范围">
+          <span class="equalize-sec-label">{{ t('studio.arranger.eq.scope') }}</span>
+          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.eq.scopeAria')">
             <button
               type="button"
               :class="{ active: effectiveEqualizeScope === 'range' }"
               :aria-pressed="effectiveEqualizeScope === 'range'"
               @click="equalizeScope = 'range'"
-            >选区 ({{ rangeVocalRowIds.size }} 字)</button>
+            >{{ t('studio.arranger.eq.scopeRangeBtn', { count: rangeVocalRowIds.size }) }}</button>
             <button
               type="button"
               :class="{ active: effectiveEqualizeScope === 'all' }"
               :aria-pressed="effectiveEqualizeScope === 'all'"
               @click="equalizeScope = 'all'"
-            >整轨 ({{ allEqualizableVocalCount }} 字)</button>
+            >{{ t('studio.arranger.eq.scopeTrackBtn', { count: allEqualizableVocalCount }) }}</button>
           </div>
           <span v-else class="equalize-scope-note">
-            当前轨全部 <b>{{ allEqualizableVocalCount }}</b> 个音节（用「选段」可指定局部范围）
+            {{ t('studio.arranger.eq.scopeTrackNote', { count: allEqualizableVocalCount }) }}
           </span>
         </div>
 
-        <div class="equalize-exclude-group" role="group" aria-label="不参与均分的辅音类别">
-          <span class="equalize-sec-label">保持当前时长（默认排除阻音，可自由勾选）</span>
+        <div class="equalize-exclude-group" role="group" :aria-label="t('studio.arranger.eq.excludeAria')">
+          <span class="equalize-sec-label">{{ t('studio.arranger.eq.excludeLabel') }}</span>
           <label class="equalize-check">
             <input v-model="equalizeExclude.excludeStops" type="checkbox" />
-            <span>塞音（如 p / b / t / d / k / ɡ / q / ʔ）</span>
+            <span>{{ t('studio.arranger.eq.stopExamples') }}</span>
           </label>
           <label class="equalize-check">
             <input v-model="equalizeExclude.excludeFricatives" type="checkbox" />
-            <span>擦音（如 f / v / s / z / ɕ / ʂ / x / h）</span>
+            <span>{{ t('studio.arranger.eq.fricExamples') }}</span>
           </label>
           <label class="equalize-check">
             <input v-model="equalizeExclude.excludeAffricates" type="checkbox" />
-            <span>塞擦音（如 ts / dz / tɕ / dʑ / tʂ / pf）</span>
+            <span>{{ t('studio.arranger.eq.affricExamples') }}</span>
           </label>
         </div>
 
         <p class="equalize-hint">
-          已勾选类别保持现有时长，音节内其余音素平分剩余时长；全部取消勾选则音节内全部音素等分。
+          {{ t('studio.arranger.eq.hint') }}
         </p>
 
         <div class="equalize-actions">
@@ -8333,13 +8555,13 @@ onBeforeUnmount(() => {
             class="btn xs"
             :disabled="active.locked"
             @click="resetEqualizePhoneDurations"
-          >恢复默认</button>
+          >{{ t('studio.arranger.eq.resetBtn') }}</button>
           <button
             type="button"
             class="btn xs primary"
             :disabled="active.locked || targetEqualizeCount === 0"
             @click="applyEqualizePhoneDurations"
-          >平均分配 ({{ targetEqualizeCount }} 字)</button>
+          >{{ t('studio.arranger.eq.applyBtn', { count: targetEqualizeCount }) }}</button>
         </div>
       </div>
     </Teleport>
@@ -8351,40 +8573,40 @@ onBeforeUnmount(() => {
         ref="batchPhonePopoverRef"
         class="phoneme-batch-popover panel"
         role="dialog"
-        aria-label="音素批处理实验快捷工具"
+        :aria-label="t('studio.arranger.pb.aria')"
         :style="{ left: batchPhoneMenuPos.left, top: batchPhoneMenuPos.top }"
       >
         <div class="equalize-pop-head">
-          <strong>音素批处理 · 实验快捷工具</strong>
-          <button type="button" class="btn xs icon-only" aria-label="关闭音素批处理面板" @click="batchPhoneMenuOpen = false">
+          <strong>{{ t('studio.arranger.pb.title') }}</strong>
+          <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.pb.closeAria')" @click="batchPhoneMenuOpen = false">
             <IconSvg name="close" :size="11" />
           </button>
         </div>
 
         <div class="equalize-scope-row">
-          <span class="equalize-sec-label">作用范围</span>
-          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" aria-label="批处理作用范围">
+          <span class="equalize-sec-label">{{ t('studio.arranger.eq.scope') }}</span>
+          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.pb.scopeAria')">
             <button
               type="button"
               :class="{ active: effectiveBatchPhoneScope === 'range' }"
               :aria-pressed="effectiveBatchPhoneScope === 'range'"
               @click="batchPhoneScope = 'range'"
-            >选区 ({{ rangeVocalRowIds.size }} 字)</button>
+            >{{ t('studio.arranger.eq.scopeRangeBtn', { count: rangeVocalRowIds.size }) }}</button>
             <button
               type="button"
               :class="{ active: effectiveBatchPhoneScope === 'all' }"
               :aria-pressed="effectiveBatchPhoneScope === 'all'"
               @click="batchPhoneScope = 'all'"
-            >整轨 ({{ allBatchableVocalCount }} 字)</button>
+            >{{ t('studio.arranger.eq.scopeTrackBtn', { count: allBatchableVocalCount }) }}</button>
           </div>
           <span v-else class="equalize-scope-note">
-            当前轨全部 <b>{{ allBatchableVocalCount }}</b> 个有效音节（用「选段」可限定局部范围）
+            {{ t('studio.arranger.pb.scopeTrackNote', { count: allBatchableVocalCount }) }}
           </span>
         </div>
 
-        <div class="pbatch-preset-row" role="group" aria-label="常用语音实验预设">
+        <div class="pbatch-preset-row" role="group" :aria-label="t('studio.arranger.pb.presetsAria')">
           <button
-            v-for="preset in PHONEME_BATCH_PRESETS"
+            v-for="preset in phonemeBatchPresets"
             :key="preset.id"
             type="button"
             class="btn xs pbatch-chip"
@@ -8393,50 +8615,50 @@ onBeforeUnmount(() => {
           >{{ preset.label }}</button>
         </div>
 
-        <div class="seg control-seg xs" role="tablist" aria-label="快捷批处理类别">
+        <div class="seg control-seg xs" role="tablist" :aria-label="t('studio.arranger.pb.tabsAria')">
           <button
             type="button"
             role="tab"
             :class="{ active: batchPhoneTab === 'onset' }"
             :aria-selected="batchPhoneTab === 'onset'"
             @click="batchPhoneTab = 'onset'"
-          >音节首声母</button>
+          >{{ t('studio.arranger.pb.tabOnset') }}</button>
           <button
             type="button"
             role="tab"
             :class="{ active: batchPhoneTab === 'syllable' }"
             :aria-selected="batchPhoneTab === 'syllable'"
             @click="batchPhoneTab = 'syllable'"
-          >音节内部 / 整音节</button>
+          >{{ t('studio.arranger.pb.tabSyllable') }}</button>
         </div>
 
         <template v-if="batchPhoneTab === 'onset'">
-          <div class="seg control-seg xs" role="group" aria-label="声母操作方式">
+          <div class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.pb.onsetModeAria')">
             <button
               type="button"
               :class="{ active: batchOnsetAction === 'delete_onset' }"
               :aria-pressed="batchOnsetAction === 'delete_onset'"
               @click="batchOnsetAction = 'delete_onset'"
-            >删掉声母</button>
+            >{{ t('studio.arranger.pb.deleteOnset') }}</button>
             <button
               type="button"
               :class="{ active: batchOnsetAction === 'replace_onset' }"
               :aria-pressed="batchOnsetAction === 'replace_onset'"
               @click="batchOnsetAction = 'replace_onset'"
-            >替换声母</button>
+            >{{ t('studio.arranger.pb.replaceOnset') }}</button>
           </div>
 
           <div v-if="batchOnsetAction === 'replace_onset'" class="pbatch-input-block">
             <label class="pbatch-inp-row">
-              <span class="equalize-sec-label">目标声母 IPA</span>
+              <span class="equalize-sec-label">{{ t('studio.arranger.pb.targetOnset') }}</span>
               <input
                 v-model="batchOnsetReplacement"
                 class="inp ipa pbatch-ipa-inp"
                 type="text"
                 translate="no"
                 spellcheck="false"
-                placeholder="如 m / l / p / pʰ / s"
-                aria-label="目标声母 IPA"
+                :placeholder="t('studio.arranger.pb.targetOnsetPlaceholder')"
+                :aria-label="t('studio.arranger.pb.targetOnset')"
               />
             </label>
             <div class="pbatch-chips">
@@ -8459,82 +8681,82 @@ onBeforeUnmount(() => {
                 :checked="batchOnsetBoundary === 'consonant_only'"
                 @change="batchOnsetBoundary = ($event.target as HTMLInputElement).checked ? 'consonant_only' : 'all_pre_nucleus'"
               />
-              <span>保留韵头 / 介音（i / u / y / j / w / ɥ）</span>
+              <span>{{ t('studio.arranger.pb.preserveMedial') }}</span>
             </label>
             <label v-if="batchOnsetAction === 'replace_onset'" class="equalize-check">
               <input v-model="batchOnsetIncludeZero" type="checkbox" />
-              <span>零声母音节也补入目标声母（如 a → ma）</span>
+              <span>{{ t('studio.arranger.pb.applyZeroOnset') }}</span>
             </label>
             <label v-if="batchOnsetAction === 'replace_onset'" class="equalize-check">
               <input v-model="batchOnsetPreserveBounds" type="checkbox" />
-              <span>等长替换时保留已有手动时长边界</span>
+              <span>{{ t('studio.arranger.pb.preserveManual') }}</span>
             </label>
           </div>
 
           <div v-if="batchOnsetAction === 'delete_onset'" class="equalize-scope-row">
-            <span class="equalize-sec-label">删声母后时长策略</span>
-            <div class="seg control-seg xs" role="group" aria-label="删声母时长策略">
+            <span class="equalize-sec-label">{{ t('studio.arranger.pb.timingPolicy') }}</span>
+            <div class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.pb.timingPolicyAria')">
               <button
                 type="button"
                 :class="{ active: batchOnsetDeleteTiming === 'fill_note' }"
                 :aria-pressed="batchOnsetDeleteTiming === 'fill_note'"
                 @click="batchOnsetDeleteTiming = 'fill_note'"
-              >韵母补齐音符</button>
+              >{{ t('studio.arranger.pb.fillRime') }}</button>
               <button
                 type="button"
                 :class="{ active: batchOnsetDeleteTiming === 'keep_silence_gap' }"
                 :aria-pressed="batchOnsetDeleteTiming === 'keep_silence_gap'"
                 @click="batchOnsetDeleteTiming = 'keep_silence_gap'"
-              >保留原声母静音间隙</button>
+              >{{ t('studio.arranger.pb.keepSilence') }}</button>
             </div>
           </div>
         </template>
 
         <template v-else>
-          <div class="seg control-seg xs pbatch-syl-seg" role="group" aria-label="音节内部操作方式">
+          <div class="seg control-seg xs pbatch-syl-seg" role="group" :aria-label="t('studio.arranger.pb.sylModeAria')">
             <button
               type="button"
               :class="{ active: batchSyllableAction === 'replace_syllable' }"
               :aria-pressed="batchSyllableAction === 'replace_syllable'"
               @click="batchSyllableAction = 'replace_syllable'"
-            >换整音节</button>
+            >{{ t('studio.arranger.pb.replaceSyl') }}</button>
             <button
               type="button"
               :class="{ active: batchSyllableAction === 'keep_nucleus_only' }"
               :aria-pressed="batchSyllableAction === 'keep_nucleus_only'"
               @click="batchSyllableAction = 'keep_nucleus_only'"
-            >仅留韵腹</button>
+            >{{ t('studio.arranger.pb.nucleusOnly') }}</button>
             <button
               type="button"
               :class="{ active: batchSyllableAction === 'delete_coda' }"
               :aria-pressed="batchSyllableAction === 'delete_coda'"
               @click="batchSyllableAction = 'delete_coda'"
-            >删韵尾</button>
+            >{{ t('studio.arranger.pb.deleteCoda') }}</button>
             <button
               type="button"
               :class="{ active: batchSyllableAction === 'replace_coda' }"
               :aria-pressed="batchSyllableAction === 'replace_coda'"
               @click="batchSyllableAction = 'replace_coda'"
-            >换韵尾</button>
+            >{{ t('studio.arranger.pb.replaceCoda') }}</button>
             <button
               type="button"
               :class="{ active: batchSyllableAction === 'mute_syllable' }"
               :aria-pressed="batchSyllableAction === 'mute_syllable'"
               @click="batchSyllableAction = 'mute_syllable'"
-            >消音</button>
+            >{{ t('studio.arranger.pb.muteSyl') }}</button>
           </div>
 
           <div v-if="batchSyllableAction === 'replace_syllable'" class="pbatch-input-block">
             <label class="pbatch-inp-row">
-              <span class="equalize-sec-label">载音节 IPA</span>
+              <span class="equalize-sec-label">{{ t('studio.arranger.pb.carrierSyl') }}</span>
               <input
                 v-model="batchSyllableReplacement"
                 class="inp ipa pbatch-ipa-inp"
                 type="text"
                 translate="no"
                 spellcheck="false"
-                placeholder="如 a / ə / m̩ / ma / la"
-                aria-label="目标载音节 IPA"
+                :placeholder="t('studio.arranger.pb.carrierPlaceholder')"
+                :aria-label="t('studio.arranger.pb.carrierAria')"
               />
             </label>
             <div class="pbatch-chips">
@@ -8552,15 +8774,15 @@ onBeforeUnmount(() => {
 
           <div v-else-if="batchSyllableAction === 'replace_coda'" class="pbatch-input-block">
             <label class="pbatch-inp-row">
-              <span class="equalize-sec-label">目标韵尾 IPA</span>
+              <span class="equalize-sec-label">{{ t('studio.arranger.pb.targetCoda') }}</span>
               <input
                 v-model="batchCodaReplacement"
                 class="inp ipa pbatch-ipa-inp"
                 type="text"
                 translate="no"
                 spellcheck="false"
-                placeholder="如 n / ŋ / t̚ / k̚"
-                aria-label="目标韵尾 IPA"
+                :placeholder="t('studio.arranger.pb.targetCodaPlaceholder')"
+                :aria-label="t('studio.arranger.pb.targetCoda')"
               />
             </label>
             <div class="pbatch-chips">
@@ -8577,7 +8799,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-else-if="batchSyllableAction === 'mute_syllable'" class="equalize-hint">
-            保留原音符节奏与原音标快照，仅将音节编译为 0 Pa 静音占位（适用于音节遮蔽与恢复实验），可随时一键恢复。
+            {{ t('studio.arranger.pb.muteDesc') }}
           </p>
         </template>
 
@@ -8586,8 +8808,8 @@ onBeforeUnmount(() => {
         </div>
         <div v-else class="pbatch-preview">
           <div class="pbatch-preview-head">
-            <span class="equalize-sec-label">前后对照预览</span>
-            <span class="equalize-sec-label mono">预计变更 {{ batchPhonePlan.changedCount }} · 跳过 {{ batchPhonePlan.skippedCount }}</span>
+            <span class="equalize-sec-label">{{ t('studio.arranger.pb.previewTitle') }}</span>
+            <span class="equalize-sec-label mono">{{ t('studio.arranger.pb.previewStats', { changed: batchPhonePlan.changedCount, skipped: batchPhonePlan.skippedCount }) }}</span>
           </div>
           <div v-if="batchPhonePlan.previews.length" class="pbatch-preview-list">
             <div v-for="item in batchPhonePlan.previews" :key="item.rowId" class="pbatch-preview-row">
@@ -8595,7 +8817,7 @@ onBeforeUnmount(() => {
               <span class="ipa muted" translate="no">{{ item.beforeIpa || '—' }}</span>
               <span class="muted">→</span>
               <span v-if="item.changed" class="ipa pbatch-after" translate="no">{{ item.afterIpa }}</span>
-              <span v-else class="muted">跳过</span>
+              <span v-else class="muted">{{ t('studio.arranger.pb.skipped') }}</span>
             </div>
           </div>
         </div>
@@ -8604,7 +8826,7 @@ onBeforeUnmount(() => {
           v-if="active.consonantLead !== false && batchPhoneTab === 'onset'"
           class="pbatch-note"
         >
-          提示：当前已开启「辅音抢拍」（清音字头拍前起音，介音与浊辅音拍点起音）；做声母声学对照建议先关闭辅音抢拍。
+          {{ t('studio.arranger.pb.consLeadWarn') }}
         </p>
 
         <div class="equalize-actions pbatch-actions">
@@ -8614,41 +8836,41 @@ onBeforeUnmount(() => {
             class="btn xs"
             :disabled="active.locked"
             @click="restorePhonemeBatchOriginal"
-          >恢复原音标</button>
+          >{{ t('studio.arranger.pb.restoreBtn') }}</button>
           <button
             type="button"
             class="btn xs primary"
             :disabled="active.locked || !batchPhonePlan.ok || batchPhonePlan.changedCount === 0"
             @click="applyPhonemeBatchTransform"
-          >应用 ({{ batchPhonePlan.ok ? batchPhonePlan.changedCount : 0 }} 字)</button>
+          >{{ t('studio.arranger.pb.applyBtn', { count: batchPhonePlan.ok ? batchPhonePlan.changedCount : 0 }) }}</button>
         </div>
       </div>
     </Teleport>
 
     <!-- Teleported Standard Modal for MIDI Import Confirmation -->
     <Teleport to="body">
-      <div v-if="pendingMidi" class="export-modal-mask" role="dialog" aria-modal="true" aria-label="选择导入的 MIDI 轨道" @click.self="pendingMidi = undefined">
+      <div v-if="pendingMidi" class="export-modal-mask" role="dialog" aria-modal="true" :aria-label="t('studio.arranger.midiModal.aria')" @click.self="pendingMidi = undefined">
         <div class="export-modal-card midi-modal-card">
           <div class="midi-modal-head">
             <div>
-              <h3>导入 MIDI 轨道</h3>
-              <p class="muted">速度 {{ pendingMidi.bpm }} BPM · 共检测到 {{ pendingMidi.parts.length }} 条有效轨道</p>
+              <h3>{{ t('studio.arranger.midiModal.title') }}</h3>
+              <p class="muted">{{ t('studio.arranger.midiModal.meta', { bpm: pendingMidi.bpm, count: pendingMidi.parts.length }) }}</p>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭" @click="pendingMidi = undefined">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.midiModal.close')" @click="pendingMidi = undefined">
               <IconSvg name="close" :size="13" />
             </button>
           </div>
 
           <div v-if="pendingMidi.warnings.length || pendingMidi.playbackLimits.length || pendingMidi.sharedChannels" class="midi-modal-notes">
             <p v-for="(warn, idx) in pendingMidi.warnings" :key="'w-' + idx">{{ warn }}</p>
-            <p v-if="pendingMidi.playbackLimits.length">本文件的 {{ pendingMidi.playbackLimits.join('、') }} 暂不参与本地回放。</p>
-            <p v-if="pendingMidi.sharedChannels">同一通道含多条轨道，导出时将自动分配独立通道以避免同音覆盖。</p>
+            <p v-if="pendingMidi.playbackLimits.length">{{ t('studio.arranger.midiModal.playbackLimits', { limits: pendingMidi.playbackLimits.join(t('studio.arranger.midiModal.listSep')) }) }}</p>
+            <p v-if="pendingMidi.sharedChannels">{{ t('studio.arranger.midiModal.sharedChannels') }}</p>
           </div>
 
           <div class="midi-modal-select-all">
-            <button type="button" class="btn xs" @click="importIndexes = pendingMidi.parts.map((_, i) => i)">全选</button>
-            <button type="button" class="btn xs" @click="importIndexes = []">全不选</button>
-            <span class="muted">已选 {{ importIndexes.length }} / {{ pendingMidi.parts.length }} 条</span>
+            <button type="button" class="btn xs" @click="importIndexes = pendingMidi.parts.map((_, i) => i)">{{ t('studio.arranger.midiModal.selectAll') }}</button>
+            <button type="button" class="btn xs" @click="importIndexes = []">{{ t('studio.arranger.midiModal.selectNone') }}</button>
+            <span class="muted">{{ t('studio.arranger.midiModal.selectedCount', { selected: importIndexes.length, total: pendingMidi.parts.length }) }}</span>
           </div>
 
           <div class="midi-modal-list">
@@ -8656,16 +8878,16 @@ onBeforeUnmount(() => {
               <input v-model="importIndexes" type="checkbox" :value="i" />
               <span class="midi-track-title">{{ item.name }}</span>
               <span class="muted mono midi-track-meta">
-                Ch {{ item.channel }} · {{ gmProgramNames[item.program] }} #{{ item.program + 1 }} · {{ item.notes.length }} 音 ·
-                {{ item.channel === 10 ? '鼓轨（默认静音）' : instruments.find((t) => t.value === item.instrument)?.label }}
+                Ch {{ item.channel }} · {{ gmProgramNames[item.program] }} #{{ item.program + 1 }} · {{ t('studio.arranger.ui.noteCountShort', { count: item.notes.length }) }} ·
+                {{ item.channel === 10 ? t('studio.arranger.midiModal.drumDefaultMuted') : instrumentOptions.find((opt) => opt.value === item.instrument)?.label }}
               </span>
             </label>
           </div>
 
           <div class="midi-modal-foot">
-            <button type="button" class="btn sm" @click="pendingMidi = undefined">取消</button>
+            <button type="button" class="btn sm" @click="pendingMidi = undefined">{{ t('studio.arranger.midiModal.cancel') }}</button>
             <button type="button" class="btn sm primary" :disabled="!importIndexes.length" @click="confirmMidi">
-              导入选中轨道 ({{ importIndexes.length }})
+              {{ t('studio.arranger.midiModal.importBtn', { count: importIndexes.length }) }}
             </button>
           </div>
         </div>
@@ -8679,40 +8901,40 @@ onBeforeUnmount(() => {
         class="export-modal-mask"
         role="dialog"
         aria-modal="true"
-        :aria-label="pendingSinging.summary.format === 'svp' ? '导入 Synthesizer V 工程' : '导入 VOCALOID 工程'"
+        :aria-label="pendingSinging.summary.format === 'svp' ? t('studio.arranger.singingModal.svpAria') : t('studio.arranger.singingModal.vsqxAria')"
         @click.self="pendingSinging = undefined"
       >
         <div class="export-modal-card midi-modal-card">
           <div class="midi-modal-head">
             <div>
-              <h3>{{ pendingSinging.summary.format === 'svp' ? '导入 Synthesizer V 工程 (.svp)' : '导入 VOCALOID 工程 (.vsqx)' }}</h3>
+              <h3>{{ pendingSinging.summary.format === 'svp' ? t('studio.arranger.singingModal.svpTitle') : t('studio.arranger.singingModal.vsqxTitle') }}</h3>
               <p class="muted">
-                {{ pendingSinging.summary.fileName }} · 速度 {{ pendingSinging.summary.bpm }} BPM · 共 {{ pendingSinging.summary.tracks.length }} 条轨道
+                {{ t('studio.arranger.singingModal.meta', { file: pendingSinging.summary.fileName, bpm: pendingSinging.summary.bpm, count: pendingSinging.summary.tracks.length }) }}
               </p>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭" @click="pendingSinging = undefined">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.midiModal.close')" @click="pendingSinging = undefined">
               <IconSvg name="close" :size="13" />
             </button>
           </div>
 
-          <div class="singing-lang-grid" role="group" aria-label="导入歌词语言设置（最多选 2 种）">
+          <div class="singing-lang-grid" role="group" :aria-label="t('studio.arranger.singingModal.langGridAria')">
             <label class="dict-field">
-              <span>语言一（优先识别）</span>
+              <span>{{ t('studio.arranger.singingModal.lang1') }}</span>
               <CustomSelect
                 :model-value="singingPrimaryLang"
                 :options="primaryLangOptions"
                 size="sm"
-                aria-label="导入语言一"
+                :aria-label="t('studio.arranger.singingModal.lang1Aria')"
                 @update:model-value="singingPrimaryLang = $event as LyricsLanguage; if (singingSecondaryLang === singingPrimaryLang) singingSecondaryLang = ''"
               />
             </label>
             <label class="dict-field">
-              <span>语言二（可选，双语混唱回退）</span>
+              <span>{{ t('studio.arranger.singingModal.lang2') }}</span>
               <CustomSelect
                 :model-value="singingSecondaryLang"
                 :options="singingSecondaryLangOptions"
                 size="sm"
-                aria-label="导入语言二"
+                :aria-label="t('studio.arranger.singingModal.lang2Aria')"
                 @update:model-value="singingSecondaryLang = $event as LyricsLanguage | ''"
               />
             </label>
@@ -8720,17 +8942,17 @@ onBeforeUnmount(() => {
 
           <label class="dict-check">
             <input v-model="singingRenderBreath" type="checkbox" />
-            <span>br 换气音符默认渲染轻柔无声带气息声（关闭则作静音休止）</span>
+            <span>{{ t('studio.arranger.singingModal.breathOpt') }}</span>
           </label>
 
           <div class="midi-modal-select-all">
             <button
               type="button"
               class="btn xs"
-              @click="singingImportIndexes = pendingSinging.summary.tracks.filter((t) => t.noteCount > 0).map((t) => t.index)"
-            >全选非空轨</button>
-            <button type="button" class="btn xs" @click="singingImportIndexes = []">全不选</button>
-            <span class="muted">已选 {{ singingImportIndexes.length }} / {{ pendingSinging.summary.tracks.length }} 条</span>
+              @click="singingImportIndexes = pendingSinging.summary.tracks.filter((tr) => tr.noteCount > 0).map((tr) => tr.index)"
+            >{{ t('studio.arranger.singingModal.selectNonEmpty') }}</button>
+            <button type="button" class="btn xs" @click="singingImportIndexes = []">{{ t('studio.arranger.midiModal.selectNone') }}</button>
+            <span class="muted">{{ t('studio.arranger.midiModal.selectedCount', { selected: singingImportIndexes.length, total: pendingSinging.summary.tracks.length }) }}</span>
           </div>
 
           <div class="midi-modal-list">
@@ -8748,23 +8970,23 @@ onBeforeUnmount(() => {
               <span class="midi-track-title">
                 {{ track.name }}
                 <span class="metric-chip">{{ track.detectedLangLabel }}</span>
-                <span v-if="track.hasBreath" class="metric-chip">含 br 换气</span>
+                <span v-if="track.hasBreath" class="metric-chip">{{ t('studio.arranger.singingModal.hasBreath') }}</span>
               </span>
               <span class="muted mono midi-track-meta">
-                {{ track.noteCount }} 音符<template v-if="track.sampleLyrics"> · {{ track.sampleLyrics }}</template>
+                {{ t('studio.arranger.ui.notesCount', { count: track.noteCount }) }}<template v-if="track.sampleLyrics"> · {{ track.sampleLyrics }}</template>
               </span>
             </label>
           </div>
 
           <div class="midi-modal-foot">
-            <button type="button" class="btn sm" @click="pendingSinging = undefined">取消</button>
+            <button type="button" class="btn sm" @click="pendingSinging = undefined">{{ t('studio.arranger.midiModal.cancel') }}</button>
             <button
               type="button"
               class="btn sm primary"
               :disabled="!singingImportIndexes.length || singingImporting"
               @click="confirmSinging"
             >
-              {{ singingImporting ? '正在导入…' : `导入选中人声轨 (${singingImportIndexes.length})` }}
+              {{ singingImporting ? t('studio.arranger.singingModal.importing') : t('studio.arranger.singingModal.importBtn', { count: singingImportIndexes.length }) }}
             </button>
           </div>
         </div>
@@ -8778,80 +9000,80 @@ onBeforeUnmount(() => {
         class="export-modal-mask"
         role="dialog"
         aria-modal="true"
-        aria-label="批量填入歌词"
+        :aria-label="t('studio.arranger.batchFill.aria')"
         @click.self="batchFillOpen = false"
       >
         <div class="export-modal-card batch-fill-card">
           <div class="midi-modal-head">
             <div>
-              <h3>批量填入歌词（覆盖写入）</h3>
-              <p class="muted">按语言自动分词并从指定音符起顺序覆盖填词，保留原有音高、时值与手绘基频</p>
+              <h3>{{ t('studio.arranger.batchFill.title') }}</h3>
+              <p class="muted">{{ t('studio.arranger.batchFill.desc') }}</p>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭" @click="batchFillOpen = false">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.midiModal.close')" @click="batchFillOpen = false">
               <IconSvg name="close" :size="13" />
             </button>
           </div>
 
           <div class="batch-fill-controls">
             <label class="dict-field">
-              <span>起始音符</span>
+              <span>{{ t('studio.arranger.batchFill.startNote') }}</span>
               <CustomSelect
                 :model-value="String(batchFillStartIndex)"
                 :options="batchFillStartOptions"
                 size="sm"
-                aria-label="批量填词起始音符"
+                :aria-label="t('studio.arranger.batchFill.startNoteAria')"
                 @update:model-value="batchFillStartIndex = Number($event) || 0"
               />
             </label>
             <label class="dict-field">
-              <span>语言一</span>
+              <span>{{ t('studio.arranger.ui.lang1') }}</span>
               <CustomSelect
                 :model-value="batchFillPrimaryLang"
                 :options="primaryLangShortOptions"
                 size="sm"
-                aria-label="批量填词语言一"
+                :aria-label="t('studio.arranger.batchFill.lang1Aria')"
                 @update:model-value="batchFillPrimaryLang = $event as LyricsLanguage; if (batchFillSecondaryLang === batchFillPrimaryLang) batchFillSecondaryLang = ''"
               />
             </label>
             <label class="dict-field">
-              <span>语言二</span>
+              <span>{{ t('studio.arranger.ui.lang2') }}</span>
               <CustomSelect
                 :model-value="batchFillSecondaryLang"
                 :options="batchFillSecondaryLangOptions"
                 size="sm"
-                aria-label="批量填词语言二"
+                :aria-label="t('studio.arranger.batchFill.lang2Aria')"
                 @update:model-value="batchFillSecondaryLang = $event as LyricsLanguage | ''"
               />
             </label>
           </div>
 
           <label class="dict-field">
-            <span>歌词内容（支持空格分词、- 延音、br 换气、cl 促音、[IPA]）</span>
+            <span>{{ t('studio.arranger.batchFill.contentLabel') }}</span>
             <textarea
               v-model="batchFillText"
               class="inp batch-fill-textarea"
               rows="4"
-              placeholder="示例：br 青花瓷 - 啊  或  sakura - kitte  或  corazón -"
+              :placeholder="t('studio.arranger.batchFill.contentPlaceholder')"
             />
           </label>
 
           <div class="batch-preview-box">
             <div class="batch-preview-head">
               <span class="muted">
-                预览：共解析 {{ batchFillPreview.length }} 个槽位，将写入
+                {{ t('studio.arranger.batchFill.previewPrefix', { parsed: batchFillPreview.length }) }}
                 {{ Math.min(batchFillPreview.length, Math.max(0, batchFillOrderedEvents.length - batchFillStartIndex)) }}
-                / {{ Math.max(0, batchFillOrderedEvents.length - batchFillStartIndex) }} 个后续音符
+                {{ t('studio.arranger.batchFill.previewSuffix', { avail: Math.max(0, batchFillOrderedEvents.length - batchFillStartIndex) }) }}
               </span>
-              <span v-if="batchFillBusy" class="muted">解析中…</span>
+              <span v-if="batchFillBusy" class="muted">{{ t('studio.arranger.ui.parsing') }}</span>
             </div>
             <div v-if="batchFillPreview.length" class="batch-preview-scroll">
               <table class="mini-tbl">
                 <thead>
                   <tr>
                     <th>#</th>
-                    <th>音符</th>
-                    <th>填入词</th>
-                    <th>严式 IPA</th>
+                    <th>{{ t('studio.arranger.batchFill.colNote') }}</th>
+                    <th>{{ t('studio.arranger.batchFill.colWord') }}</th>
+                    <th>{{ t('studio.arranger.batchFill.colIpa') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -8861,11 +9083,11 @@ onBeforeUnmount(() => {
                       {{
                         batchFillOrderedEvents[batchFillStartIndex + idx]
                           ? jianpuKeyLabel(batchFillOrderedEvents[batchFillStartIndex + idx].midi, tonic, notation)
-                          : '超出音符数'
+                          : t('studio.arranger.batchFill.exceedsNotes')
                       }}
                     </td>
                     <td>{{ slot.text }}</td>
-                    <td class="ipa" translate="no">{{ slot.kind === 'continuation' ? '（延音）' : (slot.ipa || '—') }}</td>
+                    <td class="ipa" translate="no">{{ slot.kind === 'continuation' ? t('studio.arranger.batchFill.continuation') : (slot.ipa || '—') }}</td>
                   </tr>
                 </tbody>
               </table>
@@ -8873,14 +9095,14 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="midi-modal-foot">
-            <button type="button" class="btn sm" @click="batchFillOpen = false">取消</button>
+            <button type="button" class="btn sm" @click="batchFillOpen = false">{{ t('studio.arranger.midiModal.cancel') }}</button>
             <button
               type="button"
               class="btn sm primary"
               :disabled="!batchFillPreview.length || batchFillBusy"
               @click="confirmBatchFill"
             >
-              覆盖填入歌词 ({{ Math.min(batchFillPreview.length, Math.max(0, batchFillOrderedEvents.length - batchFillStartIndex)) }})
+              {{ t('studio.arranger.batchFill.applyBtn', { count: Math.min(batchFillPreview.length, Math.max(0, batchFillOrderedEvents.length - batchFillStartIndex)) }) }}
             </button>
           </div>
         </div>
@@ -8894,23 +9116,23 @@ onBeforeUnmount(() => {
         class="export-modal-mask"
         role="dialog"
         aria-modal="true"
-        aria-label="缺字补音助手"
+        :aria-label="t('studio.arranger.missingModal.title')"
         @click.self="missingModalOpen = false"
       >
         <div class="export-modal-card missing-ipa-modal-card">
           <div class="midi-modal-head">
             <div>
-              <h3>缺字补音助手</h3>
+              <h3>{{ t('studio.arranger.missingModal.title') }}</h3>
               <p class="muted">
-                当前词典：{{ dictionaryFullName }} · 待补 {{ activeMissingSummary.occurrences.length }} 处（{{ activeMissingSummary.groups.length }} 个字）
+                {{ t('studio.arranger.missingModal.meta', { dict: dictionaryFullName, occ: activeMissingSummary.occurrences.length, chars: activeMissingSummary.groups.length }) }}
               </p>
             </div>
-            <button type="button" class="btn xs icon-only" aria-label="关闭缺字补音助手" @click="missingModalOpen = false">
+            <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.missingModal.closeAria')" @click="missingModalOpen = false">
               <IconSvg name="close" :size="13" />
             </button>
           </div>
 
-          <div class="missing-char-chips" role="list" aria-label="待补音字符列表">
+          <div class="missing-char-chips" role="list" :aria-label="t('studio.arranger.missingModal.listAria')">
             <button
               v-for="group in activeMissingSummary.groups"
               :key="group.char"
@@ -8928,21 +9150,21 @@ onBeforeUnmount(() => {
             <div class="missing-target-head">
               <div class="missing-target-title">
                 <strong class="missing-target-char">{{ selectedMissingGroup.char }}</strong>
-                <span class="muted mono">共 {{ selectedMissingGroup.count }} 处 · 已定位第 {{ selectedMissingGroup.occurrences.find((o) => o.rowId === selectedMissingRow?.id)?.ordinal ?? 1 }} 音节</span>
+                <span class="muted mono">{{ t('studio.arranger.missingModal.occStatus', { count: selectedMissingGroup.count, ord: selectedMissingGroup.occurrences.find((o) => o.rowId === selectedMissingRow?.id)?.ordinal ?? 1 }) }}</span>
               </div>
               <div class="missing-target-actions">
                 <button
                   type="button"
                   class="btn xs"
-                  title="在左侧歌词表与上方钢琴卷帘定位该字"
+                  :title="t('studio.arranger.missingModal.locateTitle')"
                   @click="locateRow(selectedMissingRow.id)"
-                >定位</button>
+                >{{ t('studio.arranger.missingModal.locate') }}</button>
                 <button
                   type="button"
                   class="btn xs"
-                  title="关闭助手并直接在左侧歌词表输入 IPA"
+                  :title="t('studio.arranger.missingModal.toTableTitle')"
                   @click="jumpToTableForSelectedMissing"
-                >转到表格</button>
+                >{{ t('studio.arranger.missingModal.toTable') }}</button>
               </div>
             </div>
 
@@ -8954,19 +9176,19 @@ onBeforeUnmount(() => {
                 class="btn xs"
                 :class="{ active: selectedMissingRow.id === occ.rowId }"
                 @click="missingModalSelectedRowId = occ.rowId; locateRow(occ.rowId)"
-              >第 {{ occ.ordinal }} 音节 (#{{ idx + 1 }})</button>
+              >{{ t('studio.arranger.missingModal.occChip', { ord: occ.ordinal, idx: idx + 1 }) }}</button>
             </div>
 
             <div class="missing-method-grid">
               <label class="dict-field">
-                <span>方式一：输入同音字从当前词典借音（保留原字「{{ selectedMissingGroup.char }}」）</span>
+                <span>{{ t('studio.arranger.missingModal.method1', { char: selectedMissingGroup.char }) }}</span>
                 <div class="missing-input-row">
                   <input
                     v-model="missingHomophoneInput"
                     type="text"
                     class="inp missing-homophone-inp"
-                    aria-label="输入同音字查音"
-                    placeholder="如输入同音常见字（例如：寻）"
+                    :aria-label="t('studio.arranger.missingModal.homophoneAria')"
+                    :placeholder="t('studio.arranger.missingModal.homophonePlaceholder')"
                     @keydown.enter.prevent="void runHomophoneLookup(missingHomophoneInput)"
                   />
                   <button
@@ -8974,13 +9196,13 @@ onBeforeUnmount(() => {
                     class="btn sm"
                     :disabled="!missingHomophoneInput.trim() || missingHomophoneLoading"
                     @click="void runHomophoneLookup(missingHomophoneInput)"
-                  >{{ missingHomophoneLoading ? '查询中…' : '查同音字' }}</button>
+                  >{{ missingHomophoneLoading ? t('studio.arranger.missingModal.searching') : t('studio.arranger.missingModal.searchHomophone') }}</button>
                 </div>
               </label>
 
               <div v-if="missingHomophoneResult" class="missing-homophone-feedback">
                 <div v-if="missingHomophoneResult.ok" class="missing-candidate-chips">
-                  <span class="muted">「{{ missingHomophoneResult.queryChar }}」读音候选：</span>
+                  <span class="muted">{{ t('studio.arranger.missingModal.candidates', { char: missingHomophoneResult.queryChar }) }}</span>
                   <button
                     v-for="cand in missingHomophoneResult.readings"
                     :key="cand"
@@ -8995,46 +9217,46 @@ onBeforeUnmount(() => {
               </div>
 
               <label class="dict-field">
-                <span>方式二：直接输入或微调国际音标（IPA，可含五度调号）</span>
+                <span>{{ t('studio.arranger.missingModal.method2') }}</span>
                 <input
                   v-model="missingIpaInput"
                   type="text"
                   class="inp ipa"
                   translate="no"
-                  aria-label="直接输入补全 IPA"
-                  placeholder="例如：ɕin˨˧"
+                  :aria-label="t('studio.arranger.missingModal.ipaInputAria')"
+                  :placeholder="t('studio.arranger.missingModal.ipaPlaceholder')"
                   @keydown.enter.prevent="confirmMissingIpaFix"
                 />
               </label>
 
               <p class="missing-phones-preview muted">
                 <template v-if="missingModalPhonesPreview.length">
-                  音素拆解：<span class="ipa" translate="no">{{ missingModalPhonesPreview.join(' · ') }}</span>
+                  {{ t('studio.arranger.missingModal.phonesPreview') }}<span class="ipa" translate="no">{{ missingModalPhonesPreview.join(' · ') }}</span>
                 </template>
-                <template v-else>输入有效 IPA 后将自动拆解音素（输入同音字有候选时会自动带入首位读音）</template>
+                <template v-else>{{ t('studio.arranger.missingModal.phonesHint') }}</template>
               </p>
 
               <div class="missing-options-row">
                 <label class="dict-check">
                   <input v-model="missingApplyAllSameChar" type="checkbox" />
-                  <span>同时应用到本轨全部同名空字（{{ selectedMissingGroup.count }} 处）</span>
+                  <span>{{ t('studio.arranger.missingModal.applyAllSame', { count: selectedMissingGroup.count }) }}</span>
                 </label>
                 <label class="dict-check">
                   <input v-model="missingSaveToLexicon" type="checkbox" />
-                  <span>同时存入「{{ missingSaveTargetBookName }}」以便后续复用</span>
+                  <span>{{ t('studio.arranger.missingModal.saveToBook', { book: missingSaveTargetBookName }) }}</span>
                 </label>
               </div>
             </div>
           </div>
 
           <div class="midi-modal-foot">
-            <button type="button" class="btn sm" @click="missingModalOpen = false">稍后处理</button>
+            <button type="button" class="btn sm" @click="missingModalOpen = false">{{ t('studio.arranger.missingModal.later') }}</button>
             <button
               type="button"
               class="btn sm primary"
               :disabled="!missingModalPhonesPreview.length || !selectedMissingRow || active.locked"
               @click="confirmMissingIpaFix"
-            >确认补音{{ missingApplyAllSameChar && (selectedMissingGroup?.count ?? 0) > 1 ? `（应用 ${selectedMissingGroup?.count} 处）` : '' }}</button>
+            >{{ missingApplyAllSameChar && (selectedMissingGroup?.count ?? 0) > 1 ? t('studio.arranger.missingModal.confirmCount', { count: selectedMissingGroup?.count ?? 0 }) : t('studio.arranger.missingModal.confirm') }}</button>
           </div>
         </div>
       </div>

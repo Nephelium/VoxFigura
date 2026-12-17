@@ -6,6 +6,7 @@ import {
 } from '@vocalcut/g2p';
 import { gridSample, type BeatChange, type EventNote, type MeterChange } from './midi-score';
 import { analyzeLyrics, resolveClClosureIpa, type LyricRow } from './arranger-edit';
+import { t } from '@/i18n';
 
 export interface SingingProjectTrackInfo {
   index: number;
@@ -70,7 +71,7 @@ interface Tempo {
 }
 
 const bad = (field: string): never => {
-  throw new Error('歌声工程数据无效 · ' + field);
+  throw new Error(t('studio.singing.errInvalidData', { field }));
 };
 
 function number(value: unknown, field: string): number {
@@ -90,7 +91,7 @@ function meterClock(signatures: Signature[]) {
       !Number.isInteger(s.denominator) ||
       s.denominator < 1
     )
-      bad('拍号');
+      bad(t('studio.singing.fieldMeter'));
     bars.set(s.bar, s);
   }
   let beat = 0,
@@ -114,9 +115,9 @@ function meterClock(signatures: Signature[]) {
 function tempoMap(tempos: Tempo[]): BeatChange[] {
   const sorted = [...tempos].sort((a, b) => a.beat - b.beat);
   const map = new Map<number, number>([[0, sorted[0]?.bpm ?? 120]]);
-  for (const t of sorted) {
-    if (!Number.isFinite(t.bpm) || t.bpm <= 0 || !Number.isFinite(t.beat)) bad('速度');
-    map.set(Math.max(0, t.beat), t.bpm);
+  for (const tempo of sorted) {
+    if (!Number.isFinite(tempo.bpm) || tempo.bpm <= 0 || !Number.isFinite(tempo.beat)) bad(t('studio.singing.fieldTempo'));
+    map.set(Math.max(0, tempo.beat), tempo.bpm);
   }
   const result: BeatChange[] = [];
   for (const [beat, bpm] of [...map].sort(([a], [b]) => a - b)) {
@@ -191,7 +192,7 @@ const numeric = (e: XmlNode, ...names: string[]) => number(field(e, ...names), n
 
 function parseVsqx(text: string): { format: 'vsqx'; tracks: SingingTrack[]; tempos: Tempo[]; meters: Array<Signature & { beat: number }> } {
   const root = parseXmlTree(text);
-  if (!['vsq3', 'vsq4'].includes(root.localName)) throw new Error('请选择完整的 VOCALOID 3 或 4 VSQX 工程');
+  if (!['vsq3', 'vsq4'].includes(root.localName)) throw new Error(t('studio.singing.errInvalidVsqx'));
   const master = children(root, 'masterTrack')[0];
   if (!master) return bad('masterTrack');
   const ppq = numeric(master, 'resolution');
@@ -334,7 +335,7 @@ function parseSvp(text: string): { format: 'svp'; tracks: SingingTrack[]; tempos
     if (track.mainGroup) add(track.mainGroup, track.mainRef);
     for (const ref of track.groups ?? []) {
       const group = groups.get(ref.groupID);
-      if (!group) return bad('找不到音符组 ' + ref.groupID);
+      if (!group) return bad(t('studio.singing.errMissingGroup', { id: ref.groupID }));
       add(group, ref);
     }
     return { name: track.name || 'Synthesizer V ' + (i + 1), muted: track.mixer?.mute, notes };
@@ -711,10 +712,10 @@ const isClMarker = (lyric: string, phones: string) =>
  * returning track summaries and auto-detected languages for the import confirmation modal.
  */
 export async function inspectSingingProject(file: File): Promise<SingingProjectSummary> {
-  if (file.size > 32 * 1024 * 1024) throw new Error('请将歌声工程拆为小于 32 MiB 的文件');
+  if (file.size > 32 * 1024 * 1024) throw new Error(t('studio.singing.errFileTooLarge'));
   const text = (await file.text()).replace(/^\uFEFF/u, '');
   const parsed = parseRawSingingFile(file.name, text);
-  if (!parsed.tracks.some((t) => t.notes.length)) throw new Error('歌声工程中没有音符');
+  if (!parsed.tracks.some((t) => t.notes.length)) throw new Error(t('studio.singing.errNoNotes'));
 
   const firstBpm = parsed.tempos.slice().sort((a, b) => a.beat - b.beat)[0]?.bpm ?? 120;
   const langTotals: Record<LyricsLanguage, number> = { zh: 0, ltc: 0, ja: 0, en: 0, yue: 0, ko: 0, es: 0 };
@@ -762,14 +763,14 @@ export async function readSingingProject(
   leading: number,
   options?: ReadSingingProjectOptions,
 ) {
-  if (file.size > 32 * 1024 * 1024) throw new Error('请将歌声工程拆为小于 32 MiB 的文件');
+  if (file.size > 32 * 1024 * 1024) throw new Error(t('studio.singing.errFileTooLarge'));
   const text = (await file.text()).replace(/^\uFEFF/u, '');
   const parsed = parseRawSingingFile(file.name, text);
   const { tempos, meters } = parsed;
   const selectedTracks = options?.trackIndexes?.length
     ? parsed.tracks.filter((_, idx) => options.trackIndexes!.includes(idx))
     : parsed.tracks;
-  if (!selectedTracks.some((t) => t.notes.length)) throw new Error('歌声工程中没有音符');
+  if (!selectedTracks.some((t) => t.notes.length)) throw new Error(t('studio.singing.errNoNotes'));
 
   const firstBeat = selectedTracks.reduce((first, t) => t.notes.reduce((low, n) => Math.min(low, n.beat), first), 0);
   const clock = tempoMap(tempos.map((t) => ({ ...t, beat: t.beat - firstBeat })));
@@ -810,11 +811,11 @@ export async function readSingingProject(
         !Number.isFinite(n.beat) ||
         !(n.length > 0)
       )
-        return bad(track.name + ' 的音符位置或音高');
+        return bad(t('studio.singing.fieldNotePosOrPitch', { name: track.name }));
       const start = gridSample(n.beat - firstBeat, beatMap),
         end = gridSample(n.beat + n.length - firstBeat, beatMap);
       if (end <= start || end - leading > 900 * SAMPLE_RATE_HZ)
-        return bad(track.name + ' 超出 15 分钟编曲范围');
+        return bad(t('studio.singing.fieldDurationLimit', { name: track.name }));
       const prevEvent = events.at(-1);
       if (prevEvent && prevEvent.endSmp > start) {
         const overlap = prevEvent.endSmp - start;
@@ -951,10 +952,10 @@ export async function readSingingProject(
     }
 
     if (trimmedCount > 0) {
-      warnings.push(`${track.name} 自动微调了 ${trimmedCount} 处 ≤30 ms 的音符边缘重叠`);
+      warnings.push(t('studio.singing.warnTrimOverlap', { name: track.name, count: trimmedCount }));
     }
     if (remainingOverlapCount > 0) {
-      warnings.push(`${track.name} 含有 ${remainingOverlapCount} 处较长音符重叠，人声试听前请在卷帘错开`);
+      warnings.push(t('studio.singing.warnLongOverlap', { name: track.name, count: remainingOverlapCount }));
     }
     const words = activeNotes
       .map((n) => n.lyric.trim())

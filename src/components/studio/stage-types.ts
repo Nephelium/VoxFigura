@@ -1,4 +1,5 @@
 import { msToSamples } from '@vocalcut/core';
+import { t } from '@/i18n';
 import type { EasingName } from './stage-motion';
 import type { StageVisualTrack, VocalSourceKind } from './nle-timeline';
 
@@ -50,10 +51,10 @@ export const VISUAL_TRACKS: ReadonlyArray<{
   colorVar: string;
   tip: string;
 }> = [
-  { id: 'v3', name: 'V3 歌词字幕', tag: '字幕', colorVar: 'var(--warning)', tip: '控制上方视频画布顶层的逐字歌词与 [IPA] 字幕渲染' },
-  { id: 'v2', name: 'V2 角色形象', tag: '形象', colorVar: 'var(--violet)', tip: '控制上方视频画布的角色立绘与图像图层' },
-  { id: 'v1', name: 'V1 声道动画', tag: '解剖', colorVar: 'var(--teal)', tip: '控制上方视频画布的 2D/3D 声道解剖运动渲染' },
-  { id: 'v0', name: 'V0 背景', tag: '背景', colorVar: 'var(--accent)', tip: '控制上方视频画布最底层的背景视频或背景底色' },
+  { id: 'v3', get name() { return t('studio.track.v3.name'); }, get tag() { return t('studio.track.v3.tag'); }, colorVar: 'var(--warning)', get tip() { return t('studio.track.v3.tip'); } },
+  { id: 'v2', get name() { return t('studio.track.v2.name'); }, get tag() { return t('studio.track.v2.tag'); }, colorVar: 'var(--violet)', get tip() { return t('studio.track.v2.tip'); } },
+  { id: 'v1', get name() { return t('studio.track.v1.name'); }, get tag() { return t('studio.track.v1.tag'); }, colorVar: 'var(--teal)', get tip() { return t('studio.track.v1.tip'); } },
+  { id: 'v0', get name() { return t('studio.track.v0.name'); }, get tag() { return t('studio.track.v0.tag'); }, colorVar: 'var(--accent)', get tip() { return t('studio.track.v0.tip'); } },
 ];
 
 export interface SubtitleColorPreset {
@@ -67,8 +68,8 @@ export interface SubtitleColorPreset {
 }
 
 export const SUBTITLE_COLOR_PRESETS: ReadonlyArray<SubtitleColorPreset> = [
-  { id: 'auto', label: '自动适配舞台', textColor: '#eef2ff', highlightColor: '#79aaff', strokeEnabled: false, strokeColor: '#0b1020', customColors: false },
-  { id: 'cinema-white', label: '影院白字描边', textColor: '#f8fafc', highlightColor: '#5eead4', strokeEnabled: true, strokeColor: '#090d16', customColors: true },
-  { id: 'warm-gold', label: '暖金高亮', textColor: '#fffbeb', highlightColor: '#fbbf24', strokeEnabled: true, strokeColor: '#1c1208', customColors: true },
-  { id: 'ink-paper', label: '深墨浅底', textColor: '#1e293b', highlightColor: '#2563eb', strokeEnabled: false, strokeColor: '#ffffff', customColors: true },
+  { id: 'auto', get label() { return t('studio.subPreset.auto'); }, textColor: '#eef2ff', highlightColor: '#79aaff', strokeEnabled: false, strokeColor: '#0b1020', customColors: false },
+  { id: 'cinema-white', get label() { return t('studio.subPreset.cinemaWhite'); }, textColor: '#f8fafc', highlightColor: '#5eead4', strokeEnabled: true, strokeColor: '#090d16', customColors: true },
+  { id: 'warm-gold', get label() { return t('studio.subPreset.warmGold'); }, textColor: '#fffbeb', highlightColor: '#fbbf24', strokeEnabled: true, strokeColor: '#1c1208', customColors: true },
+  { id: 'ink-paper', get label() { return t('studio.subPreset.inkPaper'); }, textColor: '#1e293b', highlightColor: '#2563eb', strokeEnabled: false, strokeColor: '#ffffff', customColors: true },
 ];

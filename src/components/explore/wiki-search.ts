@@ -1,3 +1,5 @@
+import { currentLocale, t } from '@/i18n';
+import { formatApiError } from '@/i18n/errors';
 import { publicAssetUrl } from '@/utils/asset-url';
 import {
   asPlainText,
@@ -107,16 +109,16 @@ function isPrivateIpv4Literal(host: string): boolean {
 export function validatePublicHttpsUrl(raw: string): { ok: true; url: URL } | { ok: false; error: string } {
   const trimmed = raw.trim();
   if (!trimmed || /[\s\u0000-\u001f\u007f]/u.test(trimmed)) {
-    return { ok: false, error: '请输入有效的公开 https:// 网页链接（不能包含空白或控制字符）。' };
+    return { ok: false, error: t('explore.wiki.urlEmptyOrControl') };
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, error: '链接格式无效，请输入完整的 https:// 网址。' };
+    return { ok: false, error: t('explore.wiki.urlInvalidFormat') };
   }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
-    return { ok: false, error: '仅支持无凭据、无非标端口的公开 HTTPS 链接。' };
+    return { ok: false, error: t('explore.wiki.urlHttpsOnly') };
   }
   const host = parsed.hostname.replace(/\.+$/, '').toLowerCase();
   if (
@@ -128,7 +130,7 @@ export function validatePublicHttpsUrl(raw: string): { ok: true; url: URL } | { 
     host.startsWith('[') ||
     isPrivateIpv4Literal(host)
   ) {
-    return { ok: false, error: '出于安全边界限制，禁止请求本机或内网保留地址。' };
+    return { ok: false, error: t('explore.wiki.urlPrivateForbidden') };
   }
   return { ok: true, url: parsed };
 }
@@ -143,7 +145,7 @@ export async function openExternalUrlSafe(rawUrl: string): Promise<{ ok: boolean
       await invoke('open_external_url', { url: href });
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : '无法调用系统浏览器打开链接。' };
+      return { ok: false, error: err instanceof Error ? err.message : t('explore.wiki.openExternalFailed') };
     }
   }
   window.open(href, '_blank', 'noopener,noreferrer');
@@ -182,11 +184,15 @@ export async function searchLocalPhonetics(
         );
       })
       .slice(0, 24);
+    const isZh = currentLocale.value === 'zh-CN';
     for (const entry of matched) {
+      const displayName = isZh ? (entry.nameZh || entry.nameEn) : (entry.nameEn || entry.nameZh);
       hits.push({
         id: `catalog:${entry.id}`,
-        title: `[${entry.symbol}] ${entry.nameZh}`,
-        snippet: `${entry.nameEn} · ${entry.descriptionZh.slice(0, 110)}`,
+        title: `[${entry.symbol}] ${displayName}`,
+        snippet: isZh
+          ? `${entry.nameEn} · ${entry.descriptionZh.slice(0, 110)}`
+          : entry.nameEn || entry.descriptionZh.slice(0, 110),
         ipaHint: entry.symbol,
         kind: 'ipa-entry',
       });
@@ -253,7 +259,7 @@ export async function searchMediaWiki(
 ): Promise<{ hits: ExploreSearchHit[]; warning?: string }> {
   const q = query.trim();
   if (!q) return { hits: [] };
-  if (!WIKI_HOSTS.has(host)) return { hits: [], warning: '不支持的维基站点。' };
+  if (!WIKI_HOSTS.has(host)) return { hits: [], warning: t('explore.wiki.unsupportedSite') };
 
   const apiUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=10&format=json&origin=*`;
   const timeout = AbortSignal.timeout(6500);
@@ -264,7 +270,7 @@ export async function searchMediaWiki(
     if (!resp.ok) {
       return {
         hits: [],
-        warning: `维基接口返回 HTTP ${resp.status}。可改用「本地词典与示例」或直接拖入 PDF / Word / Excel 文档。`,
+        warning: t('explore.wiki.httpError', { status: resp.status }),
       };
     }
     const json = (await resp.json()) as {
@@ -274,13 +280,13 @@ export async function searchMediaWiki(
     const hits = rankMediaWikiHits(rows, q, host);
     return {
       hits,
-      warning: hits.length === 0 ? `在 ${host} 未检索到「${q}」相关条目。` : undefined,
+      warning: hits.length === 0 ? t('explore.wiki.noResults', { host, query: q }) : undefined,
     };
   } catch (err) {
     if (signal?.aborted) throw err;
     return {
       hits: [],
-      warning: `当前网络环境无法直连 ${host}（CORS / 跨境超时）。可直接切换「本地词典与示例」，或导入 PDF / Word / Excel、复制网页正文按 Ctrl+V 粘贴到阅读区。`,
+      warning: t('explore.wiki.networkError', { host }),
     };
   }
 }
@@ -291,7 +297,7 @@ export async function fetchMediaWikiDocument(
   signal?: AbortSignal,
 ): Promise<ExploreDocument> {
   if (!WIKI_HOSTS.has(host)) {
-    throw new Error('不受支持的维基站点。');
+    throw new Error(t('explore.wiki.unsupportedSite'));
   }
   const apiUrl = `https://${host}/w/api.php?action=parse&page=${encodeURIComponent(pageTitle)}&prop=text|displaytitle&disableeditsection=1&redirects=1&format=json&origin=*`;
   const timeout = AbortSignal.timeout(7500);
@@ -299,18 +305,18 @@ export async function fetchMediaWikiDocument(
 
   const resp = await fetch(apiUrl, { mode: 'cors', credentials: 'omit', signal: mergedSignal });
   if (!resp.ok) {
-    throw new Error(`读取维基页面失败 (HTTP ${resp.status})`);
+    throw new Error(t('explore.wiki.fetchFailed', { status: resp.status }));
   }
   const payload = (await resp.json()) as {
     error?: { info?: string };
     parse?: { title?: string; displaytitle?: string; text?: { '*'?: string } };
   };
   if (payload.error?.info) {
-    throw new Error(`维基接口提示：${payload.error.info}`);
+    throw new Error(t('explore.wiki.apiError', { info: payload.error.info }));
   }
   const rawHtml = payload.parse?.text?.['*'];
   if (!rawHtml) {
-    throw new Error('该词条正文为空或暂未返回可读 HTML。');
+    throw new Error(t('explore.wiki.emptyBody'));
   }
   const resolvedTitle = asPlainText(payload.parse?.displaytitle || payload.parse?.title || pageTitle) || pageTitle;
   const canonicalTitle = payload.parse?.title || pageTitle;
@@ -318,13 +324,13 @@ export async function fetchMediaWikiDocument(
   const doc = parsePlainOrHtmlDocument(rawHtml, {
     title: resolvedTitle,
     source: 'wiki',
-    sourceLabel: host.includes('wiktionary') ? '维基词典' : '维基百科',
+    sourceLabel: host.includes('wiktionary') ? t('explore.wiki.wiktionaryLabel') : t('explore.wiki.wikipediaLabel'),
     url: canonicalUrl,
     isHtml: true,
     stripWikiClutter: true,
   });
   doc.id = `wiki:${host}:${canonicalTitle}`;
-  doc.subtitle = `来自 ${host} · 文内 [IPA] 与 /IPA/ 已转为可试听按钮`;
+  doc.subtitle = t('explore.wiki.wikiSubtitle', { host });
   return doc;
 }
 
@@ -372,11 +378,11 @@ async function fetchViaLocalProxy(
       const doc = parsePlainOrHtmlDocument(payload.bodyHtml, {
         title: payload.title || payload.host,
         source: 'url',
-        sourceLabel: '公开网页',
+        sourceLabel: t('explore.wiki.publicWebLabel'),
         url: payload.url,
         isHtml: payload.isHtml,
       });
-      doc.subtitle = `来自 ${payload.host}`;
+      doc.subtitle = t('explore.wiki.fromHost', { host: payload.host });
       return { ok: true, doc };
     }
     return {
@@ -384,8 +390,7 @@ async function fetchViaLocalProxy(
       url: payload.url || rawUrl,
       blockedByCors: payload.blocked !== false,
       message:
-        payload.message ||
-        '无法直接抓取该网页，请点击下方按钮在系统浏览器打开后复制正文按 Ctrl+V 粘贴。',
+        formatApiError(payload, t('explore.wiki.proxyFetchFallback')),
     };
   } catch (err) {
     if (signal?.aborted) throw err;
@@ -417,7 +422,7 @@ export async function fetchPublicReadableUrl(
           ok: false,
           url: url.href,
           blockedByCors: true,
-          message: err instanceof Error ? err.message : `未能读取 ${host} 条目。`,
+          message: err instanceof Error ? err.message : t('explore.wiki.readHostEntryFailed', { host }),
         };
       }
     }
@@ -438,8 +443,8 @@ export async function fetchPublicReadableUrl(
         url: url.href,
         blockedByCors: true,
         message: isGate
-          ? `目标网站开启了登录墙或防抓取验证（HTTP ${resp.status}），纯浏览器无法自动代读。点击下方按钮在系统浏览器打开后复制正文并按 Ctrl+V 粘贴到阅读区。`
-          : `目标网页返回 HTTP ${resp.status}，无法直接抓取代读。可在系统浏览器中打开后复制正文并按 Ctrl+V 粘贴到阅读区。`,
+          ? t('explore.wiki.gateBlocked', { status: resp.status })
+          : t('explore.wiki.httpFetchFailed', { status: resp.status }),
       };
     }
     const contentType = (resp.headers.get('content-type') ?? '').toLowerCase();
@@ -449,7 +454,7 @@ export async function fetchPublicReadableUrl(
         ok: false,
         url: url.href,
         blockedByCors: true,
-        message: '网页体积超过 5 MiB 上限，请在系统浏览器打开后复制关键段落按 Ctrl+V 粘贴。',
+        message: t('explore.wiki.pageTooLarge'),
       };
     }
     const text = new TextDecoder('utf-8').decode(buf);
@@ -466,11 +471,11 @@ export async function fetchPublicReadableUrl(
     const doc = parsePlainOrHtmlDocument(bodyHtml, {
       title: title || url.hostname,
       source: 'url',
-      sourceLabel: '公开网页',
+      sourceLabel: t('explore.wiki.publicWebLabel'),
       url: url.href,
       isHtml,
     });
-    doc.subtitle = `来自 ${url.hostname}`;
+    doc.subtitle = t('explore.wiki.fromHost', { host: url.hostname });
     return { ok: true, doc };
   } catch (err) {
     if (signal?.aborted) throw err;
@@ -478,7 +483,7 @@ export async function fetchPublicReadableUrl(
       ok: false,
       url: url.href,
       blockedByCors: true,
-      message: '目标网站未开放浏览器跨域访问（CORS）或网络超时，纯浏览器安全机制禁止直接读取正文。点击下方按钮在系统浏览器打开后，全选复制正文再按 Ctrl+V 粘贴即可立即点听音标。',
+      message: t('explore.wiki.corsBlocked'),
     };
   }
 }

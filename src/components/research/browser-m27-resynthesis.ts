@@ -4,6 +4,7 @@ import { decodeBrowserAnalysisAudio, prepareBrowserSpeakerReference } from '@/da
 import { M33_NEUTRAL, m27PaToM33Phys } from '@/data/browser-m33';
 import { synthesizeBrowserDense } from '@/data/browser-synthesis';
 import { DEFAULT_FEMALE_SPEAKER_F0_HZ, DEFAULT_FEMALE_SPEAKER_ID } from '@/data/synthesis-speaker';
+import { t } from '@/i18n';
 
 export interface BrowserResynthesisInput {
   rows: number[][];
@@ -88,7 +89,7 @@ function buildTract19Frames(rows: number[][], m33Rows?: number[][]): number[][] 
 export async function resynthesizeBrowserNeuralWav(input: BrowserResynthesisInput): Promise<Blob> {
   const { rows, audioGain, signal } = input;
   const n50 = rows.length;
-  if (!n50) throw new Error('轨迹为空，无法执行神经重合成');
+  if (!n50) throw new Error(t('research.recon.web.errEmptyNeural'));
 
   const hasNativeM33 = Boolean(input.m33Rows && input.m33Rows.length === n50);
   const lifted = hasNativeM33 ? null : m27PaToM33Phys(rows);
@@ -172,7 +173,7 @@ export async function resynthesizeBrowserNeuralWav(input: BrowserResynthesisInpu
 export async function resynthesizeBrowserPhysicalWav(input: BrowserResynthesisInput): Promise<Blob> {
   const { rows, m33Rows, audioGain, signal } = input;
   const n50 = rows.length;
-  if (!n50) throw new Error('轨迹为空，无法执行物理重合成');
+  if (!n50) throw new Error(t('research.recon.web.errEmptyPhysical'));
 
   const res = await defaultVtlTransport.requestSynthesizeRaw(
     {
@@ -188,9 +189,9 @@ export async function resynthesizeBrowserPhysicalWav(input: BrowserResynthesisIn
     },
     { signal, timeoutMs: 180_000 },
   );
-  if (!res.ok) throw new Error(res.error.hint || 'VTL 2.4 浏览器物理重合成失败');
-  if (res.value.kind !== 'json') throw new Error('VTL 2.4 浏览器返回格式异常');
+  if (!res.ok) throw new Error(res.error.hint || t('research.recon.web.errVtlResynth'));
+  if (res.value.kind !== 'json') throw new Error(t('research.recon.web.errVtlFormat'));
   const blob = base64ToWavBlob(res.value.data.wav_base64);
-  if (!blob) throw new Error('VTL 2.4 浏览器未返回有效 WAV 音频');
+  if (!blob) throw new Error(t('research.recon.web.errVtlNoWav'));
   return blob;
 }

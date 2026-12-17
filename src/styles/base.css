@@ -833,6 +833,26 @@ body.hide-splitters .gutter-h::after {
   white-space: nowrap;
 }
 
+:root:not([lang="zh-CN"]) .actbar {
+  width: 82px;
+}
+
+:root:not([lang="zh-CN"]) .act-btn {
+  width: 72px;
+}
+
+:root:not([lang="zh-CN"]) .act-label {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+:root:not([lang="zh-CN"]) .act-label > span {
+  white-space: normal;
+  overflow-wrap: break-word;
+  max-width: 100%;
+}
+
 .act-btn:hover {
   color: var(--text);
   background: color-mix(in srgb, var(--selected) 72%, transparent);

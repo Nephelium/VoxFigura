@@ -7,6 +7,8 @@
  * browser with < 10 MiB RAM overhead and < 30 ms per-character FTS5 lookup, uploading zero bytes.
  */
 
+import { labT } from './lab-i18n';
+
 export interface RandomAccessSource {
   readonly size: number;
   read(offset: number, length: number): Promise<Uint8Array>;
@@ -870,7 +872,7 @@ export async function locateDbInsideZip(source: RandomAccessSource): Promise<{
 
   const chosen = exact ?? fallback;
   if (!chosen) {
-    throw new Error('APK 中未找到 assets/databases/mcpdict.db，请确认这是《汉字音典》安装包');
+    throw new Error(labT('sqlNoApkDb'));
   }
   if (chosen.uncompressedSize > 1_500_000_000) {
     throw new Error('数据库解压体积超过 1.5 GB 安全上限');
@@ -907,16 +909,16 @@ export async function openLocalMcpDictFile(
   sourceKind: 'db' | 'apk';
   cachedInOpfs: boolean;
 }> {
-  onProgress?.({ phase: 'inspect', fraction: 0.02, message: `正在检测本地文件 ${file.name}…` });
+  onProgress?.({ phase: 'inspect', fraction: 0.02, message: labT('sqlInspect', { fileName: file.name }) });
   const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
   const headStr = TEXT_DECODER.decode(head);
 
   if (headStr === SQLITE_MAGIC) {
-    onProgress?.({ phase: 'index', fraction: 0.5, message: '正在读取本地 SQLite 方言目录…' });
+    onProgress?.({ phase: 'index', fraction: 0.5, message: labT('sqlReadDb') });
     const reader = await Sqlite3Fts5Reader.open(new BlobRandomAccessSource(file));
     if (!reader.hasMcpDictTables()) {
       await reader.close();
-      throw new Error('该 SQLite 数据库不是《汉字音典》格式（缺少 info_content / langs_content）');
+      throw new Error(labT('sqlNotMcp'));
     }
     return { reader, sourceKind: 'db', cachedInOpfs: false };
   }
@@ -926,22 +928,22 @@ export async function openLocalMcpDictFile(
     const { entry, dataOffset } = await locateDbInsideZip(zipSource);
 
     if (entry.method === 0) {
-      onProgress?.({ phase: 'index', fraction: 0.5, message: 'APK 内置数据库为未压缩存储，正在零拷贝直读…' });
+      onProgress?.({ phase: 'index', fraction: 0.5, message: labT('sqlZeroCopy') });
       const dbBlob = file.slice(dataOffset, dataOffset + entry.uncompressedSize);
       const reader = await Sqlite3Fts5Reader.open(new BlobRandomAccessSource(dbBlob));
       return { reader, sourceKind: 'apk', cachedInOpfs: false };
     }
 
     if (entry.method !== 8) {
-      throw new Error(`暂不支持 ZIP 压缩方法 #${entry.method}，请解压出 mcpdict.db 后直接拖入`);
+      throw new Error(labT('sqlUnsupportedZip', { method: entry.method }));
     }
 
     if (typeof DecompressionStream === 'undefined') {
-      throw new Error('当前浏览器不支持原生流式解压（DecompressionStream），请改用 Chrome/Edge 或直接拖入解压后的 mcpdict.db');
+      throw new Error(labT('sqlNoDecompStream'));
     }
 
     if (!navigator.storage || typeof navigator.storage.getDirectory !== 'function') {
-      throw new Error('当前浏览器环境（如无痕模式）不支持本地 OPFS 磁盘缓存，无法流式解压 500 MB 级 APK；请直接拖入解压后的 mcpdict.db');
+      throw new Error(labT('sqlNoOpfs'));
     }
 
     const opfsRoot = await navigator.storage.getDirectory();
@@ -974,7 +976,7 @@ export async function openLocalMcpDictFile(
     }
 
     if (cachedFile) {
-      onProgress?.({ phase: 'index', fraction: 0.85, message: '命中本地浏览器离线缓存，正在秒开目录…' });
+      onProgress?.({ phase: 'index', fraction: 0.85, message: labT('sqlCacheHit') });
       const reader = await Sqlite3Fts5Reader.open(new BlobRandomAccessSource(cachedFile));
       return { reader, sourceKind: 'apk', cachedInOpfs: true };
     }
@@ -982,7 +984,7 @@ export async function openLocalMcpDictFile(
     onProgress?.({
       phase: 'extract',
       fraction: 0.05,
-      message: `正在浏览器本地离线解压 mcpdict.db（${(entry.uncompressedSize / 1048576).toFixed(0)} MiB · 0 字节上传）…`,
+      message: labT('sqlExtractStart', { totalMiB: (entry.uncompressedSize / 1048576).toFixed(0) }),
     });
 
     const targetHandle = await cacheDir.getFileHandle(cacheKey, { create: true });
@@ -1007,7 +1009,11 @@ export async function openLocalMcpDictFile(
           onProgress?.({
             phase: 'extract',
             fraction: pct,
-            message: `正在本地离线解压 ${Math.round(pct * 100)}%（${(written / 1048576).toFixed(0)} / ${(entry.uncompressedSize / 1048576).toFixed(0)} MiB · 0 字节上传）`,
+            message: labT('sqlExtractProg', {
+              pct: Math.round(pct * 100),
+              writtenMiB: (written / 1048576).toFixed(0),
+              totalMiB: (entry.uncompressedSize / 1048576).toFixed(0),
+            }),
           });
         }
       }
@@ -1020,11 +1026,11 @@ export async function openLocalMcpDictFile(
       streamReader.releaseLock();
     }
 
-    onProgress?.({ phase: 'index', fraction: 0.96, message: '离线解压完成，正在载入全部方言索引…' });
+    onProgress?.({ phase: 'index', fraction: 0.96, message: labT('sqlExtractDone') });
     const extractedFile = await targetHandle.getFile();
     const reader = await Sqlite3Fts5Reader.open(new BlobRandomAccessSource(extractedFile));
     return { reader, sourceKind: 'apk', cachedInOpfs: true };
   }
 
-  throw new Error('不支持的文件格式：请拖入《汉字音典》.apk 或解压后的 mcpdict.db');
+  throw new Error(labT('sqlUnsupportedFmt'));
 }

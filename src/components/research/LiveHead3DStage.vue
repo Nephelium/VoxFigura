@@ -188,6 +188,7 @@ import {
 import { FACE_SURFACE_LANDMARKS, FaceSurfaceTransfer, parseCanonicalFace } from './face-surface-transfer';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   active: boolean;
@@ -240,26 +241,26 @@ const activeReadout = ref({
 });
 
 const cameraStatusBadge = computed(() => {
-  if (!props.cameraEnabled) return `纯声学三维 · ${renderFps.value} fps`;
-  if (cameraStatus.value === 'starting') return '正在开启摄像头…';
+  if (!props.cameraEnabled) return t('research.h3d.stAcousticOnly', { fps: renderFps.value });
+  if (cameraStatus.value === 'starting') return t('research.h3d.stStartingCam');
   if (cameraStatus.value === 'tracking') {
-    if (faceBindingStatus.value === 'calibrating' && fuseVisualLips.value) return '请正视镜头、放松嘴唇校准';
-    if (faceBindingStatus.value === 'unavailable') return '面部绑定资源未加载';
-    const binding = faceBindingStatus.value === 'ready' ? '已校准 · ' : '';
-    return `${binding}追踪 ${faceFps.value.toFixed(0)} fps · 渲染 ${renderFps.value} fps`;
+    if (faceBindingStatus.value === 'calibrating' && fuseVisualLips.value) return t('research.h3d.stCalibrating');
+    if (faceBindingStatus.value === 'unavailable') return t('research.h3d.stBindUnavail');
+    const binding = faceBindingStatus.value === 'ready' ? t('research.h3d.stCalibratedPrefix') : '';
+    return t('research.h3d.stTracking', { binding, faceFps: faceFps.value.toFixed(0), renderFps: renderFps.value });
   }
-  if (cameraStatus.value === 'no-face') return `未检出正脸 · 渲染 ${renderFps.value} fps`;
-  if (cameraStatus.value === 'fallback') return `声学驱动 · 渲染 ${renderFps.value} fps`;
-  return '待机';
+  if (cameraStatus.value === 'no-face') return t('research.h3d.stNoFace', { fps: renderFps.value });
+  if (cameraStatus.value === 'fallback') return t('research.h3d.stFallback', { fps: renderFps.value });
+  return t('research.h3d.stIdle');
 });
 
 const appearanceSummary = computed(() => {
   const p = appearanceProfile.value;
-  if (!adaptAppearance.value || p.calibratedFrames < 3) return '标准 JD2 头模';
+  if (!adaptAppearance.value || p.calibratedFrames < 3) return t('research.h3d.morphDefault');
   const wPct = Math.round((p.cheekWidthRatio - 1) * 100);
   const jPct = Math.round((p.jawWidthRatio - 1) * 100);
   const fmt = (n: number) => (n >= 0 ? `+${n}%` : `${n}%`);
-  return `外貌微调 · 颧宽 ${fmt(wPct)} / 颌宽 ${fmt(jPct)}`;
+  return t('research.h3d.morphLive', { w: fmt(wPct), j: fmt(jPct) });
 });
 
 // Three.js & geometry state
@@ -344,7 +345,7 @@ const vfBodyCol = new THREE.Color('#ec4899');
 const vfTmpCol = new THREE.Color();
 
 const cameraSelectOptions = computed(() => [
-  { value: '', label: '默认摄像头' },
+  { value: '', label: t('research.h3d.defaultCamera') },
   ...cameraList.value.map((cam) => ({ value: cam.deviceId, label: cam.label })),
 ]);
 
@@ -1541,7 +1542,7 @@ async function loadFaceTransfer(): Promise<void> {
   try {
     const url = `${import.meta.env.BASE_URL}mediapipe-0.10.14/canonical_face_model.obj`;
     const response = await fetch(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
-    if (!response.ok) throw new Error(`面部模板 HTTP ${response.status}`);
+    if (!response.ok) throw new Error(t('research.h3d.errMeshHttp', { status: response.status }));
     const obj = await response.text();
     if (disposed || controller.signal.aborted) return;
     faceTransfer = new FaceSurfaceTransfer(parseCanonicalFace(obj), { positions, triangles, base, neck }, chinY);
@@ -1638,8 +1639,8 @@ async function syncCameraCapture(): Promise<void> {
     cameraStatus.value = 'fallback';
     cameraNotice.value =
       err instanceof Error
-        ? `摄像头未开启（${err.message}），已自动切换为纯声学三维人头重建`
-        : '摄像头未开启，已自动切换为纯声学三维人头重建';
+        ? t('research.h3d.camFallbackErr', { err: err.message })
+        : t('research.h3d.camFallback');
     reportReady();
   }
 }
@@ -1711,7 +1712,7 @@ onMounted(async () => {
     await syncCameraCapture();
   } catch (err) {
     if (!disposed) {
-      cameraNotice.value = err instanceof Error ? err.message : '三维透视视口初始化失败，请确认浏览器已启用 WebGL';
+      cameraNotice.value = err instanceof Error ? err.message : t('research.h3d.webglErr');
       if (cameraStatus.value === 'starting') cameraStatus.value = 'fallback';
     }
   } finally {
@@ -1746,24 +1747,24 @@ onBeforeUnmount(() => {
   <div class="live-head3d-stage">
     <div class="head3d-topbar">
       <div class="head3d-telemetry mono">
-        <span class="live-dot-badge">三维重建中</span>
-        <span>{{ metrics.voiced ? `F0 ${metrics.f0Hz.toFixed(0)} Hz` : '清音 / 静音' }}</span>
+        <span class="live-dot-badge">{{ t('research.h3d.badgeActive') }}</span>
+        <span>{{ metrics.voiced ? `F0 ${metrics.f0Hz.toFixed(0)} Hz` : t('research.h3d.unvoiced') }}</span>
         <span>PR {{ metrics.prPa.toFixed(0) }} Pa</span>
-        <span>声学 {{ metrics.computeMs.toFixed(0) }} ms</span>
+        <span>{{ t('research.h3d.acousticMs', { ms: metrics.computeMs.toFixed(0) }) }}</span>
         <span class="status-pill" :class="{ active: cameraEnabled && cameraStatus === 'tracking' }">
           {{ cameraStatusBadge }}
         </span>
       </div>
 
       <div class="head3d-controls">
-        <div class="seg-group" role="group" aria-label="三维观察视角">
+        <div class="seg-group" role="group" :aria-label="t('research.h3d.viewGroupAria')">
           <button
             type="button"
             class="btn xs"
             :class="{ active: viewPreset === 'three-quarter' }"
             @click="applyPresetCamera('three-quarter')"
           >
-            3/4 透视
+            {{ t('research.h3d.view34') }}
           </button>
           <button
             type="button"
@@ -1771,7 +1772,7 @@ onBeforeUnmount(() => {
             :class="{ active: viewPreset === 'sagittal' }"
             @click="applyPresetCamera('sagittal')"
           >
-            侧面声道
+            {{ t('research.h3d.viewSide') }}
           </button>
           <button
             type="button"
@@ -1779,16 +1780,16 @@ onBeforeUnmount(() => {
             :class="{ active: viewPreset === 'front' }"
             @click="applyPresetCamera('front')"
           >
-            正面特征
+            {{ t('research.h3d.viewFront') }}
           </button>
           <button
             type="button"
             class="btn xs"
             :class="{ active: viewPreset === 'larynx' }"
-            title="拉近聚焦喉腔内部实时振动的立体双侧声带与杓状软骨"
+            :title="t('research.h3d.viewFoldsTitle')"
             @click="applyPresetCamera('larynx')"
           >
-            聚焦声带
+            {{ t('research.h3d.viewFolds') }}
           </button>
         </div>
 
@@ -1796,14 +1797,14 @@ onBeforeUnmount(() => {
           type="button"
           class="btn xs"
           :class="{ active: halfCut }"
-          title="切开左侧人头与口腔壁，直接观察正中矢状声道截面与喉腔声带"
+          :title="t('research.h3d.cutTitle')"
           @click="halfCut = !halfCut"
         >
-          {{ halfCut ? '半剖透视' : '全头透视' }}
+          {{ halfCut ? t('research.h3d.halfCut') : t('research.h3d.fullHead') }}
         </button>
 
-        <label class="opacity-inline mono" title="调节人头表皮透视度，便于清晰观察内部舌位与立体声带">
-          <span>透视</span>
+        <label class="opacity-inline mono" :title="t('research.h3d.opacityTitle')">
+          <span>{{ t('research.h3d.opacityLbl') }}</span>
           <input v-model.number="skinOpacity" type="range" min="0.06" max="0.62" step="0.02" />
         </label>
       </div>
@@ -1817,55 +1818,55 @@ onBeforeUnmount(() => {
             type="checkbox"
             @change="emit('update:cameraEnabled', ($event.target as HTMLInputElement).checked)"
           />
-          <span>摄像头面部驱动</span>
+          <span>{{ t('research.h3d.camDrive') }}</span>
         </label>
 
         <CustomSelect
           v-if="cameraEnabled && cameraList.length > 1"
           size="xs"
           class="cam-select-wrap"
-          aria-label="选择摄像头设备"
+          :aria-label="t('research.h3d.camSelectAria')"
           :model-value="selectedCameraId"
           :options="cameraSelectOptions"
           @update:model-value="(v) => emit('update:selectedCameraId', String(v))"
         />
 
         <template v-if="cameraEnabled">
-          <label class="mini-check" title="显示绑定在头模与上下唇表面的 MediaPipe 468 点网格">
+          <label class="mini-check" :title="t('research.h3d.meshTitle')">
             <input v-model="showFaceMesh" type="checkbox" />
-            <span>特征点网格</span>
+            <span>{{ t('research.h3d.meshLbl') }}</span>
           </label>
-          <label class="mini-check" title="让整颗三维人头、声道与声带随抬头低头和转头同步旋转">
+          <label class="mini-check" :title="t('research.h3d.poseTitle')">
             <input v-model="followHeadPose" type="checkbox" />
-            <span>姿态跟随</span>
+            <span>{{ t('research.h3d.poseLbl') }}</span>
           </label>
-          <label class="mini-check" title="根据实时张嘴、圆唇、微笑、挑眉与眨眼驱动头模与双唇，放松嘴唇以完成中性脸校准">
+          <label class="mini-check" :title="t('research.h3d.exprTitle')">
             <input v-model="fuseVisualLips" type="checkbox" />
-            <span>面部表情联动</span>
+            <span>{{ t('research.h3d.exprLbl') }}</span>
           </label>
-          <label class="mini-check" title="根据实时面部比例微调人头颧骨宽、下颌角、鼻梁与下巴轮廓">
+          <label class="mini-check" :title="t('research.h3d.morphTitle')">
             <input v-model="adaptAppearance" type="checkbox" />
-            <span>外貌微调</span>
+            <span>{{ t('research.h3d.morphLbl') }}</span>
           </label>
           <button
             v-if="(adaptAppearance && appearanceProfile.calibratedFrames > 0) || faceBindingStatus === 'ready'"
             type="button"
             class="btn xs"
-            title="重置 JD2 外貌微调与中性脸校准"
+            :title="t('research.h3d.resetMorphTitle')"
             @click="resetSpeakerAppearance"
           >
-            重置脸型
+            {{ t('research.h3d.resetMorphBtn') }}
           </button>
-          <label class="mini-check" title="默认隐藏原始摄像头画面以保护隐私，勾选后在左下角显示机位取景框">
+          <label class="mini-check" :title="t('research.h3d.pipTitle')">
             <input v-model="showCameraPip" type="checkbox" />
-            <span>机位小窗</span>
+            <span>{{ t('research.h3d.pipLbl') }}</span>
           </label>
         </template>
       </div>
       <span class="mono muted appearance-tag">{{ appearanceSummary }}</span>
     </div>
 
-    <div ref="viewportEl" class="head3d-viewport" aria-label="实时三维透视人头、声道与立体声带视口">
+    <div ref="viewportEl" class="head3d-viewport" :aria-label="t('research.h3d.viewportAria')">
       <div v-if="cameraNotice" class="head3d-notice">
         <IconSvg name="info" :size="13" />
         <span>{{ cameraNotice }}</span>
@@ -1873,20 +1874,20 @@ onBeforeUnmount(() => {
 
       <div v-show="cameraEnabled && showCameraPip" class="head3d-pip">
         <video ref="pipVideoEl" playsinline muted />
-        <span class="pip-tag mono">本地镜像 · 零上传</span>
+        <span class="pip-tag mono">{{ t('research.h3d.pipTag') }}</span>
       </div>
 
       <div class="head3d-legend mono">
-        <span><i class="dot tongue" />舌体与声道</span>
-        <span><i class="dot folds" />内部三维声带</span>
-        <span><i class="dot skin" />表情联动透视头模</span>
-        <span v-if="cameraEnabled && showFaceMesh"><i class="dot mesh" />468 点贴面网格</span>
+        <span><i class="dot tongue" />{{ t('research.h3d.legTongue') }}</span>
+        <span><i class="dot folds" />{{ t('research.h3d.legFolds') }}</span>
+        <span><i class="dot skin" />{{ t('research.h3d.legSkin') }}</span>
+        <span v-if="cameraEnabled && showFaceMesh"><i class="dot mesh" />{{ t('research.h3d.legMesh') }}</span>
       </div>
     </div>
 
     <div class="head3d-readout-bar mono">
       <div class="readout-group">
-        <span class="group-label">声道与声带</span>
+        <span class="group-label">{{ t('research.h3d.grpTract') }}</span>
         <span>JA {{ activeReadout.jaDeg.toFixed(1) }}°</span>
         <span>LD {{ activeReadout.ldCm.toFixed(2) }} cm</span>
         <span>TCY {{ activeReadout.tcyCm.toFixed(2) }} cm</span>
@@ -1894,11 +1895,11 @@ onBeforeUnmount(() => {
         <span>VO {{ activeReadout.vo.toFixed(2) }}</span>
       </div>
       <div v-if="cameraEnabled" class="readout-group">
-        <span class="group-label">面部动作</span>
-        <span>张口 {{ (liveExpression.jawOpen * 100).toFixed(0) }}%</span>
-        <span>展唇 {{ ((0.5 * (liveExpression.smileLeft + liveExpression.smileRight)) * 100).toFixed(0) }}%</span>
-        <span>圆唇 {{ (liveExpression.lipPucker * 100).toFixed(0) }}%</span>
-        <span>圆唇度 {{ lipMetrics.circularity.toFixed(3) }}</span>
+        <span class="group-label">{{ t('research.h3d.grpFace') }}</span>
+        <span>{{ t('research.h3d.jawOpen', { pct: (liveExpression.jawOpen * 100).toFixed(0) }) }}</span>
+        <span>{{ t('research.h3d.smile', { pct: ((0.5 * (liveExpression.smileLeft + liveExpression.smileRight)) * 100).toFixed(0) }) }}</span>
+        <span>{{ t('research.h3d.pucker', { pct: (liveExpression.lipPucker * 100).toFixed(0) }) }}</span>
+        <span>{{ t('research.h3d.circularity', { val: lipMetrics.circularity.toFixed(3) }) }}</span>
       </div>
       <span class="muted timbre-tail">{{ timbreStatusText }}</span>
     </div>

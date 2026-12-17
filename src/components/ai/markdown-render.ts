@@ -1,3 +1,5 @@
+import { t } from '@/i18n';
+
 const STRIP_CTRL_RE = /[\u0000\uE000\uE001]/g;
 const FENCE_OPEN_RE = /^ {0,3}```(.*)$/;
 const FENCE_CLOSE_RE = /^ {0,3}```\s*$/;
@@ -301,7 +303,7 @@ function renderBlocks(lines: string[], quoteDepth = 0, options: RenderMarkdownOp
       blocks.push(
         `<div class="md-codeblock">` +
         `<div class="md-codehead"><span class="md-codelang">${langLabel}</span>` +
-        `<button type="button" class="md-copy-btn" data-copy-code="1">复制</button></div>` +
+        `<button type="button" class="md-copy-btn" data-copy-code="1">${escapeHtml(t('common.copy'))}</button></div>` +
         `<pre><code>${codeLines.join('\n')}</code></pre>` +
         `</div>`,
       );

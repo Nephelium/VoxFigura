@@ -14,6 +14,7 @@ import { buildSegmentsForSyllable, splitIpaToPhonemes } from '@/components/resea
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { stageLayer, timelineKeys, type NleClip, type StageTargetId } from './nle-timeline';
 import { sessionMedia, type SessionMedia } from './studio-media';
+import { t } from '@/i18n';
 
 export type DuetPoint = [number, number];
 export type DuetContour = Record<string, DuetPoint[]>;
@@ -77,17 +78,17 @@ function validateStage(stage: DuetStage) {
     integer(key?.sample, 0, Number.MAX_SAFE_INTEGER) && (!i || key.sample > keys[i - 1].sample));
   const poses = (keys?: DuetKey[]) => ordered(keys) && (!keys || keys.every(key =>
     [key.x,key.y,key.zoom,key.angle ?? 0].every(Number.isFinite) && key.zoom > 0 && key.zoom <= 16));
-  assert(!stage.backgroundImage || picture(stage.backgroundImage), 'Stella 背景图格式无效');
-  assert(poses(stage.cameraKeys) && ordered(stage.appearanceKeys) && Object.values(stage.keyframes ?? {}).every(poses), 'Stella 镜头关键帧无效');
-  assert(color(stage.background) && color(stage.theme) && (stage.appearanceKeys ?? []).every(key => color(key.background) && color(key.theme)), 'Stella 背景颜色无效');
-  assert(!stage.layers || Array.isArray(stage.layers) && stage.layers.length <= 64, 'Stella 图像图层无效');
+  assert(!stage.backgroundImage || picture(stage.backgroundImage), t('studio.duet.errBgImage'));
+  assert(poses(stage.cameraKeys) && ordered(stage.appearanceKeys) && Object.values(stage.keyframes ?? {}).every(poses), t('studio.duet.errCameraKeys'));
+  assert(color(stage.background) && color(stage.theme) && (stage.appearanceKeys ?? []).every(key => color(key.background) && color(key.theme)), t('studio.duet.errBgColor'));
+  assert(!stage.layers || Array.isArray(stage.layers) && stage.layers.length <= 64, t('studio.duet.errImageLayers'));
   for (const layer of stage.layers ?? []) {
     assert(typeof layer.id === 'string' && typeof layer.name === 'string' && picture(layer.atlas) &&
       integer(layer.columns,1,2048) && integer(layer.rows,1,2048) &&
       integer(layer.width,1,8192) && integer(layer.height,1,8192) &&
       poses(layer.keys) && ordered(layer.cues) &&
       layer.cues.every(cue => integer(cue.cell,-1,layer.rows*layer.columns-1) &&
-        (cue.reveal === undefined || Number.isFinite(cue.reveal) && cue.reveal >= 0 && cue.reveal <= 1)), 'Stella 图像图集或关键帧无效');
+        (cue.reveal === undefined || Number.isFinite(cue.reveal) && cue.reveal >= 0 && cue.reveal <= 1)), t('studio.duet.errAtlasOrKeys'));
   }
 }
 
@@ -242,24 +243,24 @@ export function applyDuetScorebook(project: VcProject, timeline: readonly NleCli
 }
 
 export async function importLegacyDuet(file: File): Promise<{ project: VcProject; timeline: NleClip[] }> {
-  assert(integer(file.size,12,MAX_BYTES), 'Stella 工程文件大小无效');
+  assert(integer(file.size,12,MAX_BYTES), t('studio.duet.errFileSize'));
   const outer = new DataView(await file.slice(0,80).arrayBuffer());
   const isSealed = ascii(outer) === 'PTBCUT01';
   const offset = isSealed ? 80 : 0;
   const length = isSealed ? outer.getUint32(8,true) : file.size;
-  assert(!isSealed || offset+length+outer.getUint32(12,true) === file.size, 'Stella 工程封装长度不符');
+  assert(!isSealed || offset+length+outer.getUint32(12,true) === file.size, t('studio.duet.errPackageLen'));
   const inner = new DataView(await file.slice(offset,offset+12).arrayBuffer());
-  assert(inner.byteLength === 12 && ascii(inner) === 'PTBDUET1', '文件不是 PhoneticToolbox 双人剪辑工程');
+  assert(inner.byteLength === 12 && ascii(inner) === 'PTBDUET1', t('studio.duet.errNotPtbDuet'));
   const manifestLength = inner.getUint32(8,true);
-  assert(integer(manifestLength,2,Math.min(MAX_MANIFEST,length-12)), 'Stella 工程清单长度无效');
+  assert(integer(manifestLength,2,Math.min(MAX_MANIFEST,length-12)), t('studio.duet.errManifestLen'));
   const manifestRaw = await file.slice(offset + 12, offset + 12 + manifestLength).text();
   const manifest: LegacyManifest = JSON.parse(manifestRaw);
   const base = manifest.project;
-  assert(base?.version === 1 && base.sampleRate === SAMPLE_RATE_HZ && Array.isArray(base.tracks) && Array.isArray(manifest.assets), '此版本的 Stella 工程暂不支持');
+  assert(base?.version === 1 && base.sampleRate === SAMPLE_RATE_HZ && Array.isArray(base.tracks) && Array.isArray(manifest.assets), t('studio.duet.errUnsupportedVersion'));
   const trackCount = base.tracks.length, voiceTracks = base.tracks.filter(track => track.kind === 'voice');
-  assert(trackCount > 0 && trackCount <= 3 && voiceTracks.length > 0 && voiceTracks.length <= 2 && trackCount-voiceTracks.length <= 1, '工程需包含一或两个声部及可选伴奏');
+  assert(trackCount > 0 && trackCount <= 3 && voiceTracks.length > 0 && voiceTracks.length <= 2 && trackCount-voiceTracks.length <= 1, t('studio.duet.errTrackCount'));
   assert(base.tracks.every(track => typeof track.name === 'string' && typeof track.id === 'string' && Array.isArray(track.clips) &&
-      ['voice','music'].includes(track.kind) && (track.gain === undefined || Number.isFinite(track.gain) && track.gain >= 0 && track.gain <= 8)), 'Stella 音轨或音量无效');
+      ['voice','music'].includes(track.kind) && (track.gain === undefined || Number.isFinite(track.gain) && track.gain >= 0 && track.gain <= 8)), t('studio.duet.errAudioTrack'));
   const stage = base.stage ?? {};
   validateStage(stage);
   const media = new Map<string, SessionMedia>(), assetMap = new Map<string,LegacyAsset>();
@@ -289,12 +290,12 @@ export async function importLegacyDuet(file: File): Promise<{ project: VcProject
     for (const spec of manifest.assets) {
       assert(typeof spec.id === 'string' && typeof spec.name === 'string' && !assetMap.has(spec.id) &&
         spec.sampleRate === SAMPLE_RATE_HZ && integer(spec.channelCount,1,2) &&
-        integer(spec.length,1,Math.floor((end-cursor)/(spec.channelCount*4))), 'Stella 音频清单无效');
+        integer(spec.length,1,Math.floor((end-cursor)/(spec.channelCount*4))), t('studio.duet.errAudioManifest'));
       const id = project.id + '_' + spec.id;
       const audio = new AudioBuffer({ sampleRate: SAMPLE_RATE_HZ, length: spec.length, numberOfChannels: spec.channelCount });
       for (let channel = 0; channel < spec.channelCount; channel++) {
         const data = new Float32Array(await file.slice(cursor,cursor+spec.length*4).arrayBuffer());
-        assert(data.length === spec.length && data.every(Number.isFinite), 'Stella 音频采样无效');
+        assert(data.length === spec.length && data.every(Number.isFinite), t('studio.duet.errAudioSamples'));
         audio.copyToChannel(data,channel);
         cursor += spec.length*4;
       }
@@ -303,13 +304,13 @@ export async function importLegacyDuet(file: File): Promise<{ project: VcProject
       project.assets[id] = { id, kind: 'audio', path: spec.name, duration_smp: spec.length, sha256: id, role: 'ptb_duet_audio' };
       project.asset_order.push(id);
     }
-    assert(cursor === end, 'Stella 工程音频长度不符');
+    assert(cursor === end, t('studio.duet.errAudioLength'));
     const timeline: NleClip[] = [];
     const linkedPhrases = new Map<string,string>();
     for (const track of base.tracks) for (const item of track.clips) {
       const asset = assetMap.get(item.assetId);
       assert(asset && typeof item.id === 'string' && integer(item.start,0,Number.MAX_SAFE_INTEGER-item.length) &&
-        integer(item.offset,0,asset.length-1) && integer(item.length,1,asset.length-item.offset), 'Stella 剪辑区间无效');
+        integer(item.offset,0,asset.length-1) && integer(item.length,1,asset.length-item.offset), t('studio.duet.errClipRange'));
       const duetVoice = voiceTracks.indexOf(track);
       const assetId = project.id + '_' + asset.id;
       const clip: Omit<NleClip,'track'> = { id: item.id, label: asset.name, assetId, startSmp: item.start, endSmp: item.start+item.length,
@@ -340,10 +341,10 @@ export async function importLegacyDuet(file: File): Promise<{ project: VcProject
         { ...visualMeta, id: 'v3_' + item.id, track: 'v3', linkedAudioId: item.id },
       );
     }
-    assert(project.clip_order.length > 0 && timeline.length > 0, 'Stella 工程没有可编辑声部');
+    assert(project.clip_order.length > 0 && timeline.length > 0, t('studio.duet.errNoEditableVoice'));
     project.tracks.trk_tg.clip_order = project.clip_order;
     const endSmp = Math.max(...timeline.map(clip=>clip.endSmp));
-    timeline.push({ id: 'duet_background', track: 'v0', label: 'Stella 背景', startSmp: 0, endSmp, sourceStartSmp: 0 });
+    timeline.push({ id: 'duet_background', track: 'v0', label: t('studio.duet.bgLabel'), startSmp: 0, endSmp, sourceStartSmp: 0 });
     for (const layer of stage.layers ?? []) if (!['lyrics','syllable0','syllable1'].includes(layer.id)) {
       timeline.push({ id: 'duet_layer_' + layer.id, track: 'v2', label: layer.name, startSmp: 0, endSmp, sourceStartSmp: 0, duetLayer: layer.id });
     }

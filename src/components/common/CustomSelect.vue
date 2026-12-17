@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { t } from '@/i18n';
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import IconSvg from './IconSvg.vue';
 
@@ -28,12 +29,10 @@ const props = withDefaults(
   }>(),
   {
     size: 'md',
-    placeholder: '请选择',
     disabled: false,
     title: '',
     minMenuWidth: 140,
     searchable: false,
-    searchPlaceholder: '搜索...',
   },
 );
 
@@ -63,7 +62,10 @@ const selectedOption = computed(() =>
   props.options.find((o) => o.value === props.modelValue) ?? null,
 );
 
-const displayLabel = computed(() => selectedOption.value?.label ?? props.placeholder);
+const resolvedPlaceholder = computed(() => props.placeholder ?? t('common.selectPlaceholder'));
+const resolvedSearchPlaceholder = computed(() => props.searchPlaceholder ?? t('common.search'));
+
+const displayLabel = computed(() => selectedOption.value?.label ?? resolvedPlaceholder.value);
 const accessibleLabel = computed(() => {
   const label = props.ariaLabel || props.triggerLabel;
   return label ? `${label} · ${displayLabel.value}` : undefined;
@@ -268,12 +270,12 @@ onBeforeUnmount(detachOpenListeners);
             v-model="searchQuery"
             type="text"
             class="inp vc-sel-search-inp"
-            :placeholder="searchPlaceholder"
-            :aria-label="searchPlaceholder"
+            :placeholder="resolvedSearchPlaceholder"
+            :aria-label="resolvedSearchPlaceholder"
             @keydown="onKeyDown"
           />
         </div>
-        <div v-if="filteredOptions.length === 0" class="vc-sel-empty muted">无匹配词典</div>
+        <div v-if="filteredOptions.length === 0" class="vc-sel-empty muted">{{ t('common.noMatches') }}</div>
         <template v-for="(opt, idx) in filteredOptions" :key="String(opt.value)">
           <div
             v-if="opt.group && (idx === 0 || filteredOptions[idx - 1]?.group !== opt.group)"

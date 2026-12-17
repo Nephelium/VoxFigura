@@ -9,6 +9,7 @@ import {
   type MixerPreset,
 } from './voice-mixer';
 import { formatM33Value, M33_SOURCE14_SPECS } from './voice-mixer-m33';
+import { t } from '@/i18n';
 
 export interface HoverAnchorRect {
   top: number;
@@ -158,11 +159,11 @@ const source14Curves = computed<MiniCurve[]>(() => {
 
     return {
       key: meta.key,
-      name: meta.name,
+      name: M33_SOURCE14_SPECS[idx]?.label_zh ?? meta.name,
       unit: meta.unit,
       targetText: targetVal !== null ? `${fmtShort(targetVal, idx)}${meta.unit ? ` ${meta.unit}` : ''}` : '—',
       rangeText: !hasReal
-        ? `常态 ${fmtShort(modal[idx], idx)}`
+        ? t('research.mixer.hc.modalVal', { val: fmtShort(modal[idx], idx) })
         : rawMin !== null && rawMax !== null
           ? `${fmtShort(rawMin, idx)}–${fmtShort(rawMax, idx)}`
           : '',
@@ -186,14 +187,14 @@ const source14Curves = computed<MiniCurve[]>(() => {
         <div class="mx-hc-title">
           <strong>{{ title.zh }}</strong>
           <span v-if="title.en" class="muted">{{ title.en }}</span>
-          <span v-if="isModified" class="mx-hc-pill modified">已微调</span>
+          <span v-if="isModified" class="mx-hc-pill modified">{{ t('research.mixer.hc.modified') }}</span>
         </div>
         <div class="mx-hc-tags">
           <span v-if="disabledNotice" class="mx-hc-pill disabled-badge">
-            测试版 · {{ disabledNotice.badge }}
+            {{ t('research.mixer.hc.betaTag', { badge: disabledNotice.badge }) }}
           </span>
           <template v-else>
-            <span v-if="!preset.builtin" class="mx-hc-pill">自定义预设</span>
+            <span v-if="!preset.builtin" class="mx-hc-pill">{{ t('research.mixer.hc.customPreset') }}</span>
             <span
               v-if="preset.f0_target_hz || Math.abs(preset.f0_shift_semitones) > 1e-4 || preset.default_f0_coupling"
               class="mx-hc-pill mono"
@@ -201,13 +202,15 @@ const source14Curves = computed<MiniCurve[]>(() => {
             >
               {{
                 preset.f0_target_hz
-                  ? `${preset.default_f0_coupling ? '自动' : '目标'}约 ${preset.f0_target_hz} Hz`
+                  ? preset.default_f0_coupling
+                    ? t('research.mixer.hc.autoHz', { hz: preset.f0_target_hz })
+                    : t('research.mixer.hc.targetHz', { hz: preset.f0_target_hz })
                   : preset.default_f0_coupling
-                    ? `${formatSemitoneShift(preset.f0_shift_semitones)} 自动`
+                    ? t('research.mixer.hc.shiftAuto', { shift: formatSemitoneShift(preset.f0_shift_semitones) })
                     : formatSemitoneShift(preset.f0_shift_semitones)
               }}
             </span>
-            <span v-if="preset.is_voiceless_target" class="mx-hc-pill">含清音段</span>
+            <span v-if="preset.is_voiceless_target" class="mx-hc-pill">{{ t('research.mixer.hc.hasVoiceless') }}</span>
             <span v-if="recordingRef" class="mx-hc-ref mono">{{ recordingRef.recordingId }}</span>
           </template>
         </div>
@@ -227,11 +230,11 @@ const source14Curves = computed<MiniCurve[]>(() => {
             <span>
               {{
                 isRealVoqsCurve
-                  ? `M33 实录 14 维发声参数曲线（${recordingRef?.recordingTitle}）`
-                  : 'M33 14 维目标发声参数预览（常态 → 目标值）'
+                  ? t('research.mixer.hc.realCurveTitle', { title: recordingRef?.recordingTitle ?? '' })
+                  : t('research.mixer.hc.synthCurveTitle')
               }}
             </span>
-            <span class="muted mono">{{ isRealVoqsCurve ? '阴影=稳态段 · 虚线=目标值' : '虚线=当前目标值' }}</span>
+            <span class="muted mono">{{ isRealVoqsCurve ? t('research.mixer.hc.realLegend') : t('research.mixer.hc.synthLegend') }}</span>
           </div>
           <div class="mx-hc-curve-grid">
             <div v-for="(curve, idx) in source14Curves" :key="curve.key" class="mx-hc-curve-item">

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { SAMPLE_RATE_HZ, type Clip } from '@vocalcut/core';
+import { t } from '@/i18n';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
@@ -55,7 +56,7 @@ const synthMode = ref<VoiceRenderMode>('neural');
 const enable3d = ref(false);
 const isRendering = ref(false);
 const isPlaying = ref(false);
-const statusText = ref('点击左侧任意音标即可在此试听');
+const statusText = ref('');
 const errorText = ref('');
 
 const baselineClip = shallowRef<Clip | null>(null);
@@ -90,72 +91,72 @@ const sendMenuItems = computed<SendAudioMenuItem[]>(() => {
   return [
     {
       id: 'm27Align',
-      label: '发送到声道重建',
+      label: t('explore.audition.sendM27Label'),
       icon: 'reconstruct',
       disabled,
-      title: '将当前音频与对齐边界送入声道重建页进行三视图解剖与精修',
+      title: t('explore.audition.sendM27Title'),
     },
     {
       id: 'annotation',
-      label: '发送到标注页',
+      label: t('explore.audition.sendAnnotationLabel'),
       icon: 'timeline',
       disabled,
-      title: '将当前音频、音素时长与手绘 F0 曲线送入语音合成与标注页',
+      title: t('explore.audition.sendAnnotationTitle'),
     },
     {
       id: 'arranger',
-      label: '发送到编曲工作台',
+      label: t('explore.audition.sendArrangerLabel'),
       icon: 'piano',
       disabled,
-      title: '将当前音素与音频送入编曲工作台编辑旋律与节奏',
+      title: t('explore.audition.sendArrangerTitle'),
     },
     {
       id: 'studio',
-      label: '发送到剪辑',
+      label: t('explore.audition.sendStudioLabel'),
       icon: 'stage',
       disabled,
-      title: '将当前音频与声道轨迹发送到多轨剪辑',
+      title: t('explore.audition.sendStudioTitle'),
     },
     {
       id: 'mixer',
-      label: '发送到发声调音台（单人调制）',
+      label: t('explore.audition.sendMixerLabel'),
       icon: 'sliders',
       dividerBefore: true,
       disabled,
-      title: '将当前音频与对齐边界送入发声调音台进行单人发声态调制',
+      title: t('explore.audition.sendMixerTitle'),
     },
     {
       id: 'mixerA',
-      label: '发送到发声调音台 · 说话人 A',
+      label: t('explore.audition.sendMixerALabel'),
       icon: 'sliders',
       badge: 'A',
       disabled,
-      title: '将当前音频送入发声调音台双人器官混合的说话人 A 槽位',
+      title: t('explore.audition.sendMixerATitle'),
     },
     {
       id: 'mixerB',
-      label: '发送到发声调音台 · 说话人 B',
+      label: t('explore.audition.sendMixerBLabel'),
       icon: 'sliders',
       badge: 'B',
       disabled,
-      title: '将当前音频送入发声调音台双人器官混合的说话人 B 槽位',
+      title: t('explore.audition.sendMixerBTitle'),
     },
     {
       id: 'continuumA',
-      label: '发送到连续统端点 A',
+      label: t('explore.audition.sendContinuumALabel'),
       icon: 'sliders',
       badge: 'A',
       dividerBefore: true,
       disabled,
-      title: '送入声道连续统实验室端点 A',
+      title: t('explore.audition.sendContinuumATitle'),
     },
     {
       id: 'continuumB',
-      label: '发送到连续统端点 B',
+      label: t('explore.audition.sendContinuumBLabel'),
       icon: 'sliders',
       badge: 'B',
       disabled,
-      title: '送入声道连续统实验室端点 B',
+      title: t('explore.audition.sendContinuumBTitle'),
     },
   ];
 });
@@ -256,7 +257,9 @@ async function synthesizeAndOptionallyPlay(clip: Clip, autoPlay: boolean): Promi
   const { signal } = controller;
   isRendering.value = true;
   errorText.value = '';
-  statusText.value = synthMode.value === 'physical' ? '正在执行 VTL 2.4 物理声道合成…' : '正在运行 Core 2.2 M33 神经合成…';
+  statusText.value = synthMode.value === 'physical'
+    ? t('explore.audition.synthesizingPhysical')
+    : t('explore.audition.synthesizingNeural');
 
   try {
     const buffer = await wb.synthesizeRange({
@@ -271,8 +274,8 @@ async function synthesizeAndOptionallyPlay(clip: Clip, autoPlay: boolean): Promi
     });
     if (signal.aborted) return;
     if (!buffer) {
-      errorText.value = '合成未返回音频，请检查音标拼写或本地引擎连接状态。';
-      statusText.value = '合成失败';
+      errorText.value = t('explore.audition.synthNoAudio');
+      statusText.value = t('explore.audition.synthFailed');
       return;
     }
     renderedBuffer.value = buffer;
@@ -282,12 +285,12 @@ async function synthesizeAndOptionallyPlay(clip: Clip, autoPlay: boolean): Promi
       const mid = tractFrames.value[Math.floor(tractFrames.value.length * 0.45)];
       if (mid) animatedParams.value = tractArray19ToRecord(mid.params);
     }
-    statusText.value = `${info?.sourceBadge ?? (synthMode.value === 'physical' ? 'VTL 2.4 物理' : 'Tract2Vox-Lite')} · ${buffer.duration.toFixed(2)} s`;
+    statusText.value = `${info?.sourceBadge ?? (synthMode.value === 'physical' ? t('explore.audition.badgePhysical') : 'Tract2Vox-Lite')} · ${buffer.duration.toFixed(2)} s`;
     if (autoPlay && props.active) playBufferWithTractSync(buffer);
   } catch (err) {
     if (!signal.aborted) {
-      errorText.value = err instanceof Error ? err.message : '音标合成出错，请重试。';
-      statusText.value = '合成中断';
+      errorText.value = err instanceof Error ? err.message : t('explore.audition.synthError');
+      statusText.value = t('explore.audition.synthInterrupted');
     }
   } finally {
     if (renderAbort === controller) {
@@ -301,7 +304,7 @@ async function loadTargetIpa(rawIpa: string, label: string, autoPlay = true): Pr
   speakerResynthPending = false;
   const clean = stripBracketsAndNormalizeIpa(rawIpa);
   if (!clean) {
-    errorText.value = '音标内容为空，请输入或选中有效的国际音标。';
+    errorText.value = t('explore.audition.emptyIpaError');
     return;
   }
   ipaInput.value = clean;
@@ -312,12 +315,12 @@ async function loadTargetIpa(rawIpa: string, label: string, autoPlay = true): Pr
   stopAllWork();
 
   if (!canSynthesizeQuickIpa(clean)) {
-    errorText.value = `暂不支持直接合成 [${clean}]，请检查字符是否为合法 IPA / extIPA 记音。`;
+    errorText.value = t('explore.audition.unsupportedIpaError', { ipa: clean });
     return;
   }
 
   isRendering.value = true;
-  statusText.value = '正在预测音素时长与 F0 韵律…';
+  statusText.value = t('explore.audition.predictingProsody');
   const controller = new AbortController();
   renderAbort = controller;
   const { signal } = controller;
@@ -352,7 +355,7 @@ async function loadTargetIpa(rawIpa: string, label: string, autoPlay = true): Pr
   } catch (err) {
     if (!signal.aborted) {
       isRendering.value = false;
-      errorText.value = err instanceof Error ? err.message : '加载音标韵律失败。';
+      errorText.value = err instanceof Error ? err.message : t('explore.audition.loadProsodyFailed');
     }
   }
 }
@@ -494,7 +497,9 @@ function sendToWorkspace(target: AudioDestination): void {
     m27RowsPa,
     sourceKind: 'ipa-synth',
     hideSubtitlesByDefault: target === 'studio' ? true : undefined,
-    speechMeta: target === 'studio' ? { title: '国际音标', subtitle: '国际音标 · IPA' } : undefined,
+    speechMeta: target === 'studio'
+      ? { title: t('explore.audition.ipaSpeechTitle'), subtitle: t('explore.audition.ipaSpeechSubtitle') }
+      : undefined,
   });
 }
 
@@ -583,28 +588,28 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <aside class="panel eap-shell" data-tour="explore-audition" aria-label="声道试听与音素韵律面板">
+  <aside class="panel eap-shell" data-tour="explore-audition" :aria-label="t('explore.audition.panelAria')">
     <div class="p-head eap-head">
       <div class="eap-head-title">
         <IconSvg name="volume" :size="15" />
-        <strong>声道与韵律</strong>
+        <strong>{{ t('explore.audition.title') }}</strong>
         <span v-if="ipaInput" class="tree-tag ipa">[{{ ipaInput }}]</span>
       </div>
 
       <div class="eap-head-tools">
-        <div class="seg control-seg" role="group" aria-label="合成引擎">
+        <div class="seg control-seg" role="group" :aria-label="t('explore.audition.engineGroupAria')">
           <button type="button" :class="{ active: synthMode === 'neural' }" @click="switchSynthMode('neural')">
-            神经
+            {{ t('explore.audition.engineNeural') }}
           </button>
           <button type="button" :class="{ active: synthMode === 'physical' }" @click="switchSynthMode('physical')">
-            物理
+            {{ t('explore.audition.enginePhysical') }}
           </button>
         </div>
         <button
           type="button"
           class="btn xs"
           :class="{ active: enable3d }"
-          title="按需开启或关闭三维头颈模型（默认 2D 矢状图极速零开销）"
+          :title="t('explore.audition.toggle3dTitle')"
           @click="enable3d = !enable3d"
         >
           {{ enable3d ? '3D' : '2D' }}
@@ -612,8 +617,8 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="btn xs icon-only"
-          aria-label="收起右侧声道面板"
-          title="收起右侧声道面板（点左侧任意音标可自动重新展开）"
+          :aria-label="t('explore.audition.collapseAria')"
+          :title="t('explore.audition.collapseTitle')"
           @click="emit('collapse')"
         >
           <IconSvg name="sidebar-right" :size="14" />
@@ -627,8 +632,8 @@ onBeforeUnmount(() => {
           v-model="ipaInput"
           class="inp ipa eap-ipa-inp"
           type="text"
-          placeholder="输入或点选左侧音标…"
-          aria-label="修改试听音标"
+          :placeholder="t('explore.audition.ipaInputPlaceholder')"
+          :aria-label="t('explore.audition.ipaInputAria')"
           @keydown.enter.prevent="loadTargetIpa(ipaInput, titleLabel, true)"
         >
         <button
@@ -637,10 +642,10 @@ onBeforeUnmount(() => {
           :disabled="isRendering || !ipaInput.trim()"
           @click="loadTargetIpa(ipaInput, titleLabel, true)"
         >
-          试听
+          {{ t('explore.audition.auditionBtn') }}
         </button>
       </div>
-      <span class="eap-status muted">{{ statusText }}</span>
+      <span class="eap-status muted">{{ statusText || t('explore.audition.statusIdle') }}</span>
     </div>
 
     <div class="eap-body">
@@ -661,12 +666,12 @@ onBeforeUnmount(() => {
       <div class="eap-play-row">
         <button type="button" class="btn xs primary" :disabled="isRendering || !editedClip" @click="togglePlayback">
           <IconSvg :name="isPlaying ? 'pause' : 'play'" :size="12" />
-          <span>{{ isPlaying ? '停止' : '试听合成' }}</span>
+          <span>{{ isPlaying ? t('explore.audition.stopBtn') : t('explore.audition.playSynthBtn') }}</span>
         </button>
         <div class="eap-gain-slider">
           <CompactSlider
             v-model="playbackGainRate"
-            label="音量"
+            :label="t('explore.audition.volumeLabel')"
             :min="30"
             :max="140"
             :step="5"
@@ -697,11 +702,11 @@ onBeforeUnmount(() => {
       />
 
       <div v-else-if="!isRendering" class="eap-empty-card">
-        <strong>等待选择音标（静息待机）</strong>
+        <strong>{{ t('explore.audition.emptyTitle') }}</strong>
         <ol class="eap-empty-steps">
-          <li>点击左侧文章中任意带框 [IPA] 或表格「音标列」按钮即可同步播放声道动画；</li>
-          <li>用鼠标拖选未加括号的裸音标，点悬浮栏「转为音标按钮并试听」；</li>
-          <li>试听后可在此拖动音素时长并直接手绘 F0 曲线，一键送入语音合成。</li>
+          <li>{{ t('explore.audition.emptyStep1') }}</li>
+          <li>{{ t('explore.audition.emptyStep2') }}</li>
+          <li>{{ t('explore.audition.emptyStep3') }}</li>
         </ol>
         <button
           v-if="suggestedIpa"
@@ -710,7 +715,7 @@ onBeforeUnmount(() => {
           @click="loadTargetIpa(suggestedIpa.ipa, suggestedIpa.label, true)"
         >
           <IconSvg name="play" :size="12" />
-          <span class="ipa">试听当前文档首个音标 [{{ suggestedIpa.ipa }}]</span>
+          <span class="ipa">{{ t('explore.audition.starterBtn', { ipa: suggestedIpa.ipa }) }}</span>
         </button>
       </div>
     </div>
@@ -718,18 +723,18 @@ onBeforeUnmount(() => {
     <footer class="eap-foot">
       <div class="eap-foot-actions">
         <button type="button" class="btn xs" :disabled="!renderedBuffer || !editedClip" @click="pinToCompare('A')">
-          对比音 A
+          {{ t('explore.audition.pinA') }}
         </button>
         <button type="button" class="btn xs" :disabled="!renderedBuffer || !editedClip" @click="pinToCompare('B')">
-          对比音 B
+          {{ t('explore.audition.pinB') }}
         </button>
         <button type="button" class="btn xs" :disabled="!renderedBuffer" @click="sendToCardStudio">
           <IconSvg name="card" :size="12" />
-          <span>发音卡</span>
+          <span>{{ t('explore.audition.cardBtn') }}</span>
         </button>
         <SendAudioMenu
           :items="sendMenuItems"
-          label="发送至…"
+          :label="t('explore.audition.sendToMore')"
           size="xs"
           align="right"
           :disabled="!renderedBuffer || !editedClip || isRendering"
@@ -742,7 +747,7 @@ onBeforeUnmount(() => {
           @click="sendToSpeechSynthesis"
         >
           <IconSvg name="send" :size="13" />
-          <span>发送到语音合成</span>
+          <span>{{ t('explore.audition.sendToSpeech') }}</span>
         </button>
       </div>
     </footer>

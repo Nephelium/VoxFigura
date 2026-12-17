@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { t } from '@/i18n';
 import { IpaRecordingAnalysisRunner, type RecordingAnalysis } from './ipa-recording-analysis';
 
 const props = defineProps<{
@@ -123,19 +124,28 @@ const wavePaths = computed(() => {
 });
 
 const placeholderHint = computed(() => {
-  if (!props.hasAudio) return '当前音标暂无实录样本';
-  if (loading.value || props.mediaLoading) return '正在载入并解析信号…';
-  if (failed.value) return '信号解析暂不可用';
+  if (!props.hasAudio) return t('research.ipa.tl.noSample');
+  if (loading.value || props.mediaLoading) return t('research.ipa.tl.loadingSignal');
+  if (failed.value) return t('research.ipa.tl.parseUnavailable');
   return '';
 });
 
+const audioSourceLabel = computed(() =>
+  props.personal
+    ? t('research.ipa.audio.personal')
+    : props.synthesizedTrill
+      ? t('research.ipa.audio.synthDemo')
+      : t('research.ipa.audio.orig'),
+);
+
 const statusLineText = computed(() => {
   if (props.status) return props.status;
-  if (!props.hasAudio) return '暂无实录参考音频 · 悬停或点击有实录的音标可即时检视波形与语谱图';
-  if (loading.value || props.mediaLoading) return '正在解码实录音频并计算 Hann 窗语谱图…';
-  if (failed.value) return '当前录音波形与语谱分析未完成';
-  if (!props.hasTrajectory) return `点击「${props.synthesizedTrill ? '合成示范音' : '原录音'}」直接播放或暂停（此条目无反演声道轨迹，支持试听与定位）`;
-  return `点击「${props.synthesizedTrill ? '合成示范音' : '原录音'}」直接播放或暂停 · 在波形或语谱图上拖拽可逐帧定位`;
+  if (!props.hasAudio) return t('research.ipa.tl.noAudioHint');
+  if (loading.value || props.mediaLoading) return t('research.ipa.tl.decodingHint');
+  if (failed.value) return t('research.ipa.tl.analysisIncomplete');
+  const label = props.synthesizedTrill ? t('research.ipa.audio.synthDemo') : t('research.ipa.audio.orig');
+  if (!props.hasTrajectory) return t('research.ipa.tl.hintNoTraj', { label });
+  return t('research.ipa.tl.hintFull', { label });
 });
 
 const analysisRunner = new IpaRecordingAnalysisRunner();
@@ -258,35 +268,35 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- T-16: Strictly constant 216px outer container; zero layout shift across any IPA hover -->
-  <section class="ipa-recording" aria-label="参考录音波形与语谱图">
+  <section class="ipa-recording" :aria-label="t('research.ipa.tl.sectionAria')">
     <header class="recording-bar">
-      <strong>波形与语谱图</strong>
-      <span class="recording-title" :title="title || '暂无实录音频'" translate="no">
-        {{ title || '暂无实录音频' }}
+      <strong>{{ t('research.ipa.tl.heading') }}</strong>
+      <span class="recording-title" :title="title || t('research.ipa.tl.noAudioTitle')" translate="no">
+        {{ title || t('research.ipa.tl.noAudioTitle') }}
       </span>
 
-      <span class="seg control-seg sm recording-sources" aria-label="波形音源与播放控制">
+      <span class="seg control-seg sm recording-sources" :aria-label="t('research.ipa.tl.sourcesAria')">
         <button
           type="button"
           :disabled="!hasAudio"
           :aria-pressed="source === 'audio'"
           :class="{ active: hasAudio && source === 'audio' }"
-          :title="playing && source === 'audio' ? '点击暂停播放' : `点击直接播放${personal ? '个人录音' : synthesizedTrill ? '合成示范音' : '原录音'}`"
+          :title="playing && source === 'audio' ? t('research.ipa.tl.clickPause') : t('research.ipa.tl.clickPlaySource', { source: audioSourceLabel })"
           @click="emit('source', 'audio')"
         >
           <IconSvg :name="playing && source === 'audio' ? 'stop' : 'play'" :size="10" />
-          <span>{{ personal ? '个人录音' : synthesizedTrill ? '合成示范音' : '原录音' }}</span>
+          <span>{{ audioSourceLabel }}</span>
         </button>
         <button
           v-if="canRevision"
           type="button"
           :aria-pressed="source === 'revision'"
           :class="{ active: source === 'revision' }"
-          :title="playing && source === 'revision' ? '点击暂停播放' : '点击直接播放修订音'"
+          :title="playing && source === 'revision' ? t('research.ipa.tl.clickPause') : t('research.ipa.tl.clickPlayRevision')"
           @click="emit('source', 'revision')"
         >
           <IconSvg :name="playing && source === 'revision' ? 'stop' : 'play'" :size="10" />
-          <span>修订音</span>
+          <span>{{ t('research.ipa.tl.revision') }}</span>
         </button>
       </span>
 
@@ -296,11 +306,11 @@ onBeforeUnmount(() => {
         :disabled="!hasAudio"
         :class="{ active: hasAudio && loudness }"
         :aria-pressed="loudness"
-        aria-label="播放与导出整段音量增益"
-        title="将整条音频按同一倍率放缩至 0.8 峰值，保留段内强弱并同步作用于导出；再次点击切回原始电平"
+        :aria-label="t('research.ipa.tl.gainAria')"
+        :title="t('research.ipa.tl.gainTitle')"
         @click="emit('loudness', !loudness)"
       >
-        {{ loudness ? '自动增益' : '原始电平' }}
+        {{ loudness ? t('research.ipa.tl.autoGain') : t('research.ipa.tl.rawLevel') }}
       </button>
 
       <span class="recording-time mono">
@@ -314,7 +324,7 @@ onBeforeUnmount(() => {
       <div class="stage-col">
         <div class="stage-plot-row">
           <div class="stage-y mono" aria-hidden="true">
-            <span :title="`满刻度缩放 ±${waveformScale.toFixed(3)} FS`">+{{ waveformScale.toFixed(2) }}</span>
+            <span :title="t('research.ipa.tl.fullScaleTitle', { scale: waveformScale.toFixed(3) })">+{{ waveformScale.toFixed(2) }}</span>
             <span>0</span>
             <span>-{{ waveformScale.toFixed(2) }}</span>
           </div>
@@ -323,11 +333,11 @@ onBeforeUnmount(() => {
             class="stage-canvas-box"
             role="slider"
             :tabindex="enabled ? 0 : -1"
-            aria-label="示波波形定位条"
+            :aria-label="t('research.ipa.tl.waveScrubAria')"
             aria-valuemin="0"
             :aria-valuemax="total"
             :aria-valuenow="Number(elapsed.toFixed(4))"
-            :aria-valuetext="`${elapsed.toFixed(3)} 秒`"
+            :aria-valuetext="t('research.ipa.tl.secValue', { sec: elapsed.toFixed(3) })"
             :aria-disabled="!enabled"
             @pointerdown="begin($event, waveBox)"
             @pointermove="move"
@@ -361,8 +371,8 @@ onBeforeUnmount(() => {
                 class="recording-key-pin"
                 :style="{ left: Math.min(100, (frame / 50 / total) * 100) + '%' }"
                 :class="{ active: Math.round(elapsed * 50) === frame }"
-                :aria-label="`定位第 ${frame + 1} 帧`"
-                :title="`第 ${frame + 1} 帧 · ${(frame / 50).toFixed(2)} s`"
+                :aria-label="t('research.ipa.tl.seekFrameAria', { frame: frame + 1 })"
+                :title="t('research.ipa.kf.frameLabel', { frame: frame + 1, sec: (frame / 50).toFixed(2) })"
                 @pointerdown.stop
                 @click.stop="emit('seek', frame / 50)"
               />
@@ -389,11 +399,11 @@ onBeforeUnmount(() => {
             class="stage-canvas-box"
             role="slider"
             :tabindex="enabled ? 0 : -1"
-            aria-label="语谱图定位条"
+            :aria-label="t('research.ipa.tl.specScrubAria')"
             aria-valuemin="0"
             :aria-valuemax="total"
             :aria-valuenow="Number(elapsed.toFixed(4))"
-            :aria-valuetext="`${elapsed.toFixed(3)} 秒`"
+            :aria-valuetext="t('research.ipa.tl.secValue', { sec: elapsed.toFixed(3) })"
             :aria-disabled="!enabled"
             @pointerdown="begin($event, specBox)"
             @pointermove="move"
@@ -413,8 +423,8 @@ onBeforeUnmount(() => {
               v-show="Boolean(analysis)"
               ref="canvas"
               class="recording-spectrum"
-              aria-label="实际录音的 Hann 窗语谱图"
-              title="Hann 窗 20 ms · −90 至 0 dBFS"
+              :aria-label="t('research.ipa.tl.specImgAria')"
+              :title="t('research.ipa.tl.specImgTitle')"
             />
             <i v-if="selection" class="recording-target" :style="selection" aria-hidden="true" />
             <template v-if="total && keyframes?.length">
@@ -425,8 +435,8 @@ onBeforeUnmount(() => {
                 class="recording-key-pin"
                 :style="{ left: Math.min(100, (frame / 50 / total) * 100) + '%' }"
                 :class="{ active: Math.round(elapsed * 50) === frame }"
-                :aria-label="`定位第 ${frame + 1} 帧`"
-                :title="`第 ${frame + 1} 帧 · ${(frame / 50).toFixed(2)} s`"
+                :aria-label="t('research.ipa.tl.seekFrameAria', { frame: frame + 1 })"
+                :title="t('research.ipa.kf.frameLabel', { frame: frame + 1, sec: (frame / 50).toFixed(2) })"
                 @pointerdown.stop
                 @click.stop="emit('seek', frame / 50)"
               />
@@ -453,7 +463,7 @@ onBeforeUnmount(() => {
         class="btn xs"
         @click="emit('retryReferences')"
       >
-        重试载入实录
+        {{ t('research.ipa.tl.retryLoad') }}
       </button>
     </div>
   </section>

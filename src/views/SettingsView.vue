@@ -56,10 +56,11 @@ import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import PortableCachePanel from '@/components/settings/PortableCachePanel.vue';
 import { defineResilientAsyncComponent } from '@/utils/async-component';
+import { currentLocale, setLocale, SUPPORTED_LOCALES, t, type AppLocale } from '@/i18n';
 const staticWeb = __APP_STATIC_WEB__;
 const BrowserModelsPanel = staticWeb
   ? defineResilientAsyncComponent(() => import('@/components/research/BrowserModelsPanel.vue'), {
-      label: '网页端模型管理',
+      label: t('app.asyncBrowserModelsLabel'),
     })
   : undefined;
 const isPortableRuntime = typeof __APP_PORTABLE__ !== 'undefined' && Boolean(__APP_PORTABLE__);
@@ -95,11 +96,23 @@ type SettingViewTabId = 'appearance' | 'layout' | 'shortcuts' | 'engine' | 'stor
 const store = useWorkbenchStore();
 const onboarding = useOnboardingStore();
 
+const localeOptions: SelectOption<AppLocale>[] = SUPPORTED_LOCALES.map((loc) => ({
+  value: loc.code,
+  label: loc.autonym,
+}));
+
+async function onSelectLocale(next: string | number): Promise<void> {
+  const code = String(next) as AppLocale;
+  if (code === currentLocale.value) return;
+  await setLocale(code);
+  store.pushToast(t('lang.switched'), 'info', 2000);
+}
+
 function onToggleAutoOnboarding(e: Event): void {
   const checked = (e.target as HTMLInputElement).checked;
   onboarding.setAutoEnabled(checked);
   store.pushToast(
-    checked ? '已开启首次进入页面自动弹出聚光灯指引' : '已关闭首次进入自动指引，仍可随时在此重播',
+    checked ? t('settings.autoOnboardingEnabledToast') : t('settings.autoOnboardingDisabledToast'),
     'info',
     2400,
   );
@@ -107,16 +120,14 @@ function onToggleAutoOnboarding(e: Event): void {
 
 function onResetAllOnboarding(): void {
   onboarding.resetAllTours();
-  store.pushToast('已重置全部页面的首次指引状态，下次进入各工作区将重新引导', 'success', 2800);
+  store.pushToast(t('settings.resetAllOnboardingToast'), 'success', 2800);
 }
 
 function onToggleTextProsody(e: Event): void {
   const checked = (e.target as HTMLInputElement).checked;
   setTextProsodyEnabled(checked);
   store.pushToast(
-    checked
-      ? '已开启 Text2Prosody-Lite 自然文本韵律（修改局部音标时同样保留韵律）'
-      : '已关闭 Text2Prosody-Lite 自然文本韵律，后续编译将统一使用词典与规则韵律',
+    checked ? t('settings.prosodyEnabledToast') : t('settings.prosodyDisabledToast'),
     'info',
     2800,
   );
@@ -159,7 +170,25 @@ function selectTab(id: SettingViewTabId): void {
   resetContentScroll();
 }
 
-const modelMessage = ref(`默认启用 ${LOCAL_MODEL_TOTALS.count} 项 M33 核心 ONNX 模型（全量开箱即用）`);
+const modelStatusState = ref<
+  | { kind: 'default' }
+  | { kind: 'checking' }
+  | { kind: 'verified'; loadedCount: number; coreTotal: number; inMemCount: number; extCount: number }
+  | { kind: 'offline' }
+>({ kind: 'default' });
+const modelMessage = computed(() => {
+  const s = modelStatusState.value;
+  if (s.kind === 'checking') return t('settings.modelsCheckingMsg');
+  if (s.kind === 'offline') return t('settings.modelsOfflineMsg');
+  if (s.kind === 'verified') {
+    return (
+      t('settings.modelsVerifiedBase', { loaded: s.loadedCount, total: s.coreTotal }) +
+      (s.inMemCount > 0 ? t('settings.modelsVerifiedInMem', { count: s.inMemCount }) : '') +
+      (s.extCount > 0 ? t('settings.modelsVerifiedExt', { count: s.extCount }) : '')
+    );
+  }
+  return t('settings.modelsDefaultMsg', { count: LOCAL_MODEL_TOTALS.count });
+});
 const checkingModels = ref(false);
 const busyModelName = ref<string | null>(null);
 const batchModelBusy = ref(false);
@@ -171,25 +200,27 @@ const folderOnnxInputRef = ref<HTMLInputElement | null>(null);
 const pendingMountSlotName = ref<string | null>(null);
 
 const CORE_MODEL_NAME_SET = new Set(LOCAL_MODEL_SPECS.map((s) => s.name));
-const OPTIONAL_SLOT_TOOLTIP =
-  '该槽位为可选扩展槽位，默认无需装载；如需针对其他语种或方言挂载自训兼容 ONNX 模型，可点击「换模」启用。';
+const optionalSlotTooltip = computed(() => t('settings.optionalSlotTooltip'));
 
 async function checkLocalModels(): Promise<void> {
   if (staticWeb) return;
   checkingModels.value = true;
-  modelMessage.value = '正在核验本地 ONNX 引擎与模型状态…';
+  modelStatusState.value = { kind: 'checking' };
   try {
     const result = await fetchLocalModels();
     const coreModels = result.models.filter((m) => CORE_MODEL_NAME_SET.has(m.name));
     const loadedCount = coreModels.filter((m) => m.loaded).length;
     const inMemCount = coreModels.filter((m) => m.in_memory).length;
     const extCount = result.models.filter((m) => m.source === 'external').length;
-    modelMessage.value =
-      `ONNX Runtime 已核验 · 核心已装载 ${loadedCount}/${coreModels.length}` +
-      (inMemCount > 0 ? `（${inMemCount} 项驻留内存）` : '') +
-      (extCount > 0 ? ` · 外置 ${extCount} 项` : '');
+    modelStatusState.value = {
+      kind: 'verified',
+      loadedCount,
+      coreTotal: coreModels.length,
+      inMemCount,
+      extCount,
+    };
   } catch {
-    modelMessage.value = '本地引擎离线 · 当前展示内置 ONNX 规格清单';
+    modelStatusState.value = { kind: 'offline' };
   } finally {
     checkingModels.value = false;
   }
@@ -198,22 +229,27 @@ async function checkLocalModels(): Promise<void> {
 async function toggleModelHotPlug(model: { name: string; loaded: boolean; available: boolean | null }): Promise<void> {
   if (busyModelName.value || batchModelBusy.value) return;
   if (!localModelsSummary.value.online) {
-    store.pushToast('请先启动本地推理引擎后再装载或卸载模型', 'warning', 2600);
+    store.pushToast(t('settings.toastEngineRequiredToggle'), 'warning', 2600);
     return;
   }
   busyModelName.value = model.name;
   try {
     if (model.loaded) {
       await unloadLocalModel(model.name);
-      store.pushToast(`已卸载 ${model.name} 并释放内存会话`, 'info', 2200);
+      store.pushToast(t('settings.toastModelUnloaded', { name: model.name }), 'info', 2200);
     } else {
       const updated = await loadLocalModel(model.name, 'cpu');
-      const msNote = updated.load_ms != null ? `（${updated.load_ms} ms）` : '';
-      store.pushToast(`已装载 ${model.name}${msNote}`, 'success', 2200);
+      store.pushToast(
+        updated.load_ms != null
+          ? t('settings.toastModelLoadedMs', { name: model.name, ms: updated.load_ms })
+          : t('settings.toastModelLoaded', { name: model.name }),
+        'success',
+        2200,
+      );
     }
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : `切换 ${model.name} 状态失败`, 'danger', 3400);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastModelToggleFailed', { name: model.name }), 'danger', 3400);
   } finally {
     busyModelName.value = null;
   }
@@ -237,13 +273,13 @@ async function onLoadAllModels(): Promise<void> {
       }
     }
     if (errCount > 0) {
-      store.pushToast(`批量装载完成，其中 ${errCount} 项失败：${errHint}`, 'warning', 3800);
+      store.pushToast(t('settings.toastBatchLoadPartial', { count: errCount, hint: errHint }), 'warning', 3800);
     } else {
-      store.pushToast(`已将全部 ${targets.length} 项核心 ONNX 模型装载入内存`, 'success', 2400);
+      store.pushToast(t('settings.toastBatchLoadDone', { count: targets.length }), 'success', 2400);
     }
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : '批量装载失败', 'danger', 3200);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastBatchLoadFailed'), 'danger', 3200);
   } finally {
     batchModelBusy.value = false;
   }
@@ -254,10 +290,10 @@ async function onUnloadAllModels(): Promise<void> {
   batchModelBusy.value = true;
   try {
     await unloadAllLocalModels();
-    store.pushToast('已卸载全部本地模型并释放推理会话内存', 'info', 2400);
+    store.pushToast(t('settings.toastBatchUnloadDone'), 'info', 2400);
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : '批量卸载失败', 'danger', 3200);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastBatchUnloadFailed'), 'danger', 3200);
   } finally {
     batchModelBusy.value = false;
   }
@@ -265,7 +301,7 @@ async function onUnloadAllModels(): Promise<void> {
 
 function triggerSingleModelMount(slotName: string): void {
   if (!localModelsSummary.value.online) {
-    store.pushToast('请先启动本地推理引擎后再装载外部模型', 'warning', 2600);
+    store.pushToast(t('settings.toastEngineRequiredMount'), 'warning', 2600);
     return;
   }
   pendingMountSlotName.value = slotName;
@@ -282,10 +318,10 @@ async function onSingleOnnxPicked(e: Event): Promise<void> {
   busyModelName.value = slotName;
   try {
     const updated = await mountExternalOnnxBinary(file, slotName);
-    store.pushToast(`已为 ${slotName} 装载外置模型「${updated.external_label ?? file.name}」`, 'success', 3200);
+    store.pushToast(t('settings.toastExternalMounted', { slot: slotName, label: updated.external_label ?? file.name }), 'success', 3200);
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : '装载外置 ONNX 模型失败', 'danger', 4500);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastExternalMountFailed'), 'danger', 4500);
   } finally {
     busyModelName.value = null;
   }
@@ -294,7 +330,7 @@ async function onSingleOnnxPicked(e: Event): Promise<void> {
 async function onMountExternalFolderByPath(): Promise<void> {
   const dir = externalFolderInput.value.trim();
   if (!dir) {
-    store.pushToast('请先输入包含 .onnx 模型的本地文件夹路径', 'warning', 2400);
+    store.pushToast(t('settings.toastEnterFolderPath'), 'warning', 2400);
     return;
   }
   mountingFolder.value = true;
@@ -304,17 +340,19 @@ async function onMountExternalFolderByPath(): Promise<void> {
     const nSkip = res.unmatched?.length ?? 0;
     if (nOk > 0) {
       store.pushToast(
-        `已从目录装载 ${nOk} 个外部 ONNX 模型` + (nSkip > 0 ? `（另有 ${nSkip} 个未匹配文件已跳过）` : ''),
+        nSkip > 0
+          ? t('settings.toastFolderMountedWithSkip', { count: nOk, skipped: nSkip })
+          : t('settings.toastFolderMounted', { count: nOk }),
         'success',
         3600,
       );
     } else {
-      const reason = res.unmatched?.[0]?.reason ?? '未发现符合槽位契约的 .onnx 文件';
-      store.pushToast(`未挂载任何模型：${reason}`, 'warning', 4200);
+      const reason = res.unmatched?.[0]?.reason ?? t('settings.toastFolderNoMatchReason');
+      store.pushToast(t('settings.toastFolderNoMatch', { reason }), 'warning', 4200);
     }
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : '扫描外部文件夹失败', 'danger', 4000);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastFolderScanFailed'), 'danger', 4000);
   } finally {
     mountingFolder.value = false;
   }
@@ -326,7 +364,7 @@ async function onBrowserFolderPicked(e: Event): Promise<void> {
   input.value = '';
   const onnxFiles = allFiles.filter((f) => f.name.toLowerCase().endsWith('.onnx'));
   if (!onnxFiles.length) {
-    store.pushToast('所选文件夹中未找到 .onnx 模型文件', 'warning', 2800);
+    store.pushToast(t('settings.toastNoOnnxInFolder'), 'warning', 2800);
     return;
   }
   mountingFolder.value = true;
@@ -338,17 +376,19 @@ async function onBrowserFolderPicked(e: Event): Promise<void> {
         await mountExternalOnnxBinary(file);
         mounted += 1;
       } catch (err) {
-        failed.push(`${file.name}: ${err instanceof Error ? err.message : '契约不匹配'}`);
+        failed.push(`${file.name}: ${err instanceof Error ? err.message : t('settings.toastContractMismatch')}`);
       }
     }
     if (mounted > 0) {
       store.pushToast(
-        `已从文件夹自动匹配装载 ${mounted} 个 ONNX 模型` + (failed.length ? `（${failed.length} 个未匹配）` : ''),
+        failed.length
+          ? t('settings.toastBrowserFolderMountedWithFail', { count: mounted, failed: failed.length })
+          : t('settings.toastBrowserFolderMounted', { count: mounted }),
         'success',
         3800,
       );
     } else {
-      store.pushToast(`未匹配到兼容的槽位：${failed[0] ?? ''}`, 'warning', 4500);
+      store.pushToast(t('settings.toastBrowserFolderNoMatch', { detail: failed[0] ?? '' }), 'warning', 4500);
     }
     await checkLocalModels();
   } finally {
@@ -361,10 +401,10 @@ async function onResetSingleModel(name: string): Promise<void> {
   busyModelName.value = name;
   try {
     await resetLocalModel(name);
-    store.pushToast(`已将 ${name} 恢复为随包内置 ONNX 权重`, 'info', 2400);
+    store.pushToast(t('settings.toastModelReset', { name }), 'info', 2400);
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : `恢复 ${name} 失败`, 'danger', 3200);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastModelResetFailed', { name }), 'danger', 3200);
   } finally {
     busyModelName.value = null;
   }
@@ -375,10 +415,10 @@ async function onResetAllModels(): Promise<void> {
   batchModelBusy.value = true;
   try {
     await resetAllLocalModels();
-    store.pushToast('已将全部模型槽位恢复为内置 ONNX 默认权重', 'info', 2600);
+    store.pushToast(t('settings.toastAllModelsReset'), 'info', 2600);
     await checkLocalModels();
   } catch (err) {
-    store.pushToast(err instanceof Error ? err.message : '恢复默认模型失败', 'danger', 3200);
+    store.pushToast(err instanceof Error ? err.message : t('settings.toastAllModelsResetFailed'), 'danger', 3200);
   } finally {
     batchModelBusy.value = false;
   }
@@ -424,9 +464,9 @@ const mergedModelCards = computed(() => {
       dtypeLabel: live?.dtype_detail ?? spec.precision,
       loadMs: live?.load_ms ?? null,
       optionalFallbackHint: isMergedOptional
-        ? (live?.optional_fallback_hint ?? '可选扩展槽位（默认免装载）；支持点击「换模」挂载兼容 ONNX 权重。')
+        ? (live?.optional_fallback_hint ?? t('settings.optionalSlotFallback'))
         : (live?.optional_fallback_hint ?? ''),
-      cardTooltip: isMergedOptional ? OPTIONAL_SLOT_TOOLTIP : '',
+      cardTooltip: isMergedOptional ? optionalSlotTooltip.value : '',
       contractSummary: live?.contract_summary ?? '',
     };
   });
@@ -482,12 +522,12 @@ function onSaveCurrentLookPreset(): void {
 function summarizeSavedLook(look: SavedLookPreset): string {
   const skinLabel = getSkin(look.appearance.surfaceStyle)?.shortName ?? look.appearance.surfaceStyle;
   const palLabel = paletteShortName(look.appearance.paletteId);
-  const navLabel = look.layout.navPlacement === 'top' ? '顶栏导航' : '左侧导航';
+  const navLabel = look.layout.navPlacement === 'top' ? t('settings.savedLookNavTop') : t('settings.savedLookNavLeft');
   const sizePx = look.appearance.fonts?.fontSizePx ?? 12;
   return `${skinLabel} · ${palLabel} · ${navLabel} · ${sizePx}px`;
 }
 
-const CURATED_LOOK_PRESETS: ReadonlyArray<{
+const curatedLookPresets = computed<ReadonlyArray<{
   id: string;
   label: string;
   desc: string;
@@ -498,11 +538,11 @@ const CURATED_LOOK_PRESETS: ReadonlyArray<{
   glassAlpha: number;
   cardAlpha: number;
   glassBlur: number;
-}> = [
+}>>(() => [
   {
     id: 'paper-light',
-    label: '宣纸拟态 · 日间',
-    desc: '轻新拟态 + 折光纸幕 + 标准极昼',
+    label: t('settings.curated.paperLight.label'),
+    desc: t('settings.curated.paperLight.desc'),
     themeMode: 'light',
     surfaceStyle: 'neumorphism',
     paletteId: 'codex',
@@ -513,8 +553,8 @@ const CURATED_LOOK_PRESETS: ReadonlyArray<{
   },
   {
     id: 'crystal-glass',
-    label: '清透玻璃 · 日间',
-    desc: '液态磨砂 + 潮汐海岸 + 青瓷石板',
+    label: t('settings.curated.crystalGlass.label'),
+    desc: t('settings.curated.crystalGlass.desc'),
     themeMode: 'light',
     surfaceStyle: 'glass',
     paletteId: 'material',
@@ -525,8 +565,8 @@ const CURATED_LOOK_PRESETS: ReadonlyArray<{
   },
   {
     id: 'pure-instrument',
-    label: '纯黑仪器 · 夜间',
-    desc: '极简仪器 + 极简黑白 + 纯网格底面',
+    label: t('settings.curated.pureInstrument.label'),
+    desc: t('settings.curated.pureInstrument.desc'),
     themeMode: 'dark',
     surfaceStyle: 'minimal',
     paletteId: 'vercel',
@@ -537,8 +577,8 @@ const CURATED_LOOK_PRESETS: ReadonlyArray<{
   },
   {
     id: 'midnight-glass',
-    label: '深邃夜幕 · 夜间',
-    desc: '液态磨砂 + 折光纸幕 + 深海夜鸦',
+    label: t('settings.curated.midnightGlass.label'),
+    desc: t('settings.curated.midnightGlass.desc'),
     themeMode: 'dark',
     surfaceStyle: 'glass',
     paletteId: 'night-owl',
@@ -547,9 +587,9 @@ const CURATED_LOOK_PRESETS: ReadonlyArray<{
     cardAlpha: 32,
     glassBlur: 10,
   },
-];
+]);
 
-function applyCuratedLookPreset(preset: (typeof CURATED_LOOK_PRESETS)[number]): void {
+function applyCuratedLookPreset(preset: (typeof curatedLookPresets.value)[number]): void {
   store.setStyleColorMode('current');
   store.setThemeMode(preset.themeMode);
   store.setSurfaceStyle(preset.surfaceStyle);
@@ -576,48 +616,69 @@ async function uploadAppearanceImage(event: Event, kind: 'background' | 'icon'):
     if (kind === 'background') await addWorkspaceBackground(file);
     else await uploadWorkspaceIcon(file);
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '图片保存失败。', 'danger');
+    store.pushToast(error instanceof Error ? error.message : t('settings.imageSaveFailed'), 'danger');
   } finally {
     pending.value = false;
   }
 }
 
-const chineseFontOptions: SelectOption[] = CHINESE_FONTS.map((f) => ({
-  value: f.id,
-  label: f.label,
-}));
+const chineseFontOptions = computed<SelectOption[]>(() =>
+  CHINESE_FONTS.map((f) => ({
+    value: f.id,
+    label: f.label,
+  })),
+);
 
-const latinFontOptions: SelectOption[] = LATIN_FONTS.map((f) => ({
-  value: f.id,
-  label: f.label,
-}));
+const latinFontOptions = computed<SelectOption[]>(() =>
+  LATIN_FONTS.map((f) => ({
+    value: f.id,
+    label: f.label,
+  })),
+);
 
-const FONT_SIZE_PRESETS = [
-  { label: '紧凑 11', value: 11 },
-  { label: '标准 12', value: 12 },
-  { label: '舒适 13.5', value: 13.5 },
-  { label: '大字 15', value: 15 },
-] as const;
+const fontSizePresets = computed(() => [
+  { label: t('topbar.fontSizePresetCompact'), value: 11 },
+  { label: t('topbar.fontSizePresetStandard'), value: 12 },
+  { label: t('topbar.fontSizePresetComfort'), value: 13.5 },
+  { label: t('topbar.fontSizePresetLarge'), value: 15 },
+] as const);
 
 const fontSizeFill = computed(() => {
   const pct = ((store.interfaceFonts.value.fontSizePx - 11) / 5) * 100;
   return `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
 });
 
-const waveformModeOptions: SelectOption[] = [
-  { value: 'theme', label: '跟随当前主题强调色' },
-  { value: 'blue', label: '经典语音学蓝 (#2463eb)' },
-  { value: 'custom', label: '自定义十六进制色' },
-];
+const waveformModeOptions = computed<SelectOption[]>(() => [
+  { value: 'theme', label: t('settings.waveformModeTheme') },
+  { value: 'blue', label: t('settings.waveformModeBlue') },
+  { value: 'custom', label: t('settings.waveformModeCustom') },
+]);
 
-const tabs: ReadonlyArray<{ id: SettingViewTabId; artKey?: string; icon?: string; name: string }> = [
-  { id: 'appearance', artKey: 'appearance', name: '外观与排版' },
-  { id: 'layout', artKey: 'layout', name: '布局与分栏' },
-  { id: 'engine', artKey: 'engine', name: '声学引擎与模型' },
-  ...(isPortableRuntime ? [{ id: 'storage' as const, artKey: 'storage', name: '存储与缓存' }] : []),
-  { id: 'shortcuts', artKey: 'shortcuts', name: '快捷键' },
-  { id: 'credits', artKey: 'credits', name: '引用与致谢' },
-];
+const synthGainOptions = computed<SelectOption[]>(() => [
+  { value: 'peak', label: t('settings.synthGainPeak') },
+  { value: 'original', label: t('settings.synthGainOriginal') },
+]);
+
+const computeDeviceReadout = computed(() => {
+  if (staticWeb) return t('settings.computeDeviceWebTag');
+  if (localModelsSummary.value.online && localModelsSummary.value.adaptiveThreadsHeavy) {
+    const threads = localModelsSummary.value.adaptiveThreadsHeavy;
+    const workers = localModelsSummary.value.parallelChunkWorkers;
+    return workers && workers > 1
+      ? t('settings.computeDeviceThreadsWorkersTag', { threads, workers })
+      : t('settings.computeDeviceThreadsTag', { threads });
+  }
+  return t('settings.computeDeviceDefaultTag');
+});
+
+const tabs = computed<ReadonlyArray<{ id: SettingViewTabId; artKey?: string; icon?: string; name: string }>>(() => [
+  { id: 'appearance', artKey: 'appearance', name: t('settings.tab.appearance') },
+  { id: 'layout', artKey: 'layout', name: t('settings.tab.layout') },
+  { id: 'engine', artKey: 'engine', name: t('settings.tab.engine') },
+  ...(isPortableRuntime ? [{ id: 'storage' as const, artKey: 'storage', name: t('settings.tab.storage') }] : []),
+  { id: 'shortcuts', artKey: 'shortcuts', name: t('settings.tab.shortcuts') },
+  { id: 'credits', artKey: 'credits', name: t('settings.tab.credits') },
+]);
 
 const splitterGroups = computed(() => {
   const hasExplore = Boolean(exploreLabel);
@@ -692,7 +753,7 @@ function commitSplitterDefault(item: SplitterSpec): void {
     return;
   }
   splitterDrafts.value = { ...splitterDrafts.value, [item.storageKey]: String(res.value) };
-  store.pushToast(`已将「${item.label}」默认尺寸设为 ${res.value} ${item.unit}`, 'success', 1800);
+  store.pushToast(t('settings.splitterSavedToast', { label: item.label, val: res.value, unit: item.unit }), 'success', 1800);
 }
 
 function resetSplitterGroup(items: readonly SplitterSpec[], title: string): void {
@@ -704,11 +765,11 @@ const updateSourceSelectModel = computed<UpdateSourceMode>({
   get: () => updateSourceMode.value,
   set: (mode) => setUpdateSourceMode(mode, false),
 });
-const updateSourceOptions: SelectOption[] = [
-  { value: 'auto', label: '自动检测 IP（国内官方服务器 / 海外 GitHub）' },
-  { value: 'server', label: '官方服务器（国内推荐 · phonetictoolbox.com）' },
-  { value: 'github', label: 'GitHub Releases（海外 / 代理）' },
-];
+const updateSourceOptions = computed<SelectOption[]>(() => [
+  { value: 'auto', label: t('settings.updateSourceAuto') },
+  { value: 'server', label: t('settings.updateSourceServer') },
+  { value: 'github', label: t('settings.updateSourceGithub') },
+]);
 
 const activeSpeaker = computed(
   () => store.project.value.voices[store.activeVoiceId.value]?.speaker ?? 'JD2',
@@ -720,7 +781,7 @@ function ensureJd2Speaker(): void {
   if (activeSpeaker.value !== 'JD2') {
     store.executeCommand({
       type: 'project.set_speaker',
-      label: '统一解剖几何为 JD2',
+      label: t('settings.switchBackJd2Cmd'),
       payload: { speaker: 'JD2' },
     });
   }
@@ -741,7 +802,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 <template>
   <div class="settings-view">
     <aside class="set-nav">
-      <h2 class="settings-title">设置中心</h2>
+      <h2 class="settings-title">{{ t('settings.title') }}</h2>
       <button
         type="button"
         class="btn primary"
@@ -749,7 +810,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         @click="store.closeOverlay()"
       >
         <IconSvg name="arrow-left" :size="13" />
-        <span>返回工作台 (Esc)</span>
+        <span>{{ t('settings.backToWorkbench') }}</span>
       </button>
       <button
         v-for="tab in tabs"
@@ -775,10 +836,10 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         >
           <span style="display: inline-flex; align-items: center; gap: 8px">
             <IconSvg name="bell" :size="14" />
-            <span>公告通知</span>
+            <span>{{ t('topbar.announcements') }}</span>
           </span>
           <span v-if="unreadAnnouncementCount > 0" class="mono" style="font-size: 0.76rem">
-            {{ unreadAnnouncementCount }} 未读
+            {{ t('settings.unreadBadge', { count: unreadAnnouncementCount }) }}
           </span>
         </button>
         <button
@@ -791,7 +852,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
           <span style="display: inline-flex; align-items: center; gap: 8px">
             <IconSvg v-if="hasUpdate" name="sparkles" :size="14" />
             <NavArtwork v-else item="check-updates" toolbar theme-tint />
-            <span>{{ hasUpdate && latestRelease ? `发现新版本 v${latestRelease.version}` : '检查更新' }}</span>
+            <span>{{ hasUpdate && latestRelease ? t('settings.newVersionFound', { version: latestRelease.version }) : t('settings.checkUpdates') }}</span>
           </span>
           <span class="mono muted" style="font-size: 0.78rem">v{{ APP_VERSION }}</span>
         </button>
@@ -805,7 +866,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         >
           <span style="display: inline-flex; align-items: center; gap: 8px">
             <NavArtwork item="github" toolbar theme-tint />
-            <span>开源仓库</span>
+            <span>{{ t('settings.openSourceRepo') }}</span>
           </span>
           <span class="mono muted" style="font-size: 0.76rem">GitHub</span>
         </a>
@@ -813,31 +874,45 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
     </aside>
 
     <section ref="setContentRef" class="set-content">
-      <h2 class="section-heading">{{ tabs.find((t) => t.id === activeTab)?.name }}</h2>
+      <h2 class="section-heading">{{ tabs.find((tab) => tab.id === activeTab)?.name }}</h2>
 
       <!-- 1. APPEARANCE & TYPOGRAPHY -->
       <div v-if="activeTab === 'appearance'" class="set-full-pane appearance-pane">
         <div class="appearance-column">
           <div class="panel">
             <div class="p-head">
-              <span>表面风格与字体排印</span>
+              <span>{{ t('settings.panelSurfaceTitle') }}</span>
               <div style="display: flex; align-items: center; gap: 6px">
-                <button type="button" class="btn xs" title="将表面风格、色板、背景与字体恢复为默认设置" @click="store.resetAppearance()">
+                <button type="button" class="btn xs" :title="t('settings.resetAppearanceTitle')" @click="store.resetAppearance()">
                   <IconSvg name="refresh" :size="11" />
-                  <span>恢复默认</span>
+                  <span>{{ t('common.restoreDefault') }}</span>
                 </button>
                 <button type="button" class="btn xs" @click="store.styleLabOpen.value = true">
                   <IconSvg name="sliders" :size="11" />
-                  <span>打开风格实验室</span>
+                  <span>{{ t('settings.openStyleLab') }}</span>
                 </button>
               </div>
             </div>
             <div class="p-body appearance-panel-body">
+              <div class="setting-row">
+                <div>
+                  <div class="setting-k">{{ t('lang.settingLabel') }}</div>
+                  <div class="setting-desc">{{ t('lang.settingDesc') }}</div>
+                </div>
+                <CustomSelect
+                  :model-value="currentLocale"
+                  :options="localeOptions"
+                  size="sm"
+                  style="width: 190px"
+                  :aria-label="t('lang.settingLabel')"
+                  @update:model-value="onSelectLocale"
+                />
+              </div>
               <div class="curated-looks-bar">
-                <span class="curated-looks-lbl">一键搭配</span>
+                <span class="curated-looks-lbl">{{ t('settings.curatedLooksLabel') }}</span>
                 <div class="curated-looks-pills">
                   <button
-                    v-for="preset in CURATED_LOOK_PRESETS"
+                    v-for="preset in curatedLookPresets"
                     :key="preset.id"
                     type="button"
                     class="btn xs"
@@ -857,10 +932,10 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div class="saved-looks-panel">
                 <div class="saved-looks-head">
                   <div class="saved-looks-title-wrap">
-                    <strong>我的默认搭配</strong>
-                    <span class="muted">日间与夜间各可存 {{ MAX_SAVED_LOOKS_PER_MODE }} 份（含布局、字号、配色与背景），标星项在切换明暗时自动生效</span>
+                    <strong>{{ t('settings.savedLooksTitle') }}</strong>
+                    <span class="muted">{{ t('settings.savedLooksDesc', { max: MAX_SAVED_LOOKS_PER_MODE }) }}</span>
                   </div>
-                  <div class="seg control-seg sm" role="tablist" aria-label="个人搭配时段">
+                  <div class="seg control-seg sm" role="tablist" :aria-label="t('settings.savedLooksTabAria')">
                     <button
                       type="button"
                       role="tab"
@@ -868,7 +943,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       :class="{ active: savedLookModeTab === 'light' }"
                       @click="savedLookModeTab = 'light'"
                     >
-                      日间 ({{ store.savedLooks.value.light.length }}/{{ MAX_SAVED_LOOKS_PER_MODE }})
+                      {{ t('settings.savedLooksDayCount', { count: store.savedLooks.value.light.length, max: MAX_SAVED_LOOKS_PER_MODE }) }}
                     </button>
                     <button
                       type="button"
@@ -877,7 +952,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       :class="{ active: savedLookModeTab === 'dark' }"
                       @click="savedLookModeTab = 'dark'"
                     >
-                      夜间 ({{ store.savedLooks.value.dark.length }}/{{ MAX_SAVED_LOOKS_PER_MODE }})
+                      {{ t('settings.savedLooksNightCount', { count: store.savedLooks.value.dark.length, max: MAX_SAVED_LOOKS_PER_MODE }) }}
                     </button>
                   </div>
                 </div>
@@ -888,7 +963,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     type="text"
                     class="inp saved-look-inp"
                     maxlength="28"
-                    :placeholder="`输入${savedLookModeTab === 'dark' ? '夜间' : '日间'}搭配名称（留空自动命名）`"
+                    :placeholder="savedLookModeTab === 'dark' ? t('settings.savedLookPlaceholderNight') : t('settings.savedLookPlaceholderDay')"
                     @keydown.enter.prevent="onSaveCurrentLookPreset"
                   />
                   <button
@@ -898,7 +973,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     @click="onSaveCurrentLookPreset"
                   >
                     <IconSvg name="plus" :size="12" />
-                    <span>保存当前为{{ savedLookModeTab === 'dark' ? '夜间' : '日间' }}方案</span>
+                    <span>{{ savedLookModeTab === 'dark' ? t('settings.saveCurrentAsNight') : t('settings.saveCurrentAsDay') }}</span>
                   </button>
                 </div>
 
@@ -916,7 +991,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       <div class="saved-look-name-row">
                         <strong>{{ look.name }}</strong>
                         <span v-if="currentModeDefaultLookId === look.id" class="saved-look-badge">
-                          {{ savedLookModeTab === 'dark' ? '夜间默认' : '日间默认' }}
+                          {{ savedLookModeTab === 'dark' ? t('settings.savedLookNightDefaultBadge') : t('settings.savedLookDayDefaultBadge') }}
                         </span>
                       </div>
                       <span class="saved-look-meta muted">{{ summarizeSavedLook(look) }}</span>
@@ -928,30 +1003,30 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                         :class="{ primary: store.activeSavedLookId.value === look.id }"
                         @click="store.applySavedLook(savedLookModeTab, look.id, $event)"
                       >
-                        应用
+                        {{ t('common.apply') }}
                       </button>
                       <button
                         type="button"
                         class="btn xs"
-                        title="用当前最新布局、字号、配色与背景覆盖此方案"
+                        :title="t('settings.updateSavedLookTitle')"
                         @click="store.updateSavedLookFromCurrent(savedLookModeTab, look.id)"
                       >
-                        更新
+                        {{ t('common.update') }}
                       </button>
                       <button
                         type="button"
                         class="btn xs"
                         :class="{ active: currentModeDefaultLookId === look.id }"
-                        :title="currentModeDefaultLookId === look.id ? '点击取消默认' : '设为该时段切换明暗时的默认搭配'"
+                        :title="currentModeDefaultLookId === look.id ? t('settings.cancelDefaultTitle') : t('settings.setModeDefaultTitle')"
                         @click="store.toggleDefaultSavedLook(savedLookModeTab, look.id)"
                       >
                         <IconSvg name="sparkles" :size="11" />
-                        <span>{{ currentModeDefaultLookId === look.id ? '默认中' : '设为默认' }}</span>
+                        <span>{{ currentModeDefaultLookId === look.id ? t('settings.defaultActive') : t('settings.setAsDefault') }}</span>
                       </button>
                       <button
                         type="button"
                         class="btn xs icon-only"
-                        title="删除该搭配"
+                        :title="t('topbar.deleteLookTitle')"
                         @click="store.deleteSavedLook(savedLookModeTab, look.id)"
                       >
                         <IconSvg name="trash" :size="11" />
@@ -960,27 +1035,31 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   </div>
                 </div>
                 <p v-else class="saved-look-empty muted">
-                  尚未保存{{ savedLookModeTab === 'dark' ? '夜间' : '日间' }}个人搭配。调好喜欢的配色、背景、字体与导航布局后点击上方按钮即可保存，最多保存 {{ MAX_SAVED_LOOKS_PER_MODE }} 份。
+                  {{
+                    savedLookModeTab === 'dark'
+                      ? t('settings.savedLooksEmptyNight', { max: MAX_SAVED_LOOKS_PER_MODE })
+                      : t('settings.savedLooksEmptyDay', { max: MAX_SAVED_LOOKS_PER_MODE })
+                  }}
                 </p>
               </div>
 
               <div class="style-color-mode">
-                <span>切换风格时</span>
-                <div class="seg control-seg sm" role="group" aria-label="切换风格时的配色">
+                <span>{{ t('settings.whenSwitchingStyle') }}</span>
+                <div class="seg control-seg sm" role="group" :aria-label="t('settings.styleColorAria')">
                   <button
                     type="button"
                     :class="{ active: store.styleColorMode.value === 'current' }"
                     :aria-pressed="store.styleColorMode.value === 'current'"
-                    title="保留当前色板、背景和材质参数"
+                    :title="t('settings.styleColorCurrentDesc')"
                     @click="store.setStyleColorMode('current')"
-                  >当前配色</button>
+                  >{{ t('topbar.styleColorCurrent') }}</button>
                   <button
                     type="button"
                     :class="{ active: store.styleColorMode.value === 'original' }"
                     :aria-pressed="store.styleColorMode.value === 'original'"
-                    title="点选风格时恢复其配色、默认背景和材质参数"
+                    :title="t('settings.styleColorOriginalDesc')"
                     @click="store.setStyleColorMode('original')"
-                  >原始配色</button>
+                  >{{ t('topbar.styleColorOriginal') }}</button>
                 </div>
               </div>
               <div class="style-cards">
@@ -1013,14 +1092,14 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 
               <!-- Upgraded Font Selectors & Global Font Size Slider (T-34, T-35) -->
               <fieldset class="interface-fonts">
-                <legend>界面字体与全局字号</legend>
+                <legend>{{ t('settings.fontsLegend') }}</legend>
                 <div class="font-select-grid">
                   <div class="font-field">
-                    <span class="font-lbl">中文字体（7 款）</span>
+                    <span class="font-lbl">{{ t('settings.cjkFontLabel') }}</span>
                     <CustomSelect
                       size="sm"
                       style="width: 100%"
-                      aria-label="中文字体"
+                      :aria-label="t('topbar.cjkFont')"
                       :min-menu-width="230"
                       :model-value="store.interfaceFonts.value.chinese"
                       :options="chineseFontOptions"
@@ -1028,11 +1107,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     />
                   </div>
                   <div class="font-field">
-                    <span class="font-lbl">西文字体（7 款）</span>
+                    <span class="font-lbl">{{ t('settings.latinFontLabel') }}</span>
                     <CustomSelect
                       size="sm"
                       style="width: 100%"
-                      aria-label="西文字体"
+                      :aria-label="t('settings.latinFontLabel')"
                       :min-menu-width="230"
                       :disabled="store.interfaceFonts.value.unified"
                       :model-value="store.interfaceFonts.value.latin"
@@ -1042,7 +1121,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   </div>
                   <div class="font-field font-size-field">
                     <div class="font-size-top">
-                      <span class="font-lbl">界面基准字号（11px – 16px）</span>
+                      <span class="font-lbl">{{ t('settings.baseFontSizeLabel') }}</span>
                       <span class="mono font-size-badge">{{ store.interfaceFonts.value.fontSizePx }} px</span>
                     </div>
                     <div class="font-size-bar">
@@ -1053,12 +1132,12 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                         step="0.5"
                         :value="store.interfaceFonts.value.fontSizePx"
                         :style="{ flex: '1', '--fill': fontSizeFill }"
-                        aria-label="界面基准字号"
+                        :aria-label="t('settings.baseFontSizeAria')"
                         @input="store.setInterfaceFonts({ fontSizePx: Number(($event.target as HTMLInputElement).value) })"
                       />
                       <div class="seg">
                         <button
-                          v-for="preset in FONT_SIZE_PRESETS"
+                          v-for="preset in fontSizePresets"
                           :key="preset.value"
                           type="button"
                           :class="{ active: store.interfaceFonts.value.fontSizePx === preset.value }"
@@ -1078,11 +1157,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       :checked="store.interfaceFonts.value.unified"
                       @change="store.setInterfaceFonts({ unified: ($event.target as HTMLInputElement).checked })"
                     />
-                    <span>中西文共用所选中文字体栈</span>
+                    <span>{{ t('settings.unifiedFontCheckbox') }}</span>
                   </label>
                   <span class="font-specimen">
-                    <span>北风与太阳</span> · <span>国际音标与声道动力学</span>
-                    <span class="ipa">[pəi˨˩˦ fəŋ˥˥]</span>
+                    <span>{{ t('specimen.fontPreviewLead') }}</span> · <span>{{ t('specimen.fontPreviewSub') }}</span>
+                    <span class="ipa">{{ t('specimen.fontPreviewIpa') }}</span>
                   </span>
                 </div>
               </fieldset>
@@ -1090,15 +1169,15 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
           </div>
 
           <div class="panel">
-            <div class="p-head"><span>声道解剖视口着色</span></div>
+            <div class="p-head"><span>{{ t('settings.anatomyPanelTitle') }}</span></div>
             <div class="p-body set-section-body" style="display: flex; flex-direction: column; gap: 10px">
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">解剖模型配色方案</div>
-                  <div class="setting-desc">同步作用于全站 2D 矢状面与 3D 空间声道视口</div>
+                  <div class="setting-k">{{ t('settings.anatomyPaletteLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.anatomyPaletteDesc') }}</div>
                 </div>
                 <CustomSelect
-                  aria-label="解剖模型配色"
+                  :aria-label="t('settings.anatomyPaletteAria')"
                   size="sm"
                   style="width: 210px"
                   :model-value="store.anatomyAppearance.value.palette"
@@ -1107,8 +1186,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 />
               </div>
               <div class="knob-grid">
-                <CompactSlider label="二维头部组织不透明度" :model-value="store.anatomyAppearance.value.head2d" :min="0" :max="100" :step="1" :decimals="0" unit="%" :default-value="DEFAULT_ANATOMY_APPEARANCE.head2d" @update:model-value="(head2d) => store.setAnatomyAppearance({ head2d })" />
-                <CompactSlider label="三维头部组织不透明度" :model-value="store.anatomyAppearance.value.head3d" :min="0" :max="100" :step="1" :decimals="0" unit="%" :default-value="DEFAULT_ANATOMY_APPEARANCE.head3d" @update:model-value="(head3d) => store.setAnatomyAppearance({ head3d })" />
+                <CompactSlider :label="t('settings.anatomyHead2d')" :model-value="store.anatomyAppearance.value.head2d" :min="0" :max="100" :step="1" :decimals="0" unit="%" :default-value="DEFAULT_ANATOMY_APPEARANCE.head2d" @update:model-value="(head2d) => store.setAnatomyAppearance({ head2d })" />
+                <CompactSlider :label="t('settings.anatomyHead3d')" :model-value="store.anatomyAppearance.value.head3d" :min="0" :max="100" :step="1" :decimals="0" unit="%" :default-value="DEFAULT_ANATOMY_APPEARANCE.head3d" @update:model-value="(head3d) => store.setAnatomyAppearance({ head3d })" />
               </div>
             </div>
           </div>
@@ -1116,18 +1195,18 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         <div class="appearance-column">
           <div class="panel">
             <div class="p-head">
-              <span>工作区背景与材质</span>
-              <span v-if="isMinimalSkin" class="muted" style="font-size: 0.833333rem">极简仪器采用纯网格底面</span>
+              <span>{{ t('settings.backdropPanelTitle') }}</span>
+              <span v-if="isMinimalSkin" class="muted" style="font-size: 0.833333rem">{{ t('topbar.backdropMinimalNote') }}</span>
             </div>
             <div class="p-body appearance-panel-body">
               <div class="material-settings">
                 <div class="material-field">
                   <div class="material-caption">
-                    <div class="setting-k">工作区背景</div>
-                    <div class="setting-desc">优先推荐低干扰静谧底纹，写真壁纸会自动叠加主题柔雾融合层</div>
+                    <div class="setting-k">{{ t('settings.backdropLabel') }}</div>
+                    <div class="setting-desc">{{ t('settings.backdropDesc') }}</div>
                   </div>
-                  <div class="material-group-label">静谧底纹（推荐）</div>
-                  <div class="material-picker" role="group" aria-label="静谧底纹">
+                  <div class="material-group-label">{{ t('settings.backdropAmbientRec') }}</div>
+                  <div class="material-picker" role="group" :aria-label="t('topbar.backdropAmbient')">
                     <button
                       v-for="b in ambientBackdrops"
                       :key="b.id"
@@ -1144,8 +1223,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       ></span>{{ b.label }}
                     </button>
                   </div>
-                  <div class="material-group-label">柔雾壁纸与自定义图片</div>
-                  <div class="material-picker" role="group" aria-label="柔雾壁纸与自定义图片">
+                  <div class="material-group-label">{{ t('settings.backdropPhotoCustom') }}</div>
+                  <div class="material-picker" role="group" :aria-label="t('settings.backdropPhotoCustom')">
                     <button
                       v-for="b in photoBackdrops"
                       :key="b.id"
@@ -1174,50 +1253,50 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       <span class="background-name">{{ image.name }}</span>
                     </button>
                     <button type="button" class="background-upload" :disabled="savingBackground" @click="backgroundInput?.click()">
-                      {{ savingBackground ? '正在保存…' : '上传背景图' }}
+                      {{ savingBackground ? t('settings.savingImage') : t('settings.uploadBackdrop') }}
                     </button>
-                    <input ref="backgroundInput" type="file" accept="image/*" aria-label="选择背景图" hidden @change="uploadAppearanceImage($event, 'background')" />
+                    <input ref="backgroundInput" type="file" accept="image/*" :aria-label="t('settings.pickBackdropAria')" hidden @change="uploadAppearanceImage($event, 'background')" />
                   </div>
                 </div>
 
                 <div class="material-field">
                   <div class="material-caption">
-                    <div class="setting-k">应用图标</div>
-                    <div class="setting-desc">窗口左上角和浏览器标签页</div>
+                    <div class="setting-k">{{ t('settings.appIconLabel') }}</div>
+                    <div class="setting-desc">{{ t('settings.appIconDesc') }}</div>
                   </div>
-                  <div class="material-controls" role="group" aria-label="应用图标">
-                    <img class="application-icon-preview" :src="workspaceIconUrl" alt="当前应用图标" />
+                  <div class="material-controls" role="group" :aria-label="t('settings.appIconLabel')">
+                    <img class="application-icon-preview" :src="workspaceIconUrl" :alt="t('settings.appIconAlt')" />
                     <button type="button" class="btn xs" :disabled="savingIcon" @click="iconInput?.click()">
-                      {{ savingIcon ? '正在保存…' : '上传图标' }}
+                      {{ savingIcon ? t('settings.savingImage') : t('settings.uploadIcon') }}
                     </button>
                     <button v-if="savedWorkspaceIcon" type="button" class="btn xs" @click="setCustomWorkspaceIconEnabled(!activeWorkspaceIcon)">
-                      {{ activeWorkspaceIcon ? '使用默认图标' : '使用已上传图标' }}
+                      {{ activeWorkspaceIcon ? t('settings.useDefaultIcon') : t('settings.useUploadedIcon') }}
                     </button>
                     <button type="button" class="btn xs" @click="openStartupSplashPreview()">
-                      预览启动界面
+                      {{ t('settings.previewSplash') }}
                     </button>
-                    <input ref="iconInput" type="file" accept="image/*,.ico" aria-label="选择图标图片" hidden @change="uploadAppearanceImage($event, 'icon')" />
+                    <input ref="iconInput" type="file" accept="image/*,.ico" :aria-label="t('settings.pickIconAria')" hidden @change="uploadAppearanceImage($event, 'icon')" />
                   </div>
                 </div>
 
                 <div class="material-field material-colors">
                   <div class="material-caption">
-                    <div class="setting-k">材质配色</div>
-                    <div class="setting-desc">三通道叠印光色</div>
+                    <div class="setting-k">{{ t('settings.materialColorsLabel') }}</div>
+                    <div class="setting-desc">{{ t('settings.materialColorsDesc') }}</div>
                   </div>
                   <div class="material-controls">
-                    <div class="material-swatches" role="group" aria-label="材质颜色">
+                    <div class="material-swatches" role="group" :aria-label="t('settings.materialColorsAria')">
                       <input
                         v-for="idx in ([0, 1, 2] as const)"
                         :key="idx"
                         type="color"
                         :value="store.backdropActiveColors.value[idx]"
-                        :aria-label="'光色 ' + (idx + 1)"
-                        :title="'光色 ' + (idx + 1)"
+                        :aria-label="t('settings.lightColorIndex', { idx: idx + 1 })"
+                        :title="t('settings.lightColorIndex', { idx: idx + 1 })"
                         @input="updateBackdropColor(idx, ($event.target as HTMLInputElement).value)"
                       />
                     </div>
-                    <div class="material-schemes" role="group" aria-label="材质配色方案">
+                    <div class="material-schemes" role="group" :aria-label="t('settings.materialSchemesAria')">
                       <button
                         v-for="preset in BACKDROP_COLOR_PRESETS"
                         :key="preset.id"
@@ -1235,46 +1314,46 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               </div>
 
               <div class="background-treatment-heading">
-                <span>背景处理</span>
+                <span>{{ t('styleLab.bgTreatment') }}</span>
                 <button
                   type="button"
                   class="btn xs"
                   :class="{ active: store.backdropTreatmentAutomatic.value }"
                   :aria-pressed="store.backdropTreatmentAutomatic.value"
-                  title="恢复当前壁纸的模糊和饱和度默认值"
+                  :title="t('styleLab.bgTreatmentAutoTitle')"
                   @click="store.resetBackdropTreatment()"
-                >自动</button>
+                >{{ t('common.auto') }}</button>
               </div>
               <div class="knob-grid">
-                <CompactSlider label="背景遮罩" :model-value="store.backdropVeilPct.value" :min="0" :max="BACKDROP_VEIL_MAX_PCT" :step="2" :decimals="0" unit="%" @update:model-value="store.setBackdropVeil" />
-                <CompactSlider label="背景模糊" :model-value="store.backdropTreatment.value.blurPx" :min="0" :max="BACKDROP_BLUR_MAX_PX" :step="1" :decimals="0" unit="px" @update:model-value="store.setBackdropBlur" />
-                <CompactSlider label="背景色彩饱和度" :model-value="store.backdropTreatment.value.saturationPct" :min="20" :max="220" :step="1" :decimals="0" unit="%" @update:model-value="store.setBgSat" />
-                <CompactSlider label="叠色浓度" :model-value="store.bgCov.value" :min="0.4" :max="1.9" :step="0.05" :decimals="2" unit="×" :default-value="1.18" @update:model-value="store.setBgCov" />
-                <CompactSlider label="卡片与控件不透明度" :model-value="store.cardAlpha.value" :min="15" :max="100" :step="1" :decimals="0" unit="%" :default-value="64" @update:model-value="store.setCardAlpha" />
-                <CompactSlider label="面板底色不透明度" :model-value="store.glassAlpha.value" :min="16" :max="96" :step="2" :decimals="0" unit="%" :default-value="66" @update:model-value="store.setGlassAlpha" />
-                <CompactSlider label="毛玻璃模糊半径" :model-value="store.glassBlur.value" :min="0" :max="22" :step="1" :decimals="0" unit="px" :default-value="7" @update:model-value="store.setGlassBlur" />
+                <CompactSlider :label="t('styleLab.bgVeil')" :model-value="store.backdropVeilPct.value" :min="0" :max="BACKDROP_VEIL_MAX_PCT" :step="2" :decimals="0" unit="%" @update:model-value="store.setBackdropVeil" />
+                <CompactSlider :label="t('styleLab.bgBlur')" :model-value="store.backdropTreatment.value.blurPx" :min="0" :max="BACKDROP_BLUR_MAX_PX" :step="1" :decimals="0" unit="px" @update:model-value="store.setBackdropBlur" />
+                <CompactSlider :label="t('settings.bgSatFull')" :model-value="store.backdropTreatment.value.saturationPct" :min="20" :max="220" :step="1" :decimals="0" unit="%" @update:model-value="store.setBgSat" />
+                <CompactSlider :label="t('settings.bgCov')" :model-value="store.bgCov.value" :min="0.4" :max="1.9" :step="0.05" :decimals="2" unit="×" :default-value="1.18" @update:model-value="store.setBgCov" />
+                <CompactSlider :label="t('settings.cardAlpha')" :model-value="store.cardAlpha.value" :min="15" :max="100" :step="1" :decimals="0" unit="%" :default-value="64" @update:model-value="store.setCardAlpha" />
+                <CompactSlider :label="t('settings.glassAlphaFull')" :model-value="store.glassAlpha.value" :min="16" :max="96" :step="2" :decimals="0" unit="%" :default-value="66" @update:model-value="store.setGlassAlpha" />
+                <CompactSlider :label="t('settings.glassBlurFull')" :model-value="store.glassBlur.value" :min="0" :max="22" :step="1" :decimals="0" unit="px" :default-value="7" @update:model-value="store.setGlassBlur" />
               </div>
             </div>
           </div>
 
           <div class="panel">
             <div class="p-head">
-              <span>主题色板（30 套）</span>
+              <span>{{ t('settings.palettesPanelTitle', { count: palettes.length }) }}</span>
               <span class="mono muted" style="font-size: 0.875rem">{{ paletteDisplayName(store.paletteId.value) }}</span>
             </div>
             <div class="p-body" style="padding: 12px">
               <div class="theme-ctrl-bar">
                 <div class="seg">
-                  <button type="button" :class="{ active: store.themeMode.value === 'light' }" @click="store.setThemeMode('light', $event)">日间浅色</button>
-                  <button type="button" :class="{ active: store.themeMode.value === 'dark' }" @click="store.setThemeMode('dark', $event)">夜间深色</button>
-                  <button type="button" :class="{ active: store.themeMode.value === 'system' }" @click="store.setThemeMode('system', $event)">跟随系统</button>
+                  <button type="button" :class="{ active: store.themeMode.value === 'light' }" @click="store.setThemeMode('light', $event)">{{ t('settings.modeLightFull') }}</button>
+                  <button type="button" :class="{ active: store.themeMode.value === 'dark' }" @click="store.setThemeMode('dark', $event)">{{ t('settings.modeDarkFull') }}</button>
+                  <button type="button" :class="{ active: store.themeMode.value === 'system' }" @click="store.setThemeMode('system', $event)">{{ t('topbar.modeSystem') }}</button>
                 </div>
                 <label class="inline-ctrl">
-                  <span>自定义主色</span>
+                  <span>{{ t('topbar.customAccent') }}</span>
                   <input type="color" :value="store.accentPickerColor.value" @input="store.setCustomAccent(($event.target as HTMLInputElement).value)" />
                 </label>
                 <div class="inline-ctrl">
-                  <span>波形着色</span>
+                  <span>{{ t('settings.waveformColorLabel') }}</span>
                   <CustomSelect
                     size="sm"
                     style="width: 164px"
@@ -1285,11 +1364,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   <label
                     v-if="store.waveformColorMode.value === 'custom'"
                     class="inline-ctrl wave-custom-picker"
-                    title="选择自定义波形颜色"
+                    :title="t('settings.waveformCustomTitle')"
                   >
                     <input
                       type="color"
-                      aria-label="自定义波形颜色"
+                      :aria-label="t('settings.waveformCustomTitle')"
                       :value="store.waveformCustomHex.value"
                       @input="store.setWaveformAppearance('custom', ($event.target as HTMLInputElement).value)"
                     />
@@ -1297,7 +1376,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   </label>
                 </div>
                 <label class="inline-ctrl">
-                  <span>全局缩放</span>
+                  <span>{{ t('settings.globalScale') }}</span>
                   <input
                     type="range"
                     min="70"
@@ -1308,7 +1387,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     @input="store.setPageScale(Number(($event.target as HTMLInputElement).value) / 100, true)"
                   />
                   <span class="mono" style="min-width: 38px">{{ zoomPercent }}%</span>
-                  <button type="button" class="btn xs" :class="{ active: store.autoPageScale.value }" @click="store.resetAutoPageScale()">自动</button>
+                  <button type="button" class="btn xs" :class="{ active: store.autoPageScale.value }" @click="store.resetAutoPageScale()">{{ t('common.auto') }}</button>
                 </label>
               </div>
 
@@ -1339,15 +1418,15 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
       <div v-else-if="activeTab === 'layout'" class="set-full-pane">
         <div class="panel">
           <div class="p-head">
-            <span>工作区密度、默认视口与抽屉停靠偏好</span>
-            <span class="mono muted" style="font-size: 0.875rem">2560 × 1600 桌面基准 · ≥16:10 完整适配</span>
+            <span>{{ t('settings.layoutPanelTitle') }}</span>
+            <span class="mono muted" style="font-size: 0.875rem">{{ t('settings.layoutPanelMeta') }}</span>
           </div>
           <div class="p-body" style="padding: 12px">
             <div class="settings-grid-2">
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">工作区信息密度档位</div>
-                  <div class="setting-desc">调节外框留白、面板间距与标题栏高度</div>
+                  <div class="setting-k">{{ t('settings.densityLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.densityDesc') }}</div>
                 </div>
                 <div class="seg">
                   <button
@@ -1355,29 +1434,29 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :class="{ active: store.layoutDensity.value === 'compact' }"
                     @click="store.setLayoutPrefs({ density: 'compact' as LayoutDensity })"
                   >
-                    紧凑
+                    {{ t('settings.densityCompact') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.layoutDensity.value === 'standard' }"
                     @click="store.setLayoutPrefs({ density: 'standard' as LayoutDensity })"
                   >
-                    标准
+                    {{ t('settings.densityStandard') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.layoutDensity.value === 'spacious' }"
                     @click="store.setLayoutPrefs({ density: 'spacious' as LayoutDensity })"
                   >
-                    舒展
+                    {{ t('settings.densitySpacious') }}
                   </button>
                 </div>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">声道视口默认几何模式</div>
-                  <div class="setting-desc">新建或首次进入声道视口时的初始渲染维度</div>
+                  <div class="setting-k">{{ t('settings.defaultTractViewLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.defaultTractViewDesc') }}</div>
                 </div>
                 <div class="seg">
                   <button
@@ -1385,22 +1464,22 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :class="{ active: store.defaultTractViewMode.value === '2d' }"
                     @click="store.setLayoutPrefs({ tractViewMode: '2d' })"
                   >
-                    2D 矢状面
+                    {{ t('settings.tractView2d') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.defaultTractViewMode.value === '3d' }"
                     @click="store.setLayoutPrefs({ tractViewMode: '3d' })"
                   >
-                    3D 空间模型
+                    {{ t('settings.tractView3d') }}
                   </button>
                 </div>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">时间轴轨道高度预设</div>
-                  <div class="setting-desc">标注时间轴与剪辑多轨行高基准比例</div>
+                  <div class="setting-k">{{ t('settings.trackScaleLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.trackScaleDesc') }}</div>
                 </div>
                 <div class="seg">
                   <button
@@ -1408,29 +1487,29 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :class="{ active: store.timelineTrackScale.value === 'compact' }"
                     @click="store.setLayoutPrefs({ trackScale: 'compact' as TimelineTrackScale })"
                   >
-                    紧凑
+                    {{ t('settings.densityCompact') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.timelineTrackScale.value === 'standard' }"
                     @click="store.setLayoutPrefs({ trackScale: 'standard' as TimelineTrackScale })"
                   >
-                    标准
+                    {{ t('settings.densityStandard') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.timelineTrackScale.value === 'tall' }"
                     @click="store.setLayoutPrefs({ trackScale: 'tall' as TimelineTrackScale })"
                   >
-                    加高
+                    {{ t('settings.trackScaleTall') }}
                   </button>
                 </div>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">工作台导航栏位置</div>
-                  <div class="setting-desc">左侧竖排为默认布局；切换至顶部后按一行排开，下方工作区占满全宽</div>
+                  <div class="setting-k">{{ t('settings.navPlacementLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.navPlacementDesc') }}</div>
                 </div>
                 <div class="seg">
                   <button
@@ -1438,22 +1517,22 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :class="{ active: store.navPlacement.value === 'left' }"
                     @click="store.setLayoutPrefs({ navPlacement: 'left' as NavPlacement })"
                   >
-                    左侧
+                    {{ t('settings.navLeft') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.navPlacement.value === 'top' }"
                     @click="store.setLayoutPrefs({ navPlacement: 'top' as NavPlacement })"
                   >
-                    顶部
+                    {{ t('settings.navTop') }}
                   </button>
                 </div>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">AI 助手抽屉停靠模式</div>
-                  <div class="setting-desc">并列挤压保留双栏视野；悬浮覆盖不改变主画布列宽</div>
+                  <div class="setting-k">{{ t('settings.aiDockLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.aiDockDesc') }}</div>
                 </div>
                 <div class="seg">
                   <button
@@ -1461,37 +1540,37 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :class="{ active: store.aiDrawerDockMode.value === 'docked' }"
                     @click="store.setLayoutPrefs({ aiDockMode: 'docked' as AiDrawerDockMode })"
                   >
-                    并列挤压
+                    {{ t('settings.aiDockDocked') }}
                   </button>
                   <button
                     type="button"
                     :class="{ active: store.aiDrawerDockMode.value === 'overlay' }"
                     @click="store.setLayoutPrefs({ aiDockMode: 'overlay' as AiDrawerDockMode })"
                   >
-                    悬浮覆盖
+                    {{ t('settings.aiDockOverlay') }}
                   </button>
                 </div>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">分栏拖拽手柄引导线</div>
-                  <div class="setting-desc">悬停可拖拽边界时高亮强调色导轨（双击任意分隔条可就地复位）</div>
+                  <div class="setting-k">{{ t('settings.splitterGuideLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.splitterGuideDesc') }}</div>
                 </div>
                 <label class="inline-ctrl">
                   <input type="checkbox" :checked="store.showSplitters.value" @change="onToggleShowSplitters" />
-                  <span>显示引导槽</span>
+                  <span>{{ t('settings.showSplitterGuide') }}</span>
                 </label>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">显示器自适应缩放</div>
-                  <div class="setting-desc">按屏幕物理分辨率计算工作台基准比例</div>
+                  <div class="setting-k">{{ t('settings.autoScaleLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.autoScaleDesc') }}</div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px">
-                  <span class="mono">{{ zoomPercent }}% ({{ store.autoPageScale.value ? '自动' : '手动' }})</span>
-                  <button type="button" class="btn sm" @click="store.resetAutoPageScale()">恢复自动</button>
+                  <span class="mono">{{ zoomPercent }}% ({{ store.autoPageScale.value ? t('common.auto') : t('common.manual') }})</span>
+                  <button type="button" class="btn sm" @click="store.resetAutoPageScale()">{{ t('settings.restoreAutoScale') }}</button>
                 </div>
               </div>
             </div>
@@ -1500,15 +1579,15 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 
         <div class="panel">
           <div class="p-head">
-            <span>各工作台分栏默认尺寸与复位</span>
+            <span>{{ t('settings.splittersPanelTitle') }}</span>
             <button type="button" class="btn primary xs" :disabled="!isAnySplitterModified" @click="store.resetAllSplitters()">
               <IconSvg name="refresh" :size="11" />
-              <span>全部恢复出厂默认</span>
+              <span>{{ t('settings.resetAllSplitters') }}</span>
             </button>
           </div>
           <div class="p-body" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
             <div class="setting-desc">
-              设定各工作台每次启动时的固定默认宽度或占比。工作区内手动拖拽仅在当前会话生效，双击分隔条即可回到你设定的默认值。
+              {{ t('settings.splittersPanelDesc') }}
             </div>
             <div class="settings-grid-2">
               <div v-for="grp in splitterGroups" :key="grp.id" class="editorial-card splitter-group-card">
@@ -1523,7 +1602,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :disabled="!isGroupModified(grp.items)"
                     @click="resetSplitterGroup(grp.items, grp.title)"
                   >
-                    恢复本组
+                    {{ t('settings.resetSplitterGroup') }}
                   </button>
                 </div>
                 <div class="splitter-item-list">
@@ -1531,9 +1610,9 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     <div class="splitter-item-label">
                       <span>{{ item.label }}</span>
                       <span class="splitter-item-meta mono">
-                        出厂 {{ item.factoryDefault }}{{ item.unit }} · {{ item.min }}–{{ item.max }}
+                        {{ t('settings.splitterFactoryMeta', { val: item.factoryDefault, unit: item.unit, min: item.min, max: item.max }) }}
                         <span v-if="getSplitterSessionDiff(item) !== null" class="splitter-session-tag">
-                          · 本次临时 {{ getSplitterSessionDiff(item) }}{{ item.unit }}
+                          {{ t('settings.splitterSessionMeta', { val: getSplitterSessionDiff(item) ?? 0, unit: item.unit }) }}
                         </span>
                       </span>
                     </div>
@@ -1546,7 +1625,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                           :max="item.max"
                           :step="item.unit === '%' ? 1 : 4"
                           :value="splitterDrafts[item.storageKey] ?? String(item.factoryDefault)"
-                          :aria-label="`${item.label} 默认值（${item.unit}）`"
+                          :aria-label="t('settings.splitterInputAria', { label: item.label, unit: item.unit })"
                           @input="onSplitterDraftInput(item.storageKey, $event)"
                           @change="commitSplitterDefault(item)"
                           @blur="commitSplitterDefault(item)"
@@ -1558,10 +1637,10 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                         type="button"
                         class="btn xs"
                         :disabled="!isSplitterModified(item.storageKey)"
-                        :title="isSplitterModified(item.storageKey) ? `恢复出厂默认 ${item.factoryDefault}${item.unit}` : '已为出厂默认'"
+                        :title="isSplitterModified(item.storageKey) ? t('settings.splitterResetTitle', { val: item.factoryDefault, unit: item.unit }) : t('settings.splitterAlreadyFactory')"
                         @click="store.resetSingleSplitter(item.storageKey)"
                       >
-                        复位
+                        {{ t('settings.splitterResetBtn') }}
                       </button>
                     </div>
                   </div>
@@ -1573,23 +1652,23 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 
         <div class="panel">
           <div class="p-head">
-            <span>首次进入操作指引（聚光灯引导）</span>
+            <span>{{ t('settings.onboardingPanelTitle') }}</span>
             <div style="display: inline-flex; align-items: center; gap: 8px">
               <span class="mono muted" style="font-size: 0.875rem">
-                已引导 {{ onboarding.completedCount.value }} / {{ onboarding.availableTours.value.length }} 页
+                {{ t('settings.onboardingProgress', { done: onboarding.completedCount.value, total: onboarding.availableTours.value.length }) }}
               </span>
               <button type="button" class="btn xs" @click="onResetAllOnboarding">
                 <IconSvg name="refresh" :size="11" />
-                <span>重置全部指引</span>
+                <span>{{ t('settings.resetAllOnboarding') }}</span>
               </button>
             </div>
           </div>
           <div class="p-body" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
             <div class="setting-row">
               <div>
-                <div class="setting-k">首次进入工作区时自动显示聚光灯指引</div>
+                <div class="setting-k">{{ t('settings.autoOnboardingLabel') }}</div>
                 <div class="setting-desc">
-                  每个模块仅在初次访问时高亮讲解核心操作区，完成后自动记忆；也可随时在下方点击任意模块立即重播。
+                  {{ t('settings.autoOnboardingDesc') }}
                 </div>
               </div>
               <label class="inline-ctrl">
@@ -1598,7 +1677,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   :checked="onboarding.autoEnabled.value"
                   @change="onToggleAutoOnboarding"
                 />
-                <span>{{ onboarding.autoEnabled.value ? '已开启' : '已关闭' }}</span>
+                <span>{{ onboarding.autoEnabled.value ? t('common.enabled') : t('common.disabled') }}</span>
               </label>
             </div>
 
@@ -1617,12 +1696,12 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     class="model-status-pill"
                     :class="onboarding.completedPages.value[tour.pageId] ? 'ok' : 'neutral'"
                   >
-                    {{ onboarding.completedPages.value[tour.pageId] ? '已引导' : '待引导' }}
+                    {{ onboarding.completedPages.value[tour.pageId] ? t('settings.tourCompleted') : t('settings.tourPending') }}
                   </span>
                 </div>
                 <div class="setting-desc">{{ tour.shortDesc }}</div>
                 <div class="onboarding-tour-actions">
-                  <span class="mono muted" style="font-size: 0.8rem">{{ tour.steps.length }} 步指引</span>
+                  <span class="mono muted" style="font-size: 0.8rem">{{ t('settings.tourStepsCount', { count: tour.steps.length }) }}</span>
                   <div style="display: inline-flex; align-items: center; gap: 6px">
                     <button
                       v-if="onboarding.completedPages.value[tour.pageId]"
@@ -1630,7 +1709,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       class="btn xs"
                       @click="onboarding.resetPage(tour.pageId)"
                     >
-                      重置
+                      {{ t('common.reset') }}
                     </button>
                     <button
                       type="button"
@@ -1638,7 +1717,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                       @click="onboarding.openTourAndNavigate(store, tour.pageId)"
                     >
                       <IconSvg name="compass" :size="11" />
-                      <span>立即重播</span>
+                      <span>{{ t('settings.replayNow') }}</span>
                     </button>
                   </div>
                 </div>
@@ -1675,68 +1754,64 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
       <div v-else-if="activeTab === 'engine'" class="set-full-pane">
         <div class="panel">
           <div class="p-head">
-            <span>声学求解内核、默认语音合成引擎与参考声纹</span>
+            <span>{{ t('settings.enginePanelTitle') }}</span>
             <button type="button" class="btn xs" :disabled="checkingModels" @click="refreshEngineAndModels">
               <IconSvg name="refresh" :size="11" />
-              <span>刷新引擎连接</span>
+              <span>{{ t('settings.refreshEngineConn') }}</span>
             </button>
           </div>
           <div class="p-body" style="padding: 12px; display: flex; flex-direction: column; gap: 12px">
             <div class="settings-grid-2">
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">统一声道三维解剖几何基准</div>
-                  <div class="setting-desc">全站物理求解与神经构音空间统一锚定成年男声 65 截面模型</div>
+                  <div class="setting-k">{{ t('settings.jd2BaseLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.jd2BaseDesc') }}</div>
                 </div>
                 <div style="display: flex; align-items: center; gap: 6px">
                   <span class="metric-chip mono" style="color: var(--accent); font-weight: 600">
-                    JD2 · 成年男声 3D 几何模型
+                    {{ t('settings.jd2BaseChip') }}
                   </span>
                   <button v-if="activeSpeaker !== 'JD2'" type="button" class="btn xs primary" @click="ensureJd2Speaker">
-                    切回 JD2
+                    {{ t('settings.switchBackJd2') }}
                   </button>
                 </div>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">默认语音合成引擎</div>
-                  <div class="setting-desc">与语音合成页顶栏实时双向同步，适用于新建与重合成片段</div>
+                  <div class="setting-k">{{ t('settings.defaultSynthEngineLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.defaultSynthEngineDesc') }}</div>
                 </div>
                 <VoiceRenderSelect size="sm" wide />
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">播放与导出音量</div>
-                  <div class="setting-desc">整段合成按同一倍率放缩至约 0.8 峰值。实时重建的合成音量随近期有效电平缓慢调整，试听与保存的合成音频使用相同增益。</div>
+                  <div class="setting-k">{{ t('settings.synthGainLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.synthGainDesc') }}</div>
                 </div>
-                <CustomSelect v-model="synthesisGainMode" aria-label="播放与导出音量" size="sm" style="width: 224px"
-                  :options="[{ value: 'peak', label: '自动增益' }, { value: 'original', label: '原始电平' }]" />
+                <CustomSelect v-model="synthesisGainMode" :aria-label="t('settings.synthGainLabel')" size="sm" style="width: 224px"
+                  :options="synthGainOptions" />
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">推理计算设备</div>
-                  <div class="setting-desc">{{ staticWeb ? '模型在浏览器 Worker 中运行，音频在本机处理。' : '全链路已锁定纯 ONNX Runtime 本地 CPU 自适应多线程推理（长音频自动分段缓存与流式先播）' }}</div>
+                  <div class="setting-k">{{ t('settings.computeDeviceLabel') }}</div>
+                  <div class="setting-desc">{{ staticWeb ? t('settings.computeDeviceDescWeb') : t('settings.computeDeviceDescLocal') }}</div>
                 </div>
                 <span
                   class="tree-tag mono"
                   style="padding: 5px 10px; opacity: 0.9; cursor: not-allowed; user-select: none"
-                  title="后端接口保持完整兼容，前端推理设备当前固定为本地 CPU"
+                  :title="t('settings.computeDeviceTooltip')"
                 >
-                  {{
-                    staticWeb ? '浏览器 CPU · WASM' : localModelsSummary.online && localModelsSummary.adaptiveThreadsHeavy
-                      ? `本地 CPU · ${localModelsSummary.adaptiveThreadsHeavy} 线程${localModelsSummary.parallelChunkWorkers && localModelsSummary.parallelChunkWorkers > 1 ? ` / ${localModelsSummary.parallelChunkWorkers} 路并行` : ''}（已锁定）`
-                      : '本地 CPU · 自适应多线程（已锁定）'
-                  }}
+                  {{ computeDeviceReadout }}
                 </span>
               </div>
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">VTL 2.4 物理求解器状态</div>
-                  <div class="setting-desc">65 截面管段声学求解 · 48,000 Hz 整数采样</div>
+                  <div class="setting-k">{{ t('settings.vtlSolverLabel') }}</div>
+                  <div class="setting-desc">{{ t('settings.vtlSolverDesc') }}</div>
                 </div>
                 <span
                   class="mono engine-status-readout"
@@ -1748,9 +1823,9 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">自然文本韵律（Text2Prosody-Lite）</div>
+                  <div class="setting-k">{{ t('settings.prosodyLabel') }}</div>
                   <div class="setting-desc">
-                    M33 v3 训练集包含普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语与无标调严式 IPA（桌面端与网页版一致）。训练语种局部改音保留神经韵律；粤语、方言与标调 [IPA] 始终按词典声调与连读变调规则合成。
+                    {{ t('settings.prosodyDesc') }}
                   </div>
                 </div>
                 <label class="inline-ctrl">
@@ -1763,10 +1838,10 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   <span>
                     {{
                       !staticWeb && localModelsSummary.online && !prosodyRuntimeLoaded
-                        ? '模型未挂载'
+                        ? t('settings.prosodyUnmounted')
                         : textProsodyEnabled
-                          ? '已开启'
-                          : '已关闭（规则韵律）'
+                          ? t('common.enabled')
+                          : t('settings.prosodyDisabledRule')
                     }}
                   </span>
                 </label>
@@ -1775,8 +1850,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 
             <div class="editorial-card spk-ref-card">
               <div>
-                <div class="setting-k">神经合成参考音色</div>
-                <div class="setting-desc">内置「默认男声」与「默认女声」两套参考音色；也可上传 2–15 秒清晰单人 WAV，经 Vox2Spk-Lite 提取声纹后用于 Tract2Vox-Lite 神经合成。</div>
+                <div class="setting-k">{{ t('settings.speakerRefTitle') }}</div>
+                <div class="setting-desc">{{ t('settings.speakerRefDesc') }}</div>
               </div>
               <SpeakerReferenceControls />
             </div>
@@ -1787,7 +1862,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         <BrowserModelsPanel v-if="BrowserModelsPanel" />
         <div v-else class="panel">
           <div class="p-head model-matrix-head">
-            <span>本地轻量化模型矩阵（{{ LOCAL_MODEL_TOTALS.count }} 项纯 ONNX 模型）</span>
+            <span>{{ t('settings.modelsPanelTitle', { count: LOCAL_MODEL_TOTALS.count }) }}</span>
             <div class="model-matrix-toolbar">
               <span class="mono muted" style="font-size: 0.85rem">{{ modelMessage }}</span>
               <button
@@ -1798,7 +1873,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 @click="folderPanelOpen = !folderPanelOpen"
               >
                 <IconSvg name="folder-open" :size="11" />
-                <span>从文件夹装载</span>
+                <span>{{ t('settings.mountFromFolder') }}</span>
               </button>
               <button
                 type="button"
@@ -1806,7 +1881,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 :disabled="batchModelBusy || !localModelsSummary.online"
                 @click="onLoadAllModels"
               >
-                <span>全部装载</span>
+                <span>{{ t('settings.loadAllModels') }}</span>
               </button>
               <button
                 type="button"
@@ -1814,11 +1889,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 :disabled="batchModelBusy || !localModelsSummary.online"
                 @click="onUnloadAllModels"
               >
-                <span>全部卸载</span>
+                <span>{{ t('settings.unloadAllModels') }}</span>
               </button>
               <button type="button" class="btn xs" :disabled="checkingModels" @click="checkLocalModels">
                 <IconSvg name="refresh" :size="11" />
-                <span>核验权重</span>
+                <span>{{ t('settings.verifyWeights') }}</span>
               </button>
             </div>
           </div>
@@ -1847,7 +1922,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   v-model="externalFolderInput"
                   type="text"
                   class="model-folder-input mono"
-                  placeholder="输入外部 ONNX 模型目录路径（例如 D:\models\custom-onnx），自动按契约匹配槽位"
+                  :placeholder="t('settings.folderInputPlaceholder')"
                   :disabled="mountingFolder"
                   @keydown.enter="onMountExternalFolderByPath"
                 />
@@ -1858,7 +1933,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   @click="onMountExternalFolderByPath"
                 >
                   <IconSvg name="folder" :size="13" />
-                  <span>{{ mountingFolder ? '扫描挂载中…' : '扫描路径并装载' }}</span>
+                  <span>{{ mountingFolder ? t('settings.scanningFolder') : t('settings.scanAndMount') }}</span>
                 </button>
                 <button
                   type="button"
@@ -1867,7 +1942,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   @click="folderOnnxInputRef?.click()"
                 >
                   <IconSvg name="upload" :size="13" />
-                  <span>选择本地文件夹</span>
+                  <span>{{ t('settings.pickLocalFolder') }}</span>
                 </button>
                 <button
                   v-if="localModelsSummary.externalCount > 0"
@@ -1877,11 +1952,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   @click="onResetAllModels"
                 >
                   <IconSvg name="undo" :size="12" />
-                  <span>全部恢复内置</span>
+                  <span>{{ t('settings.resetAllBuiltin') }}</span>
                 </button>
               </div>
               <div class="muted" style="font-size: 0.85rem">
-                支持装载他人训练并导出的标准 ONNX 权重：自动校验输入输出张量名与维度契约，不匹配时拒绝装载并保留当前可用模型。
+                {{ t('settings.folderDrawerHint') }}
               </div>
             </div>
 
@@ -1889,8 +1964,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
             <div v-if="!localModelsSummary.online" class="editorial-card model-offline-banner">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <IconSvg name="download" :size="14" />
-                <strong>当前未连接本地引擎（网页展示模式）</strong>
-                <span class="muted">完整语音合成、声道反演与 9 项本地 ONNX 模型推理请下载离线桌面应用。</span>
+                <strong>{{ t('settings.offlineBannerTitle') }}</strong>
+                <span class="muted">{{ t('settings.offlineBannerDesc') }}</span>
               </div>
               <a
                 :href="`${APP_REPO_URL}/releases`"
@@ -1900,7 +1975,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 style="text-decoration: none; flex: none"
               >
                 <IconSvg name="download" :size="11" />
-                <span>下载离线应用</span>
+                <span>{{ t('settings.downloadOfflineApp') }}</span>
               </a>
             </div>
 
@@ -1920,8 +1995,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 <div class="model-spec-head">
                   <div class="model-spec-title-wrap">
                     <strong class="mono model-spec-name">{{ m.name }}</strong>
-                    <span v-if="localModelsSummary.online && m.source === 'external'" class="model-ext-tag mono" :title="m.externalPath || m.externalLabel || ''">外置</span>
-                    <span v-else-if="m.optionalSlot" class="model-ext-tag mono" :title="m.cardTooltip">已合并</span>
+                    <span v-if="localModelsSummary.online && m.source === 'external'" class="model-ext-tag mono" :title="m.externalPath || m.externalLabel || ''">{{ t('settings.modelTagExternal') }}</span>
+                    <span v-else-if="m.optionalSlot" class="model-ext-tag mono" :title="m.cardTooltip">{{ t('settings.modelTagMerged') }}</span>
                   </div>
                   <span
                     class="model-status-pill mono"
@@ -1940,14 +2015,14 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   >
                     {{
                       !localModelsSummary.online
-                        ? (m.optionalSlot ? '已合并 · 可选' : '需离线应用')
+                        ? (m.optionalSlot ? t('settings.modelStatusMergedOptional') : t('settings.modelStatusNeedDesktop'))
                         : busyModelName === m.name
-                          ? '切换中…'
+                          ? t('settings.modelStatusSwitching')
                           : m.available === false
-                            ? '缺少权重'
+                            ? t('settings.modelStatusMissing')
                             : m.loaded
-                              ? (m.inMemory ? '已装载 · 内存中' : '已装载')
-                              : (m.optionalSlot ? '已合并 · 未装载' : '未装载')
+                              ? (m.inMemory ? t('settings.modelStatusLoadedInMem') : t('settings.modelStatusLoaded'))
+                              : (m.optionalSlot ? t('settings.modelStatusMergedUnloaded') : t('settings.modelStatusUnloaded'))
                     }}
                   </span>
                 </div>
@@ -1963,7 +2038,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   {{ !m.loaded && m.optionalFallbackHint ? m.optionalFallbackHint : m.role }}
                 </div>
                 <div v-if="m.source === 'external' && m.externalLabel" class="mono model-ext-file" :title="m.externalPath || m.externalLabel">
-                  外部权重：{{ m.externalLabel }}
+                  {{ t('settings.modelExtFileLabel', { label: m.externalLabel }) }}
                 </div>
                 <div class="model-card-actions">
                   <button
@@ -1973,7 +2048,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :disabled="busyModelName === m.name || batchModelBusy || !localModelsSummary.online"
                     @click="toggleModelHotPlug(m)"
                   >
-                    <span>{{ m.loaded ? '卸载' : '装载' }}</span>
+                    <span>{{ m.loaded ? t('settings.modelBtnUnload') : t('settings.modelBtnLoad') }}</span>
                   </button>
                   <button
                     type="button"
@@ -1982,7 +2057,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     @click="triggerSingleModelMount(m.name)"
                   >
                     <IconSvg name="file" :size="11" />
-                    <span>换模</span>
+                    <span>{{ t('settings.modelBtnSwap') }}</span>
                   </button>
                   <button
                     v-if="m.source === 'external'"
@@ -1991,7 +2066,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     :disabled="busyModelName === m.name || batchModelBusy"
                     @click="onResetSingleModel(m.name)"
                   >
-                    <span>恢复内置</span>
+                    <span>{{ t('settings.modelBtnResetBuiltin') }}</span>
                   </button>
                 </div>
               </div>
@@ -2000,11 +2075,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
             <div class="model-total-bar">
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <IconSvg name="cpu" :size="15" />
-                <strong>本地 ONNX 模型包汇总（默认启用 {{ activeCountedCards.length }} 个模型）</strong>
-                <span class="muted">VoxFigura Core 2.2 · M33 全套 9 项纯 ONNX Runtime 离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行时依赖</span>
+                <strong>{{ t('settings.modelTotalTitle', { count: activeCountedCards.length }) }}</strong>
+                <span class="muted">{{ t('settings.modelTotalDesc') }}</span>
               </div>
               <span class="mono model-total-Readout">
-                {{ displayTotalParamsText }} 参数 · {{ displayTotalSizeText }}
+                {{ t('settings.modelTotalReadout', { params: displayTotalParamsText, size: displayTotalSizeText }) }}
               </span>
             </div>
           </div>
@@ -2014,13 +2089,13 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
       <div v-else-if="activeTab === 'credits'" class="set-full-pane">
         <div class="panel">
           <div class="p-head">
-            <span>{{ APP_BRAND_NAME }} · 上游开源软件、模型与字体许可</span>
+            <span>{{ t('settings.creditsPanelTitle', { brand: APP_BRAND_NAME }) }}</span>
             <span class="mono muted" style="font-size: 0.833333rem">GPL-3.0-or-later</span>
           </div>
           <div class="p-body" style="padding: 12px; display: flex; flex-direction: column; gap: 10px">
             <div class="setting-row">
               <div>
-                <div class="setting-k">{{ APP_BRAND_NAME }} GitHub 开源仓库</div>
+                <div class="setting-k">{{ t('settings.creditsRepoTitle', { brand: APP_BRAND_NAME }) }}</div>
                 <div class="setting-desc mono">{{ APP_REPO_URL }}</div>
               </div>
               <a
@@ -2037,8 +2112,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
             </div>
             <div class="setting-row">
               <div>
-                <div class="setting-k">应用更新下载源</div>
-                <div class="setting-desc">默认按网络 IP 自动分流（中国大陆优先官方服务器，海外优先 GitHub Releases）；国内直连 GitHub 易遇连接重置，建议保持自动或选择官方服务器</div>
+                <div class="setting-k">{{ t('settings.updateSourceLabel') }}</div>
+                <div class="setting-desc">{{ t('settings.updateSourceDesc') }}</div>
               </div>
               <div style="display: flex; align-items: center; gap: 6px; flex: none">
                 <CustomSelect
@@ -2046,11 +2121,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   :options="updateSourceOptions"
                   size="sm"
                   style="width: 292px"
-                  aria-label="应用更新下载源"
+                  :aria-label="t('settings.updateSourceLabel')"
                 />
                 <button type="button" class="btn sm" @click="openUpdateModal(true)">
                   <IconSvg name="refresh" :size="12" />
-                  <span>检查更新</span>
+                  <span>{{ t('settings.checkUpdates') }}</span>
                 </button>
                 <button
                   type="button"
@@ -2059,7 +2134,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   @click="openAnnouncementModal(true)"
                 >
                   <IconSvg name="bell" :size="12" />
-                  <span>{{ hasUnreadAnnouncements ? `公告 (${unreadAnnouncementCount})` : '公告' }}</span>
+                  <span>{{ hasUnreadAnnouncements ? t('settings.announcementsCount', { count: unreadAnnouncementCount }) : t('settings.announcementsShort') }}</span>
                 </button>
               </div>
             </div>
@@ -2067,28 +2142,28 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div class="setting-row">
                 <div>
                   <div class="setting-k">VocalTractLab 2.4 &amp; VoxFigura Core</div>
-                  <div class="setting-desc">三维声道构音物理模型、65 截面面积函数与 9 项核心本地纯 ONNX 声道与声码器模型群</div>
+                  <div class="setting-desc">{{ t('settings.creditsVtlDesc') }}</div>
                 </div>
                 <span class="mono">GPL-3.0</span>
               </div>
               <div class="setting-row">
                 <div>
                   <div class="setting-k">PhoneticToolbox v3</div>
-                  <div class="setting-desc">零耦合 2D/3D 声道可视化组件、国际音标表 Plus (655 条目) 与多语注音方案</div>
+                  <div class="setting-desc">{{ t('settings.creditsPtbDesc') }}</div>
                 </div>
                 <span class="mono">GPL-3.0</span>
               </div>
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">多语词典、古汉语拟音、方言与开源字体</div>
-                  <div class="setting-desc">随包专业国际音标与界面字体（PTBIPAPlus / Doulos SIL / Noto SC / Inter / Lora）及中/英/日/韩/粤、二十套古汉语拟音与多地方言及自建词典</div>
+                  <div class="setting-k">{{ t('settings.creditsDictTitle') }}</div>
+                  <div class="setting-desc">{{ t('settings.creditsDictDesc') }}</div>
                 </div>
                 <span class="mono">OFL / BSD / CC BY / Unicode</span>
               </div>
               <div class="setting-row">
                 <div>
                   <div class="setting-k">SwiftF0 / DPDFNet2 / MediaPipe / SenseVoice / Three.js / ECharts</div>
-                  <div class="setting-desc">端侧基频估计、48 kHz 语音降噪、面部追踪、按需离线转写与三维/图表渲染组件</div>
+                  <div class="setting-desc">{{ t('settings.creditsThirdPartyDesc') }}</div>
                 </div>
                 <span class="mono">MIT / Apache-2.0</span>
               </div>
@@ -2097,11 +2172,11 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
             <div style="display: flex; gap: 8px; flex-wrap: wrap">
               <button type="button" class="btn primary sm" @click="store.openOverlay('model-report')">
                 <IconSvg name="cpu" :size="13" />
-                <span>查看模型训练与技术报告</span>
+                <span>{{ t('settings.viewModelReport') }}</span>
               </button>
               <button type="button" class="btn sm" @click="store.openOverlay('guide')">
                 <IconSvg name="book" :size="13" />
-                <span>打开软件使用说明</span>
+                <span>{{ t('settings.openUserGuide') }}</span>
               </button>
             </div>
           </div>

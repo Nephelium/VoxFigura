@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from '@/i18n';
+const { t } = useI18n();
 const props = defineProps<{ src: string; timeSmp: number; playing: boolean; muted: boolean; headless?: boolean }>();
 const emit = defineEmits<{ frame: [source: HTMLVideoElement | HTMLCanvasElement | null] }>();
 const video = ref<HTMLVideoElement | null>(null);
@@ -69,7 +71,7 @@ defineExpose({
 <template>
   <div>
     <video ref="video" hidden :src="src" :muted="muted" playsinline preload="auto" @loadedmetadata="sync" @loadeddata="onMediaReady" @canplay="onMediaReady" @playing="animate" @seeked="draw" />
-    <canvas v-if="!headless" ref="canvas" aria-label="视频背景画面" />
+    <canvas v-if="!headless" ref="canvas" :aria-label="t('studio.videoBgAria')" />
   </div>
 </template>
 <style scoped>canvas { width: 100%; height: 100%; object-fit: cover; }</style>

@@ -48,4 +48,5 @@ function check(script, args) {
   if (run.status !== 0) process.exit(run.status ?? 1);
 }
 check('check-edition.mjs', ['public', output]);
+check('check-i18n.mjs', ['--build', output]);
 if (mode === 'web' || mode === 'web-local') check('check-web-model.mjs', [output, mode]);

@@ -11,6 +11,7 @@ interface EmbedMountHandle {
   setView: (view: 'sagittal' | 'model') => void;
   setOptions: (opts: Record<string, unknown>) => void;
   setTheme: (theme: Record<string, unknown>) => void;
+  setLocale?: (code: string) => Promise<void>;
   setSection: (index: number) => void;
   setPosePreview?: (active: boolean) => void;
   setPlaying?: (active: boolean) => void;
@@ -86,6 +87,7 @@ import { loadReferenceGeometry, referenceFrame, paintReferenceFrame, type Refere
 import { interpM27AnimState, renderM27TractSvg } from '@/vendor/m27-tract-studio/tract-renderer.js';
 import type { M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { getCachedVtlPose, resolveVtlPose, type TongueRootGesture } from '@/data/vtl-pose-client';
+import { currentLocale, t } from '@/i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -239,12 +241,12 @@ const metrics = computed(() => {
 });
 
 const statusBadgeText = computed(() => {
-  if (props.referenceAnimation) return props.referenceAnimationBadge ?? 'JD2 · 录音声道重建';
+  if (props.referenceAnimation) return props.referenceAnimationBadge ?? t('viewport.badgeM27Default');
   if (embedReady.value) {
-    return localViewMode.value === 'model' ? 'VTL 2.4 · 3D 真实几何' : 'VTL 2.4 · 2D 真实几何';
+    return localViewMode.value === 'model' ? t('viewport.badge3d') : t('viewport.badge2d');
   }
-  if (reference.value) return reference.value.speaker + ' · 预渲染参考轮廓';
-  return '等待声道几何';
+  if (reference.value) return t('viewport.badgeRef', { speaker: reference.value.speaker });
+  return t('viewport.badgeWaiting');
 });
 
 async function fetchPoseSnapshot(
@@ -369,7 +371,7 @@ async function tryMountRealEmbed(): Promise<void> {
       // Do NOT pass theme keys like `dark`/`panel`/`muted`/`line`; embed.mjs paint() would delete
       // document.documentElement.dataset.theme and override global workbench variables.
       theme: null,
-      locale: 'zh-CN',
+      locale: currentLocale.value,
       pose: async (nextPose: {
             params?: number[];
             lip_width?: number;
@@ -499,7 +501,7 @@ function applyViewMode(next: 'sagittal' | 'model', shouldEmit: boolean): void {
       void tryMountRealEmbed();
     }
   } else if (target === 'model' && !embedReady.value && shouldEmit) {
-    store.pushToast('3D 空间声道模型需连接 VTL 2.4 几何引擎，当前以 2D 工程剖面展示', 'info', 2600);
+    store.pushToast(t('viewport.toast3dNeedsVtl'), 'info', 2600);
   }
 }
 
@@ -530,24 +532,24 @@ watch(isPlanarSpeaker, (planar) => {
 });
 
 const reference = shallowRef<ReferenceClip | null>(null);
-const referenceError = ref('');
+const referenceError = ref(false);
 watch(() => [props.referenceSample, embedReady.value] as const, async ([id, live], _, onCleanup) => {
   let current = true;
   onCleanup(() => { current = false; });
   reference.value = null;
-  referenceError.value = '';
+  referenceError.value = false;
   if (!id || live) return;
   try {
     const clip = await loadReferenceGeometry(id);
     if (current) reference.value = clip;
   } catch {
-    if (current) referenceError.value = '参考轮廓读取失败';
+    if (current) referenceError.value = true;
   }
 }, { immediate: true });
 const offlineFrame = computed(() => reference.value ? referenceFrame(reference.value, props.referenceTimeSec) : null);
 watch([svgRef, offlineFrame, () => props.referenceAnimation, () => props.referenceTimeSec,
   () => props.compact, () => props.showLabels, () => props.showHead, () => props.transparentBg, () => props.visualVariant,
-  store.resolvedColorMode, store.paletteId, store.customAccentHex, store.anatomyAppearance], () => {
+  store.resolvedColorMode, store.paletteId, store.customAccentHex, store.anatomyAppearance, currentLocale], () => {
   if (!svgRef.value) return;
   const labels = !props.compact && props.showLabels;
   if (props.referenceAnimation) {
@@ -628,6 +630,12 @@ watch(
     }
   },
 );
+
+watch(currentLocale, (loc) => {
+  if (embedHandle?.setLocale) {
+    void embedHandle.setLocale(loc);
+  }
+});
 
 watch(
   () => [mergedParams.value, effectiveExtras.value, store.engineStatus.value, props.pauseUpdates, Boolean(props.state)] as const,
@@ -726,16 +734,16 @@ defineExpose({
           :class="{ active: localViewMode === 'sagittal' }"
           @click="switchView('sagittal')"
         >
-          2D 矢状
+          {{ t('viewport.view2d') }}
         </button>
         <button
           type="button"
           :disabled="!embedReady || isPlanarSpeaker || sagittalOnly"
-          :title="isPlanarSpeaker || sagittalOnly ? '当前处于纯 2D 矢状视图模式' : '3D 视图需要实时 VTL 几何'"
+          :title="isPlanarSpeaker || sagittalOnly ? t('viewport.view3dTitlePlanar') : t('viewport.view3dTitleVtl')"
           :class="{ active: embedReady && !isPlanarSpeaker && !sagittalOnly && localViewMode === 'model' }"
           @click="switchView('model')"
         >
-          3D 空间
+          {{ t('viewport.view3d') }}
         </button>
       </div>
     </div>
@@ -745,10 +753,10 @@ defineExpose({
       <div ref="embedHostRef" class="vt-embed-host" :class="{ 'is-pending': !embedReady }" />
 
       <svg v-if="!embedReady && (referenceAnimation || offlineFrame)" ref="svgRef" class="vt-reference" role="img"
-        :aria-label="referenceAnimation ? referenceAnimationTitle + ' · 重建声道轮廓' : reference?.title + ' · 预渲染声道轮廓'" />
-      <span v-else-if="!embedReady" class="muted">{{ referenceError || (referenceSample ? '读取参考轮廓…' : '等待 VTL 声道几何') }}</span>
+        :aria-label="referenceAnimation ? t('viewport.ariaM27', { title: referenceAnimationTitle ?? '' }) : t('viewport.ariaRef', { title: reference?.title ?? '' })" />
+      <span v-else-if="!embedReady" class="muted">{{ referenceError ? t('viewport.refLoadError') : (referenceSample ? t('viewport.loadingRef') : t('viewport.waitingVtl')) }}</span>
       <div v-if="showGrid && localViewMode !== 'model'" class="vt-grid-overlay" aria-hidden="true" />
-      <small v-if="!embedReady && reference && !compact" class="vt-reference-label">参考样本 · {{ reference.title }}</small>
+      <small v-if="!embedReady && reference && !compact" class="vt-reference-label">{{ t('viewport.refSample', { title: reference.title }) }}</small>
     </div>
   </div>
 </template>

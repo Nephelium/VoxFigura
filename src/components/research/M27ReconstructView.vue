@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import '@/styles/acoustic-charts.css';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { currentLocale, t } from '@/i18n';
 import { SAMPLE_RATE_HZ, parseTextGrid, type TextGridDocument } from '@vocalcut/core';
 import { M27Adapter, type AnatomyVtlnMode, type M27AlignmentLanguage, type M27AnimFrame, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { defaultTractParams, tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
@@ -317,14 +318,16 @@ let liveSpeakerPrepToken = 0;
 
 const liveTimbreStatusText = computed(() => {
   if (!liveSynthAudio.value) return '';
-  if (!liveUseTimbreModel.value) return '默认讲解声纹（未加载音色模型）';
-  if (livePreparingSpeaker.value) return '正在提取参考声纹…';
+  if (!liveUseTimbreModel.value) return t('research.m27.liveSpkNoModel');
+  if (livePreparingSpeaker.value) return t('research.m27.liveSpkExtracting');
   const st = liveMetrics.value.timbreStatus;
-  if (st === 'reference-cached') return `目标参考声纹 · ${speakerLabel.value}`;
-  if (st === 'live-input-locked') return '已锁定输入说话人声纹';
-  if (st === 'lecture-default' || st === 'builtin-default') return __APP_STATIC_WEB__ ? '网页示范声纹' : '默认讲解声纹';
-  if (st === 'warming-input') return '正在采集输入声纹…';
-  return speakerFile.value ? `目标参考声纹 · ${speakerLabel.value}` : '待采集声纹';
+  if (st === 'reference-cached') return t('research.m27.liveSpkRef', { name: speakerLabel.value });
+  if (st === 'live-input-locked') return t('research.m27.liveSpkLocked');
+  if (st === 'lecture-default' || st === 'builtin-default') {
+    return __APP_STATIC_WEB__ ? t('research.m27.liveSpkWebDef') : t('research.m27.liveSpkLectureDef');
+  }
+  if (st === 'warming-input') return t('research.m27.liveSpkWarming');
+  return speakerFile.value ? t('research.m27.liveSpkRef', { name: speakerLabel.value }) : t('research.m27.liveSpkPending');
 });
 
 const activeLivePhonationPreset = computed<MixerPreset | null>(() =>
@@ -335,7 +338,7 @@ const activeLivePhonationPreset = computed<MixerPreset | null>(() =>
 
 function formatLivePhonationOption(preset: MixerPreset, group: string): SelectOption<string> {
   const badgeMatch = preset.label.match(/\s*·\s*([^)）]+)[)）]\s*$/);
-  const badge = badgeMatch?.[1]?.trim() || (!preset.builtin ? '自定' : preset.id === 'voiceless' ? '清' : undefined);
+  const badge = badgeMatch?.[1]?.trim() || (!preset.builtin ? t('research.m27.badgeCustom') : preset.id === 'voiceless' ? t('research.m27.badgeVoiceless') : undefined);
   const compactLabel = badgeMatch
     ? preset.label.replace(/\s*·\s*[^)）]+([)）])\s*$/, '$1').trim()
     : preset.label;
@@ -348,20 +351,21 @@ function formatLivePhonationOption(preset: MixerPreset, group: string): SelectOp
 }
 
 const livePhonationOptions = computed<SelectOption<string>[]>(() => {
+  void currentLocale.value;
   const core: SelectOption<string>[] = [];
   const experimental: SelectOption<string>[] = [];
   const custom: SelectOption<string>[] = [];
   for (const preset of livePhonationPresets.value) {
     if (!preset.builtin) {
-      custom.push(formatLivePhonationOption(preset, '自定义发声预设'));
+      custom.push(formatLivePhonationOption(preset, t('research.m27.grpCustomPhonation')));
     } else if (isMixerPresetExperimental(preset)) {
-      experimental.push(formatLivePhonationOption(preset, '扩展 VoQS（实验）'));
+      experimental.push(formatLivePhonationOption(preset, t('research.m27.grpExpVoqs')));
     } else {
-      core.push(formatLivePhonationOption(preset, '核心发声态'));
+      core.push(formatLivePhonationOption(preset, t('research.m27.grpCorePhonation')));
     }
   }
   return [
-    { value: 'none', label: '沿用原声发声', badge: '默认' },
+    { value: 'none', label: t('research.m27.livePhonationNone'), badge: t('common.default') },
     ...core,
     ...experimental,
     ...custom,
@@ -369,8 +373,9 @@ const livePhonationOptions = computed<SelectOption<string>[]>(() => {
 });
 
 const activeLivePhonationShortLabel = computed(() => {
+  void currentLocale.value;
   const preset = activeLivePhonationPreset.value;
-  if (!preset) return '原声';
+  if (!preset) return t('research.m27.livePhonationOriginal');
   const shortName = preset.label.replace(/\s*[（(][^()（）]*[）)]\s*$/, '').trim() || preset.label;
   return `${shortName} ${Math.round(livePhonationStrengthPct.value)}%`;
 });
@@ -451,7 +456,7 @@ const incomingDialogOpen = ref(false);
 const assignModalOpen = ref(false);
 const assignSymbol = ref('');
 const assignSetId = ref(selectedIpaPoseSetId.value);
-const newSchemeName = ref('声道重建提取构型');
+const newSchemeName = ref(t('research.m27.defaultSchemeName'));
 
 const history = shallowRef<ReconstructionHistoryEntry[]>([]);
 let historyWrites = Promise.resolve();
@@ -462,22 +467,28 @@ const defaultFemaleVoice = 'default-female';
 const legacyLectureVoice = 'jingjing-lecture';
 const inputVoice = 'input';
 const uploadedVoice = '__uploaded__';
-const defaultMaleLabel = '默认男声';
-const defaultFemaleLabel = '默认女声';
+const MODEL_ALIGNED_PREFIX_RE = /^(?:模型对齐|Model Aligned|モデル整列)\s*·\s*/;
+const EDITED_GRID_PREFIX_RE = /^(?:已校正|Edited|校正済)\s*·\s*/;
+const INCOMING_ALIGN_EXAMPLES = '春眠不觉晓 / Hello world / こんにちは / 안녕하세요';
 function isBuiltinVoiceChoice(id: string): id is 'default-male' | 'default-female' | 'jingjing-lecture' {
   return id === defaultMaleVoice || id === defaultFemaleVoice || id === legacyLectureVoice;
 }
 function builtinVoiceLabel(id?: string): string {
-  if (id === defaultFemaleVoice) return defaultFemaleLabel;
-  return defaultMaleLabel;
+  if (id === defaultFemaleVoice) return t('research.m27.defaultFemale');
+  return t('research.m27.defaultMale');
 }
 
-const alignLangOptions = ALIGNMENT_LANG_OPTIONS;
+const alignLangOptions = computed(() => {
+  void currentLocale.value;
+  return ALIGNMENT_LANG_OPTIONS.map((o) => ({ value: o.value, label: o.label }));
+});
 
-const liveDelayOptions = REALTIME_DELAY_TARGETS_MS.map((delay) => ({
-  value: delay,
-  label: `${(delay / 1000).toFixed(1)} 秒`,
-}));
+const liveDelayOptions = computed(() =>
+  REALTIME_DELAY_TARGETS_MS.map((delay) => ({
+    value: delay,
+    label: t('research.m27.delaySec', { sec: (delay / 1000).toFixed(1) }),
+  })),
+);
 
 const auditionWindowOptions = M27_WINDOW_MS_OPTIONS.map((ms) => ({
   value: ms,
@@ -489,12 +500,12 @@ const speakerOptions = computed(() => {
   const saved = reconstructionVoices.value.map((item) => ({ value: item.id, label: item.name }));
   const hasSavedChoice = saved.some((item) => item.value === speakerChoice.value);
   const uploaded = speakerFile.value && !hasSavedChoice
-    ? [{ value: uploadedVoice, label: `临时参考音 · ${speakerFile.value.name}` }]
+    ? [{ value: uploadedVoice, label: t('research.m27.tempRefVoice', { name: speakerFile.value.name }) }]
     : [];
   return [
-    { value: inputVoice, label: '沿用输入音色' },
-    { value: defaultMaleVoice, label: defaultMaleLabel },
-    { value: defaultFemaleVoice, label: defaultFemaleLabel },
+    { value: inputVoice, label: t('research.m27.useInputVoice') },
+    { value: defaultMaleVoice, label: t('research.m27.defaultMale') },
+    { value: defaultFemaleVoice, label: t('research.m27.defaultFemale') },
     ...saved,
     ...uploaded,
   ];
@@ -503,22 +514,22 @@ const speakerOptions = computed(() => {
 const speakerLabel = computed(() => {
   if (speakerFile.value) return speakerFile.value.name;
   if (isBuiltinVoiceChoice(speakerChoice.value)) return builtinVoiceLabel(speakerChoice.value);
-  return '沿用输入音色';
+  return t('research.m27.useInputVoice');
 });
 
 const voiceRenderHint = computed(
-  () => `适用于声道重建与轨迹重合成。神经重合成将使用上方所选目标音色「${speakerLabel.value}」。`,
+  () => t('research.m27.renderHint', { name: speakerLabel.value }),
 );
 
 const fixedTextGrid = computed(
-  () => !!sourceTextGrid.value && !sourceTextGridName.value.startsWith('模型对齐'),
+  () => !!sourceTextGrid.value && !MODEL_ALIGNED_PREFIX_RE.test(sourceTextGridName.value),
 );
 
-const chosenName: Record<Version, string> = {
-  source: '输入原音',
-  neural: '神经重合成',
-  physical: '物理重合成',
-};
+const chosenName = computed<Record<Version, string>>(() => ({
+  source: t('research.m27.verSource'),
+  neural: t('research.m27.verNeural'),
+  physical: t('research.m27.verPhysical'),
+}));
 const versions: Version[] = ['source', 'neural', 'physical'];
 const selectedUrl = computed(() => urls.value[version.value]);
 
@@ -715,11 +726,11 @@ function buildParamLanes(
     {
       id: 'hyoid-jaw',
       group: 'tract',
-      name: '喉颌',
+      name: t('research.m27.lane.larynxJaw'),
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按合法物理上下限归一化：HY (-6.0..-3.5 cm) · HX (0..1) · JA (-7..0°) · JX (-0.5..0 cm) · LH (-1..1 cm)',
+      hint: t('research.m27.lane.larynxJawHint'),
       series: [
         { label: 'HY', col: 1, colorToken: 'teal', min: -6.0, max: -3.5, dec: 2, unit: 'cm', fallback: -4.75 },
         { label: 'HX', col: 0, colorToken: 'success', min: 0.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0.5 },
@@ -731,11 +742,11 @@ function buildParamLanes(
     {
       id: 'lip-velum',
       group: 'tract',
-      name: '唇腭',
+      name: t('research.m27.lane.lipVelum'),
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按合法物理上下限归一化：LD (-2..4 cm) · LP (-1..1) · VO (-0.1..1.5) · VS (0..1)',
+      hint: t('research.m27.lane.lipVelumHint'),
       series: [
         { label: 'LD', col: 5, colorToken: 'accent', min: -2.0, max: 4.0, dec: 2, unit: 'cm', fallback: 0.9 },
         { label: 'LP', col: 4, colorToken: 'violet', min: -1.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0 },
@@ -746,11 +757,11 @@ function buildParamLanes(
     {
       id: 'tongue-body',
       group: 'tract',
-      name: '舌体/根',
+      name: t('research.m27.lane.tongueBody'),
       unitLabel: 'cm',
       topTick: '+6.5',
       botTick: '-6.0',
-      hint: '舌体、舌叶与舌根坐标共享物理刻度 (-6.0..+6.5 cm)：TCX · TCY · TBX · TBY · TRX · TRY',
+      hint: t('research.m27.lane.tongueBodyHint'),
       zeroVal: 0,
       zeroRange: [-6.0, 6.5],
       series: [
@@ -765,11 +776,11 @@ function buildParamLanes(
     {
       id: 'tongue-tip',
       group: 'tract',
-      name: '舌尖',
+      name: t('research.m27.lane.tongueTip'),
       unitLabel: 'cm',
       topTick: '+7.5',
       botTick: '-3.0',
-      hint: '舌尖前后与高低共享物理刻度 (-3.0..+7.5 cm)：TTX · TTY',
+      hint: t('research.m27.lane.tongueTipHint'),
       zeroVal: 0,
       zeroRange: [-3.0, 7.5],
       series: [
@@ -780,11 +791,11 @@ function buildParamLanes(
     {
       id: 'tongue-side',
       group: 'tract',
-      name: '舌侧',
-      unitLabel: '比',
+      name: t('research.m27.lane.tongueSide'),
+      unitLabel: t('research.m27.lane.ratioUnit'),
       topTick: '+1.0',
       botTick: '-1.0',
-      hint: '三段舌侧形变共享比值刻度 (-1.0..+1.0)：TS1 (0..1) · TS2 (0..1) · TS3 (-1..1)',
+      hint: t('research.m27.lane.tongueSideHint'),
       zeroVal: 0,
       zeroRange: [-1.0, 1.0],
       series: [
@@ -796,35 +807,35 @@ function buildParamLanes(
     {
       id: 'f0',
       group: 'glottis',
-      name: '基频',
+      name: t('research.m27.lane.f0'),
       unitLabel: 'Hz',
       topTick: `${maxF0}`,
       botTick: `${minF0}`,
-      hint: `基频真实刻度 (${minF0}..${maxF0} Hz)`,
+      hint: t('research.m27.lane.f0Hint', { min: minF0, max: maxF0 }),
       series: [
-        { label: '基频', col: 33, colorToken: 'warning', min: minF0, max: maxF0, dec: 0, unit: 'Hz', fallback: 120 },
+        { label: t('research.m27.lane.f0'), col: 33, colorToken: 'warning', min: minF0, max: maxF0, dec: 0, unit: 'Hz', fallback: 120 },
       ],
     },
     {
       id: 'pr',
       group: 'glottis',
-      name: '声门下压',
+      name: t('research.m27.lane.pressure'),
       unitLabel: 'Pa',
       topTick: `${maxPR}`,
       botTick: '0',
-      hint: `声门下压真实刻度 (0..${maxPR} Pa)`,
+      hint: t('research.m27.lane.pressureHint', { max: maxPR }),
       series: [
-        { label: '声门下压', col: 20, colorToken: 'violet', min: 0, max: maxPR, dec: 0, unit: 'Pa', fillToken: 'violet-bg', fallback: 0 },
+        { label: t('research.m27.lane.pressure'), col: 20, colorToken: 'violet', min: 0, max: maxPR, dec: 0, unit: 'Pa', fillToken: 'violet-bg', fallback: 0 },
       ],
     },
     {
       id: 'glottis-geom',
       group: 'glottis',
-      name: '声门',
+      name: t('research.m27.lane.glottis'),
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按合法物理上下限归一化：XB (-0.05..0.30 cm) · XT (-0.05..0.30 cm) · CA (-0.25..0.25 cm²) · LAG (0..3.14 rad) · SKEW (-0.5..0.5) · REG (0..1)',
+      hint: t('research.m27.lane.glottisHint'),
       series: [
         { label: 'XB', col: 21, colorToken: 'success', min: -0.05, max: 0.3, dec: 2, unit: '' },
         { label: 'XT', col: 22, colorToken: 'accent', min: -0.05, max: 0.3, dec: 2, unit: '' },
@@ -837,11 +848,11 @@ function buildParamLanes(
     {
       id: 'glottis-dyn',
       group: 'glottis',
-      name: '激励',
+      name: t('research.m27.lane.excitation'),
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按合法物理上下限归一化：RA (-1..1) · FL (0..100%) · DP (0..1) · ASP_G (0..1) · ASP_TILT (-1..1) · SHIM (0..100%)',
+      hint: t('research.m27.lane.excitationHint'),
       series: [
         { label: 'RA', col: 25, colorToken: 'danger', min: -1.0, max: 1.0, dec: 2, unit: '' },
         { label: 'FL', col: 26, colorToken: 'accent', min: 0.0, max: 100.0, dec: 0, unit: '%', dash: [4, 2], fallback: 20 },
@@ -1025,7 +1036,7 @@ function rememberSource(newEntry = false) {
         history.value = [item, ...history.value.filter((entry) => entry.id !== item.id)];
       }
     } catch {
-      if (!unmounted) historyStatus.value = '本地历史保存失败，请检查浏览器存储空间';
+      if (!unmounted) historyStatus.value = t('research.m27.stHistorySaveFail');
     }
   });
 }
@@ -1063,7 +1074,7 @@ function openHistory(id: string) {
   if (item.neural) replaceM27Url('neural', URL.createObjectURL(item.neural));
   if (item.physical) replaceM27Url('physical', URL.createObjectURL(item.physical));
   version.value = urls.value[item.version] ? item.version : 'source';
-  status.value = '已恢复此条历史记录';
+  status.value = t('research.m27.stHistoryRestored');
   if (__APP_STATIC_WEB__ && !anim.value && rows.value.length) {
     const restoredFile = item.source;
     const restoredRows = rows.value;
@@ -1153,7 +1164,7 @@ async function attachTextGrid(event: Event) {
     clipFromTextGrid(grid, audioEndSmp(), store.activeClipId.value, store.activeVoiceId.value);
     sourceTextGrid.value = grid;
     sourceTextGridName.value = file.name;
-    status.value = 'TextGrid 已关联，可随重建结果发送';
+    status.value = t('research.m27.stTgLinked');
     rememberSource();
   } catch (error) {
     if (token === sourceGeneration) status.value = safeReason(error);
@@ -1166,12 +1177,13 @@ function saveEditedAlignment(rawGrid: TextGridDocument) {
     const grid = cleanTextGridWordLabels(rawGrid);
     clipFromTextGrid(grid, audioEndSmp(), store.activeClipId.value, store.activeVoiceId.value);
     sourceTextGrid.value = grid;
-    if (!sourceTextGridName.value.startsWith('已校正 · ')) {
-      sourceTextGridName.value =
-        '已校正 · ' + (sourceTextGridName.value || sourceName.value.replace(/\.[^./]+$/, '') + '.TextGrid');
+    if (!EDITED_GRID_PREFIX_RE.test(sourceTextGridName.value)) {
+      sourceTextGridName.value = t('research.m27.tgEditedPrefix', {
+        name: sourceTextGridName.value || sourceName.value.replace(/\.[^./]+$/, '') + '.TextGrid',
+      });
     }
-    alignmentMessage.value = '已保存校正后的边界与音标';
-    status.value = '已保存对齐修改';
+    alignmentMessage.value = t('research.m27.stAlignSavedMsg');
+    status.value = t('research.m27.stAlignSaved');
     rememberSource();
   } catch (error) {
     status.value = safeReason(error);
@@ -1225,7 +1237,7 @@ async function processSource() {
     clearSourceAudioCaches();
     sourceFile.value = result;
     replaceM27Url('source', URL.createObjectURL(result));
-    status.value = '已切换到降噪输入';
+    status.value = t('research.m27.stSwitchedDenoised');
     rememberSource(false);
   } catch (error) {
     if (token === sourceGeneration) status.value = safeReason(error);
@@ -1245,7 +1257,7 @@ function restoreSourceAudio() {
   clearSourceAudioCaches();
   sourceFile.value = original;
   replaceM27Url('source', URL.createObjectURL(original));
-  status.value = '已恢复原音';
+  status.value = t('research.dialect.ui.restoreOriginal');
   rememberSource(false);
 }
 
@@ -1316,22 +1328,22 @@ async function cutSourceAudio(mode: 'silence' | 'selection') {
     );
     if (token !== cutGeneration) return;
     if (audioEditBlocked.value || before.outputs !== outputs.value || before.grid !== sourceTextGrid.value) {
-      status.value = '音频或对齐已更新，请重新执行剪切';
+      status.value = t('research.m27.stCutStale');
       return;
     }
     if (!next) {
-      status.value = '未检测到可裁剪的首尾静音';
+      status.value = t('research.m27.stNoSilence');
       return;
     }
     applyCutMedia(next, version.value, next.playheadSec);
-    if (next.grid && !before.grid) sourceTextGridName.value = '已剪切 · 音素区间';
+    if (next.grid && !before.grid) sourceTextGridName.value = t('research.m27.tgCutName');
     cutUndo.value = [...cutUndo.value, before].slice(-CUT_UNDO_LIMIT);
     selectionSec.value = null;
     viewStartSec.value = Math.min(viewStartSec.value, next.playheadSec);
-    status.value = mode === 'silence' ? '已裁剪首尾静音' : '已剪切选区';
+    status.value = mode === 'silence' ? t('research.m27.stTrimmed') : t('research.m27.stCutDone');
     rememberSource();
   } catch (error) {
-    if (token === cutGeneration) status.value = '剪切失败 · ' + safeReason(error);
+    if (token === cutGeneration) status.value = t('research.m27.stCutFail', { err: safeReason(error) });
   } finally {
     if (token === cutGeneration) cutting.value = false;
   }
@@ -1348,7 +1360,7 @@ function undoSourceCut() {
   sourceTextGridName.value = before.gridName;
   currentDevice.value = before.device;
   viewStartSec.value = before.viewStartSec;
-  status.value = '已撤销剪切';
+  status.value = t('research.m27.stCutUndone');
   rememberSource();
 }
 
@@ -1374,7 +1386,7 @@ async function processSpeaker() {
     const result = await denoiseFile(original);
     if (token !== speakerGeneration) return;
     applySpeakerAudio(result);
-    status.value = '音色参考已降噪';
+    status.value = t('research.m27.stSpkDenoised');
   } catch (error) {
     if (token === speakerGeneration) status.value = safeReason(error);
   } finally {
@@ -1385,7 +1397,7 @@ async function processSpeaker() {
 function restoreSpeakerAudio() {
   if (!originalSpeaker.value || working.value || cleaningSpeaker.value) return;
   applySpeakerAudio(originalSpeaker.value);
-  status.value = '已恢复原音色参考';
+  status.value = t('research.m27.stSpkRestored');
 }
 
 function chooseSpeakerReference(key: string | number) {
@@ -1453,9 +1465,9 @@ async function saveVoice() {
   try {
     await saveReconstructionVoice({ id, name, file });
     if (file === speakerFile.value) speakerChoice.value = id;
-    status.value = '音色参考已保存到本地浏览器';
+    status.value = t('research.m27.stSpkSaved');
   } catch {
-    status.value = '当前浏览器无法保存音色参考';
+    status.value = t('research.m27.stSpkSaveFail');
   } finally {
     savingVoice.value = false;
   }
@@ -1544,13 +1556,13 @@ async function toggleRecording() {
     mic.onerror = () => {
       if (generation !== captureGeneration) return;
       discardCapture();
-      status.value = '录音中断，请检查麦克风输入';
+      status.value = t('research.m27.stRecInterrupt');
     };
     mic.onstop = async () => {
       stopSpeechRecognition();
       micMonitor.stop();
       const recognizedDuringMic = liveRecognizedText;
-      mic.stream.getTracks().forEach((t) => t.stop());
+      mic.stream.getTracks().forEach((tr) => tr.stop());
       recording.value = false;
       recorder = null;
       let ctx: AudioContext | undefined;
@@ -1564,7 +1576,7 @@ async function toggleRecording() {
           (c) => c.charCodeAt(0),
         );
         if (generation === captureGeneration) {
-          const recordedFile = new File([bytes], '录音.wav', { type: 'audio/wav' });
+          const recordedFile = new File([bytes], t('research.arp.defaultFile'), { type: 'audio/wav' });
           const nextText = presetText || recognizedDuringMic.trim();
           recordPrepDraft.value = {
             target: 'source',
@@ -1577,7 +1589,7 @@ async function toggleRecording() {
           };
         }
       } catch (e) {
-        if (generation === captureGeneration) status.value = '录音解码失败 · ' + safeReason(e);
+        if (generation === captureGeneration) status.value = t('research.m27.stRecDecodeFail', { err: safeReason(e) });
       } finally {
         if (ctx) void ctx.close();
       }
@@ -1589,14 +1601,14 @@ async function toggleRecording() {
       tryStartMicSpeechRecognition((text) => {
         liveRecognizedText = text;
         alignmentText.value = text;
-        alignmentMessage.value = '已实时识别录音文本，可按需微调';
+        alignmentMessage.value = t('research.m27.stLiveAsrHint');
       });
     }
     recording.value = true;
   } catch {
     if (generation === captureGeneration) {
       discardCapture();
-      status.value = '麦克风不可用，请检查浏览器录音权限';
+      status.value = t('research.m27.stMicUnavailable');
     }
     stream?.getTracks().forEach((t) => t.stop());
   } finally {
@@ -1651,11 +1663,11 @@ async function toggleSpeakerRecording() {
     mic.onerror = () => {
       if (gen !== speakerMicGen) return;
       discardSpeakerCapture();
-      status.value = '参考音录制中断，请检查麦克风输入';
+      status.value = t('research.m27.stSpkRecInterrupt');
     };
     mic.onstop = async () => {
       speakerMicMonitor.stop();
-      mic.stream.getTracks().forEach((t) => t.stop());
+      mic.stream.getTracks().forEach((tr) => tr.stop());
       recordingSpeaker.value = false;
       speakerRecorder = null;
       let ctx: AudioContext | undefined;
@@ -1669,7 +1681,7 @@ async function toggleSpeakerRecording() {
           (c) => c.charCodeAt(0),
         );
         if (gen !== speakerMicGen) return;
-        const file = new File([bytes], '参考音色录音.wav', { type: 'audio/wav' });
+        const file = new File([bytes], t('research.m27.spkRecFile'), { type: 'audio/wav' });
         recordPrepDraft.value = {
           target: 'speaker',
           file,
@@ -1680,7 +1692,7 @@ async function toggleSpeakerRecording() {
           fromExisting: false,
         };
       } catch (err) {
-        if (gen === speakerMicGen) status.value = '参考音解码失败 · ' + safeReason(err);
+        if (gen === speakerMicGen) status.value = t('research.m27.stSpkRecDecodeFail', { err: safeReason(err) });
       } finally {
         if (ctx) void ctx.close();
       }
@@ -1691,22 +1703,22 @@ async function toggleSpeakerRecording() {
   } catch {
     if (gen === speakerMicGen) {
       discardSpeakerCapture();
-      status.value = '麦克风不可用，请检查浏览器录音权限';
+      status.value = t('research.m27.stMicUnavailable');
     }
-    stream?.getTracks().forEach((t) => t.stop());
+    stream?.getTracks().forEach((tr) => tr.stop());
   } finally {
     if (gen === speakerMicGen) acquiringSpeakerMic.value = false;
   }
 }
 
 function ensureAudioFile(blob: Blob, fallbackName: string): File {
-  return blob instanceof File ? blob : new File([blob], fallbackName || '录音.wav', { type: blob.type || 'audio/wav' });
+  return blob instanceof File ? blob : new File([blob], fallbackName || t('research.arp.defaultFile'), { type: blob.type || 'audio/wav' });
 }
 
 function openSourceAudioEditor() {
   if (!sourceFile.value || audioEditBlocked.value) return;
-  const curFile = ensureAudioFile(sourceFile.value, sourceName.value || '录音.wav');
-  const origFile = originalSource.value ? ensureAudioFile(originalSource.value, sourceName.value || '录音.wav') : curFile;
+  const curFile = ensureAudioFile(sourceFile.value, sourceName.value || t('research.arp.defaultFile'));
+  const origFile = originalSource.value ? ensureAudioFile(originalSource.value, sourceName.value || t('research.arp.defaultFile')) : curFile;
   recordPrepDraft.value = {
     target: 'source',
     file: curFile,
@@ -1742,7 +1754,7 @@ function confirmRecordPrep(result: AudioRecordPrepResult) {
       originalSpeaker.value = result.originalFile;
     }
     rememberSource();
-    status.value = result.denoised ? '已载入降噪后的参考音色录音' : '已载入自定义参考音色录音';
+    status.value = result.denoised ? t('research.m27.stSpkLoadedDenoised') : t('research.m27.stSpkLoaded');
     return;
   }
 
@@ -1757,13 +1769,13 @@ function confirmRecordPrep(result: AudioRecordPrepResult) {
   alignmentText.value = result.text;
   if (result.grid) {
     sourceTextGrid.value = result.grid;
-    sourceTextGridName.value = '模型对齐 · 录音编辑';
-    alignmentMessage.value = '已应用录音编辑弹窗中的音素对齐边界';
+    sourceTextGridName.value = t('research.m27.tgFromPrep');
+    alignmentMessage.value = t('research.m27.stPrepAppliedAlign');
   } else if (result.text) {
-    alignmentMessage.value = '已填入参考文本，点击「按原文对齐」或「开始声道重建」生效';
+    alignmentMessage.value = t('research.m27.stPrepFilledText');
   }
   rememberSource();
-  status.value = result.denoised ? '已载入裁剪/降噪后的录音' : '已载入录音，可直接试听或开始声道重建';
+  status.value = result.denoised ? t('research.m27.stPrepLoadedClean') : t('research.m27.stPrepLoadedRaw');
 }
 
 function wavBlob(data?: string) {
@@ -1793,12 +1805,12 @@ function acceptAlignmentGrid(
         tier.intervals.some((interval) => interval.text.trim()),
     )
   ) {
-    throw new Error('对齐结果缺少有效音素区间');
+    throw new Error(t('research.m27.errNoValidPhones'));
   }
   const cleaned = cleanTextGridWordLabels(parsed.value);
   sourceTextGrid.value = cleaned;
-  const modelLabel = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model ?? '模型';
-  sourceTextGridName.value = '模型对齐 · ' + modelLabel;
+  const modelLabel = alignment.model === 'Vox2Tract-Lite' ? t('research.arp.jointModel') : alignment.model ?? t('research.m27.modelFallback');
+  sourceTextGridName.value = t('research.m27.tgModelAligned', { model: modelLabel });
 
   // If text was left blank, backfill recognized orthography words if available (skip pure IPA/blind bracket labels)
   if (
@@ -1818,10 +1830,10 @@ function acceptAlignmentGrid(
   }
   alignmentMessage.value =
     alignment.mode === 'guided'
-      ? `已按参考文本生成 ${modelLabel}对齐边界`
+      ? t('research.m27.stAlignTextDone', { model: modelLabel })
       : isPurePhoneLang(alignmentLang.value)
-        ? `已完成 ${modelLabel}不限语种纯音素识别`
-        : `已生成 ${modelLabel}声学音素边界`;
+        ? t('research.m27.stAlignPureDone', { model: modelLabel })
+        : t('research.m27.stAlignAutoDone', { model: modelLabel });
 }
 
 function invalidateModelGrid() {
@@ -1864,8 +1876,14 @@ watch(deepSeekAsrKey, () => {
 });
 
 function formatTranscribedLang(lang?: string): string {
-  const labels: Record<string, string> = { zh: '普通话', en: '英语', ja: '日语', ko: '韩语', yue: '粤语' };
-  return (lang && labels[lang]) || '语音';
+  const labels: Record<string, string> = {
+    zh: t('research.align.lang.zh'),
+    en: t('research.align.lang.en'),
+    ja: t('research.align.lang.ja'),
+    ko: t('research.align.lang.ko'),
+    yue: t('research.dict.lang.yue'),
+  };
+  return (lang && labels[lang]) || t('research.m27.speechFallback');
 }
 
 async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
@@ -1877,7 +1895,7 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
   transcriptionRequest = request;
   transcribing.value = true;
   transcribingMode.value = mode;
-  alignmentMessage.value = mode === 'cloud' ? '正在使用 DeepSeek API 识别录音…' : '正在使用本地 SenseVoice-Small 识别录音…';
+  alignmentMessage.value = mode === 'cloud' ? t('research.m27.stAsrCloudBusy') : t('research.m27.stAsrLocalBusy');
 
   try {
     const result = await requestTranscription(file, toTranscriptionLang(alignmentLang.value), request.signal, {
@@ -1889,13 +1907,13 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
     if (alignmentText.value.trim() !== result.text) invalidateModelGrid();
     alignmentText.value = result.text;
     const source = mode === 'cloud'
-      ? 'DeepSeek API 已转写录音'
-      : `SenseVoice-Small 已转写${formatTranscribedLang(result.lang)}录音`;
-    alignmentMessage.value = `${source}，可校对文本后按原文对齐或开始重建`;
+      ? t('research.m27.asrSrcCloud')
+      : t('research.m27.asrSrcLocal', { lang: formatTranscribedLang(result.lang) });
+    alignmentMessage.value = t('research.m27.stAsrDone', { source });
     rememberSource();
   } catch (error) {
     if (transcriptionRequest === request && sourceFile.value === file) {
-      alignmentMessage.value = '自动识别未完成：' + safeReason(error);
+      alignmentMessage.value = t('research.arp.stAsrFail', { err: safeReason(error) });
       if (mode === 'local') void localAsr.refresh();
     }
   } finally {
@@ -1911,7 +1929,7 @@ async function runBrowserRecordingAnalysis(
   guide?: { text: string; lang: M27AlignmentLanguage; mode?: 'guided' | 'blind' },
   vtlnMode?: AnatomyVtlnMode,
 ) {
-  if (!__APP_STATIC_WEB__) throw new Error('浏览器推理仅在纯网页版启用');
+  if (!__APP_STATIC_WEB__) throw new Error(t('research.m27.errWebOnly'));
   browserAnalysisRequest?.abort();
   const request = new AbortController();
   browserAnalysisRequest = request;
@@ -1939,15 +1957,15 @@ async function alignTranscript() {
   const generation = ++alignmentRun;
   aligning.value = true;
   alignmentMessage.value = purePhone
-    ? '正在执行不限语种纯音素识别…'
+    ? t('research.arp.stAlignPure')
     : text
-      ? '正在按原文对齐…'
-      : '正在自动识别音素并对齐…';
+      ? t('research.m27.stAligningText')
+      : t('research.m27.stAligningAuto');
   try {
     if (__APP_STATIC_WEB__) {
       const analysis = await runBrowserRecordingAnalysis(file, { text, lang, mode });
       if (generation !== alignmentRun || sourceFile.value !== file || unmounted) return;
-      if (!analysis.alignment) throw new Error(analysis.alignmentError?.hint || '未获得有效的音素区间');
+      if (!analysis.alignment) throw new Error(analysis.alignmentError?.hint || t('research.m27.errNoIntervals'));
       acceptAlignmentGrid(analysis.alignment, true);
       rememberSource();
       return;
@@ -2007,7 +2025,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
 
   working.value = true;
   workingAction.value = trigger;
-  status.value = action === 'reconstruct' ? '正在执行 Vox2Tract-Lite 声道重建…' : '正在重合成音频…';
+  status.value = action === 'reconstruct' ? t('research.m27.stReconstructing') : t('research.m27.stResynthesizing');
 
   try {
     if (__APP_STATIC_WEB__) {
@@ -2037,10 +2055,10 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
             try { acceptAlignmentGrid(analysis.alignment); }
             catch (error) { alignmentMessage.value = safeReason(error); }
           } else {
-            alignmentMessage.value = analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间';
+            alignmentMessage.value = analysis.alignmentError?.hint || t('research.m27.errNoMatchedIntervals');
           }
         }
-        status.value = '50 Hz 声道轨迹已重建，正在生成声道与声门动态图及对比音频…';
+        status.value = t('research.m27.stGeneratingPlots');
         const [
           { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav },
           { browserM27Animation },
@@ -2082,13 +2100,16 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         else if (urls.value.physical) version.value = 'physical';
         playheadSec.value = 0;
         if (audio.value) audio.value.currentTime = 0;
-        const readyLabels = [neural ? '神经重合成' : '', physical ? '物理重合成' : ''].filter(Boolean);
+        const readyLabels = [neural ? t('research.m27.verNeural') : '', physical ? t('research.m27.verPhysical') : ''].filter(Boolean);
         const vtlnSuffix = analysis.anatomyVtln?.active
-          ? ` · 双斜率 VTLN ${analysis.anatomyVtln.alphaPharynx.toFixed(2)}/${analysis.anatomyVtln.alphaOral.toFixed(2)}`
+          ? t('research.m27.vtlnSuffix', {
+              pharynx: analysis.anatomyVtln.alphaPharynx.toFixed(2),
+              oral: analysis.anatomyVtln.alphaOral.toFixed(2),
+            })
           : '';
-        status.value = (readyLabels.length
-          ? `声道重建完成 · ${readyLabels.join(' / ')}已就绪`
-          : '声道重建完成 · 50 Hz 轨迹') + vtlnSuffix;
+        status.value = readyLabels.length
+          ? t('research.m27.stReconReady', { ready: readyLabels.join(' / '), vtln: vtlnSuffix })
+          : t('research.m27.stReconTrajOnly', { vtln: vtlnSuffix });
         rememberSource(true);
         return;
       }
@@ -2131,7 +2152,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       version.value = renderMode;
       playheadSec.value = 0;
       if (audio.value) audio.value.currentTime = 0;
-      status.value = `重合成完成 · ${voiceRenderLabels[renderMode]}`;
+      status.value = t('research.m27.stResynthDone', { mode: voiceRenderLabels[renderMode] });
       rememberSource(true);
       return;
     }
@@ -2192,7 +2213,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       !result.ok &&
       (String(result.error.code) === 'model_unloaded' || result.error.hint.includes('Vox2Align-Lite'))
     ) {
-      alignmentMessage.value = 'Vox2Align-Lite v2 当前未装载，已自动切换无对齐声道重建（需要音素切分时可在设置中装载）';
+      alignmentMessage.value = t('research.m27.stAlignFallback');
       result = await adapter.reconstruct({
         ...shared,
         filename: sourceName.value,
@@ -2208,7 +2229,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     const data = result.value;
 
     if (renderMode === 'neural' && speakerProfile && data.voice_profile !== speakerProfile) {
-      throw new Error('本地引擎未确认内置参考音色，请更新引擎后重试');
+      throw new Error(t('research.m27.errBuiltinRefUnconfirmed'));
     }
 
     if ('m27_50hz_pa' in data) {
@@ -2218,7 +2239,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         !frames.length ||
         !frames.every((r) => Array.isArray(r) && r.length === 27 && r.every(Number.isFinite))
       ) {
-        throw new Error('服务返回的轨迹缺少有效的 27 维数据');
+        throw new Error(t('research.m27.errInvalidTraj'));
       }
       const reconstructed = updateLegacyReconstructionRest(frames, data.tract_glottis_anim);
       rows.value = reconstructed.rows;
@@ -2248,7 +2269,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         }
       } else if (guide) {
         alignmentMessage.value =
-          ('alignment_error' in data && data.alignment_error?.hint) || '未获得与参考文本匹配的音素区间';
+          ('alignment_error' in data && data.alignment_error?.hint) || t('research.m27.errNoMatchedIntervals');
       }
     }
 
@@ -2267,10 +2288,13 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     if (audio.value) audio.value.currentTime = 0;
     const vtlnSuffix =
       action === 'reconstruct' && 'anatomy_vtln' in data && data.anatomy_vtln?.active
-        ? ` · 双斜率 VTLN ${data.anatomy_vtln.alpha_pharynx.toFixed(2)}/${data.anatomy_vtln.alpha_oral.toFixed(2)}`
+        ? t('research.m27.vtlnSuffix', {
+            pharynx: data.anatomy_vtln.alpha_pharynx.toFixed(2),
+            oral: data.anatomy_vtln.alpha_oral.toFixed(2),
+          })
         : '';
     status.value =
-      (action === 'reconstruct' ? '声道重建完成' : '重合成完成') +
+      (action === 'reconstruct' ? t('research.m27.stReconDone') : t('research.m27.stResynthShort')) +
       (urls.value[renderMode] ? ' · ' + voiceRenderLabels[renderMode] : '') +
       (data.voice_profile && isBuiltinVoiceChoice(data.voice_profile) ? ' · ' + builtinVoiceLabel(data.voice_profile) : '') +
       vtlnSuffix;
@@ -2377,7 +2401,7 @@ async function auditionWindowAtPlayhead() {
   } catch (err) {
     if (gen === auditionGeneration) {
       auditioningWindow.value = false;
-      status.value = '局部窗口试听失败 · ' + safeReason(err);
+      status.value = t('research.m27.stWinAudFail', { err: safeReason(err) });
     }
   }
 }
@@ -2397,15 +2421,15 @@ function openAssignIpaModal() {
 
 async function createWritableSchemeInline() {
   await loadDefaultIpaPoses();
-  let candidate = newSchemeName.value.trim() || '声道重建提取构型';
+  let candidate = newSchemeName.value.trim() || t('research.m27.defaultSchemeName');
   let suffix = 1;
   while (ipaPoseSets.value.some((s) => s.name === candidate)) {
-    candidate = `${newSchemeName.value.trim() || '声道重建提取构型'} ${++suffix}`;
+    candidate = `${newSchemeName.value.trim() || t('research.m27.defaultSchemeName')} ${++suffix}`;
   }
   const createdId = duplicateActiveIpaPoseSet(candidate, assignSetId.value);
   if (createdId) {
     assignSetId.value = createdId;
-    store.pushToast(`已基于当前库新建构型方案「${candidate}」`, 'success');
+    store.pushToast(t('research.m27.toastNewScheme', { name: candidate }), 'success');
   }
 }
 
@@ -2414,18 +2438,18 @@ function confirmAssignIpa() {
   const sym = assignSymbol.value.trim();
   if (!row || !sym) return;
   if (assignSetId.value === RECORDED_IPA_SET_ID) {
-    store.pushToast('默认实录构型库为只读，请先点击上方按钮新建一套构型方案', 'warning');
+    store.pushToast(t('research.m27.toastReadonlyScheme'), 'warning');
     return;
   }
   const params19 = tractRecordToArray19(tractParameters(row, state.value?.lm));
   if (saveIpaPoseToSet(sym, params19, assignSetId.value)) {
     selectIpaPoseSet(assignSetId.value);
-    const schemeName = ipaPoseSets.value.find((s) => s.id === assignSetId.value)?.name ?? '自定义构型方案';
+    const schemeName = ipaPoseSets.value.find((s) => s.id === assignSetId.value)?.name ?? t('research.m27.customSchemeFallback');
     assignModalOpen.value = false;
-    status.value = `已将 ${playheadSec.value.toFixed(3)} s 帧赋给 [${sym}]（${schemeName}）`;
-    store.pushToast(`已将 ${playheadSec.value.toFixed(2)} s 的 19 维声道构型赋给 [${sym}]`, 'success');
+    status.value = t('research.m27.stAssignedPose', { sec: playheadSec.value.toFixed(3), sym, scheme: schemeName });
+    store.pushToast(t('research.m27.toastAssignedPose', { sec: playheadSec.value.toFixed(2), sym }), 'success');
   } else {
-    store.pushToast('保存失败，请检查音标符号与目标构型方案', 'warning');
+    store.pushToast(t('research.m27.toastAssignFail'), 'warning');
   }
 }
 
@@ -2667,7 +2691,7 @@ async function syncLiveSpeakerReference(): Promise<string> {
     return res.speakerKey;
   } catch (err) {
     if (token === liveSpeakerPrepToken) {
-      liveError.value = err instanceof Error ? err.message : '参考音色准备失败';
+      liveError.value = err instanceof Error ? err.message : t('research.m27.errRefPrep');
     }
     return '';
   } finally {
@@ -2849,13 +2873,13 @@ async function startRealtimeMode() {
     liveController = ctrl;
     liveActive.value = true;
     status.value = liveHead3D.value
-      ? '实时三维人头与声道联合重建已启动，请对着麦克风说话'
-      : '实时声道重建已启动，请对着麦克风说话';
+      ? t('research.m27.stLiveStarted3D')
+      : t('research.m27.stLiveStarted');
     cancelAnimationFrame(liveAnimRaf);
     liveAnimRaf = requestAnimationFrame(runLiveAnimLoop);
   } catch (err) {
     if (startup.signal.aborted) return;
-    const msg = err instanceof Error ? err.message : '无法开启麦克风实时合成';
+    const msg = err instanceof Error ? err.message : t('research.m27.errStartLive');
     liveError.value = msg;
     status.value = msg;
     store.pushToast(msg, 'warning', 3600);
@@ -2879,23 +2903,23 @@ function stopRealtimeMode(preserveCapture = liveKeepRecording.value) {
   const captured = ctrl.stop();
   if (!preserveCapture || captured.durationSec < 0.35) {
     status.value = preserveCapture
-      ? '已停止实时声道重建（片段过短未保留录音）'
-      : '已停止实时声道重建（按设置未保留录音）';
+      ? t('research.m27.stLiveStopShort')
+      : t('research.m27.stLiveStopNoKeep');
     paintAll();
     return;
   }
 
   const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
-  const micFile = encodeFloat32ToWavFile(captured.micPcm16k, 16000, `实时录音_${stamp}.wav`);
+  const micFile = encodeFloat32ToWavFile(captured.micPcm16k, 16000, `${t('research.m27.liveMicPrefix')}_${stamp}.wav`);
   chooseFile(micFile, true);
   const synthSr = captured.synthSampleRate || 16000;
   if (captured.synthPcm16k.length >= Math.round(synthSr * 0.1)) {
-    const synthFile = encodeFloat32ToWavFile(captured.synthPcm16k, synthSr, `实时合成_${stamp}.wav`);
+    const synthFile = encodeFloat32ToWavFile(captured.synthPcm16k, synthSr, `${t('research.m27.liveSynthPrefix')}_${stamp}.wav`);
     replaceM27Url('neural', URL.createObjectURL(synthFile));
     outputs.value = { ...outputs.value, neural: synthFile };
   }
-  status.value = `实时会话已结束并载入 ${captured.durationSec.toFixed(1)} s 录音，可在弹窗中裁剪、降噪或填写原文对齐`;
-  store.pushToast(`已保存 ${captured.durationSec.toFixed(1)} s 实时录音，可按需裁剪与降噪`, 'success', 2800);
+  status.value = t('research.m27.stLiveSaved', { sec: captured.durationSec.toFixed(1) });
+  store.pushToast(t('research.m27.toastLiveSaved', { sec: captured.durationSec.toFixed(1) }), 'success', 2800);
   recordPrepDraft.value = {
     target: 'source',
     file: micFile,
@@ -3275,7 +3299,7 @@ async function play() {
     await el.play();
   } catch {
     if (requestedUrl === selectedUrl.value) {
-      status.value = '当前音频未能播放，请检查音频格式';
+      status.value = t('research.m27.stPlayErr');
     }
   }
 }
@@ -3364,6 +3388,7 @@ watch(
     store.customAccentHex,
     store.surfaceStyle,
     store.anatomyAppearance,
+    currentLocale,
   ],
   () => nextTick(paintAll),
   { flush: 'post' },
@@ -3393,7 +3418,7 @@ async function sendAudio(target: AudioDestination) {
     await run('reconstruct', 'arranger');
     if (unmounted || sourceToken !== sourceGeneration) return;
     if (!hasResult.value) {
-      status.value = '未能送入编曲 · ' + (status.value || '请等当前操作结束后重试声道重建');
+      status.value = t('research.m27.stSendArrangerErr', { reason: status.value || t('research.m27.stWaitCurrentOp') });
       return;
     }
   }
@@ -3406,21 +3431,22 @@ async function sendAudio(target: AudioDestination) {
   const timeline = anim.value;
   try {
     const blob = chosen === 'source' ? sourceFile.value : outputs.value[chosen];
-    if (!blob) throw new Error('没有可传输的音频');
+    if (!blob) throw new Error(t('research.m27.errNoTransferAudio'));
     const speakerWavBase64 = target === 'annotation' && speakerInputBlob
       ? await blobToBase64(
           /^audio\/(?:x-)?wav(?:e)?$/i.test(speakerInputBlob.type)
             ? speakerInputBlob
-            : audioBufferFile(await decodeBlobCached(speakerInputBlob), '输入音色'),
+            : audioBufferFile(await decodeBlobCached(speakerInputBlob), t('research.m27.inputVoiceFile')),
         )
       : undefined;
     if (token !== sourceGeneration || url !== urls.value[chosen]) return;
+    const baseAudio = t('research.m27.audioBaseFile');
     const name =
       chosen === 'source'
         ? sourceFile.value instanceof File
           ? sourceFile.value.name
-          : sourceName.value || '音频.wav'
-        : `${(sourceName.value || '音频').replace(/\.[^.]*$/, '')} · ${chosenName[chosen]}.wav`;
+          : sourceName.value || `${baseAudio}.wav`
+        : `${(sourceName.value || baseAudio).replace(/\.[^.]*$/, '')} · ${chosenName.value[chosen]}.wav`;
     const label = source?.title ?? name;
     const file = new File([blob], name, { type: blob.type || 'audio/wav' });
     const cleanedGrid = sourceTextGrid.value ? cleanTextGridWordLabels(sourceTextGrid.value) : null;
@@ -3457,7 +3483,7 @@ async function sendAudio(target: AudioDestination) {
       isMixerTarget && speakerInputBlob
         ? speakerInputBlob instanceof File
           ? speakerInputBlob
-          : new File([speakerInputBlob], sourceName.value || '原声录音.wav', {
+          : new File([speakerInputBlob], sourceName.value || t('research.m27.rawRecFile'), {
               type: speakerInputBlob.type || 'audio/wav',
             })
         : undefined;
@@ -3468,7 +3494,7 @@ async function sendAudio(target: AudioDestination) {
           : (outputs.value.neural ?? outputs.value.physical)
         : null;
     const reconstructedForMixer = reconBlobForMixer
-      ? new File([reconBlobForMixer], `${(sourceName.value || '音频').replace(/\.[^.]*$/, '')} · 声道重建合成.wav`, {
+      ? new File([reconBlobForMixer], `${(sourceName.value || baseAudio).replace(/\.[^.]*$/, '')} · ${t('research.m27.reconSynthSuffix')}.wav`, {
           type: reconBlobForMixer.type || 'audio/wav',
         })
       : undefined;
@@ -3502,65 +3528,65 @@ const m27SendItems = computed<SendAudioMenuItem[]>(() => {
   return [
     {
       id: 'annotation',
-      label: '送回标注页',
+      label: t('research.m27.sendBackAnnot'),
       icon: 'timeline',
       disabled: noAudio,
-      title: '将当前音频、50 Hz 声道与发声轨迹及校正后的音节/音素边界完整送回标注时间轴',
+      title: t('research.m27.sendBackAnnotTitle'),
     },
     {
       id: 'arranger',
-      label: workingAction.value === 'arranger' ? '正在重建…' : '发送到编曲工作台',
+      label: workingAction.value === 'arranger' ? t('research.m27.rebuilding') : t('research.m27.sendArranger'),
       icon: 'piano',
       disabled: arrangerDisabled,
-      title: '将录音与声道轨迹送入编曲修改音高和节奏，尚无轨迹时先自动重建',
+      title: t('research.m27.sendArrangerTitle'),
     },
     {
       id: 'studio',
-      label: '发送到剪辑',
+      label: t('research.m27.sendStage'),
       icon: 'stage',
       disabled: noAudio,
-      title: '将当前所选音频与声道轨迹发送到剪辑',
+      title: t('research.m27.sendStageTitle'),
     },
     {
       id: 'mixer',
-      label: '发送到发声调音台（单人调制）',
+      label: t('research.m27.sendMixerSingle'),
       icon: 'sliders',
       dividerBefore: true,
       disabled: noAudio,
-      title: '将当前音频与对齐文本/边界送入发声调音台进行发声态调制',
+      title: t('research.m27.sendMixerSingleTitle'),
     },
     {
       id: 'mixerA',
-      label: '发送到发声调音台 · 说话人 A',
+      label: t('research.m27.sendMixerA'),
       icon: 'sliders',
       badge: 'A',
       disabled: noAudio,
-      title: '将当前音频送入发声调音台双人器官混合的说话人 A 槽位',
+      title: t('research.m27.sendMixerATitle'),
     },
     {
       id: 'mixerB',
-      label: '发送到发声调音台 · 说话人 B',
+      label: t('research.m27.sendMixerB'),
       icon: 'sliders',
       badge: 'B',
       disabled: noAudio,
-      title: '将当前音频送入发声调音台双人器官混合的说话人 B 槽位',
+      title: t('research.m27.sendMixerBTitle'),
     },
     {
       id: 'continuumA',
-      label: '发送到连续统端点 A',
+      label: t('research.m27.sendContA'),
       icon: 'sliders',
       badge: 'A',
       dividerBefore: true,
       disabled: noAudio,
-      title: '送入语音连续统实验室端点 A',
+      title: t('research.m27.sendContATitle'),
     },
     {
       id: 'continuumB',
-      label: '发送到连续统端点 B',
+      label: t('research.m27.sendContB'),
       icon: 'sliders',
       badge: 'B',
       disabled: noAudio,
-      title: '送入语音连续统实验室端点 B',
+      title: t('research.m27.sendContBTitle'),
     },
   ];
 });
@@ -3584,7 +3610,7 @@ function consumeIncomingM27Align() {
   }
   if (incoming.textGrid) {
     sourceTextGrid.value = cleanTextGridWordLabels(incoming.textGrid);
-    sourceTextGridName.value = '来自工作区 · 对齐边界';
+    sourceTextGridName.value = t('research.m27.tgFromWorkspace');
   }
   incomingDialogOpen.value = true;
 }
@@ -3657,7 +3683,7 @@ onMounted(() => {
       }
     })
     .catch(() => {
-      if (!unmounted) historyStatus.value = '本地历史无法读取';
+      if (!unmounted) historyStatus.value = t('research.m27.stHistoryReadErr');
     });
   void Promise.all([
     initializeSpeakerReferences().catch(() => undefined),
@@ -3711,12 +3737,12 @@ async function loadTourDemoClip(): Promise<boolean> {
   if (!res.ok) {
     if (res.reason === 'missing') {
       store.pushToast(
-        `尚未放置试用音频（public/${slot.relativeUrl}），可直接拖入 WAV 或点击麦克风体验`,
+        t('research.m27.toastNoDemoSlot', { url: slot.relativeUrl }),
         'info',
         3600,
       );
     } else if (res.reason !== 'aborted') {
-      store.pushToast('读取案例音频失败，可直接导入本地录音体验', 'warning', 2800);
+      store.pushToast(t('research.m27.toastDemoFail'), 'warning', 2800);
     }
     return false;
   }
@@ -3755,7 +3781,7 @@ async function handleM27TourAction(e: Event): Promise<void> {
     const ok = await loadTourDemoClip();
     if (ok) {
       store.pushToast(
-        '已载入示例录音，点击「开始声道重建」开始分析，或点击「编辑录音」按原文对齐',
+        t('research.m27.stDemoLoaded'),
         'success',
         3000,
       );
@@ -3870,29 +3896,29 @@ onBeforeUnmount(() => {
       @playing="onPlaying"
       @pause="onAudioPause"
       @ended="stopPlayback"
-      @error="selectedUrl && (status = '此音频无法播放，请检查文件完整性或浏览器编码支持')"
+      @error="selectedUrl && (status = t('research.m27.ui.audioPlayErr'))"
     />
 
     <!-- LEFT COLUMN: Control & Handoff Column (T-09, T-10, T-11, T-52) -->
     <aside class="panel m27-left-col">
       <header class="p-head">
-        <strong>重建控制与流转</strong>
+        <strong>{{ t('research.m27.ui.leftHead') }}</strong>
         <ModuleGuideButton module-id="m27" size="xs" data-tour="m27-guide-btn" />
       </header>
 
       <div class="inspector-scroll">
         <section v-if="history.length || historyStatus">
-          <h3>本地重建历史</h3>
+          <h3>{{ t('research.m27.ui.historyHead') }}</h3>
           <CustomSelect
             v-if="history.length"
             size="sm"
-            aria-label="本地重建历史"
-            placeholder="恢复历史重建记录"
+            :aria-label="t('research.m27.ui.historyHead')"
+            :placeholder="t('research.m27.ui.historyPh')"
             :model-value="historyId"
             :options="
               history.map((item) => ({
                 value: item.id,
-                label: `${item.neural || item.physical ? '已重建' : '原录音'} · ${item.name} · ${new Date(item.updated).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
+                label: `${item.neural || item.physical ? t('research.m27.ui.histRebuilt') : t('research.m27.ui.histRaw')} · ${item.name} · ${new Date(item.updated).toLocaleTimeString(currentLocale, { hour: '2-digit', minute: '2-digit' })}`,
               }))
             "
             @update:model-value="(v) => openHistory(String(v))"
@@ -3901,7 +3927,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section data-tour="m27-input">
-          <h3>输入音频</h3>
+          <h3>{{ t('research.m27.ui.inputAudioHead') }}</h3>
           <div
             class="source-box"
             @dragover.prevent
@@ -3914,7 +3940,7 @@ onBeforeUnmount(() => {
           >
             <div class="file-line">
               <IconSvg name="waveform" :size="16" />
-              <span :title="sourceName">{{ sourceName || '拖入或导入待重建录音' }}</span>
+              <span :title="sourceName">{{ sourceName || t('research.m27.ui.dropHint') }}</span>
             </div>
             <ReconstructionMicControl
               :acquiring="acquiringMic || cutting"
@@ -3927,7 +3953,7 @@ onBeforeUnmount(() => {
             >
               <button type="button" class="btn sm" @click="input?.click()">
                 <IconSvg name="upload" :size="12" />
-                <span>导入音频</span>
+                <span>{{ t('research.m27.ui.importAudioBtn') }}</span>
               </button>
             </ReconstructionMicControl>
           </div>
@@ -3938,11 +3964,11 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs"
               :disabled="audioEditBlocked"
-              title="打开波形裁剪、去首尾静音、降噪与原文自动音素对齐弹窗"
+              :title="t('research.m27.ui.editRecTitle')"
               @click="openSourceAudioEditor"
             >
               <IconSvg name="trim" :size="11" />
-              <span>编辑录音</span>
+              <span>{{ t('research.m27.ui.editRecBtn') }}</span>
             </button>
             <button
               type="button"
@@ -3950,7 +3976,7 @@ onBeforeUnmount(() => {
               :disabled="working || recording || transcribing || cleaningSource || cutting || sourceFile !== originalSource"
               @click="processSource"
             >
-              {{ cleaningSource ? '降噪中…' : '降噪输入' }}
+              {{ cleaningSource ? t('research.arp.denoising') : t('research.m27.ui.denoiseInputBtn') }}
             </button>
             <button
               v-if="sourceFile !== originalSource"
@@ -3959,36 +3985,36 @@ onBeforeUnmount(() => {
               :disabled="working || cutting"
               @click="restoreSourceAudio"
             >
-              恢复原音
+              {{ t('research.dialect.ui.restoreOriginal') }}
             </button>
             <button type="button" class="btn xs" :disabled="cutting" @click="textGridInput?.click()">
-              导入 TextGrid
+              {{ t('research.arp.importTg') }}
             </button>
           </div>
           <input ref="textGridInput" type="file" hidden accept=".TextGrid,.txt" @change="attachTextGrid" />
           <small v-if="sourceTextGridName" class="reference-name" :title="sourceTextGridName">
-            当前标注：{{ sourceTextGridName }}
+            {{ t('research.m27.ui.curAnnotPrefix', { name: sourceTextGridName }) }}
           </small>
         </section>
 
         <section data-tour="m27-engine">
-          <h3>目标音色 <small>神经重合成</small></h3>
+          <h3>{{ t('research.m27.ui.targetVoiceHead') }} <small>{{ t('research.m27.verNeural') }}</small></h3>
           <div class="speaker-select-row">
             <CustomSelect
-              aria-label="目标音色选择"
+              :aria-label="t('research.m27.ui.targetVoiceAria')"
               size="sm"
               class="speaker-select-grow"
-              placeholder="选择目标音色"
+              :placeholder="t('research.m27.ui.targetVoicePh')"
               :model-value="speakerChoice"
               :options="speakerOptions"
               @update:model-value="chooseSpeakerReference"
             />
-            <button type="button" class="btn xs" :disabled="recordingSpeaker" @click="speakerInput?.click()">上传参考音</button>
+            <button type="button" class="btn xs" :disabled="recordingSpeaker" @click="speakerInput?.click()">{{ t('research.m27.ui.uploadRefBtn') }}</button>
           </div>
           <ReconstructionMicControl
             size="xs"
-            idle-label="录参考音"
-            active-label="停止录音"
+            :idle-label="t('research.m27.ui.recRefIdle')"
+            :active-label="t('research.m27.ui.recRefActive')"
             :acquiring="acquiringSpeakerMic"
             :recording="recordingSpeaker"
             :elapsed="speakerMicElapsed"
@@ -4002,7 +4028,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn xs icon-only"
-              title="清除自定义参考音，恢复沿用输入音色"
+              :title="t('research.m27.ui.clearRefTitle')"
               @click="setSpeaker(null, inputVoice)"
             >
               <IconSvg name="close" :size="11" />
@@ -4017,7 +4043,7 @@ onBeforeUnmount(() => {
               @click="openSpeakerAudioEditor"
             >
               <IconSvg name="trim" :size="11" />
-              <span>编辑参考音</span>
+              <span>{{ t('research.m27.ui.editRefBtn') }}</span>
             </button>
             <button
               type="button"
@@ -4025,7 +4051,7 @@ onBeforeUnmount(() => {
               :disabled="working || cleaningSpeaker || speakerFile !== originalSpeaker"
               @click="processSpeaker"
             >
-              {{ cleaningSpeaker ? '降噪中…' : '降噪参考音' }}
+              {{ cleaningSpeaker ? t('research.arp.denoising') : t('research.m27.ui.denoiseRefBtn') }}
             </button>
             <button
               v-if="speakerFile !== originalSpeaker"
@@ -4034,15 +4060,15 @@ onBeforeUnmount(() => {
               :disabled="working"
               @click="restoreSpeakerAudio"
             >
-              恢复原音
+              {{ t('research.dialect.ui.restoreOriginal') }}
             </button>
           </div>
           <div v-if="speakerFile" class="field-row">
             <input
               v-model="voiceName"
               class="inp"
-              placeholder="保存此音色名称"
-              aria-label="音色名称"
+              :placeholder="t('research.m27.ui.saveVoicePh')"
+              :aria-label="t('research.m27.ui.saveVoiceAria')"
               maxlength="80"
             />
             <button
@@ -4051,16 +4077,16 @@ onBeforeUnmount(() => {
               :disabled="!voiceName.trim() || savingVoice || cleaningSpeaker"
               @click="saveVoice"
             >
-              保存音色
+              {{ t('research.m27.ui.saveVoiceBtn') }}
             </button>
           </div>
         </section>
 
         <section data-tour="m27-run">
-          <h3>声道反演与重合成</h3>
+          <h3>{{ t('research.m27.ui.invSectionHead') }}</h3>
           <div class="engine-select-grid">
             <label class="engine-select-field">
-              <span>合成模型</span>
+              <span>{{ t('research.m27.ui.synthModelLbl') }}</span>
               <VoiceRenderSelect size="sm" :custom-title="voiceRenderHint" />
             </label>
           </div>
@@ -4072,7 +4098,7 @@ onBeforeUnmount(() => {
               @click="run('reconstruct')"
             >
               <IconSvg name="reconstruct" :size="13" />
-              <span>{{ workingAction === 'reconstruct' ? '重建中…' : '开始声道重建' }}</span>
+              <span>{{ workingAction === 'reconstruct' ? t('research.m27.ui.reconstructingBtn') : t('research.m27.ui.startReconBtn') }}</span>
             </button>
             <button
               type="button"
@@ -4081,7 +4107,7 @@ onBeforeUnmount(() => {
               @click="run('resynthesize')"
             >
               <IconSvg name="refresh" :size="12" />
-              <span>{{ workingAction === 'resynthesize' ? '重合成中…' : '轨迹重合成' }}</span>
+              <span>{{ workingAction === 'resynthesize' ? t('research.m27.ui.resynthingBtn') : t('research.m27.ui.resynthBtn') }}</span>
             </button>
           </div>
           <p v-if="status" class="status-line" role="status">{{ status }}</p>
@@ -4089,43 +4115,43 @@ onBeforeUnmount(() => {
 
         <section class="live-rt-section" data-tour="m27-realtime">
           <div class="live-rt-head">
-            <h3>实时声道重建与合成</h3>
+            <h3>{{ t('research.m27.ui.liveHead') }}</h3>
             <span v-if="liveActive" class="live-rt-badge mono">LIVE · {{ liveMetrics.computeMs.toFixed(0) }} ms</span>
           </div>
           <div class="live-rt-options">
-            <label class="live-rt-check" title="开启后实时求解 JD2 正中矢状面轮廓与声门动画，关闭可进一步降低延迟">
+            <label class="live-rt-check" :title="t('research.m27.ui.liveTractTitle')">
               <input v-model="liveTractGeometry" type="checkbox" :disabled="liveStarting" />
-              <span>实时声道构型</span>
+              <span>{{ t('research.m27.ui.liveTractLbl') }}</span>
             </label>
-            <label class="live-rt-check" title="开启后在中间栏呈现透视三维人头、绑定到头模的摄像头特征点与内部声道联合重建，并根据面部特征微调人头外貌">
+            <label class="live-rt-check" :title="t('research.m27.ui.liveHead3DTitle')">
               <input v-model="liveHead3D" type="checkbox" :disabled="liveStarting" />
-              <span>实时三维人头重建（摄像头）</span>
+              <span>{{ t('research.m27.ui.liveHead3DLbl') }}</span>
             </label>
-            <label class="live-rt-check" title="开启后通过 Vox2Spk-Lite 提取目标音色；关闭后使用默认声纹">
+            <label class="live-rt-check" :title="t('research.m27.ui.liveTimbreTitle')">
               <input v-model="liveUseTimbreModel" type="checkbox" :disabled="liveStarting" />
-              <span>加载音色模型</span>
+              <span>{{ t('research.m27.ui.liveTimbreLbl') }}</span>
             </label>
-            <label class="live-rt-check" title="开启后实时播放 Tract2Vox-Lite 神经合成音频（建议佩戴耳机防回声）">
+            <label class="live-rt-check" :title="t('research.m27.ui.liveAudioTitle')">
               <input v-model="liveSynthAudio" type="checkbox" :disabled="liveStarting" />
-              <span>实时合成音频</span>
+              <span>{{ t('research.m27.ui.liveAudioLbl') }}</span>
             </label>
-            <label class="live-rt-check" title="默认不保留录音以免污染语谱图；勾选后在停止实时合成时将本段录音与合成音载入工作区">
+            <label class="live-rt-check" :title="t('research.m27.ui.liveKeepTitle')">
               <input v-model="liveKeepRecording" type="checkbox" :disabled="liveStarting" />
-              <span>保留实时录音</span>
+              <span>{{ t('research.m27.ui.liveKeepLbl') }}</span>
             </label>
           </div>
           <div class="live-rt-options live-rt-voice-box">
             <div class="live-rt-field">
               <div class="live-rt-field-head">
-                <span>实时音色</span>
-                <small class="muted">{{ liveUseTimbreModel ? '运行中可随时切换' : '已关模型 · 默认声纹' }}</small>
+                <span>{{ t('research.m27.ui.liveVoiceLbl') }}</span>
+                <small class="muted">{{ liveUseTimbreModel ? t('research.m27.ui.liveVoiceSwitchable') : t('research.m27.ui.liveVoiceOff') }}</small>
               </div>
               <div class="speaker-select-row">
                 <CustomSelect
                   size="xs"
                   class="speaker-select-grow"
-                  aria-label="实时合成音色"
-                  placeholder="选择实时音色"
+                  :aria-label="t('research.m27.ui.liveVoiceAria')"
+                  :placeholder="t('research.m27.ui.liveVoicePh')"
                   :min-menu-width="210"
                   :disabled="liveStarting || cleaningSpeaker"
                   :model-value="speakerChoice"
@@ -4136,32 +4162,32 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn xs"
                   :disabled="liveStarting || cleaningSpeaker"
-                  title="上传自定义参考音作为实时合成目标音色"
+                  :title="t('research.m27.ui.liveRefTitle')"
                   @click="triggerLiveSpeakerUpload"
                 >
-                  上传参考音
+                  {{ t('research.m27.ui.uploadRefBtn') }}
                 </button>
               </div>
               <label
                 v-if="showLiveSpeakerPitchMatch"
                 class="live-rt-check"
-                title="开启后按目标发音人的参考中位基频比例自动平移实时基频（与语音合成页一致），关闭则保留您自己的原始音域"
+                :title="t('research.m27.ui.liveMatchF0Title')"
               >
                 <input v-model="liveSpeakerPitchMatch" type="checkbox" :disabled="liveStarting" />
                 <span>
-                  匹配目标音色基频<template v-if="liveTargetSpeakerF0Display !== null">（约 {{ Math.round(liveTargetSpeakerF0Display) }} Hz）</template>
+                  {{ t('research.m27.ui.liveMatchF0') }}<template v-if="liveTargetSpeakerF0Display !== null">{{ t('research.m27.ui.approxHz', { hz: Math.round(liveTargetSpeakerF0Display) }) }}</template>
                 </span>
               </label>
             </div>
             <div class="live-rt-field">
               <div class="live-rt-field-head">
-                <span>发声态</span>
-                <small class="muted">{{ activeLivePhonationPreset ? '复用发声调音台' : '保持原声' }}</small>
+                <span>{{ t('research.m27.ui.phonationLbl') }}</span>
+                <small class="muted">{{ activeLivePhonationPreset ? t('research.m27.ui.phonationMixerHint') : t('research.m27.ui.phonationKeepHint') }}</small>
               </div>
               <CustomSelect
                 size="xs"
-                aria-label="实时发声态"
-                placeholder="选择发声态"
+                :aria-label="t('research.m27.ui.livePhonationAria')"
+                :placeholder="t('research.m27.ui.livePhonationPh')"
                 :min-menu-width="230"
                 :disabled="liveStarting"
                 :model-value="livePhonationPresetId"
@@ -4173,7 +4199,7 @@ onBeforeUnmount(() => {
               <small class="live-rt-desc muted">{{ activeLivePhonationPreset.desc }}</small>
               <CompactSlider
                 v-model="livePhonationStrengthPct"
-                label="调制强度"
+                :label="t('research.m27.ui.modStrengthLbl')"
                 :min="0"
                 :max="100"
                 :step="5"
@@ -4185,7 +4211,7 @@ onBeforeUnmount(() => {
               <CompactSlider
                 v-if="livePhonationIsCreaky"
                 v-model="livePhonationCreakIrregPct"
-                label="脉冲不规则"
+                :label="t('research.m27.ui.dpLbl')"
                 :min="0"
                 :max="100"
                 :step="5"
@@ -4197,19 +4223,19 @@ onBeforeUnmount(() => {
               <label
                 v-if="livePhonationHasF0Option"
                 class="live-rt-check"
-                title="开启后同步按所选发声态的典型音域平移基频（如假声抬高、嘎裂压低）"
+                :title="t('research.m27.ui.regShiftTitle')"
               >
                 <input v-model="livePhonationF0Coupling" type="checkbox" :disabled="liveStarting" />
-                <span>同步音域基频联动</span>
+                <span>{{ t('research.m27.ui.regShiftLbl') }}</span>
               </label>
             </template>
           </div>
           <div v-if="liveActive && liveSynthAudio" class="live-rt-options">
             <label class="live-rt-delay">
-              <span>监听延迟</span>
+              <span>{{ t('research.m27.ui.latencyLbl') }}</span>
               <CustomSelect
                 size="xs"
-                aria-label="监听延迟"
+                :aria-label="t('research.m27.ui.latencyLbl')"
                 :model-value="liveDelayTargetMs"
                 :options="liveDelayOptions"
                 @update:model-value="(v) => (liveDelayTargetMs = Number(v) as RealtimeDelayTargetMs)"
@@ -4217,8 +4243,8 @@ onBeforeUnmount(() => {
             </label>
             <small id="m27-live-delay-tip" class="live-rt-tip muted">
               {{ staticWebRealtime
-                ? '网页默认 1.5 秒分块以兼顾流畅度与音质；调大至 2.0 秒可进一步减少切块与重缓冲。'
-                : '默认目标 0.8 秒（可调 0.7–2.0 秒分块）；更大窗口可减少切块边界并提升连贯度。' }}
+                ? t('research.m27.ui.latencyWebTip')
+                : t('research.m27.ui.latencyLocalTip') }}
             </small>
           </div>
           <button
@@ -4229,9 +4255,9 @@ onBeforeUnmount(() => {
             @click="toggleRealtimeMode"
           >
             <IconSvg :name="liveActive ? 'stop' : 'mic'" :size="13" />
-            <span>{{ liveStarting ? '正在准备实时重建…' : liveActive
-              ? (liveSynthAudio ? '停止实时合成' : '停止实时重建')
-              : (liveSynthAudio ? '开始实时合成' : '开始实时重建') }}</span>
+            <span>{{ liveStarting ? t('research.m27.ui.livePreparing') : liveActive
+              ? (liveSynthAudio ? t('research.m27.ui.liveStopSynth') : t('research.m27.ui.liveStopRecon'))
+              : (liveSynthAudio ? t('research.m27.ui.liveStartSynth') : t('research.m27.ui.liveStartRecon')) }}</span>
           </button>
           <div v-if="liveActive" class="live-rt-telemetry mono">
             <div class="live-meter-track" aria-hidden="true">
@@ -4239,29 +4265,29 @@ onBeforeUnmount(() => {
             </div>
             <span>
               {{ liveMetrics.elapsedSec.toFixed(1) }} s ·
-              {{ liveMetrics.voiced ? `F0 ${liveMetrics.f0Hz.toFixed(0)} Hz` : '静音/清音' }} ·
+              {{ liveMetrics.voiced ? `F0 ${liveMetrics.f0Hz.toFixed(0)} Hz` : t('research.m27.ui.silentUnvoiced') }} ·
               PR {{ liveMetrics.prPa.toFixed(0) }} Pa
             </span>
             <span v-if="liveTimbreStatusText" class="muted">{{ liveTimbreStatusText }}</span>
             <span v-if="showLiveSpeakerPitchMatch && liveSpeakerPitchMatch && Math.abs(liveMetrics.speakerF0Ratio - 1) > 0.02" class="muted">
-              音色基频 ×{{ liveMetrics.speakerF0Ratio.toFixed(2) }}<template v-if="liveMetrics.speakerTargetF0Hz">（参考 {{ Math.round(liveMetrics.speakerTargetF0Hz) }} Hz）</template>
+              {{ t('research.m27.ui.spkF0Ratio', { ratio: liveMetrics.speakerF0Ratio.toFixed(2) }) }}<template v-if="liveMetrics.speakerTargetF0Hz">{{ t('research.m27.ui.spkF0Ref', { hz: Math.round(liveMetrics.speakerTargetF0Hz) }) }}</template>
             </span>
             <span v-if="activeLivePhonationPreset" class="muted">
-              发声调制 · {{ activeLivePhonationShortLabel }}
+              {{ t('research.m27.ui.phonModTag', { label: activeLivePhonationShortLabel }) }}
             </span>
             <span v-if="liveStaleEngineWarning" class="live-rt-err" role="status">
-              检测到本地 Python 引擎尚未重启加载新模块，请重启引擎后发声调制与音色基频偏移即可生效。
+              {{ t('research.m27.ui.restartEngineWarn') }}
             </span>
-            <span v-if="liveMetrics.playbackDelayMs !== null" class="muted" title="从麦克风音频进入处理线程到安排播放的估计时差，不含设备缓冲">
-              监听延迟约 {{ liveMetrics.playbackDelayMs }} ms
+            <span v-if="liveMetrics.playbackDelayMs !== null" class="muted" :title="t('research.m27.ui.delayEstTitle')">
+              {{ t('research.m27.ui.delayEst', { ms: liveMetrics.playbackDelayMs }) }}
             </span>
             <span v-if="liveMetrics.playbackRestarts || liveMetrics.skippedInputMs" class="muted">
-              播放重缓冲 {{ liveMetrics.playbackRestarts }} 次 · 跳过输入 {{ liveMetrics.skippedInputMs }} ms
+              {{ t('research.m27.ui.rebufferStats', { restarts: liveMetrics.playbackRestarts, skipped: liveMetrics.skippedInputMs }) }}
             </span>
           </div>
           <small v-else class="live-rt-tip muted">
-            <template v-if="staticWebRealtime">纯网页版支持在浏览器内实时追踪声道轨迹与轮廓；启用合成监听后，实际延迟与滑窗节奏取决于当前设备负载。</template>
-            <template v-else>纯 ONNX 本地滑窗推理；开启实时音频建议佩戴耳机防回声。默认停止后不留存录音，需要载入语谱图时请勾选「保留实时录音」。</template>
+            <template v-if="staticWebRealtime">{{ t('research.m27.ui.liveFootWeb') }}</template>
+            <template v-else>{{ t('research.m27.ui.liveFootLocal') }}</template>
           </small>
           <small v-if="liveError" class="live-rt-err" role="alert">{{ liveError }}</small>
         </section>
@@ -4271,11 +4297,11 @@ onBeforeUnmount(() => {
             :items="m27SendItems"
             :disabled="!selectedUrl"
             :busy="workingAction === 'arranger'"
-            busy-label="正在重建…"
+            :busy-label="t('research.m27.rebuilding')"
             size="sm"
             align="left"
             full-width
-            title="将当前音频、轨迹与对齐边界发送到其他工作区"
+            :title="t('research.m27.ui.transferTitle')"
             @select="sendAudio($event as AudioDestination)"
           />
         </section>
@@ -4289,7 +4315,7 @@ onBeforeUnmount(() => {
       :max="420"
       :default-value="284"
       storage-key="m27Cols.left"
-      title="拖拽调整左栏宽度（双击恢复默认）"
+      :title="t('research.m27.ui.splitLeftTitle')"
     />
 
     <!-- CENTER COLUMN: Transport + Pixel-Aligned Spectrogram/Alignment/Parameter Tracks (T-09, T-49, T-53, T-54) -->
@@ -4301,14 +4327,14 @@ onBeforeUnmount(() => {
             type="button"
             class="btn primary sm"
             :disabled="!selectedUrl"
-            :aria-label="playing ? '暂停试听' : '播放所选音频'"
+            :aria-label="playing ? t('research.m27.ui.pauseAudition') : t('research.m27.ui.playSelected')"
             @click="play"
           >
             <IconSvg :name="playing ? 'stop' : 'play'" :size="12" />
-            <span>{{ playing ? '暂停' : '播放' }}</span>
+            <span>{{ playing ? t('common.pause') : t('common.play') }}</span>
           </button>
 
-          <div class="seg control-seg sm" aria-label="音频版本切换">
+          <div class="seg control-seg sm" :aria-label="t('research.m27.ui.audioVerAria')">
             <button
               v-for="v in versions"
               :key="v"
@@ -4325,7 +4351,7 @@ onBeforeUnmount(() => {
 
           <CustomSelect
             size="sm"
-            aria-label="播放倍速"
+            :aria-label="t('research.m27.ui.playSpeedAria')"
             :model-value="speed"
             :options="[0.5, 0.75, 1].map((n) => ({ value: n, label: n + '×' }))"
             @update:model-value="(v) => (speed = Number(v))"
@@ -4334,7 +4360,7 @@ onBeforeUnmount(() => {
 
         <div class="transport-row transport-right" data-tour="m27-transport-tools">
           <!-- T-49: Local window audition (±80 / ±120 / ±200 ms with 12 ms fade) -->
-          <div class="window-audition-group" title="在当前播放头前后截取短窗并施加 12 ms 淡入淡出，精准听辨瞬时音色">
+          <div class="window-audition-group" :title="t('research.m27.ui.winAudTitle')">
             <button
               type="button"
               class="btn xs"
@@ -4343,12 +4369,12 @@ onBeforeUnmount(() => {
               @click="auditionWindowAtPlayhead"
             >
               <IconSvg :name="auditioningWindow ? 'stop' : 'volume'" :size="12" />
-              <span>试听当前位置</span>
+              <span>{{ t('research.m27.ui.winAudBtn') }}</span>
             </button>
             <CustomSelect
               size="xs"
               class="window-ms-select"
-              aria-label="局部试听窗口半宽"
+              :aria-label="t('research.m27.ui.winHalfAria')"
               :model-value="auditionWindowMs"
               :options="auditionWindowOptions"
               @update:model-value="(v) => (auditionWindowMs = Number(v) as AuditionWindowMs)"
@@ -4360,39 +4386,39 @@ onBeforeUnmount(() => {
             type="button"
             class="btn xs"
             :disabled="!activeRow"
-            title="将当前播放头帧的 19 维声道参数保存至指定构型方案中的国际音标"
+            :title="t('research.m27.ui.assignIpaTitle')"
             @click="openAssignIpaModal"
           >
             <IconSvg name="ipa" :size="12" />
-            <span>赋给国际音标…</span>
+            <span>{{ t('research.m27.ui.assignIpaBtn') }}</span>
           </button>
 
-          <div v-if="sourceFile" class="transport-cuts" role="group" aria-label="音频剪切">
+          <div v-if="sourceFile" class="transport-cuts" role="group" :aria-label="t('research.m27.ui.cutsAria')">
             <button
               type="button"
               class="btn xs"
               :disabled="!canEditAudio"
-              title="自动检测并裁去录音首尾静音，同时同步移动对齐边界与重建轨迹"
+              :title="t('research.m27.ui.trimSilTitle')"
               @click="cutSourceAudio('silence')"
             >
               <IconSvg name="scissors" :size="12" />
-              <span>裁剪静音</span>
+              <span>{{ t('research.m27.ui.trimSilBtn') }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               :disabled="!canEditAudio || !selectionSec"
-              title="在语谱图拖拽，或点击静音段以选中要剪切的区间（快捷键 Ctrl+X）"
+              :title="t('research.m27.ui.cutSelTitle')"
               @click="cutSourceAudio('selection')"
             >
               <IconSvg name="scissors" :size="12" />
-              <span>剪切选区 (Ctrl+X)</span>
+              <span>{{ t('research.arp.cutSelBtn') }}</span>
             </button>
-            <button type="button" class="btn xs" :disabled="!canEditAudio || !cutUndo.length" title="撤销上一次音频剪切（快捷键 Ctrl+Z）" @click="undoSourceCut">
+            <button type="button" class="btn xs" :disabled="!canEditAudio || !cutUndo.length" :title="t('research.m27.ui.undoCutTitle')" @click="undoSourceCut">
               <IconSvg name="undo" :size="12" />
-              <span>撤销剪切</span>
+              <span>{{ t('research.m27.ui.undoCutBtn') }}</span>
             </button>
-            <span v-if="cutting" class="muted readout" role="status">正在剪切…</span>
+            <span v-if="cutting" class="muted readout" role="status">{{ t('research.m27.ui.cutting') }}</span>
             <span v-else-if="selectionSec" class="mono muted readout">
               {{ selectionSec[0].toFixed(3) }}–{{ selectionSec[1].toFixed(3) }} s
             </span>
@@ -4404,21 +4430,21 @@ onBeforeUnmount(() => {
       <section class="panel center-timeline-card acoustic-plot m27-acoustics">
         <header class="p-head timeline-head">
           <div class="tl-head-left">
-            <strong>{{ liveActive && liveHead3D ? '实时三维透视人头与声道联合重建' : '语谱对齐与声道声门轨迹' }}</strong>
+            <strong>{{ liveActive && liveHead3D ? t('research.m27.ui.centerHead3D') : t('research.m27.ui.centerHeadSpec') }}</strong>
             <div v-if="liveActive" class="seg">
               <button
                 type="button"
                 :class="{ active: !liveHead3D }"
                 @click="liveHead3D = false"
               >
-                参数轨迹监视
+                {{ t('research.m27.ui.tabMonitor') }}
               </button>
               <button
                 type="button"
                 :class="{ active: liveHead3D }"
                 @click="liveHead3D = true"
               >
-                三维透视人头
+                {{ t('research.m27.ui.tabHead3D') }}
               </button>
             </div>
             <div v-if="(liveActive && !liveHead3D) || (!liveActive && hasResult)" class="seg">
@@ -4429,7 +4455,7 @@ onBeforeUnmount(() => {
                 :class="{ active: curveMode === mode }"
                 @click="curveMode = mode"
               >
-                {{ { all: '全部 33 维', tract: '声道 20 维', glottis: '声门 13 维' }[mode] }}
+                {{ { all: t('research.m27.ui.laneAll'), tract: t('research.m27.ui.laneTract'), glottis: t('research.m27.ui.laneGlottis') }[mode] }}
               </button>
             </div>
           </div>
@@ -4441,7 +4467,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn xs icon-only"
-              aria-label="缩小时间轴"
+              :aria-label="t('research.m27.ui.zoomOutAria')"
               :disabled="clampedZoom <= M27_MIN_ZOOM"
               @click="stepZoom(-1)"
             >
@@ -4451,7 +4477,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn xs icon-only"
-              aria-label="放大时间轴"
+              :aria-label="t('research.m27.ui.zoomInAria')"
               :disabled="clampedZoom >= M27_MAX_ZOOM"
               @click="stepZoom(1)"
             >
@@ -4463,7 +4489,7 @@ onBeforeUnmount(() => {
               class="btn xs"
               @click="setZoomAnchored(1, 0, 0)"
             >
-              1× 全部
+              {{ t('research.m27.ui.zoomFit') }}
             </button>
           </div>
         </header>
@@ -4487,18 +4513,18 @@ onBeforeUnmount(() => {
         <div v-else-if="liveActive" class="live-monitor-stage">
           <div class="live-monitor-bar">
             <div class="live-monitor-chips mono">
-              <span class="live-dot-badge">{{ liveSynthAudio ? '实时监听中' : '实时重建中' }}</span>
-              <span>{{ liveMetrics.voiced ? `F0 ${liveMetrics.f0Hz.toFixed(1)} Hz` : '清音 / 静音' }}</span>
+              <span class="live-dot-badge">{{ liveSynthAudio ? t('research.m27.ui.liveBadgeMonitor') : t('research.m27.ui.liveBadgeRecon') }}</span>
+              <span>{{ liveMetrics.voiced ? `F0 ${liveMetrics.f0Hz.toFixed(1)} Hz` : t('research.h3d.unvoiced') }}</span>
               <span>PR {{ liveMetrics.prPa.toFixed(0) }} Pa</span>
-              <span>计算 {{ liveMetrics.computeMs.toFixed(1) }} ms / 往返 {{ liveMetrics.roundTripMs }} ms</span>
+              <span>{{ t('research.m27.ui.liveComputeRt', { compute: liveMetrics.computeMs.toFixed(1), rt: liveMetrics.roundTripMs }) }}</span>
               <span v-if="liveTimbreStatusText">{{ liveTimbreStatusText }}</span>
             </div>
             <div class="live-monitor-flags">
-              <span class="tree-tag" :class="{ active: liveTractGeometry }">声道构型 {{ liveTractGeometry ? '开' : '关' }}</span>
-              <span class="tree-tag" :class="{ active: liveUseTimbreModel }">音色模型 {{ liveUseTimbreModel ? '开' : '关' }}</span>
-              <span class="tree-tag" :class="{ active: liveSynthAudio }">实时音频 {{ liveSynthAudio ? '开' : '关' }}</span>
-              <span class="tree-tag" :class="{ active: livePhonationPresetId !== 'none' }">发声 {{ activeLivePhonationShortLabel }}</span>
-              <span class="tree-tag" :class="{ active: liveKeepRecording }">保留录音 {{ liveKeepRecording ? '开' : '关' }}</span>
+              <span class="tree-tag" :class="{ active: liveTractGeometry }">{{ liveTractGeometry ? t('research.m27.ui.tagTractOn') : t('research.m27.ui.tagTractOff') }}</span>
+              <span class="tree-tag" :class="{ active: liveUseTimbreModel }">{{ liveUseTimbreModel ? t('research.m27.ui.tagTimbreOn') : t('research.m27.ui.tagTimbreOff') }}</span>
+              <span class="tree-tag" :class="{ active: liveSynthAudio }">{{ liveSynthAudio ? t('research.m27.ui.tagAudioOn') : t('research.m27.ui.tagAudioOff') }}</span>
+              <span class="tree-tag" :class="{ active: livePhonationPresetId !== 'none' }">{{ t('research.m27.ui.tagPhonation', { label: activeLivePhonationShortLabel }) }}</span>
+              <span class="tree-tag" :class="{ active: liveKeepRecording }">{{ liveKeepRecording ? t('research.m27.ui.tagKeepOn') : t('research.m27.ui.tagKeepOff') }}</span>
             </div>
           </div>
           <div class="live-monitor-grid-wrap">
@@ -4522,7 +4548,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div ref="liveMonitorPlotWrap" class="curves-plot-col live-plot-col">
-                <canvas ref="liveMonitorCanvas" aria-label="实时 9 轨 33 维声道与声门参数监视器" />
+                <canvas ref="liveMonitorCanvas" :aria-label="t('research.m27.ui.liveCanvasAria')" />
               </div>
             </div>
           </div>
@@ -4532,10 +4558,9 @@ onBeforeUnmount(() => {
         <div v-else-if="!sourceFile && !hasResult" class="center-empty-guide">
           <div class="empty-guide-box">
             <IconSvg name="reconstruct" :size="28" />
-            <h4>等待载入语音信号</h4>
+            <h4>{{ t('research.m27.ui.emptyTitle') }}</h4>
             <p>
-              导入音频、使用麦克风录音，或直接开启左栏「实时声道重建与合成」边说边看右侧声道与声门动态；也可运行
-              <code>Vox2Tract-Lite</code> 做离线反演和原文对齐。
+              {{ t('research.m27.ui.emptyDesc') }}
             </p>
             <ReconstructionMicControl
               :acquiring="acquiringMic"
@@ -4547,7 +4572,7 @@ onBeforeUnmount(() => {
             >
               <button type="button" class="btn primary sm" @click="input?.click()">
                 <IconSvg name="upload" :size="12" />
-                <span>导入音频文件</span>
+                <span>{{ t('research.m27.ui.emptyImportBtn') }}</span>
               </button>
               <button
                 type="button"
@@ -4556,7 +4581,7 @@ onBeforeUnmount(() => {
                 @click="toggleRealtimeMode"
               >
                 <IconSvg name="waveform" :size="12" />
-                <span>{{ liveSynthAudio ? '开始实时合成' : '开始实时重建' }}</span>
+                <span>{{ liveSynthAudio ? t('research.m27.ui.liveStartSynth') : t('research.m27.ui.liveStartRecon') }}</span>
               </button>
               <button
                 type="button"
@@ -4565,7 +4590,7 @@ onBeforeUnmount(() => {
                 @click="liveHead3D = true; toggleRealtimeMode()"
               >
                 <IconSvg name="video" :size="12" />
-                <span>三维人头重建</span>
+                <span>{{ t('research.m27.ui.emptyHead3DBtn') }}</span>
               </button>
             </ReconstructionMicControl>
           </div>
@@ -4584,12 +4609,12 @@ onBeforeUnmount(() => {
             @toggle="toggleRecording"
           />
           <div class="shared-hscroll-row">
-            <div class="hscroll-axis-cell mono muted">横向视口</div>
+            <div class="hscroll-axis-cell mono muted">{{ t('research.m27.ui.hscrollLbl') }}</div>
             <input
               type="range"
               class="m27-hscroll"
-              aria-label="横向视口"
-              :aria-valuetext="`${clampedViewStartSec.toFixed(2)}–${viewEndSec.toFixed(2)} 秒`"
+              :aria-label="t('research.m27.ui.hscrollLbl')"
+              :aria-valuetext="t('research.m27.ui.hscrollVal', { start: clampedViewStartSec.toFixed(2), end: viewEndSec.toFixed(2) })"
               :min="0"
               :max="SCROLL_STEPS"
               :value="scrollPosition"
@@ -4653,13 +4678,13 @@ onBeforeUnmount(() => {
                 @pointerdown="scrubCurves"
                 @pointermove="scrubCurves"
               >
-                <canvas ref="tracksCanvas" aria-label="声道与声门多轨参数曲线" />
+                <canvas ref="tracksCanvas" :aria-label="t('research.m27.ui.tracksCanvasAria')" />
               </div>
             </div>
 
             <div v-else class="awaiting-reconstruct-strip">
               <IconSvg name="info" :size="14" />
-              <span>音频语谱已就绪。点击左栏「开始声道重建」即可在此处生成严格对齐的 33 维声道与声门参数曲线。</span>
+              <span>{{ t('research.m27.ui.specReadyHint') }}</span>
             </div>
           </div>
         </div>
@@ -4669,18 +4694,18 @@ onBeforeUnmount(() => {
             {{
               liveActive
                 ? liveHead3D
-                  ? '实时三维透视人头与内部声道联合重建；摄像头仅在本地运行，可切换四视角与半剖透视。'
-                  : '实时 5 秒滚动 9 轨完整 33 维监视（50 Hz 滑窗）；悬停左轴可查看各轨参数与量程。'
+                  ? t('research.m27.ui.footLive3D')
+                  : t('research.m27.ui.footLiveMon')
                 : hasResult
-                  ? '拖拽对齐条竖线可微调音素边界，双击区间可修改音标；滚轮缩放时语谱与参数曲线严格同步。'
-                  : '右侧已预载 JD2 中性声道与常态声门参考图谱。'
+                  ? t('research.m27.ui.footOffline')
+                  : t('research.m27.ui.footIdle')
             }}
           </span>
           <span v-if="liveActive" class="mono">
             LIVE · 5 s @ 50 Hz
           </span>
           <span v-else-if="hasResult" class="mono">
-            {{ currentDevice.toUpperCase() }} · {{ rows.length }} 帧 @ 50 Hz
+            {{ t('research.m27.ui.deviceFrames', { device: currentDevice.toUpperCase(), count: rows.length }) }}
           </span>
         </footer>
       </section>
@@ -4694,7 +4719,7 @@ onBeforeUnmount(() => {
       :max="620"
       :default-value="380"
       storage-key="m27Cols.right"
-      title="拖拽调整右侧解剖视口栏宽度（双击恢复默认）"
+      :title="t('research.m27.ui.splitRightTitle')"
     />
 
     <!-- RIGHT COLUMN: Stacked Mid-Sagittal Tract + Glottis/Vocal Folds (in 3D Head mode, only Glottis/Vocal Folds is shown) -->
@@ -4706,16 +4731,16 @@ onBeforeUnmount(() => {
         :style="{ flex: `${rightAnatomyShare} 1 0%` }"
       >
         <header class="p-head">
-          <strong>声道正中矢状面</strong>
+          <strong>{{ t('research.m27.ui.sagittalTitle') }}</strong>
           <div class="head-actions">
-            <span class="mono muted">{{ liveActive && liveTractGeometry ? '实时构型' : state ? '声道重建' : 'JD2 中性参考' }}</span>
+            <span class="mono muted">{{ liveActive && liveTractGeometry ? t('research.m27.ui.sagittalLive') : state ? t('research.m27.ui.sagittalRecon') : t('research.m27.ui.sagittalNeutral') }}</span>
             <button
               type="button"
               class="btn xs"
               :class="{ active: showLabels }"
               @click="showLabels = !showLabels"
             >
-              器官标注
+              {{ t('research.m27.ui.organLabels') }}
             </button>
           </div>
         </header>
@@ -4723,7 +4748,7 @@ onBeforeUnmount(() => {
           <svg
             ref="tractSvg"
             role="img"
-            aria-label="声道正中矢状轮廓"
+            :aria-label="t('research.m27.ui.sagittalAria')"
             preserveAspectRatio="xMidYMax meet"
           />
         </div>
@@ -4738,7 +4763,7 @@ onBeforeUnmount(() => {
         :max="70"
         :default-value="52"
         storage-key="m27Cols.anatomySplit"
-        title="拖拽调整声道矢状面与声门视口高度比例（双击恢复默认）"
+        :title="t('research.m27.ui.splitAtlasTitle')"
       />
 
       <section
@@ -4747,9 +4772,9 @@ onBeforeUnmount(() => {
         :style="{ flex: liveActive && liveHead3D ? '1 1 100%' : `${100 - rightAnatomyShare} 1 0%` }"
       >
         <header class="p-head">
-          <strong>声门与声带</strong>
+          <strong>{{ t('research.m27.ui.glottisTitle') }}</strong>
           <div class="head-actions">
-            <span v-if="!state && !liveActive" class="mono muted">常态声门 (Modal)</span>
+            <span v-if="!state && !liveActive" class="mono muted">{{ t('research.m27.ui.modalGlottis') }}</span>
             <button
               v-if="liveActive && liveHead3D"
               type="button"
@@ -4757,7 +4782,7 @@ onBeforeUnmount(() => {
               :class="{ active: showLabels }"
               @click="showLabels = !showLabels"
             >
-              器官标注
+              {{ t('research.m27.ui.organLabels') }}
             </button>
             <div class="seg control-seg xs">
               <button
@@ -4765,20 +4790,20 @@ onBeforeUnmount(() => {
                 :class="{ active: vibMode === 'strobe' }"
                 @click="vibMode = 'strobe'"
               >
-                频闪
+                {{ t('research.m27.ui.strobeBtn') }}
               </button>
               <button
                 type="button"
                 :class="{ active: vibMode === 'realtime' }"
                 @click="vibMode = 'realtime'"
               >
-                实频
+                {{ t('research.m27.ui.realtimeBtn') }}
               </button>
             </div>
           </div>
         </header>
         <div class="plot-body acoustic-plot m27-acoustics">
-          <canvas ref="atlas" aria-label="声门俯视与冠状面解剖图" />
+          <canvas ref="atlas" :aria-label="t('research.m27.ui.glottisCanvasAria')" />
         </div>
       </section>
     </aside>
@@ -4794,10 +4819,10 @@ onBeforeUnmount(() => {
         @pointercancel.capture="incomingBackdropGuard.reset"
         @click.self="incomingBackdropGuard.onMaskClick(() => (incomingDialogOpen = false))"
       >
-        <div class="export-modal-card m27-dialog-card" role="dialog" aria-modal="true" aria-label="补充对齐参考文本">
+        <div class="export-modal-card m27-dialog-card" role="dialog" aria-modal="true" :aria-label="t('research.m27.ui.incomingAria')">
           <header class="p-head">
-            <strong>声道重建与音素对齐</strong>
-            <button type="button" class="btn xs icon-only" aria-label="关闭" @click="incomingDialogOpen = false">
+            <strong>{{ t('research.m27.ui.incomingTitle') }}</strong>
+            <button type="button" class="btn xs icon-only" :aria-label="t('common.close')" @click="incomingDialogOpen = false">
               <IconSvg name="close" :size="12" />
             </button>
           </header>
@@ -4805,13 +4830,13 @@ onBeforeUnmount(() => {
             <div class="file-line">
               <IconSvg name="waveform" :size="15" />
               <span>{{ sourceName }}</span>
-              <span class="tree-tag">沿用输入音色</span>
+              <span class="tree-tag">{{ t('research.m27.useInputVoice') }}</span>
             </div>
             <p class="muted">
-              输入录音中的实际文本可生成对应的音素边界。也可点击「自动识别文本」，或留空开始重建。
+              {{ t('research.m27.ui.incomingDesc') }}
             </p>
             <div class="align-label-row">
-              <span>对齐参考文本（可选）</span>
+              <span>{{ t('research.m27.ui.incomingLbl') }}</span>
               <ReconstructionTranscriptionActions
                 :cloud="!!deepSeekAsrKey"
                 :blocked="transcriptionBlocked"
@@ -4832,7 +4857,7 @@ onBeforeUnmount(() => {
               class="inp"
               maxlength="4000"
               rows="3"
-              :placeholder="isPurePhoneLang(alignmentLang) ? '纯音素识别模式：无需填写原文，可直接点击「纯音素识别」或「确认并开始声道重建」' : '例如：春眠不觉晓 / Hello world / こんにちは / 안녕하세요（留空则可直接盲对齐或重建）'"
+              :placeholder="isPurePhoneLang(alignmentLang) ? t('research.m27.ui.incomingPhPure') : t('research.m27.ui.incomingPhText', { ex: INCOMING_ALIGN_EXAMPLES })"
               @input="editReferenceText"
               @change="rememberSource()"
             />
@@ -4841,7 +4866,7 @@ onBeforeUnmount(() => {
                 size="xs"
                 class="align-lang-select"
                 :min-menu-width="160"
-                aria-label="对齐语言"
+                :aria-label="t('research.arp.alignLangAria')"
                 :disabled="working"
                 :model-value="alignmentLang"
                 :options="alignLangOptions"
@@ -4859,16 +4884,16 @@ onBeforeUnmount(() => {
                 :disabled="transcriptionBlocked"
                 @click="alignTranscript"
               >
-                {{ aligning ? '对齐中…' : isPurePhoneLang(alignmentLang) ? '纯音素识别' : alignmentText.trim() ? '按原文对齐' : '自动音素识别对齐' }}
+                {{ aligning ? t('research.arp.aligning') : isPurePhoneLang(alignmentLang) ? t('research.arp.btnPurePhone') : alignmentText.trim() ? t('research.arp.btnAlignText') : t('research.arp.btnAlignAuto') }}
               </button>
             </div>
             <small v-if="alignmentMessage" class="muted" role="status">{{ alignmentMessage }}</small>
           </div>
           <footer class="m27-modal-foot">
-            <button type="button" class="btn sm" @click="incomingDialogOpen = false">稍后手动运行</button>
+            <button type="button" class="btn sm" @click="incomingDialogOpen = false">{{ t('research.m27.ui.incomingLater') }}</button>
             <button type="button" class="btn primary sm" :disabled="transcriptionBlocked" @click="confirmIncomingAndRun">
               <IconSvg name="reconstruct" :size="12" />
-              <span>确认并开始声道重建</span>
+              <span>{{ t('research.m27.ui.incomingConfirm') }}</span>
             </button>
           </footer>
         </div>
@@ -4886,26 +4911,26 @@ onBeforeUnmount(() => {
         @pointercancel.capture="assignBackdropGuard.reset"
         @click.self="assignBackdropGuard.onMaskClick(() => (assignModalOpen = false))"
       >
-        <div class="export-modal-card m27-dialog-card" role="dialog" aria-modal="true" aria-label="赋给国际音标构型">
+        <div class="export-modal-card m27-dialog-card" role="dialog" aria-modal="true" :aria-label="t('research.m27.ui.assignAria')">
           <header class="p-head">
-            <strong>将当前帧构型赋给国际音标</strong>
-            <button type="button" class="btn xs icon-only" aria-label="关闭" @click="assignModalOpen = false">
+            <strong>{{ t('research.m27.ui.assignTitle') }}</strong>
+            <button type="button" class="btn xs icon-only" :aria-label="t('common.close')" @click="assignModalOpen = false">
               <IconSvg name="close" :size="12" />
             </button>
           </header>
           <div class="m27-modal-body">
             <div class="assign-meta-strip">
-              <span class="mono">定位时刻：{{ playheadSec.toFixed(3) }} s</span>
+              <span class="mono">{{ t('research.m27.ui.assignTime', { sec: playheadSec.toFixed(3) }) }}</span>
               <span v-if="currentPhoneAtPlayhead" class="ipa tree-tag" translate="no">
-                当前区间 [{{ currentPhoneAtPlayhead }}]
+                {{ t('research.m27.ui.assignCurPhone', { phone: currentPhoneAtPlayhead }) }}
               </span>
             </div>
 
             <label class="modal-field">
-              <span>目标构型方案</span>
+              <span>{{ t('research.m27.ui.assignSchemeLbl') }}</span>
               <CustomSelect
                 size="sm"
-                aria-label="目标构型方案"
+                :aria-label="t('research.m27.ui.assignSchemeLbl')"
                 :model-value="assignSetId"
                 :options="ipaPoseSets.map((item) => ({ value: item.id, label: item.name }))"
                 @update:model-value="(v) => (assignSetId = String(v))"
@@ -4913,36 +4938,36 @@ onBeforeUnmount(() => {
             </label>
 
             <div v-if="assignSetId === RECORDED_IPA_SET_ID" class="readonly-scheme-callout">
-              <small>默认实录反演构型库为只读，可一键基于当前库建立可编辑方案：</small>
+              <small>{{ t('research.m27.ui.assignReadonlyHint') }}</small>
               <div class="button-row">
                 <input
                   v-model="newSchemeName"
                   type="text"
                   class="inp"
                   maxlength="60"
-                  placeholder="新构型方案名称"
+                  :placeholder="t('research.m27.ui.assignNewSchemePh')"
                 />
                 <button type="button" class="btn xs primary" @click="createWritableSchemeInline">
-                  基于当前库新建构型方案
+                  {{ t('research.m27.ui.assignForkBtn') }}
                 </button>
               </div>
             </div>
 
             <label class="modal-field">
-              <span>目标国际音标符号</span>
+              <span>{{ t('research.m27.ui.assignSymLbl') }}</span>
               <input
                 v-model="assignSymbol"
                 type="text"
                 class="inp ipa"
                 translate="no"
                 maxlength="24"
-                placeholder="输入音标，如 i、ɑ、ʂ、tɕ"
+                :placeholder="t('research.m27.ui.assignSymPh')"
                 @keydown.enter.prevent="confirmAssignIpa"
               />
             </label>
 
             <div v-if="uniqueAlignedPhones.length" class="quick-phone-chips" translate="no">
-              <small class="muted">本段音素快捷选定：</small>
+              <small class="muted">{{ t('research.m27.ui.assignQuickPick') }}</small>
               <div class="chip-list">
                 <button
                   v-for="ph in uniqueAlignedPhones"
@@ -4959,7 +4984,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <footer class="m27-modal-foot">
-            <button type="button" class="btn sm" @click="assignModalOpen = false">取消</button>
+            <button type="button" class="btn sm" @click="assignModalOpen = false">{{ t('common.cancel') }}</button>
             <button
               type="button"
               class="btn primary sm"
@@ -4967,7 +4992,7 @@ onBeforeUnmount(() => {
               @click="confirmAssignIpa"
             >
               <IconSvg name="check" :size="12" />
-              <span>确认赋给音标</span>
+              <span>{{ t('research.m27.ui.assignConfirmBtn') }}</span>
             </button>
           </footer>
         </div>
@@ -4977,11 +5002,11 @@ onBeforeUnmount(() => {
     <Teleport to="body">
       <AudioRecordPrepModal
         :open="Boolean(recordPrepDraft)"
-        :title="recordPrepDraft?.target === 'speaker' ? '参考音色录音编辑' : '录音裁剪、降噪与原文对齐'"
+        :title="recordPrepDraft?.target === 'speaker' ? t('research.m27.ui.prepSpkTitle') : t('research.m27.ui.prepSrcTitle')"
         :hint="
           recordPrepDraft?.target === 'speaker'
-            ? '可先去首尾静音、框选干净语音段并降噪，再作为神经重合成的目标参考音色。'
-            : '录完可在此框选裁剪、一键去首尾静音、降噪，并填写录音原文自动对齐音素。'
+            ? t('research.m27.ui.prepSpkHint')
+            : t('research.m27.ui.prepSrcHint')
         "
         :initial-file="recordPrepDraft?.file ?? null"
         :initial-original-file="recordPrepDraft?.originalFile ?? null"
@@ -4991,7 +5016,7 @@ onBeforeUnmount(() => {
         :device="store.computeDevice.value"
         :show-alignment="recordPrepDraft?.target !== 'speaker'"
         allow-re-record
-        :confirm-label="recordPrepDraft?.target === 'speaker' ? '设为参考音色' : '确认载入工作区'"
+        :confirm-label="recordPrepDraft?.target === 'speaker' ? t('research.m27.ui.prepSpkConfirm') : t('research.m27.ui.prepSrcConfirm')"
         @close="recordPrepDraft = null"
         @confirm="confirmRecordPrep"
       />

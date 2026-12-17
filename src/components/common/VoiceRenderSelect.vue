@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import CustomSelect from './CustomSelect.vue';
 import { voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
+import { t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const props = withDefaults(
@@ -18,15 +19,17 @@ const props = withDefaults(
 );
 
 const store = useWorkbenchStore();
-const options = (Object.keys(voiceRenderLabels) as VoiceRenderMode[]).map((value) => ({
-  value,
-  label: voiceRenderLabels[value],
-}));
+const options = computed(() =>
+  (Object.keys(voiceRenderLabels) as VoiceRenderMode[]).map((value) => ({
+    value,
+    label: voiceRenderLabels[value],
+  })),
+);
 
 const hintTitle = computed(
   () =>
     props.customTitle ||
-    `适用于新合成。Tract2Vox-Lite 使用 JD2 成年男声 3D 几何模型与「${store.customSpeakerName.value}」参考声纹。`,
+    t('voiceRender.defaultHint', { speaker: store.customSpeakerName.value }),
 );
 </script>
 
@@ -35,7 +38,7 @@ const hintTitle = computed(
     v-model="voiceRenderMode"
     :options="options"
     :size="size"
-    aria-label="默认合成声源模型"
+    :aria-label="t('voiceRender.aria')"
     :title="hintTitle"
     :class="['voice-render-select', { wide }]"
   />

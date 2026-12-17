@@ -3,8 +3,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { SAMPLE_RATE_HZ, msToSamples } from '@vocalcut/core';
 import { stageGainAt, visibleStageGainPoints, type StageGainPoint } from './stage-gain';
 import type { NleClip } from './nle-timeline';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{ clip: NleClip; playheadSmp: number }>();
+const { t } = useI18n();
 const emit = defineEmits<{ change: [points: StageGainPoint[]]; seek: [timeSmp: number] }>();
 const length = computed(() => Math.max(1, props.clip.endSmp - props.clip.startSmp));
 const sourceEnd = computed(() => props.clip.sourceStartSmp + length.value);
@@ -161,13 +163,13 @@ function removeNearby() {
 </script>
 
 <template>
-  <section class="stage-gain" aria-label="片段音量关键帧">
-    <strong>音量关键帧 <small class="muted">（双击曲线打点，拖动圆点调节）</small></strong>
+  <section class="stage-gain" :aria-label="t('studio.clipGain.sectionAria')">
+    <strong>{{ t('studio.clipGain.title') }} <small class="muted">{{ t('studio.clipGain.subtitle') }}</small></strong>
     <div
       ref="curveHost"
       class="stage-gain-curve-wrap"
       role="group"
-      aria-label="音量包络曲线，单击定位播放头，双击添加关键帧"
+      :aria-label="t('studio.clipGain.curveAria')"
       @click="seekOnCurve"
       @dblclick="addPointOnDblClick"
     >
@@ -183,23 +185,23 @@ function removeNearby() {
         class="gain-dot"
         :class="{ active: nearbyPoint?.source_smp === point.source_smp }"
         :style="{ left: xPct(point.source_smp), top: yPct(point.gain) }"
-        :aria-label="`音量关键帧 ${((point.source_smp - clip.sourceStartSmp) / SAMPLE_RATE_HZ).toFixed(2)} 秒 ${Math.round(point.gain * 100)}%`"
-        :title="`${((point.source_smp - clip.sourceStartSmp) / SAMPLE_RATE_HZ).toFixed(2)} s · ${Math.round(point.gain * 100)}%（拖动调节）`"
+        :aria-label="t('studio.clipGain.dotAria', { sec: ((point.source_smp - clip.sourceStartSmp) / SAMPLE_RATE_HZ).toFixed(2), pct: Math.round(point.gain * 100) })"
+        :title="t('studio.clipGain.dotTitle', { sec: ((point.source_smp - clip.sourceStartSmp) / SAMPLE_RATE_HZ).toFixed(2), pct: Math.round(point.gain * 100) })"
         @click.stop="seek(point.source_smp)"
         @pointerdown="startDragPoint(point, $event)"
       />
     </div>
     <div class="stage-gain-controls">
       <label>
-        <input v-model.number="percent" type="number" class="inp mono" aria-label="关键帧音量"
+        <input v-model.number="percent" type="number" class="inp mono" :aria-label="t('studio.clipGain.gainAria')"
           min="0" max="200" step="1" :disabled="!inside" @keydown.enter.prevent="write" />%
       </label>
       <button type="button" class="btn xs" :disabled="!inside || !validPercent" @click="write">
-        {{ exact ? '更新关键帧' : '添加关键帧' }}
+        {{ exact ? t('studio.clipGain.updateKf') : t('studio.clipGain.addKf') }}
       </button>
-      <button v-if="exact && inside" type="button" class="btn xs" @click="removeNearby">删除</button>
+      <button v-if="exact && inside" type="button" class="btn xs" @click="removeNearby">{{ t('studio.clipGain.delete') }}</button>
     </div>
-    <small v-if="!inside" class="muted">将播放头移到片段内，或点击曲线定位。</small>
+    <small v-if="!inside" class="muted">{{ t('studio.clipGain.movePlayheadHint') }}</small>
     <div v-if="visible.length" class="stage-gain-points">
       <button v-for="point in visible" :key="point.source_smp" type="button" class="btn xs mono"
         :class="{ active: nearbyPoint?.source_smp === point.source_smp }" @click="seek(point.source_smp)">

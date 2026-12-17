@@ -19,8 +19,9 @@ import { isAspiratedOrFricativeSegment } from '@/data/consonant-timing';
 import { parseVoqsScopedText } from '@/data/voqs-parser';
 import type { NleClip } from './nle-timeline';
 import type { StageCinemaConfig } from './stage-fx';
+import { t } from '@/i18n';
 import { FIGURA_COLORS, type FiguraRollBox } from './stage-figura';
-import { LYRIC_FONT_STACK } from './stage-caption';
+import { LYRIC_FONT_STACK, stageLyricFont, stageSansFont, stageSerifFont } from './stage-caption';
 import { resolveStageSpeechDisplay } from './stage-speech-label';
 
 export type FiguraStageMode = 'none' | 'singing' | 'speech' | 'title-only';
@@ -593,8 +594,11 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
   ctx.arc(x0 + 19, headerY + 19, 5.5, 0, Math.PI * 2);
   ctx.fill();
 
+  const uiSans = stageSansFont();
+  const uiSerif = stageSerifFont();
+
   ctx.fillStyle = FIGURA_COLORS.cream;
-  ctx.font = `700 18px ${SANS}`;
+  ctx.font = `700 18px ${uiSans}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText('VoxFigura', x0 + 32, headerY + 20);
@@ -603,15 +607,15 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
   const subtitle = speechDisplay.bannerSubtitle.trim();
   if (subtitle) {
     ctx.fillStyle = FIGURA_COLORS.cream;
-    ctx.font = `700 21px ${SERIF}`;
+    ctx.font = `700 21px ${stageSerifFont(subtitle)}`;
     ctx.fillText(subtitle, x0 + 152, headerY + 20, Math.max(120, cw - 450));
   }
 
-  const specParts: string[] = [`基准 ${Math.round(axisRefHz)} Hz`];
-  if (clip.speechMeta?.equalDurationMs) specParts.push(`${clip.speechMeta.equalDurationMs}ms/字`);
-  if (clip.speechMeta?.consonantFloorPct) specParts.push(`送气/擦音 ≥${clip.speechMeta.consonantFloorPct}%`);
-  else if (clip.speechMeta?.consonantFloorMs) specParts.push(`送气/擦音 ≥${clip.speechMeta.consonantFloorMs}ms`);
-  else specParts.push(isNat ? '自然语调' : '五度声调');
+  const specParts: string[] = [t('studio.figura.speech.refHz', { hz: Math.round(axisRefHz) })];
+  if (clip.speechMeta?.equalDurationMs) specParts.push(t('studio.figura.speech.equalDur', { ms: clip.speechMeta.equalDurationMs }));
+  if (clip.speechMeta?.consonantFloorPct) specParts.push(t('studio.figura.speech.consFloorPct', { pct: clip.speechMeta.consonantFloorPct }));
+  else if (clip.speechMeta?.consonantFloorMs) specParts.push(t('studio.figura.speech.consFloorMs', { ms: clip.speechMeta.consonantFloorMs }));
+  else specParts.push(isNat ? t('studio.figura.speech.naturalIntonation') : t('studio.figura.speech.fiveLevelTone'));
   ctx.textAlign = 'right';
   ctx.fillStyle = 'rgba(244, 234, 216, 0.60)';
   ctx.font = `500 14.5px ${MONO}`;
@@ -683,9 +687,9 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
   }
 
   ctx.fillStyle = isNat ? FIGURA_COLORS.gold : 'rgba(244, 234, 216, 0.65)';
-  ctx.font = `600 13px ${SANS}`;
+  ctx.font = `600 13px ${uiSans}`;
   ctx.textAlign = 'center';
-  ctx.fillText(isNat ? '自然语调' : '五度声调', x0 + axisW / 2 + 3, rollY + 24);
+  ctx.fillText(isNat ? t('studio.figura.speech.naturalIntonation') : t('studio.figura.speech.fiveLevelTone'), x0 + axisW / 2 + 3, rollY + 24);
   ctx.restore();
 
   const spanSec = 2.75;
@@ -748,7 +752,7 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
       const yMax = gy(clamp(loLv, 1.15, 4.95));
       bandTop = Math.max(rollY + 52, yMin - 12);
       bandH = Math.max(24, (yMax - yMin) + 24);
-      toneCaption = isNat ? '语调' : '轻声';
+      toneCaption = isNat ? t('studio.figura.speech.intonationShort') : t('studio.figura.speech.neutralToneShort');
     } else {
       const lvls = [...digits].map(Number);
       const yMin = Math.min(...lvls.map(gy));
@@ -918,14 +922,14 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
 
     const digits = toneDigitsOf(focusSyl);
     const tagY = cardY + 138;
-    ctx.font = `500 17.5px ${SANS}`;
+    ctx.font = `500 17.5px ${uiSans}`;
     if (isNat) {
       ctx.fillStyle = FIGURA_COLORS.gold;
-      ctx.fillText('自然语调朗读 · 实时声道与基频同步', infoX, tagY, infoMaxW);
+      ctx.fillText(t('studio.figura.speech.naturalTag'), infoX, tagY, infoMaxW);
     } else {
       ctx.fillStyle = 'rgba(244, 234, 216, 0.68)';
-      const schemeTag = (speechDisplay.schemeTag || '单字读音').trim();
-      const toneStr = digits ? `单字调值 ${digits}` : '轻声 / 过渡';
+      const schemeTag = (speechDisplay.schemeTag || t('studio.speech.charReading')).trim();
+      const toneStr = digits ? t('studio.figura.speech.toneValue', { digits }) : t('studio.figura.speech.neutralTransition');
       ctx.fillText(`${schemeTag} · ${toneStr}`, infoX, tagY, infoMaxW);
     }
 
@@ -975,11 +979,11 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
 
       const hasAnyFric = segs.some(isAspiratedOrFricativeSegment);
       ctx.fillStyle = 'rgba(244, 234, 216, 0.50)';
-      ctx.font = `500 14px ${SANS}`;
+      ctx.font = `500 14px ${uiSans}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(
-        hasAnyFric ? `音节总长 ${sylDurMs} ms（金框：送气音 / 擦音）` : `音节总长 ${sylDurMs} ms`,
+        hasAnyFric ? t('studio.figura.speech.sylDurWithFric', { ms: sylDurMs }) : t('studio.figura.speech.sylDur', { ms: sylDurMs }),
         infoX,
         barY + barH + 28,
         infoMaxW,
@@ -999,7 +1003,7 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
   const fontForUnit = (unit: SpeechSentenceUnit, active = false) => {
     const px = active ? Math.round(sentFontPx * 1.12) : sentFontPx;
     const weight = active ? 800 : (unit.preferIpaFont ? 600 : 700);
-    return `${weight} ${px}px ${unit.preferIpaFont ? IPA_FONT : SERIF}`;
+    return `${weight} ${px}px ${unit.preferIpaFont ? IPA_FONT : stageLyricFont(unit.text)}`;
   };
   const bracketFont = `600 ${sentFontPx}px ${IPA_FONT}`;
   const punctFont = `700 ${sentFontPx}px ${hasSpacedWords ? IPA_FONT : SERIF}`;
@@ -1119,7 +1123,7 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
 
   /* ---- 5. Optional Prominent Vermilion-Red Serif Footnote ---- */
   if (hasFootnote) {
-    ctx.font = `700 20px ${SERIF}`;
+    ctx.font = `700 20px ${uiSerif}`;
     ctx.fillStyle = FIGURA_COLORS.footnoteRed;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

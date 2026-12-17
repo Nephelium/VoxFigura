@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { editionDisplayLabel } from '@vocalcut/edition';
+import { getEditionDisplayLabel } from '@vocalcut/edition';
 import { renderMarkdown } from '@/components/ai/markdown-render';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { copyTextToClipboard } from '@/components/common/clipboard';
 import { openExternalUrl } from '@/utils/desktop-window';
 import { APP_BRAND_NAME, APP_VERSION } from '@/data/app-branding';
 import { resolveUpdateModalNotesMarkdown } from '@/data/release-notes';
+import { currentLocale, t } from '@/i18n';
 import {
   checkForAppUpdate,
   closeUpdateModal,
@@ -30,11 +31,11 @@ const store = useWorkbenchStore();
 const copied = ref(false);
 const isFullPage = ref(false);
 
-const SOURCE_OPTIONS: ReadonlyArray<{ id: UpdateSourceMode; label: string }> = [
-  { id: 'auto', label: '自动 (IP 检测)' },
-  { id: 'server', label: '官方服务器（国内推荐）' },
-  { id: 'github', label: 'GitHub（海外 / 代理）' },
-];
+const sourceOptions = computed<ReadonlyArray<{ id: UpdateSourceMode; label: string }>>(() => [
+  { id: 'auto', label: t('modal.upd.sourceAuto') },
+  { id: 'server', label: t('modal.upd.sourceServer') },
+  { id: 'github', label: t('modal.upd.sourceGithub') },
+]);
 
 const isGithubSourceActive = computed(
   () => updateSourceMode.value === 'github' || (updateSourceMode.value === 'auto' && resolvedUpdateSource.value === 'github'),
@@ -42,24 +43,24 @@ const isGithubSourceActive = computed(
 
 const regionStatusText = computed(() => {
   if (updateSourceMode.value === 'server') {
-    return '已手动固定为官方服务器';
+    return t('modal.upd.regionManualServer');
   }
   if (updateSourceMode.value === 'github') {
-    return '已手动固定为 GitHub Releases';
+    return t('modal.upd.regionManualGithub');
   }
   if (detectedIpRegion.value === 'cn') {
     return resolvedUpdateSource.value === 'server'
-      ? '检测到中国大陆 IP · 优先官方服务器'
-      : '检测到中国大陆 IP · 已回退 GitHub Releases';
+      ? t('modal.upd.regionCnServer')
+      : t('modal.upd.regionCnFallback');
   }
   if (detectedIpRegion.value === 'global') {
     return resolvedUpdateSource.value === 'github'
-      ? '检测到海外 IP · 优先 GitHub Releases'
-      : '检测到海外 IP · 已回退官方服务器';
+      ? t('modal.upd.regionGlobalGithub')
+      : t('modal.upd.regionGlobalFallback');
   }
   return resolvedUpdateSource.value === 'github'
-    ? '自动分流 · 当前连接 GitHub Releases'
-    : '自动分流 · 当前连接官方服务器';
+    ? t('modal.upd.regionAutoGithub')
+    : t('modal.upd.regionAutoServer');
 });
 
 const downloadHref = computed(() =>
@@ -101,7 +102,7 @@ watch(
 
 const checkedTimeLabel = computed(() => {
   if (!lastCheckedAt.value) return '';
-  return new Date(lastCheckedAt.value).toLocaleTimeString('zh-CN', {
+  return new Date(lastCheckedAt.value).toLocaleTimeString(currentLocale.value, {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -114,7 +115,7 @@ async function openDownload(): Promise<void> {
   openingDownload.value = true;
   try {
     const opened = await openExternalUrl(downloadHref.value);
-    store.pushToast(opened ? '已打开下载链接，请查看浏览器下载列表' : '无法打开下载链接，可复制链接到浏览器', opened ? 'info' : 'warning');
+    store.pushToast(opened ? t('modal.upd.openedToast') : t('modal.upd.openFailedToast'), opened ? 'info' : 'warning');
   } finally {
     window.setTimeout(() => { openingDownload.value = false; }, 2500);
   }
@@ -136,7 +137,7 @@ async function copyDownloadUrl(): Promise<void> {
   const ok = await copyTextToClipboard(downloadHref.value);
   if (ok) {
     copied.value = true;
-    store.pushToast('已复制更新下载地址', 'success', 2000);
+    store.pushToast(t('modal.upd.copiedUrlToast'), 'success', 2000);
     window.setTimeout(() => {
       copied.value = false;
     }, 1800);
@@ -152,22 +153,22 @@ async function copyDownloadUrl(): Promise<void> {
         class="export-modal-mask vc-upd-mask"
         role="dialog"
         aria-modal="true"
-        :aria-label="`${APP_BRAND_NAME} 版本检查与更新`"
+        :aria-label="t('modal.upd.title', { brand: APP_BRAND_NAME })"
         @click.self="closeUpdateModal"
       >
         <section class="export-modal-card vc-upd-dialog" :class="{ 'is-fullpage': isFullPage }">
           <header class="p-head vc-upd-head">
             <div class="vc-upd-title-row">
               <IconSvg :name="hasUpdate ? 'sparkles' : 'download'" :size="15" />
-              <strong>{{ APP_BRAND_NAME }} 版本检查与更新</strong>
+              <strong>{{ t('modal.upd.title', { brand: APP_BRAND_NAME }) }}</strong>
             </div>
             <div class="vc-upd-head-actions">
               <button
                 v-if="hasReleaseNotesContent"
                 type="button"
                 class="btn xs icon-only"
-                :title="isFullPage ? '还原窗口大小' : '展开整页'"
-                :aria-label="isFullPage ? '还原更新弹窗大小' : '展开更新整页'"
+                :title="isFullPage ? t('modal.rel.restoreSize') : t('modal.rel.expandPage')"
+                :aria-label="isFullPage ? t('modal.upd.restoreAria') : t('modal.upd.expandAria')"
                 :aria-pressed="isFullPage"
                 @click="isFullPage = !isFullPage"
               >
@@ -176,7 +177,7 @@ async function copyDownloadUrl(): Promise<void> {
               <button
                 type="button"
                 class="btn xs icon-only"
-                aria-label="关闭检查更新弹窗"
+                :aria-label="t('modal.upd.closeAria')"
                 @click="closeUpdateModal"
               >
                 <IconSvg name="close" :size="13" />
@@ -187,30 +188,30 @@ async function copyDownloadUrl(): Promise<void> {
           <div class="p-body vc-upd-body">
             <div class="vc-upd-ver-row">
               <div class="vc-upd-ver-box">
-                <span class="muted">当前安装版本</span>
+                <span class="muted">{{ t('modal.upd.currentVersion') }}</span>
                 <strong class="mono">v{{ APP_VERSION }}</strong>
-                <small class="muted">{{ editionDisplayLabel }}</small>
+                <small class="muted">{{ getEditionDisplayLabel() }}</small>
               </div>
               <div class="vc-upd-ver-box" :class="{ highlight: hasUpdate }">
                 <span class="muted">
-                  {{ resolvedUpdateSource === 'github' ? 'GitHub Releases 最新版本' : '官方服务器最新版本' }}
+                  {{ resolvedUpdateSource === 'github' ? t('modal.upd.latestGithub') : t('modal.upd.latestServer') }}
                 </span>
                 <strong class="mono">
                   {{
                     updateChecking && !latestRelease
-                      ? '检查中…'
+                      ? t('modal.upd.checkingShort')
                       : latestRelease
                         ? `v${latestRelease.version}`
-                        : '未获取'
+                        : t('modal.upd.notFetched')
                   }}
                 </strong>
                 <small class="muted">
                   {{
                     latestRelease?.released_at
-                      ? `发布于 ${latestRelease.released_at}`
+                      ? t('modal.upd.releasedAt', { date: latestRelease.released_at })
                       : checkedTimeLabel
-                        ? `检查于 ${checkedTimeLabel}`
-                        : '准备检查远端版本清单'
+                        ? t('modal.upd.checkedAt', { time: checkedTimeLabel })
+                        : t('modal.upd.readyToCheck')
                   }}
                 </small>
               </div>
@@ -218,12 +219,12 @@ async function copyDownloadUrl(): Promise<void> {
 
             <div class="vc-upd-source-box">
               <div class="vc-upd-source-head">
-                <span class="vc-upd-source-title">下载源选择</span>
+                <span class="vc-upd-source-title">{{ t('modal.upd.sourceTitle') }}</span>
                 <span class="vc-upd-source-badge mono">{{ regionStatusText }}</span>
               </div>
-              <div class="seg control-seg vc-upd-source-seg" role="group" aria-label="更新下载源选择">
+              <div class="seg control-seg vc-upd-source-seg" role="group" :aria-label="t('modal.upd.sourceAria')">
                 <button
-                  v-for="opt in SOURCE_OPTIONS"
+                  v-for="opt in sourceOptions"
                   :key="opt.id"
                   type="button"
                   :class="{ active: updateSourceMode === opt.id }"
@@ -235,21 +236,21 @@ async function copyDownloadUrl(): Promise<void> {
               </div>
               <div v-if="isGithubSourceActive" class="vc-upd-source-hint" role="note">
                 <IconSvg name="warn" :size="13" />
-                <span>中国大陆直连 GitHub 下载易遇连接重置；如打开失败，可切回官方服务器高速下载。</span>
+                <span>{{ t('modal.upd.githubCnWarning') }}</span>
                 <button
                   type="button"
                   class="btn xs"
                   :disabled="updateChecking"
                   @click="setUpdateSourceMode('server', true)"
                 >
-                  改用官方服务器
+                  {{ t('modal.upd.switchServerBtn') }}
                 </button>
               </div>
             </div>
 
             <div v-if="updateChecking" class="vc-upd-banner info">
               <IconSvg name="refresh" :size="14" />
-              <span>正在向更新服务器核对最新版本清单…</span>
+              <span>{{ t('modal.upd.checkingBanner') }}</span>
             </div>
 
             <div v-else-if="updateError" class="vc-upd-banner warn" role="status">
@@ -261,14 +262,14 @@ async function copyDownloadUrl(): Promise<void> {
               <div class="vc-upd-banner ok">
                 <IconSvg name="sparkles" :size="14" />
                 <span>
-                  发现新版本 <strong>v{{ latestRelease.version }}</strong>
+                  <strong>{{ t('modal.upd.foundVersion', { version: latestRelease.version }) }}</strong>
                   <template v-if="latestRelease.title"> · {{ latestRelease.title }}</template>
                 </span>
               </div>
 
               <div v-if="releaseNotesHtml" class="vc-upd-notes">
                 <div class="vc-upd-notes-head">
-                  <span class="vc-upd-notes-title">更新说明</span>
+                  <span class="vc-upd-notes-title">{{ t('modal.upd.notesTitle') }}</span>
                 </div>
                 <div class="vc-upd-notes-scroll md-body selectable" v-html="releaseNotesHtml" @click="onNotesClick" />
               </div>
@@ -282,7 +283,7 @@ async function copyDownloadUrl(): Promise<void> {
               <div class="vc-upd-banner neutral">
                 <IconSvg name="check" :size="14" />
                 <span>
-                  当前已是最新版本（v{{ APP_VERSION }}）
+                  {{ t('modal.upd.upToDate', { version: APP_VERSION }) }}
                   <template v-if="latestRelease.title"> · {{ latestRelease.title }}</template>
                 </span>
               </div>
@@ -290,7 +291,7 @@ async function copyDownloadUrl(): Promise<void> {
 
             <div v-if="!hasUpdate && releaseNotesHtml" class="vc-upd-notes">
               <div class="vc-upd-notes-head">
-                <span class="vc-upd-notes-title">当前版本更新说明（v{{ APP_VERSION }}）</span>
+                <span class="vc-upd-notes-title">{{ t('modal.upd.currentNotesTitle', { version: APP_VERSION }) }}</span>
               </div>
               <div class="vc-upd-notes-scroll md-body selectable" v-html="releaseNotesHtml" @click="onNotesClick" />
             </div>
@@ -304,7 +305,7 @@ async function copyDownloadUrl(): Promise<void> {
               @click="checkForAppUpdate({ silent: false, openModalOnResult: true })"
             >
               <IconSvg name="refresh" :size="12" />
-              <span>{{ updateChecking ? '正在检查…' : '重新检查' }}</span>
+              <span>{{ updateChecking ? t('modal.upd.rechecking') : t('modal.upd.recheckBtn') }}</span>
             </button>
 
             <div class="vc-upd-actions">
@@ -314,7 +315,7 @@ async function copyDownloadUrl(): Promise<void> {
                 class="btn sm"
                 @click="dismissCurrentUpdate"
               >
-                忽略此版本
+                {{ t('modal.upd.dismissBtn') }}
               </button>
               <button
                 v-if="hasUpdate && downloadHref"
@@ -323,7 +324,7 @@ async function copyDownloadUrl(): Promise<void> {
                 @click="copyDownloadUrl"
               >
                 <IconSvg name="copy" :size="12" />
-                <span>{{ copied ? '已复制' : '复制链接' }}</span>
+                <span>{{ copied ? t('common.copied') : t('modal.upd.copyLinkBtn') }}</span>
               </button>
               <button
                 v-if="hasUpdate && downloadHref"
@@ -333,7 +334,7 @@ async function copyDownloadUrl(): Promise<void> {
                 @click="openDownload"
               >
                 <IconSvg name="external-link" :size="12" />
-                <span>{{ openingDownload ? '正在打开下载链接…' : '前往下载更新' }}</span>
+                <span>{{ openingDownload ? t('modal.upd.openingDownload') : t('modal.upd.goDownloadBtn') }}</span>
               </button>
               <button
                 v-else
@@ -341,7 +342,7 @@ async function copyDownloadUrl(): Promise<void> {
                 class="btn sm primary"
                 @click="closeUpdateModal"
               >
-                关闭
+                {{ t('common.close') }}
               </button>
             </div>
           </footer>

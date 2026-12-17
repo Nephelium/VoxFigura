@@ -5,6 +5,7 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import PhoneticsBlueprints from '@/components/guide/blueprints/PhoneticsBlueprints.vue';
 import StudioBlueprints from '@/components/guide/blueprints/StudioBlueprints.vue';
 import type { GuideBlueprintKey, GuideUiHotspot } from '@/data/guide-types';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{
   blueprintKey: GuideBlueprintKey;
@@ -12,6 +13,7 @@ const props = defineProps<{
   hotspots: GuideUiHotspot[];
 }>();
 
+const { t } = useI18n();
 const activeId = ref<string>(props.hotspots[0]?.id ?? '');
 
 watch(
@@ -66,17 +68,17 @@ function stepHotspot(delta: number): void {
     <div class="gib-head">
       <div class="gib-head-left">
         <IconSvg name="layout" :size="15" />
-        <strong>界面长啥样？点按钮看作用</strong>
-        <span class="tree-tag">跟随当前网站风格 · 可交互</span>
+        <strong>{{ t('gui.bp.head') }}</strong>
+        <span class="tree-tag">{{ t('gui.bp.tag') }}</span>
       </div>
       <div class="gib-pager">
         <span class="mono muted">{{ activeIndex + 1 }} / {{ hotspots.length }}</span>
-        <button type="button" class="btn xs" title="查看上一处按钮说明" @click="stepHotspot(-1)">
+        <button type="button" class="btn xs" :title="t('gui.bp.prevTitle')" @click="stepHotspot(-1)">
           <IconSvg name="chevron-left" :size="12" />
-          <span>上一处</span>
+          <span>{{ t('gui.bp.prev') }}</span>
         </button>
-        <button type="button" class="btn xs" title="查看下一处按钮说明" @click="stepHotspot(1)">
-          <span>下一处</span>
+        <button type="button" class="btn xs" :title="t('gui.bp.nextTitle')" @click="stepHotspot(1)">
+          <span>{{ t('gui.bp.next') }}</span>
           <IconSvg name="chevron-right" :size="12" />
         </button>
       </div>
@@ -107,7 +109,7 @@ function stepHotspot(delta: number): void {
     </div>
 
     <!-- Hotspot Quick Chips -->
-    <div class="gib-pills" role="tablist" aria-label="界面功能区域列表">
+    <div class="gib-pills" role="tablist" :aria-label="t('gui.bp.tablistAria')">
       <button
         v-for="(spot, idx) in hotspots"
         :key="spot.id"
@@ -134,7 +136,7 @@ function stepHotspot(delta: number): void {
       <p class="gib-what">{{ activeHotspot.what }}</p>
       <p class="gib-example">
         <IconSvg name="sparkles" :size="13" />
-        <span><strong>举个例子：</strong>{{ activeHotspot.example }}</span>
+        <span><strong>{{ t('gui.bp.exPrefix') }}</strong>{{ activeHotspot.example }}</span>
       </p>
     </div>
   </section>

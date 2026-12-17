@@ -1,6 +1,14 @@
 import { computed, ref } from 'vue';
 import { APP_VERSION } from '@/data/app-branding';
 import { compareSemver, type UpdateChannelInfo } from '@/data/app-update';
+import { currentLocale, ensureNamespace, t } from '@/i18n';
+
+function releaseProse(key: string, fallback: string): string {
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
+  return t(key, undefined, fallback);
+}
 
 export interface BundledReleaseNotes {
   readonly version: string;
@@ -164,26 +172,45 @@ export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, BundledReleaseNotes>
   '1.1.2': {
     version: '1.1.2',
     releasedAt: '2026-12-16',
-    title: 'VoxFigura v1.1.2更新说明',
-    markdown: V1_1_2_RELEASE_NOTES_MARKDOWN,
+    get title() {
+      return releaseProse('release.v1_1_2.title', 'VoxFigura v1.1.2更新说明');
+    },
+    get markdown() {
+      return releaseProse('release.v1_1_2.markdown', V1_1_2_RELEASE_NOTES_MARKDOWN);
+    },
   },
   '1.1.1': {
     version: '1.1.1',
     releasedAt: '2026-12-15',
-    title: 'VoxFigura v1.1.1更新说明',
-    markdown: V1_1_1_RELEASE_NOTES_MARKDOWN,
+    get title() {
+      return releaseProse('release.v1_1_1.title', 'VoxFigura v1.1.1更新说明');
+    },
+    get markdown() {
+      return releaseProse('release.v1_1_1.markdown', V1_1_1_RELEASE_NOTES_MARKDOWN);
+    },
   },
   '1.1.0': {
     version: '1.1.0',
     releasedAt: '2026-12-14',
-    title: 'VoxFigura v1.1.0更新说明',
-    markdown: V1_1_0_RELEASE_NOTES_MARKDOWN,
+    get title() {
+      return releaseProse('release.v1_1_0.title', 'VoxFigura v1.1.0更新说明');
+    },
+    get markdown() {
+      return releaseProse('release.v1_1_0.markdown', V1_1_0_RELEASE_NOTES_MARKDOWN);
+    },
   },
 };
 
 export function getBundledReleaseNotes(version: string = APP_VERSION): BundledReleaseNotes | null {
   const normalized = String(version ?? '').trim().replace(/^v/i, '');
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
   return BUNDLED_RELEASE_NOTES[normalized] ?? null;
+}
+
+export function getLocalizedReleaseNotes(version: string = APP_VERSION): BundledReleaseNotes | null {
+  return getBundledReleaseNotes(version);
 }
 
 export function formatChannelNotesMarkdown(channel: UpdateChannelInfo | null | undefined): string {
@@ -273,6 +300,9 @@ export function maybeAutoOpenWebReleaseNotes(options: {
 
 export function openWebReleaseNotesModal(): void {
   if (!currentBundledReleaseNotes.value) return;
+  if (currentLocale.value !== 'zh-CN') {
+    void ensureNamespace('prose');
+  }
   webReleaseNotesModalOpen.value = true;
 }
 

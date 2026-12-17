@@ -20,6 +20,7 @@ import {
   m27Session,
   stripRedundantPinyin,
 } from './m27-session';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   source: Blob;
@@ -540,30 +541,30 @@ onBeforeUnmount(() => {
   <section
     class="alignment-result"
     :style="{ '--m27-axis-w': `${M27_AXIS_WIDTH_PX}px` }"
-    aria-label="语谱图与音素对齐编辑"
+    :aria-label="t('research.recon.align.shellAria')"
   >
     <div class="align-timeline" @wheel="onWheel">
       <div class="align-names" aria-hidden="true">
         <div class="align-frequency mono">
           <span class="freq-top">8 kHz</span>
-          <b class="freq-tag">语谱</b>
+          <b class="freq-tag">{{ t('research.recon.align.specTag') }}</b>
           <span class="freq-mid">4 kHz</span>
           <span class="freq-bot">0 Hz</span>
         </div>
         <template v-if="lanes.length">
           <div v-for="lane in lanes" :key="lane.index" class="align-name">
-            <span>{{ lane.kind === 'phone' ? '音素' : '字词' }}</span>
+            <span>{{ lane.kind === 'phone' ? t('research.recon.align.lanePhone') : t('research.recon.align.laneWord') }}</span>
           </div>
         </template>
-        <div v-else class="align-name muted"><span>对齐层</span></div>
+        <div v-else class="align-name muted"><span>{{ t('research.recon.align.laneDefault') }}</span></div>
         <div class="align-name align-time-label mono">
-          <span>时间 (s)</span>
+          <span>{{ t('research.recon.align.timeAxis') }}</span>
           <button
             v-if="grid"
             type="button"
             class="btn-dl-grid"
-            aria-label="导出 TextGrid"
-            title="导出当前校正后的 Praat TextGrid"
+            :aria-label="t('research.recon.align.exportTgAria')"
+            :title="t('research.recon.align.exportTgTitle')"
             @click="downloadGrid"
           >
             <IconSvg name="download" :size="11" />
@@ -583,7 +584,7 @@ onBeforeUnmount(() => {
           <canvas
             ref="canvas"
             role="img"
-            aria-label="输入音频语谱图"
+            :aria-label="t('research.recon.align.specAria')"
             :data-state="status"
           />
           <i
@@ -593,7 +594,7 @@ onBeforeUnmount(() => {
             aria-hidden="true"
           />
           <p v-if="status !== 'rendered'" role="status">
-            {{ status === 'loading' ? '正在计算全段语谱位图…' : '浏览器无法读取此音频的语谱' }}
+            {{ status === 'loading' ? t('research.recon.align.specLoading') : t('research.recon.align.specError') }}
           </p>
         </div>
 
@@ -616,7 +617,7 @@ onBeforeUnmount(() => {
                   current: interval.xmin <= playhead && playhead < interval.xmax,
                 }"
                 :style="timeStyle(interval.xmin, interval.xmax)"
-                :title="`${displayLabel(lane.kind, interval.text)} (${interval.xmin.toFixed(3)}–${interval.xmax.toFixed(3)} s) · 双击修改标签`"
+                :title="t('research.recon.align.ivTitle', { label: displayLabel(lane.kind, interval.text), xmin: interval.xmin.toFixed(3), xmax: interval.xmax.toFixed(3) })"
                 translate="no"
                 @click.stop="emit('seek', clampTime(interval.xmin))"
                 @dblclick.stop="openCellEditor(lane, i, interval)"
@@ -628,8 +629,8 @@ onBeforeUnmount(() => {
                 type="button"
                 class="align-silence"
                 :style="timeStyle(interval.xmin, interval.xmax)"
-                :aria-label="`选择静音段 ${interval.xmin.toFixed(3)}–${interval.xmax.toFixed(3)} 秒`"
-                title="点击选择静音段，双击修改标签"
+                :aria-label="t('research.recon.align.silAria', { xmin: interval.xmin.toFixed(3), xmax: interval.xmax.toFixed(3) })"
+                :title="t('research.recon.align.silTitle')"
                 @click.stop="selectSilence(interval)"
                 @dblclick.stop="openCellEditor(lane, i, interval)"
               >
@@ -646,7 +647,7 @@ onBeforeUnmount(() => {
               :class="{ ipa: lane.kind === 'phone' }"
               :style="editorStyle(editingCell.xmin, editingCell.xmax)"
               translate="no"
-              aria-label="编辑区间标签"
+              :aria-label="t('research.recon.align.editIvAria')"
               @click.stop
               @keydown.enter.prevent="commitCellEdit"
               @keydown.escape.prevent="cancelCellEdit"
@@ -661,12 +662,12 @@ onBeforeUnmount(() => {
                 "
                 type="button"
                 role="slider"
-                :aria-label="(lane.kind === 'phone' ? '音素' : '字词') + '边界'"
+                :aria-label="t('research.recon.align.boundAria', { kind: lane.kind === 'phone' ? t('research.recon.align.lanePhone') : t('research.recon.align.laneWord') })"
                 :aria-valuemin="boundary.min / SAMPLE_RATE_HZ"
                 :aria-valuemax="boundary.max / SAMPLE_RATE_HZ"
                 :aria-valuenow="boundary.sample / SAMPLE_RATE_HZ"
-                :aria-valuetext="(boundary.sample / SAMPLE_RATE_HZ).toFixed(3) + ' 秒'"
-                :title="'拖拽微调边界 · ' + (boundary.sample / SAMPLE_RATE_HZ).toFixed(3) + ' s'"
+                :aria-valuetext="t('research.recon.align.secUnit', { sec: (boundary.sample / SAMPLE_RATE_HZ).toFixed(3) })"
+                :title="t('research.recon.align.boundTitle', { sec: (boundary.sample / SAMPLE_RATE_HZ).toFixed(3) })"
                 class="align-boundary"
                 :class="{ focused: activeBoundary === boundary.key }"
                 :style="{ left: percent(boundary.sample / SAMPLE_RATE_HZ) + '%' }"
@@ -686,7 +687,7 @@ onBeforeUnmount(() => {
           class="align-lane align-empty-lane"
           @click="emit('seek', clampTime(eventTime($event.clientX)))"
         >
-          <span class="align-empty-note">运行声道重建或导入 TextGrid 后，此处可直接拖拽音素边界、双击修改音标</span>
+          <span class="align-empty-note">{{ t('research.recon.align.emptyHint') }}</span>
         </div>
 
         <div class="align-time mono" @click="emit('seek', clampTime(eventTime($event.clientX)))">

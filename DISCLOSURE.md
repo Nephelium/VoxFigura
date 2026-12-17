@@ -1,5 +1,8 @@
 # 开源基线复用与创新披露表（DISCLOSURE）
 
+> **English:** Open-source baseline provenance, ported modules, and original contributions disclosure under GPL-3.0-or-later (canonical record below in Simplified Chinese). See also [README.md](./README.md) · [README.zh-CN.md](./README.zh-CN.md) · [README.ja.md](./README.ja.md) · [THIRD_PARTY.md](./THIRD_PARTY.md).
+> **日本語:** GPL-3.0-or-later に基づくオープンソース基盤の再利用・移植モジュールおよび独自開発部分の開示記録です（正本は下記の簡体字中国語本文）。関連文書：[README.ja.md](./README.ja.md) · [README.md](./README.md) · [README.zh-CN.md](./README.zh-CN.md) · [THIRD_PARTY.md](./THIRD_PARTY.md)。
+
 本文件按照 GPL-3.0-or-later 开源合规与学术可溯源要求，逐项登记本项目沿用、移植、改造及全新独立开发的内容。
 
 ## 1. 严禁修改约定

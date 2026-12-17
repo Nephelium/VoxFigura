@@ -5,6 +5,7 @@ import { localModelsRevision } from '@/data/local-models';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import type { ArrangerTimeRange } from './arranger-edit';
 import type { Instrument, InstrumentCue } from './instrument-voices';
+import { t } from '@/i18n';
 
 const frameSmp = SAMPLE_RATE_HZ / 50;
 const overlapSmp = msToSamples(80);
@@ -551,7 +552,7 @@ export async function synthesizeArrangement(
     }
 
     if (audio.sampleRate !== SAMPLE_RATE_HZ || audio.length !== window.endSmp - window.startSmp) {
-      throw new Error('分段人声采样长度与工程时间轴不一致');
+      throw new Error(t('studio.audio.chunkLengthMismatch'));
     }
 
     if (callbacks?.onChunkReady && streamedChunkCount === 0) {

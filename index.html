@@ -157,6 +157,12 @@
       font-family: "Times New Roman", Georgia, serif;
       font-size: 15px;
     }
+    html[lang="en"] #vc-boot-splash {
+      font-family: "VC Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    html[lang="ja"] #vc-boot-splash {
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", sans-serif;
+    }
     html[data-theme="dark"] #vc-boot-splash {
       background:
         radial-gradient(circle at 22% 18%, rgba(124, 92, 206, 0.24), transparent 52%),
@@ -205,6 +211,64 @@
       } catch (e) {
         document.documentElement.dataset.theme = 'light';
       }
+      try {
+        var normLocale = function (v) {
+          if (!v || typeof v !== 'string') return null;
+          var s = v.trim().toLowerCase().replace(/_/g, '-');
+          if (s === 'zh' || s.indexOf('zh-') === 0) return 'zh-CN';
+          if (s === 'ja' || s.indexOf('ja-') === 0 || s === 'jp') return 'ja';
+          if (s === 'en' || s.indexOf('en-') === 0) return 'en';
+          return null;
+        };
+        var loc = null;
+        var q = new URLSearchParams(window.location.search).get('lang');
+        if (q) {
+          loc = normLocale(q);
+          if (loc) {
+            try { localStorage.setItem('vc.locale.v1', loc); } catch (_) {}
+          }
+        }
+        if (!loc) {
+          try { loc = normLocale(localStorage.getItem('vc.locale.v1')); } catch (_) {}
+        }
+        if (!loc && navigator) {
+          var langs = Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+          for (var i = 0; i < langs.length; i++) {
+            var hit = normLocale(langs[i]);
+            if (hit) { loc = hit; break; }
+          }
+          if (!loc && langs.some(Boolean)) loc = 'en';
+        }
+        if (!loc) loc = 'zh-CN';
+        document.documentElement.lang = loc;
+        document.documentElement.dataset.locale = loc;
+        var bootCopy = {
+          'zh-CN': {
+            title: 'VoxFigura · 语音实验与声乐编曲',
+            sub: '物理声道驱动的语音实验与声乐编曲平台',
+            stage: '正在启动 VoxFigura',
+            body: '正在检查运行文件并加载界面，请耐心等待。',
+            foot: '主界面就绪后自动关闭此提示'
+          },
+          en: {
+            title: 'VoxFigura · Speech Lab & Vocal Arranger',
+            sub: 'Physical Vocal-Tract Speech Lab & Vocal Arranger',
+            stage: 'Starting VoxFigura',
+            body: 'Checking runtime files and loading the workspace. Please wait.',
+            foot: 'Closes automatically when the workspace is ready'
+          },
+          ja: {
+            title: 'VoxFigura · 音声実験・ボーカル編曲ワークベンチ',
+            sub: '物理声道駆動の音声実験・ボーカル編曲プラットフォーム',
+            stage: 'VoxFigura を起動中',
+            body: '実行ファイルを確認し、画面を読み込んでいます。しばらくお待ちください。',
+            foot: 'ワークスペースの準備ができると自動で閉じます'
+          }
+        };
+        var activeBoot = bootCopy[loc] || bootCopy['zh-CN'];
+        document.title = activeBoot.title;
+        window.__VC_BOOT_COPY__ = activeBoot;
+      } catch (_) {}
     })();
   </script>
 </head>
@@ -226,11 +290,28 @@
       <p class="vc-boot-body">正在检查运行文件并加载界面，请耐心等待。</p>
       <div class="vc-boot-track"><div class="vc-boot-fill"></div></div>
       <div class="vc-boot-foot">
-        <span>主界面就绪后自动关闭此提示</span>
+        <span class="vc-boot-foot-label">主界面就绪后自动关闭此提示</span>
         <span class="vc-boot-steps">1 / 3</span>
       </div>
     </div>
   </div>
+  <script>
+    (function () {
+      var c = window.__VC_BOOT_COPY__;
+      if (!c) return;
+      var root = document.getElementById('vc-boot-splash');
+      if (!root) return;
+      root.setAttribute('aria-label', c.stage);
+      var sub = root.querySelector('.vc-boot-sub');
+      var stage = root.querySelector('.vc-boot-stage');
+      var body = root.querySelector('.vc-boot-body');
+      var foot = root.querySelector('.vc-boot-foot-label');
+      if (sub) sub.textContent = c.sub;
+      if (stage) stage.textContent = c.stage;
+      if (body) body.textContent = c.body;
+      if (foot) foot.textContent = c.foot;
+    })();
+  </script>
   <div id="app"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>

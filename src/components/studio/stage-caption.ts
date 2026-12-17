@@ -7,12 +7,41 @@ import type {
   Syllable,
 } from '@vocalcut/core';
 
+import { currentLocale, t } from '@/i18n';
+
 /**
  * Lyric typeface stack placed ahead of the subtitle style font: 方正清刻本悦宋 when the user has it
  * installed (not bundled for licence reasons), then the bundled 思源宋体 (Noto Serif SC).
  */
 export const LYRIC_FONT_STACK = '"FZQingKeBenYueSongS-R-GB","方正清刻本悦宋简体","方正清刻本悦宋_GBK","方正清刻本悦宋",'
   + '"VC Noto Serif SC","Source Han Serif SC","Noto Serif SC","Noto Serif CJK SC"';
+
+export const JA_SERIF_FONT_STACK = '"Yu Mincho","Hiragino Mincho ProN","Noto Serif JP","MS PMincho","VC Noto Serif SC",serif';
+export const JA_SANS_FONT_STACK = '"Yu Gothic UI","Hiragino Sans","Noto Sans JP","Meiryo","VC Inter","VC Noto Sans SC",sans-serif';
+export const DEFAULT_STAGE_SERIF_STACK = '"VC Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC","Songti SC",serif';
+export const DEFAULT_STAGE_SANS_STACK = '"VC Inter","VC Noto Sans SC","Segoe UI","Microsoft YaHei",sans-serif';
+const KANA_RE = /[\u3040-\u30ff]/;
+
+export function stageSerifFont(sampleText?: string): string {
+  if (currentLocale.value === 'ja' || (sampleText && KANA_RE.test(sampleText))) {
+    return JA_SERIF_FONT_STACK;
+  }
+  return DEFAULT_STAGE_SERIF_STACK;
+}
+
+export function stageSansFont(sampleText?: string): string {
+  if (currentLocale.value === 'ja' || (sampleText && KANA_RE.test(sampleText))) {
+    return JA_SANS_FONT_STACK;
+  }
+  return DEFAULT_STAGE_SANS_STACK;
+}
+
+export function stageLyricFont(sampleText?: string): string {
+  if (sampleText && KANA_RE.test(sampleText)) {
+    return JA_SERIF_FONT_STACK;
+  }
+  return `${LYRIC_FONT_STACK},serif`;
+}
 
 export interface SubtitleColorJitterPalette {
   id: string;
@@ -21,12 +50,12 @@ export interface SubtitleColorJitterPalette {
 }
 
 export const SUBTITLE_COLOR_JITTER_PALETTES: ReadonlyArray<SubtitleColorJitterPalette> = [
-  { id: 'aurora-mint', label: '青岚极光', colors: ['#5eead4', '#38bdf8', '#818cf8', '#f472b6', '#fde047'] },
-  { id: 'sunset-coral', label: '落日珊瑚', colors: ['#fb7185', '#fb923c', '#fbbf24', '#fef08a', '#f472b6'] },
-  { id: 'porcelain-ink', label: '青花釉彩', colors: ['#f8fafc', '#bae6fd', '#60a5fa', '#2dd4bf', '#c4b5fd'] },
-  { id: 'cyber-neon', label: '赛博霓虹', colors: ['#22d3ee', '#a855f7', '#ec4899', '#facc15', '#4ade80'] },
-  { id: 'warm-amber', label: '琥珀暖金', colors: ['#fffbeb', '#fde68a', '#fbbf24', '#f97316', '#fca5a5'] },
-  { id: 'custom', label: '自定义色带', colors: ['#5eead4', '#f472b6'] },
+  { id: 'aurora-mint', get label() { return t('studio.caption.palette.auroraMint'); }, colors: ['#5eead4', '#38bdf8', '#818cf8', '#f472b6', '#fde047'] },
+  { id: 'sunset-coral', get label() { return t('studio.caption.palette.sunsetCoral'); }, colors: ['#fb7185', '#fb923c', '#fbbf24', '#fef08a', '#f472b6'] },
+  { id: 'porcelain-ink', get label() { return t('studio.caption.palette.porcelainInk'); }, colors: ['#f8fafc', '#bae6fd', '#60a5fa', '#2dd4bf', '#c4b5fd'] },
+  { id: 'cyber-neon', get label() { return t('studio.caption.palette.cyberNeon'); }, colors: ['#22d3ee', '#a855f7', '#ec4899', '#facc15', '#4ade80'] },
+  { id: 'warm-amber', get label() { return t('studio.caption.palette.warmAmber'); }, colors: ['#fffbeb', '#fde68a', '#fbbf24', '#f97316', '#fca5a5'] },
+  { id: 'custom', get label() { return t('studio.caption.palette.custom'); }, colors: ['#5eead4', '#f472b6'] },
 ];
 
 export const DEFAULT_SUBTITLE_JITTER: Readonly<SubtitleJitterConfig> = { enabled: true, min_pct: 80, max_pct: 120, seed: 1 };
@@ -218,7 +247,10 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
   size: number, x = 0, y = 0, options: { gap?: number; weight?: number; shadow?: string; karaokeFill?: boolean; strokeColor?: string; strokeWidth?: number } = {}): StageCaptionBounds | null {
   if (!tokens.length) return null;
   const family = (style?.font_family ?? '').replace(/["\\\n\r]/g, '').trim();
-  const lyricFamily = `"VC Chao Tone",${LYRIC_FONT_STACK},${family ? `"${family}",` : ''}"Segoe UI","Microsoft YaHei",sans-serif`;
+  const hasKana = tokens.some(token => KANA_RE.test(token.text));
+  const primaryLyricStack = hasKana ? JA_SERIF_FONT_STACK : LYRIC_FONT_STACK;
+  const fallbackSans = currentLocale.value === 'ja' ? JA_SANS_FONT_STACK : '"Segoe UI","Microsoft YaHei",sans-serif';
+  const lyricFamily = `"VC Chao Tone",${primaryLyricStack},${family ? `"${family}",` : ''}${fallbackSans}`;
   const ipaFamily = '"VC Chao Tone","PTBIPAPlus","Doulos SIL",serif';
   const weight = options.weight ?? 650;
   const font = (pixels: number, ipa = false) => `${weight} ${pixels.toFixed(3)}px ${ipa ? ipaFamily : lyricFamily}`;

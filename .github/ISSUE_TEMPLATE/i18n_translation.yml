@@ -1,0 +1,69 @@
+name: Translation & Phonetics Terminology Feedback (i18n)
+description: Report a translation error, phonetics terminology mismatch, or layout truncation in Simplified Chinese, English, or Japanese.
+title: "[i18n]: "
+labels: ["i18n", "documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        VoxFigura maintains synchronized **Simplified Chinese (`zh-CN`)**, **English (`en`)**, and **Japanese (`ja`)** interfaces aligned with [docs/i18n-glossary.md](https://github.com/Nephelium/VoxFigura/blob/main/docs/i18n-glossary.md) (*Handbook of the IPA*, VoQS, and Phonetic Society of Japan standards). Thank you for helping us refine linguistic and UI precision!
+
+  - type: dropdown
+    id: language
+    attributes:
+      label: Target Language
+      options:
+        - English (en)
+        - 日本語 (ja)
+        - 简体中文 (zh-CN)
+        - Trilingual Glossary / Cross-Language Consistency
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options:
+        - Web / Windows Desktop Workbench UI
+        - Official Website & Credits Page
+        - Standalone 2D/3D Vocal Tract Viewport
+        - GitHub README / Documentation
+        - Windows Portable README.txt / Release Notes
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Issue Category
+      options:
+        - Phonetics / IPA / VoQS terminology inaccuracy
+        - Unnatural phrasing or grammar
+        - Untranslated / missing string
+        - Layout truncation, wrapping, or popover clipping
+        - Simplified-Chinese character leak in Japanese / unintended CJK in English
+    validations:
+      required: true
+
+  - type: textarea
+    id: location
+    attributes:
+      label: Exact Location & Current Text
+      description: Specify the page, button, tooltip, or file path, and paste the current wording.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested Translation & Linguistic Reference
+      description: Provide your proposed wording and cite any reference (e.g., Handbook of the IPA, PSJ terminology list, Ball et al. 2018 VoQS, or docs/i18n-glossary.md).
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots or Extra Context (Optional)
+      description: Attach screenshots if reporting button truncation, overflow, or desktop title-bar clipping.

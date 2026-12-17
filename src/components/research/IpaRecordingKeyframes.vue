@@ -5,6 +5,7 @@ import type { RecordingKeyframe, RecordingLimits, RecordingParameter } from '@/d
 import { IPA_RECORDING_HZ } from '@/data/ipa-recording-edits';
 import { VTL_PARAM_META } from '@/stores/workbench';
 import { voiceRenderLabels, type VoiceRenderMode } from '@/data/voice-renderer';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   kit: string;
@@ -42,19 +43,19 @@ const normalizedU = computed(() =>
   props.size > 1 ? Number((props.frame / (props.size - 1)).toFixed(2)) : 0.5,
 );
 
-const names: Record<string, string> = {
+const names = computed<Record<string, string>>(() => ({
   ...Object.fromEntries(VTL_PARAM_META.map((parameter) => [parameter.key, parameter.label])),
-  F0: '基频 F0 (Hz)',
-  PR: '声门下压 PR (Pa)',
-  XB: '下缘 XB',
-  XT: '上缘 XT',
-  CA: '后裂隙 CA',
-  LAG: '相位差 LAG',
-  RA: '相对振幅 RA',
-  PS: '脉冲 PS',
-  FL: '微颤 FL (%)',
-  SHIM: '振幅微扰 SHIM (%)',
-};
+  F0: t('research.ipa.kf.F0'),
+  PR: t('research.ipa.kf.PR'),
+  XB: t('research.ipa.kf.XB'),
+  XT: t('research.ipa.kf.XT'),
+  CA: t('research.ipa.kf.CA'),
+  LAG: t('research.ipa.kf.LAG'),
+  RA: t('research.ipa.kf.RA'),
+  PS: t('research.ipa.kf.PS'),
+  FL: t('research.ipa.kf.FL'),
+  SHIM: t('research.ipa.kf.SHIM'),
+}));
 
 const stepForKey = (key: string): number => {
   const vtl = VTL_PARAM_META.find((m) => m.key === key);
@@ -69,19 +70,22 @@ const categories = computed(() => {
   const fields = props.limits?.fields ?? [];
   return [
     {
-      label: '核心声道目标参数（滑块即改即插值）',
+      id: 'core',
+      label: t('research.ipa.kf.group.coreTract'),
       open: true,
       withSlider: true,
       fields: fields.filter((field) => main.includes(field.key as (typeof main)[number])),
     },
     {
-      label: '其余声道构音参数',
+      id: 'other',
+      label: t('research.ipa.kf.group.otherTract'),
       open: false,
       withSlider: false,
       fields: fields.filter((field) => field.index < 17 && !main.some((key) => key === field.key)),
     },
     {
-      label: '声门与气压参数',
+      id: 'glottis',
+      label: t('research.ipa.kf.group.glottis'),
       open: false,
       withSlider: false,
       fields: fields.filter((field) => field.index >= 17),
@@ -112,31 +116,31 @@ function displayValue(index: number) {
   return Number((props.values[index] ?? 0).toFixed(4));
 }
 
-const label = (frame: number) => `第 ${frame + 1} 帧 · ${(frame / IPA_RECORDING_HZ).toFixed(2)} s`;
+const label = (frame: number) => t('research.ipa.kf.frameLabel', { frame: frame + 1, sec: (frame / IPA_RECORDING_HZ).toFixed(2) });
 const keyframeOptions = computed<SelectOption<number>[]>(() =>
   props.keyframes.map((item) => ({ value: item.frame, label: label(item.frame) })),
 );
-const synthesisOptions: ReadonlyArray<SelectOption<VoiceRenderMode>> = [
+const synthesisOptions = computed<ReadonlyArray<SelectOption<VoiceRenderMode>>>(() => [
   { value: 'neural', label: voiceRenderLabels.neural },
   { value: 'physical', label: voiceRenderLabels.physical },
-];
+]);
 </script>
 
 <template>
-  <section class="ipa-keyframes editorial-card" aria-label="录音目标帧微调">
+  <section class="ipa-keyframes editorial-card" :aria-label="t('research.ipa.kf.sectionAria')">
     <header class="keyframe-title">
       <strong>{{ label(frame) }}</strong>
-      <span class="mono muted">u={{ normalizedU }} · {{ size }} 帧 / 50 Hz</span>
+      <span class="mono muted">{{ t('research.ipa.kf.metaFrames', { u: normalizedU, size }) }}</span>
       <div class="title-btns">
         <button
           v-if="targetFrame !== undefined && frame !== targetFrame"
           class="btn xs"
           type="button"
           :disabled="playing"
-          title="跳回音段稳态靶心帧 (u ≈ 0.5)"
+          :title="t('research.ipa.kf.jumpCenterTitle')"
           @click="emit('select', targetFrame)"
         >
-          定位稳态靶心
+          {{ t('research.ipa.kf.jumpCenter') }}
         </button>
         <button
           v-if="!current"
@@ -145,7 +149,7 @@ const synthesisOptions: ReadonlyArray<SelectOption<VoiceRenderMode>> = [
           :disabled="!limits || playing"
           @click="emit('add')"
         >
-          设为目标帧
+          {{ t('research.ipa.kf.setTarget') }}
         </button>
         <button
           v-else
@@ -154,26 +158,26 @@ const synthesisOptions: ReadonlyArray<SelectOption<VoiceRenderMode>> = [
           :disabled="playing"
           @click="emit('remove')"
         >
-          移除此目标帧
+          {{ t('research.ipa.kf.removeTarget') }}
         </button>
       </div>
     </header>
 
     <div class="keyframe-actions">
       <div v-if="keyframes.length" class="keyframe-select-field">
-        <span>已设目标帧</span>
+        <span>{{ t('research.ipa.kf.savedTargets') }}</span>
         <CustomSelect
           size="xs"
-          aria-label="已设目标帧"
-          placeholder="选择目标帧"
+          :aria-label="t('research.ipa.kf.savedTargets')"
+          :placeholder="t('research.ipa.kf.selectPlaceholder')"
           :model-value="current ? frame : ''"
           :options="keyframeOptions"
           :min-menu-width="156"
           @update:model-value="(v) => emit('select', Number(v))"
         />
       </div>
-      <label title="余弦升窗 0.5·(1+cos(π·(u−u0)/w)) 半宽：目标时刻精准达到设定值，两侧平滑衰减保留协同发音动程">
-        <span>余弦升窗半宽</span>
+      <label :title="t('research.ipa.kf.radiusTitle')">
+        <span>{{ t('research.ipa.kf.radiusLabel') }}</span>
         <input
           class="inp"
           type="number"
@@ -181,26 +185,26 @@ const synthesisOptions: ReadonlyArray<SelectOption<VoiceRenderMode>> = [
           min="0"
           :max="limits?.max_radius ?? 50"
           step="1"
-          aria-label="余弦窗过渡半径帧数"
+          :aria-label="t('research.ipa.kf.radiusAria')"
           :disabled="!limits || playing"
           @change="setRadius"
         />
-        <span class="muted">帧 (±{{ effectiveRadius * 20 }} ms)</span>
+        <span class="muted">{{ t('research.ipa.kf.radiusUnit', { ms: effectiveRadius * 20 }) }}</span>
       </label>
     </div>
 
     <p class="muted">
-      微调任一滑块或拖动上方声道控制点，即以余弦升窗平滑叠加构型增量至原轨迹，精准达成目标时刻舌位并保留起收自然动程。
+      {{ t('research.ipa.kf.guide') }}
     </p>
 
-    <details v-for="category in categories" :key="category.label" :open="category.open">
+    <details v-for="category in categories" :key="category.id" :open="category.open">
       <summary>{{ category.label }}</summary>
       <div v-if="category.withSlider" class="keyframe-slider-list">
         <div
           v-for="field in category.fields"
           :key="field.key"
           class="slider-row"
-          :title="`${names[field.key]} · 允许范围 ${field.min}–${field.max}`"
+          :title="t('research.ipa.kf.paramTitle', { name: names[field.key], min: field.min, max: field.max ?? '' })"
         >
           <span class="slider-lbl">{{ names[field.key] }}</span>
           <input
@@ -251,15 +255,15 @@ const synthesisOptions: ReadonlyArray<SelectOption<VoiceRenderMode>> = [
 
     <div class="keyframe-footer">
       <button type="button" class="btn xs" :disabled="!hasChanges || busy" @click="emit('render')">
-        {{ busy ? '正在重合成…' : '动态合成试听' }}
+        {{ busy ? t('research.ipa.kf.rendering') : t('research.ipa.kf.audition') }}
       </button>
       <button type="button" class="btn xs primary" :disabled="!dirty" @click="emit('save')">
-        {{ readonlyKit ? '另存为新方案并保存修订' : '保存目标帧修订' }}
+        {{ readonlyKit ? t('research.ipa.kf.saveNewSet') : t('research.ipa.kf.saveCurrent') }}
       </button>
-      <button type="button" class="btn xs" @click="emit('cancel')">收起编辑</button>
+      <button type="button" class="btn xs" @click="emit('cancel')">{{ t('research.ipa.kf.collapse') }}</button>
       <CustomSelect
         size="xs"
-        aria-label="修订合成方式"
+        :aria-label="t('research.ipa.kf.synthModeAria')"
         :model-value="synthesis"
         :options="synthesisOptions"
         :disabled="busy"
@@ -268,7 +272,7 @@ const synthesisOptions: ReadonlyArray<SelectOption<VoiceRenderMode>> = [
       />
     </div>
     <p class="muted">
-      {{ readonlyKit ? `当前方案「${kit}」为只读，保存修订时将自动派生新的个人构型方案。` : `修订关联至当前构型方案「${kit}」下的此条实录。` }}
+      {{ readonlyKit ? t('research.ipa.kf.readonlyFoot', { kit }) : t('research.ipa.kf.editableFoot', { kit }) }}
     </p>
     <p v-if="status" role="status">{{ status }}</p>
   </section>

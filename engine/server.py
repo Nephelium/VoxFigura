@@ -544,7 +544,8 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             except (ModelContractError, ValueError) as exc:
                 self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "model_contract_error", "hint": str(exc)}})
             except Exception as exc:
-                self._send_json(500, {"ok": False, "hint": f"装载外置 ONNX 模型失败：{exc}"})
+                hint = f"装载外置 ONNX 模型失败：{exc}"
+                self._send_json(500, {"ok": False, "hint": hint, "error": {"code": "model_mount_failed", "hint": hint}})
             return
 
         if path == "/models/dpdfnet":
@@ -552,7 +553,8 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 from dpdf_audio import denoise
                 audio_gain = parse_qs(parsed.query).get("audio_gain", ["peak"])[0]
                 if audio_gain not in ("peak", "original"):
-                    self._send_json(400, {"ok": False, "hint": "音量模式应为自动增益或原始电平"})
+                    hint = "音量模式应为自动增益或原始电平"
+                    self._send_json(400, {"ok": False, "hint": hint, "error": {"code": "validation_error", "field": "audio_gain", "hint": hint}})
                     return
                 raw = self._read_exact_body(max_bytes=MAX_BODY_BYTES)
                 if len(raw) < 44:
@@ -563,9 +565,11 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             except ModelUnloadedError as exc:
                 self._send_json(503, {"ok": False, "hint": exc.hint, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}})
             except FileNotFoundError:
-                self._send_json(503, {"hint": "本机 DPDFNet 模型或 PhoneticToolbox 组件不可用"})
+                hint = "本机 DPDFNet 模型或 PhoneticToolbox 组件不可用"
+                self._send_json(503, {"hint": hint, "error": {"code": "model_unavailable", "hint": hint}})
             except Exception as exc:
-                self._send_json(400, {"hint": "DPDFNet 未能处理音频：" + str(exc)})
+                hint = "DPDFNet 未能处理音频：" + str(exc)
+                self._send_json(400, {"hint": hint, "error": {"code": "dpdfnet_failed", "hint": hint}})
             return
 
         raw_ct = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
@@ -594,11 +598,12 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     status_code, result = MCPDICT_BRIDGE.mount(raw_path)
                     self._send_json(status_code, result)
                 except FileNotFoundError as exc:
-                    self._send_json(404, {"ok": False, "hint": str(exc)})
+                    self._send_json(404, {"ok": False, "hint": str(exc), "error": {"code": "not_found", "hint": str(exc)}})
                 except ValueError as exc:
-                    self._send_json(400, {"ok": False, "hint": str(exc)})
+                    self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "validation_error", "hint": str(exc)}})
                 except Exception as exc:
-                    self._send_json(500, {"ok": False, "hint": f"挂载汉字音典失败：{exc}"})
+                    hint = f"挂载汉字音典失败：{exc}"
+                    self._send_json(500, {"ok": False, "hint": hint, "error": {"code": "mcpdict_mount_failed", "hint": hint}})
                 return
 
             if path == "/lexicons/mcpdict/unmount":
@@ -612,11 +617,12 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     res = MCPDICT_BRIDGE.export_dialect(lang_key)
                     self._send_json(200, res)
                 except FileNotFoundError as exc:
-                    self._send_json(409, {"ok": False, "hint": str(exc)})
+                    self._send_json(409, {"ok": False, "hint": str(exc), "error": {"code": "not_found", "hint": str(exc)}})
                 except ValueError as exc:
-                    self._send_json(400, {"ok": False, "hint": str(exc)})
+                    self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "validation_error", "hint": str(exc)}})
                 except Exception as exc:
-                    self._send_json(500, {"ok": False, "hint": f"导出汉字音典方言失败：{exc}"})
+                    hint = f"导出汉字音典方言失败：{exc}"
+                    self._send_json(500, {"ok": False, "hint": hint, "error": {"code": "mcpdict_export_failed", "hint": hint}})
                 return
 
             if path == "/models/local/load":

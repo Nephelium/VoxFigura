@@ -97,6 +97,13 @@ import {
   saveCustomIpaPose,
   setLinkedVowelRecording,
 } from './research-utils';
+import {
+  applyIpaChartOverlay,
+  getCachedIpaCatalogOverlay,
+  loadIpaCatalogOverlay,
+  type IpaCatalogOverlay,
+} from './quick-ipa';
+import { currentLocale, t } from '@/i18n';
 
 interface CatalogExample {
   text: string;
@@ -132,8 +139,11 @@ interface CatalogEntry {
   nameZh: string;
   nameEn: string;
   descriptionZh: string;
+  descriptionEn?: string;
   usageZh?: string;
+  usageEn?: string;
   contrastZh?: string;
+  contrastEn?: string;
   notesZh?: string;
   representation?: string;
   aliases?: string[];
@@ -215,8 +225,75 @@ interface ResolvedSourceRef {
 const store = useWorkbenchStore();
 
 const catalog = ref<CatalogPayload | null>(null);
+const catalogOverlay = shallowRef<IpaCatalogOverlay | null>(getCachedIpaCatalogOverlay(currentLocale.value));
 const loading = ref(true);
 const loadErr = ref('');
+
+watch(
+  currentLocale,
+  async (loc) => {
+    if (loc === 'zh-CN') {
+      catalogOverlay.value = null;
+      return;
+    }
+    const ov = await loadIpaCatalogOverlay(loc);
+    if (currentLocale.value === loc) {
+      catalogOverlay.value = ov;
+    }
+  },
+  { immediate: true },
+);
+
+function entryPrimaryName(entry: CatalogEntry | undefined | null): string {
+  if (!entry) return '';
+  const loc = currentLocale.value;
+  if (loc === 'en') return entry.nameEn || entry.nameZh;
+  if (loc === 'ja') return catalogOverlay.value?.entries?.[entry.id]?.nameJa || entry.nameEn || entry.nameZh;
+  return entry.nameZh;
+}
+
+function entrySecondaryName(entry: CatalogEntry | undefined | null): string {
+  if (!entry) return '';
+  if (currentLocale.value === 'en') return '';
+  return entry.nameEn;
+}
+
+function entryDescription(entry: CatalogEntry | undefined | null): string {
+  if (!entry) return '';
+  const loc = currentLocale.value;
+  if (loc === 'en') return entry.descriptionEn || entry.descriptionZh;
+  if (loc === 'ja') return catalogOverlay.value?.entries?.[entry.id]?.descriptionJa || entry.descriptionEn || entry.descriptionZh;
+  return entry.descriptionZh;
+}
+
+function entryUsage(entry: CatalogEntry | undefined | null): string {
+  if (!entry) return '';
+  const loc = currentLocale.value;
+  if (loc === 'en') return entry.usageEn || entry.usageZh || '';
+  if (loc === 'ja') return catalogOverlay.value?.entries?.[entry.id]?.usageJa || entry.usageEn || entry.usageZh || '';
+  return entry.usageZh || '';
+}
+
+function entryContrast(entry: CatalogEntry | undefined | null): string {
+  if (!entry) return '';
+  const loc = currentLocale.value;
+  if (loc === 'en') return entry.contrastEn || entry.contrastZh || '';
+  if (loc === 'ja') return catalogOverlay.value?.entries?.[entry.id]?.contrastJa || entry.contrastEn || entry.contrastZh || '';
+  return entry.contrastZh || '';
+}
+
+function entryExampleNote(ex: CatalogExample): string {
+  const raw = ex.noteZh;
+  if (!raw) return '';
+  return catalogOverlay.value?.exampleNotes?.[raw] ?? raw;
+}
+
+const localizedVoqsProvenance = computed(() => {
+  const base = catalog.value?.voqsProvenance;
+  if (!base) return null;
+  const ov = catalogOverlay.value?.voqsProvenance;
+  return ov ? { ...base, ...ov } : base;
+});
 
 const activeSystem = ref<'ipa' | 'extipa' | 'voqs'>('ipa');
 const fontSizePx = ref(16);
@@ -262,7 +339,11 @@ const draftEdited = ref(false);
 let suppressKitReset = false;
 const pendingUnsavedAction = ref<(() => void) | null>(null);
 const unsavedGuardTitle = ref('');
-const unsupportedRows = new Set(['内爆音','喷音','啧音']);
+const unsupportedRows = new Set([
+  '内爆音', '喷音', '啧音',
+  'Implosive', 'Ejective', 'Click',
+  '入破音', '放出音', '吸着音',
+]);
 const unsupportedIds = computed(() => new Set(ipaConsonantMatrix.value?.rows.filter(r=>unsupportedRows.has(r.label))
   .flatMap(r=>r.cells.flatMap(c=>[...c.ids,...(c.rows?.flat() ?? [])]))));
 const excludedPose = computed(() => Boolean(selectedEntry.value && (unsupportedIds.value.has(selectedEntry.value.id) || activeReference.value?.excluded)));
@@ -281,7 +362,7 @@ const personalRecording = computed(() => baseReference.value ? personalRecording
 const activeReference = computed(() => {
   const reference = baseReference.value;
   if (!reference || !personalRecording.value) return reference;
-  return { ...reference, file: '个人录音.wav', exists: true, animation: false, has_textgrid: false, has_glottis: false, phones: [] };
+  return { ...reference, file: t('research.ipa.personalFileName'), exists: true, animation: false, has_textgrid: false, has_glottis: false, phones: [] };
 });
 watch(selectedIpaPoseSetId, async (setId, _, onCleanup) => {
   let active = true;
@@ -296,12 +377,12 @@ watch(selectedIpaPoseSetId, async (setId, _, onCleanup) => {
       personalRecordingsReady.value = true;
     }
   } catch {
-    if (active) store.pushToast('无法读取此构型方案的个人录音', 'warning');
+    if (active) store.pushToast(t('research.ipa.err.loadPersonal'), 'warning');
   }
 }, { flush: 'sync', immediate: true });
 
 async function changePersonalRecording(setId: string, referenceId: string, file?: Blob) {
-  if (setId === RECORDED_IPA_SET_ID || !ipaPoseSets.value.some(set => set.id === setId)) throw new Error('构型方案已失效');
+  if (setId === RECORDED_IPA_SET_ID || !ipaPoseSets.value.some(set => set.id === setId)) throw new Error(t('research.ipa.err.poseSetInvalid'));
   if (file) await saveIpaPersonalRecording(setId, referenceId, file);
   else await removeIpaPersonalRecording(setId, referenceId);
   if (setId !== selectedIpaPoseSetId.value) return;
@@ -445,7 +526,9 @@ const setOperation = ref<'copy' | 'rename'>('copy');
 function editSet(mode: 'copy' | 'rename') {
   setOperation.value = mode;
   const name = ipaPoseSets.value.find(item => item.id === selectedIpaPoseSetId.value)?.name || '';
-  poseSetName.value = mode === 'copy' ? name.replace('（只读）', '').trim() + ' 副本' : name;
+  poseSetName.value = mode === 'copy'
+    ? name.replace('（只读）', '').replace(t('research.ipa.poseSet.readonlyMarker'), '').trim() + t('research.ipa.poseSet.copySuffix')
+    : name;
   poseSetOpen.value = true;
 }
 
@@ -455,8 +538,9 @@ async function ensureEditablePoseSet(): Promise<{ setId: string; createdName?: s
   }
   await loadDefaultIpaPoses();
   const edits = poseOverridesForSet(RECORDED_IPA_SET_ID);
-  let name = '个人构型方案', suffix = 1;
-  while (ipaPoseSets.value.some(set => set.name === name)) name = '个人构型方案 ' + ++suffix;
+  const baseName = t('research.ipa.poseSet.defaultName');
+  let name = baseName, suffix = 1;
+  while (ipaPoseSets.value.some(set => set.name === name)) name = `${baseName} ${++suffix}`;
   const newId = createIpaPoseSet(name, ipaPoseSets.value[0]?.poses ?? {});
   if (!newId) return null;
   edits.forEach((ov) => {
@@ -474,9 +558,9 @@ async function makeIpaSet() {
     if (ok) {
       poseSetOpen.value = false;
       poseSetName.value = '';
-      store.pushToast('已更新构型方案名称', 'success');
+      store.pushToast(t('research.ipa.toast.poseSetRenamed'), 'success');
     } else {
-      store.pushToast('请填写唯一的构型方案名称', 'warning');
+      store.pushToast(t('research.ipa.toast.poseSetNameUnique'), 'warning');
     }
     return;
   }
@@ -495,9 +579,9 @@ async function makeIpaSet() {
     copyLinkedVowelRecordingsForSet(src, newId);
     poseSetOpen.value = false;
     poseSetName.value = '';
-    store.pushToast('已基于当前构型建立副本，现在可自由微调各音标舌位', 'success');
+    store.pushToast(t('research.ipa.toast.poseSetCopied'), 'success');
   } else {
-    store.pushToast('请填写不同的构型方案名称', 'warning');
+    store.pushToast(t('research.ipa.toast.poseSetNameDiff'), 'warning');
   }
 }
 function removeActivePoseSet() {
@@ -517,7 +601,7 @@ function removeActivePoseSet() {
     clearLinkedVowelRecordingsForSet(targetId);
     void clearIpaPersonalRecordingsForSet(targetId).catch(() => undefined);
     poseSetOpen.value = false;
-    store.pushToast(`已删除构型方案「${targetName}」`, 'info');
+    store.pushToast(t('research.ipa.toast.poseSetDeleted', { name: targetName }), 'info');
   }
 }
 
@@ -531,7 +615,7 @@ watch(ipaPoseSets, () => {
   if (selectedEntry.value && !draftEdited.value) setEntryPose(selectedEntry.value, true);
 });
 
-function guardUnsavedChanges(action: () => void, label = '切换音标或构型方案'): void {
+function guardUnsavedChanges(action: () => void, label = t('research.ipa.guard.default')): void {
   if (!draftEdited.value && !editDirty.value) {
     action();
     return;
@@ -568,7 +652,7 @@ function switchPoseSet(nextId: string): void {
   if (nextId === selectedIpaPoseSetId.value) return;
   guardUnsavedChanges(() => {
     selectIpaPoseSet(nextId);
-  }, '切换构型方案');
+  }, t('research.ipa.guard.switchPoseSet'));
 }
 
 function stopReferenceAudio() {
@@ -640,7 +724,7 @@ function createReferenceAudio(url: string) {
       referenceMode.value = restingReferenceMode();
     }
   };
-  player.onerror = () => { if (referenceAudio === player) recordingStatus.value = '所选录音暂时无法载入。'; };
+  player.onerror = () => { if (referenceAudio === player) recordingStatus.value = t('research.ipa.err.recordingLoad'); };
   player.src = url;
   return player;
 }
@@ -674,7 +758,7 @@ watch([recordingSource, recordingRetry, synthesisGainMode], async ([source, , ga
     recordingFile.value = file;
     if (queued) void startRecording();
   } catch {
-    if (!controller.signal.aborted) recordingStatus.value = '所选录音暂时无法载入。';
+    if (!controller.signal.aborted) recordingStatus.value = t('research.ipa.err.recordingLoad');
   } finally {
     if (!controller.signal.aborted) {
       recordingLoading.value = false;
@@ -773,7 +857,7 @@ async function openRecordingEditor() {
     try { recordingLimits.value = await fetchRecordingLimits(); }
     catch (error) {
       if (scope === editTrack.value && kit === selectedIpaPoseSetId.value) {
-        editNotice.value = error instanceof Error ? error.message : '关键帧参数范围暂不可用';
+        editNotice.value = error instanceof Error ? error.message : t('research.ipa.err.limitsUnavailable');
       }
     }
   }
@@ -796,7 +880,7 @@ function removeRecordingFrame() {
 function updateRecordingRadius(value: number) {
   const max = recordingLimits.value?.max_radius ?? 50;
   if (!Number.isInteger(value) || value < 0 || value > max) {
-    editNotice.value = `余弦升窗半宽须为 0–${max} 帧`;
+    editNotice.value = t('research.ipa.err.radiusRange', { max });
     return;
   }
   const current = editKey.value;
@@ -820,7 +904,9 @@ function updateRecordingControls(delta: Record<string, number | undefined>) {
     const below = field.exclusiveMin ? (value !== undefined && value <= field.min) : (value !== undefined && value < field.min);
     const above = value !== undefined && field.max != null && value > field.max;
     if (value === undefined || !Number.isFinite(value) || below || above) {
-      editNotice.value = field.max != null ? `${key} 须在 ${field.min}–${field.max} 之间` : `${key} 须大于 ${field.min}`;
+      editNotice.value = field.max != null
+        ? t('research.ipa.err.paramRange', { key, min: field.min, max: field.max })
+        : t('research.ipa.err.paramMin', { key, min: field.min });
       return;
     }
     values[key] = value;
@@ -859,7 +945,7 @@ async function saveRecordingEdit() {
     try {
       const created = await ensureEditablePoseSet();
       if (!created) {
-        editNotice.value = '未能自动创建可编辑的构型方案，请先手动新建方案后保存。';
+        editNotice.value = t('research.ipa.err.autoCreateSetFailed');
         return;
       }
       targetSetId = created.setId;
@@ -873,13 +959,13 @@ async function saveRecordingEdit() {
     recordingKeys.value = pendingKeys;
     storedRecordingKeys.value = pendingKeys;
     editNotice.value = createdName
-      ? `默认方案为只读，已自动新建并切换至「${createdName}」并保存目标帧修订`
-      : '已保存到当前录音与构型方案';
+      ? t('research.ipa.notice.savedNewSet', { name: createdName })
+      : t('research.ipa.notice.savedCurrentSet');
     if (createdName) {
-      store.pushToast(`已自动新建并切换至「${createdName}」保存目标帧修订`, 'success');
+      store.pushToast(t('research.ipa.toast.savedNewSet', { name: createdName }), 'success');
     }
   } catch {
-    editNotice.value = '本机浏览器未能保存关键帧，当前编辑仍可试听。';
+    editNotice.value = t('research.ipa.err.keyframeBrowserSave');
   }
 }
 
@@ -914,10 +1000,10 @@ async function previewRecordingEdit() {
     recordingRevision.value = result;
     revisionUrl.value = URL.createObjectURL(result.audio);
     chooseRecording('revision');
-    editNotice.value = `${voiceRenderLabels[result.mode]}已完成，正在保留前后协同动程试听修订音。`;
+    editNotice.value = t('research.ipa.notice.revisionAudition', { mode: voiceRenderLabels[result.mode] });
     await startRecording();
   } catch (error) {
-    if (matches()) editNotice.value = error instanceof Error ? error.message : '修订重合成失败';
+    if (matches()) editNotice.value = error instanceof Error ? error.message : t('research.ipa.err.revisionFailed');
   } finally {
     if (matches()) {
       revisionBusy.value = false;
@@ -947,14 +1033,14 @@ async function auditionBellDynamicFromPreset() {
     if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
     if (Math.abs(raw - baseRow[field.index]) <= 1e-4) continue;
     if (raw < field.min || (field.max != null && raw > field.max)) {
-      editNotice.value = `${field.key} 当前值 ${Number(raw.toFixed(3))} 超出允许范围 [${field.min}, ${field.max}]，已拒绝静默截断，请先调整该器官位置`;
+      editNotice.value = t('research.ipa.err.outOfRangeNoClamp', { key: field.key, value: Number(raw.toFixed(3)), min: field.min, max: field.max ?? '' });
       store.pushToast(editNotice.value, 'warning');
       return;
     }
     delta[field.key] = raw;
   }
   if (!Object.keys(delta).length) {
-    editNotice.value = '当前声道构型与目标帧基准一致，请先微调至少一个器官后再动态试听';
+    editNotice.value = t('research.ipa.err.noPoseDelta');
     return;
   }
   updateRecordingControls(delta);
@@ -1015,7 +1101,7 @@ async function startRecording() {
     tick();
   } catch (error) {
     if (referenceAudio === player && !(error instanceof DOMException && error.name === 'AbortError')) {
-      recordingStatus.value = '参考录音无法播放。';
+      recordingStatus.value = t('research.ipa.err.recordingPlay');
     }
   }
 }
@@ -1062,7 +1148,7 @@ function applyLibraryReference(item: IpaReference) {
 
 function showLibraryReference(item: IpaReference) {
   if (librarySelected.value?.id === item.id) return;
-  guardUnsavedChanges(() => applyLibraryReference(item), '切换参考录音');
+  guardUnsavedChanges(() => applyLibraryReference(item), t('research.ipa.guard.switchRef'));
 }
 
 function selectVoqsRecording(id: string) {
@@ -1100,7 +1186,7 @@ watch([activeReference, hasReferenceTrajectory], ([reference, hasTraj], _, onCle
       const data = await fetchIpaReferenceTrajectory(reference);
       if (request === animationRequest) referenceTrack.value = { ...data, id: reference.id };
     } catch (error) {
-      if (request === animationRequest) referenceStatus.value = error instanceof Error ? error.message : '重建轨迹不可用';
+      if (request === animationRequest) referenceStatus.value = error instanceof Error ? error.message : t('research.ipa.err.trajectoryUnavailable');
     }
   }, 100);
   onCleanup(() => window.clearTimeout(timer));
@@ -1156,26 +1242,38 @@ watch([referenceSvg, referenceAnimation, referenceTime, referenceMode, store.res
   if (frame) renderM27TractSvg(svg, anim, frame, { showGhost: false, showLabels: false, theme: readThemePalette(svg) });
 }, { flush: 'post' });
 
+const localizedCharts = computed(() => {
+  const base = catalog.value?.charts;
+  if (!base) return null;
+  const ov = catalogOverlay.value?.charts;
+  if (!ov) return base;
+  return {
+    ipa: base.ipa.map((c) => applyIpaChartOverlay(c, ov.ipa?.[c.id])),
+    extipa: base.extipa.map((c) => applyIpaChartOverlay(c, ov.extipa?.[c.id])),
+    voqs: base.voqs.map((c) => applyIpaChartOverlay(c, ov.voqs?.[c.id])),
+  };
+});
+
 // ===== Chart Partitioning (Aligned with PhoneticToolbox ChartView) =====
 const ipaConsonantMatrix = computed(() =>
-  catalog.value?.charts.ipa.find((c): c is MatrixChart => c.kind === 'matrix') ?? null,
+  localizedCharts.value?.ipa.find((c): c is MatrixChart => c.kind === 'matrix') ?? null,
 );
 const ipaVowelChart = computed(() =>
-  catalog.value?.charts.ipa.find((c): c is VowelChart => c.kind === 'vowels') ?? null,
+  localizedCharts.value?.ipa.find((c): c is VowelChart => c.kind === 'vowels') ?? null,
 );
 const ipaMarkCharts = computed(() =>
-  (catalog.value?.charts.ipa.filter(
+  (localizedCharts.value?.ipa.filter(
     (c): c is ListChart => c.kind === 'list',
   ) ?? []),
 );
 
 const extipaMatrix = computed(() =>
-  catalog.value?.charts.extipa.find((c): c is MatrixChart => c.kind === 'matrix') ?? null,
+  localizedCharts.value?.extipa.find((c): c is MatrixChart => c.kind === 'matrix') ?? null,
 );
 const EXTIPA_MARK_IDS = new Set(['diacritics', 'voicing', 'articulatory']);
 const EXTIPA_CONTEXT_IDS = new Set(['rhythm', 'uncertainty', 'other', 'combinations', 'historical']);
 const extipaVisibleLists = computed(() => {
-  const all = catalog.value?.charts.extipa.filter((c): c is ListChart => c.kind === 'list') ?? [];
+  const all = localizedCharts.value?.extipa.filter((c): c is ListChart => c.kind === 'list') ?? [];
   if (activeExtIpaSubSection.value === 'matrix') return [];
   if (activeExtIpaSubSection.value === 'marks') {
     return all.filter((c) => EXTIPA_MARK_IDS.has(c.id));
@@ -1193,7 +1291,7 @@ const extipaVisibleLists = computed(() => {
 
 const VOQS_ORDER = ['phonation', 'lingual', 'jaw', 'labial', 'airstream', 'velum', 'larynx', 'scope'];
 const voqsOrderedLists = computed(() => {
-  const lists = catalog.value?.charts.voqs.filter((c): c is ListChart => c.kind === 'list') ?? [];
+  const lists = localizedCharts.value?.voqs.filter((c): c is ListChart => c.kind === 'list') ?? [];
   return [...lists].sort((a, b) => {
     const ia = VOQS_ORDER.indexOf(a.id);
     const ib = VOQS_ORDER.indexOf(b.id);
@@ -1213,10 +1311,13 @@ const voqsMiddleCharts = computed(() =>
 const searchMatches = computed<CatalogEntry[]>(() => {
   const q = searchQuery.value.trim().toLowerCase();
   if (!q || !catalog.value) return [];
+  const jaEntries = catalogOverlay.value?.locale === 'ja' ? catalogOverlay.value.entries : undefined;
   return catalog.value.entries
     .filter((e) => {
       if (e.display.toLowerCase().includes(q) || e.insertText.toLowerCase().includes(q)) return true;
       if (e.nameZh.toLowerCase().includes(q) || e.nameEn.toLowerCase().includes(q)) return true;
+      const nameJa = jaEntries?.[e.id]?.nameJa;
+      if (nameJa && nameJa.toLowerCase().includes(q)) return true;
       if (e.codePoints.some((cp) => cp.toLowerCase().includes(q))) return true;
       if (e.aliases?.some((a) => a.toLowerCase().includes(q))) return true;
       return false;
@@ -1244,12 +1345,13 @@ const selectedSources = computed<ResolvedSourceRef[]>(() => {
   const entry = selectedEntry.value;
   if (!entry?.sourceRefs?.length) return [];
   const srcMap = catalog.value?.sources ?? {};
+  const isZh = currentLocale.value === 'zh-CN';
   return entry.sourceRefs.map((refItem, idx) => {
     const meta = srcMap[refItem.sourceId];
     return {
       key: `${refItem.sourceId}_${idx}`,
       sourceId: refItem.sourceId,
-      locator: refItem.locatorZh || refItem.locator || '',
+      locator: isZh ? (refItem.locatorZh || refItem.locator || '') : (refItem.locatorEn || refItem.locator || ''),
       title: refItem.title || meta?.title || refItem.sourceId,
       url: refItem.url || meta?.url,
     };
@@ -1266,8 +1368,8 @@ function resolvedNotationStatus(entry: CatalogEntry): 'combination' | 'historica
 }
 
 function notationStatusLabel(status: 'combination' | 'historical' | null): string {
-  if (status === 'combination') return '组合输入示例 · 沿用既有字母与附加符号';
-  if (status === 'historical') return '旧版文献记号 · 未列入当前2025基本表';
+  if (status === 'combination') return t('research.ipa.status.combination');
+  if (status === 'historical') return t('research.ipa.status.historical');
   return '';
 }
 
@@ -1337,9 +1439,9 @@ function selectEntry(entry: CatalogEntry): void {
 
 async function copyEntrySymbol(entry: CatalogEntry): Promise<void> {
   if (await copyTextToClipboard(entry.insertText || entry.display)) {
-    store.pushToast(`已复制 [${entry.display}]`, 'info', 1600);
+    store.pushToast(t('research.ipa.toast.copiedSymbol', { symbol: entry.display }), 'info', 1600);
   } else {
-    store.pushToast('无法写入剪贴板，请检查浏览器权限', 'warning');
+    store.pushToast(t('research.ipa.toast.copyFailed'), 'warning');
   }
 }
 
@@ -1352,7 +1454,7 @@ function activateEntry(entry?: CatalogEntry): void {
     }
     return;
   }
-  guardUnsavedChanges(() => selectEntry(entry), `切换至 [${entry.display}]`);
+  guardUnsavedChanges(() => selectEntry(entry), t('research.ipa.guard.switchEntry', { symbol: entry.display }));
 }
 
 function switchSystem(next: 'ipa' | 'extipa' | 'voqs') {
@@ -1510,8 +1612,8 @@ function writeToTimelinePhoneme(): void {
   if (!clip || selIds.length === 0) {
     store.pushToast(
       combiningDiacritic
-        ? '请先在时间轴选中至少一个音素，再叠加附加符号'
-        : '时间轴未选中音素，已先将当前构型载入全局预览',
+        ? t('research.ipa.toast.selectPhonemeForDiacritic')
+        : t('research.ipa.toast.loadedGlobalPreview'),
       'info',
     );
     store.currentTractParams.value = { ...editorParams.value };
@@ -1557,15 +1659,15 @@ function writeToTimelinePhoneme(): void {
   }
   if (!count) {
     if (combiningDiacritic) {
-      store.pushToast('所选区间均为休止段，无法叠加附加符号', 'warning');
+      store.pushToast(t('research.ipa.toast.restOnlyDiacritic'), 'warning');
     }
     return;
   }
   const res = store.executeCommand({
     type: 'clip.edit',
     label: combiningDiacritic
-      ? `叠加 [${entry.display}] 至时间轴 (${count} 音素)`
-      : `写入 [${entry.display}] 至时间轴 (${count} 音素)`,
+      ? t('research.ipa.cmd.applyDiacritic', { symbol: entry.display, count })
+      : t('research.ipa.cmd.writePhoneme', { symbol: entry.display, count }),
     payload: { clip: cloned },
   });
   if (!res.ok) return;
@@ -1589,14 +1691,14 @@ function writeToTimelinePhoneme(): void {
     void store.requestVtlPose(combinedRec, activeSpeaker.value, combinedExtras);
     store.pushToast(
       count === 1
-        ? `已将附加符号 [${entry.display}] 叠加至 [${lastCombined.ipa}]`
-        : `已将附加符号 [${entry.display}] 叠加至 ${count} 个音素（如 [${lastCombined.ipa}]）`,
+        ? t('research.ipa.toast.diacriticAppliedOne', { symbol: entry.display, ipa: lastCombined.ipa })
+        : t('research.ipa.toast.diacriticAppliedMany', { symbol: entry.display, count, ipa: lastCombined.ipa }),
       'success',
     );
     return;
   }
   void store.requestVtlPose(editorParams.value, activeSpeaker.value, ex);
-  store.pushToast(`已将 [${entry.display}] (${entry.nameZh}) 写入当前时间轴音素`, 'success');
+  store.pushToast(t('research.ipa.toast.writtenPhoneme', { symbol: entry.display, name: entryPrimaryName(entry) }), 'success');
 }
 
 async function saveAsCustomPose(): Promise<void> {
@@ -1611,7 +1713,7 @@ async function saveAsCustomPose(): Promise<void> {
     try {
       const created = await ensureEditablePoseSet();
       if (!created) {
-        store.pushToast('未能自动创建可编辑的构型方案', 'warning');
+        store.pushToast(t('research.ipa.toast.cannotAutoCreateSet'), 'warning');
         return;
       }
       targetSetId = created.setId;
@@ -1624,7 +1726,7 @@ async function saveAsCustomPose(): Promise<void> {
   saveCustomIpaPose({
     id: entry.id,
     symbol: sym,
-    nameZh: entry.nameZh,
+    nameZh: entryPrimaryName(entry),
     system: entry.system,
     params: paramsSnapshot,
     extras: extrasSnapshot,
@@ -1636,8 +1738,8 @@ async function saveAsCustomPose(): Promise<void> {
   draftEdited.value = false;
   store.pushToast(
     createdName
-      ? `默认方案为只读，已自动新建并切换至「${createdName}」并保存 [${entry.display}] 构型`
-      : `已保存 ${entry.system.toUpperCase()} 自定义构型 [${entry.display}] · ${entry.nameZh}`,
+      ? t('research.ipa.toast.savedPoseNewSet', { name: createdName, symbol: entry.display })
+      : t('research.ipa.toast.savedPose', { system: entry.system.toUpperCase(), symbol: entry.display, name: entryPrimaryName(entry) }),
     'success',
   );
 }
@@ -1656,10 +1758,15 @@ async function togglePoseProtection(): Promise<void> {
     await saveAsCustomPose();
   }
   if (Boolean(getProtectedIpaPose(symbol)) !== enabled && !setIpaPoseProtected(symbol, enabled)) {
-    store.pushToast('无法保护当前构型，请先保存构型', 'warning');
+    store.pushToast(t('research.ipa.toast.protectNeedSave'), 'warning');
     return;
   }
-  store.pushToast(enabled ? '已保护 [' + entry.display + '] 的构型' : '已取消 [' + entry.display + '] 的构型保护', 'info');
+  store.pushToast(
+    enabled
+      ? t('research.ipa.toast.protected', { symbol: entry.display })
+      : t('research.ipa.toast.unprotected', { symbol: entry.display }),
+    'info',
+  );
 }
 
 const linkedVowelId = computed(() => {
@@ -1681,11 +1788,11 @@ async function linkVowelRecording() {
   const measurements = await loadRecordedVowelFormants().catch(() => []);
   if (entry !== selectedEntry.value || recording !== activeReference.value || setId !== selectedIpaPoseSetId.value || draftEdited.value) return;
   if (!measurements.some(item => item.id === recording.id && vowelSymbolKey(item.symbol) === vowelSymbolKey(symbol))) {
-    store.pushToast('该录音暂无有效的实测 F1/F2', 'info');
+    store.pushToast(t('research.ipa.toast.noMeasuredFormant'), 'info');
     return;
   }
   setLinkedVowelRecording(entry.id, recording.id, setId);
-  store.pushToast(`[${entry.display}] 已关联实测 F1/F2`, 'success');
+  store.pushToast(t('research.ipa.toast.linkedVowel', { symbol: entry.display }), 'success');
 }
 
 function removeCustomPose(): void {
@@ -1698,7 +1805,7 @@ function removeCustomPose(): void {
   const full = getFullPoseForIpa(entryPreviewSymbol(entry), entry.id, activeSpeaker.value);
   editorParams.value = { ...full.params };
   editorExtras.value = cloneTractExtras(full.extras);
-  store.pushToast(`已恢复 [${entry.display}] 默认构型`, 'info');
+  store.pushToast(t('research.ipa.toast.restoredPose', { symbol: entry.display }), 'info');
 }
 
 watch(
@@ -1820,7 +1927,7 @@ async function handleIpaTourAction(ev: Event): Promise<void> {
       if (entryY) selectEntry(entryY);
       await nextTick();
       vowelsRowRef.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      store.pushToast('已切换至前高圆唇元音 [y]，可对比与 [i] 的圆唇 F2/F3 差异', 'success', 2800);
+      store.pushToast(t('research.ipa.tour.switchedY'), 'success', 2800);
       detail.done?.(true);
       return;
     }
@@ -1831,7 +1938,7 @@ async function handleIpaTourAction(ev: Event): Promise<void> {
       } else if (selectedEntry.value && selectedEntry.value.system !== 'voqs' && !excludedPose.value) {
         await auditionSingle();
       } else {
-        store.pushToast('当前音标暂无本地实录音频，请切换至含实录的音标后再试听', 'info', 2400);
+        store.pushToast(t('research.ipa.tour.noLocalAudio'), 'info', 2400);
       }
       detail.done?.(true);
       return;
@@ -1845,7 +1952,7 @@ async function handleIpaTourAction(ev: Event): Promise<void> {
         ?? catalog.value?.entries.find((e) => e.system === 'voqs' && referencesForEntry(e).length > 0)
         ?? catalog.value?.entries.find((e) => e.system === 'voqs');
       if (breathy) selectEntry(breathy);
-      store.pushToast('已切换至 VoQS 实录声门面板，右侧可查看 50 Hz 十维声门曲线', 'success', 2800);
+      store.pushToast(t('research.ipa.tour.switchedVoqs'), 'success', 2800);
       detail.done?.(true);
       return;
     }
@@ -1869,7 +1976,7 @@ onMounted(async () => {
     const initial = data.entries.find((e) => e.display === 'i') ?? data.entries[0] ?? null;
     if (initial) setEntryPose(initial);
   } catch (err) {
-    loadErr.value = `无法加载 655 条目国际音标目录: ${String(err)}`;
+    loadErr.value = t('research.ipa.err.catalogLoad', { error: String(err) });
   } finally {
     loading.value = false;
   }
@@ -1923,9 +2030,9 @@ onBeforeUnmount(() => {
     <!-- Top Header Strip -->
     <div class="panel ipa-topbar" data-tour="ipa-topbar">
       <div class="ipa-tb-left" data-tour="ipa-system-tabs">
-        <button type="button" class="btn sm" @click="guardUnsavedChanges(() => { store.researchTab.value = 'main'; }, '返回标注工作台')">
+        <button type="button" class="btn sm" @click="guardUnsavedChanges(() => { store.researchTab.value = 'main'; }, t('research.ipa.guard.backMain'))">
           <IconSvg name="arrow-left" :size="13" />
-          <span>返回标注</span>
+          <span>{{ t('research.ipa.btn.backAnnotation') }}</span>
         </button>
 
         <div class="seg control-seg sm">
@@ -1958,14 +2065,14 @@ onBeforeUnmount(() => {
             :class="{ active: activeIpaSubSection === 'main' }"
             @click="activeIpaSubSection = 'main'; hideHoverCard()"
           >
-            辅音矩阵 + 元音图
+            {{ t('research.ipa.sub.main') }}
           </button>
           <button
             type="button"
             :class="{ active: activeIpaSubSection === 'diacritics' }"
             @click="activeIpaSubSection = 'diacritics'; hideHoverCard()"
           >
-            附加·超音段·声调
+            {{ t('research.ipa.sub.diacritics') }}
           </button>
         </div>
 
@@ -1975,38 +2082,38 @@ onBeforeUnmount(() => {
             :class="{ active: activeExtIpaSubSection === 'all' }"
             @click="activeExtIpaSubSection = 'all'; hideHoverCard()"
           >
-            全部
+            {{ t('research.ipa.extSub.all') }}
           </button>
           <button
             type="button"
             :class="{ active: activeExtIpaSubSection === 'matrix' }"
             @click="activeExtIpaSubSection = 'matrix'; hideHoverCard()"
           >
-            额外辅音
+            {{ t('research.ipa.extSub.matrix') }}
           </button>
           <button
             type="button"
             :class="{ active: activeExtIpaSubSection === 'marks' }"
             @click="activeExtIpaSubSection = 'marks'; hideHoverCard()"
           >
-            附加与发声
+            {{ t('research.ipa.extSub.marks') }}
           </button>
           <button
             type="button"
             :class="{ active: activeExtIpaSubSection === 'context' }"
             @click="activeExtIpaSubSection = 'context'; hideHoverCard()"
           >
-            语境与组合
+            {{ t('research.ipa.extSub.context') }}
           </button>
         </div>
       </div>
 
       <div class="ipa-tb-right">
         <div class="ipa-pose-set-toolbar" data-tour="ipa-pose-set">
-          <span class="muted">构型方案</span>
+          <span class="muted">{{ t('research.ipa.poseSet.label') }}</span>
           <CustomSelect
             size="sm"
-            aria-label="构型方案"
+            :aria-label="t('research.ipa.poseSet.label')"
             :model-value="selectedIpaPoseSetId"
             :options="ipaPoseSets.map(item => ({ value: item.id, label: item.name }))"
             @update:model-value="v => switchPoseSet(String(v))"
@@ -2014,7 +2121,7 @@ onBeforeUnmount(() => {
           <template v-if="!poseSetOpen">
             <button type="button" class="btn sm primary" @click="editSet('copy')">
               <IconSvg name="copy" :size="11" />
-              <span>新建一套构型</span>
+              <span>{{ t('research.ipa.poseSet.new') }}</span>
             </button>
             <button
               v-if="selectedIpaPoseSetId !== RECORDED_IPA_SET_ID"
@@ -2022,13 +2129,13 @@ onBeforeUnmount(() => {
               class="btn sm"
               @click="editSet('rename')"
             >
-              重命名
+              {{ t('research.ipa.poseSet.rename') }}
             </button>
             <button
               v-if="selectedIpaPoseSetId !== RECORDED_IPA_SET_ID"
               type="button"
               class="btn sm icon-only"
-              title="删除当前自定义构型方案"
+              :title="t('research.ipa.poseSet.deleteTitle')"
               @click="removeActivePoseSet"
             >
               <IconSvg name="trash" :size="11" />
@@ -2038,20 +2145,20 @@ onBeforeUnmount(() => {
             <input
               v-model="poseSetName"
               class="inp"
-              placeholder="输入新构型方案名称"
-              aria-label="构型方案名称"
+              :placeholder="t('research.ipa.poseSet.namePlaceholder')"
+              :aria-label="t('research.ipa.poseSet.nameAria')"
               maxlength="80"
               @keydown.enter.prevent="makeIpaSet"
               @keydown.escape.prevent="poseSetOpen = false"
             />
             <button type="button" class="btn sm primary" :disabled="!poseSetName.trim()" @click="makeIpaSet">
-              确认
+              {{ t('research.ipa.btn.confirm') }}
             </button>
-            <button type="button" class="btn sm" @click="poseSetOpen = false">取消</button>
+            <button type="button" class="btn sm" @click="poseSetOpen = false">{{ t('common.cancel') }}</button>
           </template>
         </div>
-        <button v-if="references.length" type="button" class="btn sm" :class="{ active: showReferenceLibrary }" @click="showReferenceLibrary = !showReferenceLibrary; hideHoverCard()">参考录音库</button>
-        <label v-if="hasReferences" class="ipa-reference-toggle"><input v-model="clickPlays" type="checkbox" /> 点击音标播放</label>
+        <button v-if="references.length" type="button" class="btn sm" :class="{ active: showReferenceLibrary }" @click="showReferenceLibrary = !showReferenceLibrary; hideHoverCard()">{{ t('research.ipa.btn.refLibrary') }}</button>
+        <label v-if="hasReferences" class="ipa-reference-toggle"><input v-model="clickPlays" type="checkbox" /> {{ t('research.ipa.toggle.clickPlays') }}</label>
         <div class="ipa-search-wrap" data-tour="ipa-search">
           <IconSvg name="search" :size="13" class="muted" />
           <input
@@ -2059,15 +2166,15 @@ onBeforeUnmount(() => {
             v-model="searchQuery"
             type="text"
             class="inp ipa-search-inp"
-            placeholder="检索 655 条目：符号 / 中文名 / 英文 / U+码位"
+            :placeholder="t('research.ipa.search.placeholder')"
           />
-          <button v-if="searchQuery" type="button" class="btn sm icon-only" aria-label="清空音标检索" @click="searchQuery = ''">
+          <button v-if="searchQuery" type="button" class="btn sm icon-only" :aria-label="t('research.ipa.search.clearAria')" @click="searchQuery = ''">
             <IconSvg name="close" :size="11" />
           </button>
         </div>
 
-        <label class="ipa-size-ctrl" title="调节音标矩阵符号字号">
-          <span class="muted">字号</span>
+        <label class="ipa-size-ctrl" :title="t('research.ipa.fontSize.title')">
+          <span class="muted">{{ t('research.ipa.fontSize.label') }}</span>
           <input
             v-model.number="fontSizePx"
             type="range"
@@ -2080,14 +2187,14 @@ onBeforeUnmount(() => {
           <span class="mono">{{ fontSizePx }}px</span>
         </label>
 
-        <span v-if="customSavedCount > 0" class="tree-tag">当前方案自定义 {{ customSavedCount }}</span>
+        <span v-if="customSavedCount > 0" class="tree-tag">{{ t('research.ipa.customCount', { count: customSavedCount }) }}</span>
         <ModuleGuideButton data-tour="ipa-guide-btn" module-id="ipa" size="sm" />
       </div>
     </div>
 
     <!-- Loading / Error -->
     <div v-if="loading" class="panel ipa-loading">
-      <span>正在载入国际音标表 Plus 655 条目目录...</span>
+      <span>{{ t('research.ipa.loadingCatalog') }}</span>
     </div>
     <div v-else-if="loadErr" class="panel ipa-loading">
       <IconSvg name="warn" :size="16" />
@@ -2104,22 +2211,22 @@ onBeforeUnmount(() => {
       <div class="panel ipa-left-pane" data-tour="ipa-matrix" translate="no">
         <div class="p-body ipa-scroll-body" @scroll="hideHoverCard">
           <template v-if="showReferenceLibrary">
-            <input v-model="referenceFilter" class="inp" type="search" placeholder="检索音标、分组或录音编号" aria-label="检索参考录音库" />
-            <div class="reference-library" role="list" aria-label="参考录音目录">
+            <input v-model="referenceFilter" class="inp" type="search" :placeholder="t('research.ipa.refLib.searchPlaceholder')" :aria-label="t('research.ipa.refLib.searchAria')" />
+            <div class="reference-library" role="list" :aria-label="t('research.ipa.refLib.listAria')">
               <div v-for="item in visibleReferences" :key="item.id" class="reference-row" :class="{ active: librarySelected?.id === item.id }" role="listitem">
                 <button type="button" class="btn xs reference-title" @click="showLibraryReference(item)">{{ item.prompt }}</button>
-                <small v-if="personalRecordings.has(item.id)" class="muted">个人录音</small>
-                <small v-else class="muted" :title="item.issue">{{ !item.exists ? '缺录音' : item.synthesized_trill ? '合成示范' : item.excluded ? '原录音' : item.voqs ? 'VoQS 实录' : item.animation ? '原录音' : '待补充' }}{{ item.issue ? ' · 待核' : '' }}</small>
+                <small v-if="personalRecordings.has(item.id)" class="muted">{{ t('research.ipa.refLib.personal') }}</small>
+                <small v-else class="muted" :title="item.issue">{{ !item.exists ? t('research.ipa.refLib.missing') : item.synthesized_trill ? t('research.ipa.refLib.synthDemo') : item.excluded ? t('research.ipa.refLib.origRec') : item.voqs ? t('research.ipa.refLib.voqsRec') : item.animation ? t('research.ipa.refLib.origRec') : t('research.ipa.refLib.pending') }}{{ item.issue ? t('research.ipa.refLib.needsReview') : '' }}</small>
                 <button type="button" class="btn xs" :disabled="!item.exists && !personalRecordings.has(item.id)"
-                  :aria-label="'播放 ' + item.title" @click="showLibraryReference(item); playReference(item)"><IconSvg name="play" :size="11" /></button>
+                  :aria-label="t('research.ipa.refLib.playAria', { title: item.title })" @click="showLibraryReference(item); playReference(item)"><IconSvg name="play" :size="11" /></button>
               </div>
             </div>
           </template>
           <!-- Search Results View -->
           <template v-else-if="searchQuery.trim()">
             <div class="param-sec-title">
-              <span>全表检索结果 ({{ searchMatches.length }} 条匹配)</span>
-              <span class="muted">覆盖 IPA / extIPA / VoQS 全 655 条目</span>
+              <span>{{ t('research.ipa.search.resultsHeader', { count: searchMatches.length }) }}</span>
+              <span class="muted">{{ t('research.ipa.search.coverageHint') }}</span>
             </div>
             <div v-if="searchMatches.length" class="ipa-search-grid">
               <button
@@ -2139,13 +2246,13 @@ onBeforeUnmount(() => {
               >
                 <span class="ipa named-glyph">{{ entry.display }}</span>
                 <span class="named-meta">
-                  <span class="named-zh">{{ entry.nameZh }}</span>
-                  <span class="named-en muted">{{ entry.nameEn }}</span>
+                  <span class="named-zh">{{ entryPrimaryName(entry) }}</span>
+                  <span v-if="entrySecondaryName(entry)" class="named-en muted">{{ entrySecondaryName(entry) }}</span>
                 </span>
                 <span class="mono muted named-sys">{{ entry.system.toUpperCase() }}</span>
               </button>
             </div>
-            <div v-else class="ipa-empty-hint muted">未找到匹配的音标条目，请尝试符号、中文术语、英文名或 U+ 码位。</div>
+            <div v-else class="ipa-empty-hint muted">{{ t('research.ipa.search.empty') }}</div>
           </template>
 
           <!-- SYSTEM 1: IPA -->
@@ -2154,14 +2261,14 @@ onBeforeUnmount(() => {
               <!-- 15 Places x 13 Manners Consonant Matrix (PTB Cell Spec) -->
               <section v-if="ipaConsonantMatrix" class="ipa-section-block">
                 <div class="param-sec-title">
-                  <span>{{ ipaConsonantMatrix.title }}（15 部位 × 13 方式 · 口腔 12 列 / 喉部 3 列分区）</span>
+                  <span>{{ t('research.ipa.matrix.ipaSubtitleMeta', { title: ipaConsonantMatrix.title }) }}</span>
                   <span class="muted">PTBIPAPlus / Doulos SIL</span>
                 </div>
                 <div class="ipa-matrix-scroll" @scroll="hideHoverCard">
                   <table class="ipa-matrix-tbl">
                     <thead>
                       <tr v-if="ipaConsonantMatrix.columnGroups?.length" class="grp-hdr-row">
-                        <th rowspan="2" class="sticky-col corner-th">方式 \ 部位</th>
+                        <th rowspan="2" class="sticky-col corner-th">{{ t('research.ipa.matrix.cornerHeader') }}</th>
                         <th
                           v-for="(cg, cgIdx) in ipaConsonantMatrix.columnGroups"
                           :key="cg.label"
@@ -2178,7 +2285,7 @@ onBeforeUnmount(() => {
                         </th>
                       </tr>
                       <tr>
-                        <th v-if="!ipaConsonantMatrix.columnGroups?.length" class="sticky-col corner-th">方式 \ 部位</th>
+                        <th v-if="!ipaConsonantMatrix.columnGroups?.length" class="sticky-col corner-th">{{ t('research.ipa.matrix.cornerHeader') }}</th>
                         <th
                           v-for="(col, cIdx) in ipaConsonantMatrix.columns"
                           :key="col"
@@ -2192,7 +2299,7 @@ onBeforeUnmount(() => {
                     </thead>
                     <tbody>
                       <tr v-for="row in ipaConsonantMatrix.rows" :key="row.label" :class="{ 'unsupported-row': unsupportedRows.has(row.label) }">
-                        <th scope="row" class="sticky-col row-lbl">{{ row.label }}<small v-if="unsupportedRows.has(row.label)">无声道重建</small></th>
+                        <th scope="row" class="sticky-col row-lbl">{{ row.label }}<small v-if="unsupportedRows.has(row.label)">{{ t('research.ipa.matrix.noTractRecon') }}</small></th>
                         <td
                           v-for="(cell, cIdx) in row.cells"
                           :key="`${row.label}_${cIdx}`"
@@ -2207,9 +2314,9 @@ onBeforeUnmount(() => {
                           }"
                           :aria-label="
                             cell.shaded
-                              ? '原表阴影：判定不可能的构音'
+                              ? t('research.ipa.matrix.shadedImpossible')
                               : cell.rightHalfShaded
-                                ? '原表右半阴影：浊音判定不可能'
+                                ? t('research.ipa.matrix.shadedRightVoiced')
                                 : undefined
                           "
                         >
@@ -2304,20 +2411,20 @@ onBeforeUnmount(() => {
 
               <!-- 16-Point Vowel Quadrilateral + Acoustic Vowel Chart (T-20: Unified Visual Cards) -->
               <div ref="vowelsRowRef" class="ipa-vowel-extras-row" data-tour="ipa-vowels">
-                <section v-if="ipaVowelChart" class="ipa-vowel-quad-card" aria-label="16 点经典元音四边形">
+                <section v-if="ipaVowelChart" class="ipa-vowel-quad-card" :aria-label="t('research.ipa.vowelQuad.aria')">
                   <header class="vq-card-head">
-                    <strong>16 点经典元音四边形</strong>
-                    <span class="muted">左不圆唇 · 右圆唇 · 前 / 央 / 后</span>
+                    <strong>{{ t('research.ipa.vowelQuad.title') }}</strong>
+                    <span class="muted">{{ t('research.ipa.vowelQuad.sub') }}</span>
                   </header>
                   <div class="vowel-quad-box">
-                    <span class="vq-lbl side-1">闭</span>
-                    <span class="vq-lbl side-2">半闭</span>
-                    <span class="vq-lbl side-3">半开</span>
-                    <span class="vq-lbl side-4">开</span>
+                    <span class="vq-lbl side-1">{{ t('research.ipa.vowelQuad.close') }}</span>
+                    <span class="vq-lbl side-2">{{ t('research.ipa.vowelQuad.closeMid') }}</span>
+                    <span class="vq-lbl side-3">{{ t('research.ipa.vowelQuad.openMid') }}</span>
+                    <span class="vq-lbl side-4">{{ t('research.ipa.vowelQuad.open') }}</span>
                     <div class="vowel-quad-stage">
-                      <span class="vq-lbl top-l">前</span>
-                      <span class="vq-lbl top-c">央</span>
-                      <span class="vq-lbl top-r">后</span>
+                      <span class="vq-lbl top-l">{{ t('research.ipa.vowelQuad.front') }}</span>
+                      <span class="vq-lbl top-c">{{ t('research.ipa.vowelQuad.central') }}</span>
+                      <span class="vq-lbl top-r">{{ t('research.ipa.vowelQuad.back') }}</span>
                       <svg class="vowel-quad-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                         <polygon
                           points="20,9 83,9 83,91 42,91"
@@ -2358,7 +2465,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                   <footer class="vq-card-foot mono">
-                    <span class="muted">IPA 标准舌位拓扑坐标 · 点击符号同步右侧声学图</span>
+                    <span class="muted">{{ t('research.ipa.vowelQuad.foot') }}</span>
                   </footer>
                 </section>
 
@@ -2422,13 +2529,13 @@ onBeforeUnmount(() => {
             >
               <div class="param-sec-title">
                 <span>extIPA · {{ extipaMatrix.title }}</span>
-                <span class="muted">ICPLA 2025 临床语音学扩展音标</span>
+                <span class="muted">{{ t('research.ipa.extipa.headerNote') }}</span>
               </div>
               <div class="ipa-matrix-scroll" @scroll="hideHoverCard">
                 <table class="ipa-matrix-tbl">
                   <thead>
                     <tr v-if="extipaMatrix.columnGroups?.length" class="grp-hdr-row">
-                      <th rowspan="2" class="sticky-col corner-th">方式 \ 部位</th>
+                      <th rowspan="2" class="sticky-col corner-th">{{ t('research.ipa.matrix.cornerHeader') }}</th>
                       <th
                         v-for="(cg, cgIdx) in extipaMatrix.columnGroups"
                         :key="cg.label"
@@ -2441,7 +2548,7 @@ onBeforeUnmount(() => {
                       </th>
                     </tr>
                     <tr>
-                      <th v-if="!extipaMatrix.columnGroups?.length" class="sticky-col corner-th">方式 \ 部位</th>
+                      <th v-if="!extipaMatrix.columnGroups?.length" class="sticky-col corner-th">{{ t('research.ipa.matrix.cornerHeader') }}</th>
                       <th
                         v-for="(col, cIdx) in extipaMatrix.columns"
                         :key="col"
@@ -2470,9 +2577,9 @@ onBeforeUnmount(() => {
                         }"
                         :aria-label="
                           cell.shaded
-                            ? '原表阴影：判定不可能的构音'
+                            ? t('research.ipa.matrix.shadedImpossible')
                             : cell.rightHalfShaded
-                              ? '原表右半阴影：浊音判定不可能'
+                              ? t('research.ipa.matrix.shadedRightVoiced')
                               : undefined
                         "
                       >
@@ -2613,20 +2720,20 @@ onBeforeUnmount(() => {
           </template>
 
           <!-- SYSTEM 3: VoQS (65 entries — Compact PTB 2-Column Named Rows & Scope Flow) -->
-          <div v-else class="voqs-catalog" aria-label="VoQS 65 项目录">
-            <div v-if="catalog?.voqsProvenance" class="voqs-prov-strip">
+          <div v-else class="voqs-catalog" :aria-label="t('research.ipa.voqs.catalogAria')">
+            <div v-if="localizedVoqsProvenance" class="voqs-prov-strip">
               <div class="voqs-prov-main">
-                <strong>{{ catalog.voqsProvenance.title }}</strong>
-                <span class="muted">{{ catalog.voqsProvenance.citation }}</span>
+                <strong>{{ localizedVoqsProvenance.title }}</strong>
+                <span class="muted">{{ localizedVoqsProvenance.citation }}</span>
               </div>
-              <span class="tree-tag">{{ catalog.voqsProvenance.license }}</span>
+              <span class="tree-tag">{{ localizedVoqsProvenance.license }}</span>
             </div>
 
             <!-- Phonation (26 entries in dense multi-column named rows) -->
             <section v-if="voqsPhonationChart" class="chart-sec-card">
               <div class="chart-sec-head">
                 <span>VoQS · {{ voqsPhonationChart.title }}</span>
-                <span class="muted">{{ voqsPhonationChart.ids?.length ?? 0 }} 项 · {{ voqsPhonationChart.subtitle }}</span>
+                <span class="muted">{{ t('research.ipa.voqs.countWithSub', { count: voqsPhonationChart.ids?.length ?? 0, subtitle: voqsPhonationChart.subtitle ?? '' }) }}</span>
               </div>
               <div class="voqs-named-grid">
                 <button
@@ -2645,7 +2752,7 @@ onBeforeUnmount(() => {
                   @dblclick="getEntryById(id) && copyEntrySymbol(getEntryById(id)!)"
                 >
                   <span class="ipa named-glyph">{{ getEntryById(id)?.display }}</span>
-                  <span class="named-zh">{{ getEntryById(id)?.nameZh }}</span>
+                  <span class="named-zh">{{ entryPrimaryName(getEntryById(id)) }}</span>
                 </button>
               </div>
             </section>
@@ -2655,7 +2762,7 @@ onBeforeUnmount(() => {
               <section v-for="chart in voqsMiddleCharts" :key="chart.id" class="chart-sec-card">
                 <div class="chart-sec-head">
                   <span>{{ chart.title }}</span>
-                  <span class="muted">{{ chart.ids?.length ?? 0 }} 项</span>
+                  <span class="muted">{{ t('research.ipa.voqs.countOnly', { count: chart.ids?.length ?? 0 }) }}</span>
                 </div>
                 <div class="voqs-named-stack">
                   <button
@@ -2674,7 +2781,7 @@ onBeforeUnmount(() => {
                     @dblclick="getEntryById(id) && copyEntrySymbol(getEntryById(id)!)"
                   >
                     <span class="ipa named-glyph">{{ getEntryById(id)?.display }}</span>
-                    <span class="named-zh">{{ getEntryById(id)?.nameZh }}</span>
+                    <span class="named-zh">{{ entryPrimaryName(getEntryById(id)) }}</span>
                   </button>
                 </div>
               </section>
@@ -2704,7 +2811,7 @@ onBeforeUnmount(() => {
                   @dblclick="getEntryById(id) && copyEntrySymbol(getEntryById(id)!)"
                 >
                   <span class="ipa scope-glyph">{{ getEntryById(id)?.display }}</span>
-                  <span class="scope-name muted">{{ getEntryById(id)?.nameZh }}</span>
+                  <span class="scope-name muted">{{ entryPrimaryName(getEntryById(id)) }}</span>
                 </button>
               </div>
             </section>
@@ -2728,7 +2835,7 @@ onBeforeUnmount(() => {
           :duration="recordingDuration || editTrack?.animation.duration_sec || 0"
           :time="referenceTime"
           :playing="recordingPlaying || recordingQueued"
-          :status="recordingStatus || (!recordingDemo && referenceStatus ? referenceStatus : (referencesLoadFailed && !recordingSource ? '实录索引暂未载入，请确认本地引擎就绪后点击右侧重试' : ''))"
+          :status="recordingStatus || (!recordingDemo && referenceStatus ? referenceStatus : (referencesLoadFailed && !recordingSource ? t('research.ipa.refIndexFailed') : ''))"
           :has-trajectory="!recordingDemo && hasReferenceTrajectory"
           :can-reconstruct="canReconstructReference"
           :source="recordingDemo ? 'demo' : recordingType"
@@ -2755,13 +2862,13 @@ onBeforeUnmount(() => {
         :max="74"
         :default-value="IPA_MAIN_DEFAULT_SPLIT_PCT"
         storage-key="ipaMain"
-        :title="`拖拽调整左右分栏比例（双击恢复 ${IPA_MAIN_DEFAULT_SPLIT_PCT}:${100 - IPA_MAIN_DEFAULT_SPLIT_PCT}）`"
+        :title="t('research.ipa.splitTitle', { left: IPA_MAIN_DEFAULT_SPLIT_PCT, right: 100 - IPA_MAIN_DEFAULT_SPLIT_PCT })"
       />
 
       <!-- RIGHT PANE: Interactive VocalTractViewport + PTB Authoritative Details + Bottom-Pinned Actions -->
       <div class="panel ipa-right-pane" data-tour="ipa-detail">
         <div class="p-head">
-          <span>{{ isVoqsDetail ? 'VoQS 实录声门与语音学阐释' : '音标物理构型与语音学阐释' }}</span>
+          <span>{{ isVoqsDetail ? t('research.ipa.detailHead.voqs') : t('research.ipa.detailHead.ipa') }}</span>
           <span v-if="selectedEntry" class="mono tree-tag">
             {{ selectedEntry.system.toUpperCase() }}
             <template v-if="selectedEntry.codePoints.length <= 6">
@@ -2778,14 +2885,14 @@ onBeforeUnmount(() => {
         <div v-if="selectedEntry" class="ipa-detail-body" :class="{ 'ipa-detail-voqs': isVoqsDetail }">
           <!-- Compact Selected Symbol Header -->
           <div class="ipa-sel-head" :class="{ 'is-long-example': isLongHeroExample }">
-            <button type="button" class="ipa-hero-glyph ipa" translate="no" title="复制音标"
-              :aria-label="`复制音标 ${selectedEntry.display}`" @click="copyEntrySymbol(selectedEntry)">{{ selectedEntry.display }}</button>
+            <button type="button" class="ipa-hero-glyph ipa" translate="no" :title="t('research.ipa.copySymbolTitle')"
+              :aria-label="t('research.ipa.copySymbolAria', { symbol: selectedEntry.display })" @click="copyEntrySymbol(selectedEntry)">{{ selectedEntry.display }}</button>
             <div class="ipa-hero-meta">
               <div class="ipa-hero-zh">
-                <span>{{ selectedEntry.nameZh }}</span>
-                <span v-if="hasCustomPoseForSelected" class="tree-tag">自定义构型</span>
+                <span>{{ entryPrimaryName(selectedEntry) }}</span>
+                <span v-if="hasCustomPoseForSelected" class="tree-tag">{{ t('research.ipa.badge.customPose') }}</span>
               </div>
-              <div class="muted ipa-hero-en">{{ selectedEntry.nameEn }}</div>
+              <div v-if="entrySecondaryName(selectedEntry)" class="muted ipa-hero-en">{{ entrySecondaryName(selectedEntry) }}</div>
               <span
                 v-if="resolvedNotationStatus(selectedEntry)"
                 class="detail-status-pill"
@@ -2795,9 +2902,9 @@ onBeforeUnmount(() => {
               </span>
             </div>
             <button v-if="favoriteEntry && selectedEntry.system !== 'voqs'" type="button" class="btn xs" :aria-pressed="isFavorite"
-              title="收藏后可在标注工作台的音素替换栏使用"
+              :title="t('research.ipa.fav.title')"
               @click="toggleIpaFavorite(favoriteEntry)">
-              {{ isFavorite ? '取消收藏' : '收藏音标' }}
+              {{ isFavorite ? t('research.ipa.fav.remove') : t('research.ipa.fav.add') }}
             </button>
           </div>
 
@@ -2812,25 +2919,25 @@ onBeforeUnmount(() => {
               :symbol="selectedEntry.insertText || selectedEntry.display" media-owned @apply="writeVoqsToTimeline" />
           </template>
           <div v-if="selectedEntry.system !== 'voqs' && activeReference" class="reference-toolbar">
-            <div v-if="activeReference.animation" class="seg control-seg xs" aria-label="声道构型来源">
-              <button type="button" :class="{ active: referenceMode === 'preset' }" @click="editOpen = false; referenceMode = 'preset'">编辑方案构型</button>
-              <button type="button" :class="{ active: referenceMode === 'static' }" @click="editOpen = false; referenceMode = 'static'">录音反演 · 静态</button>
-              <button type="button" :class="{ active: referenceMode === 'motion' && !editOpen }" @click="editOpen = false; referenceMode = 'motion'; playReference(activeReference)">动态构型</button>
+            <div v-if="activeReference.animation" class="seg control-seg xs" :aria-label="t('research.ipa.poseSourceAria')">
+              <button type="button" :class="{ active: referenceMode === 'preset' }" @click="editOpen = false; referenceMode = 'preset'">{{ t('research.ipa.mode.editPose') }}</button>
+              <button type="button" :class="{ active: referenceMode === 'static' }" @click="editOpen = false; referenceMode = 'static'">{{ t('research.ipa.mode.staticInv') }}</button>
+              <button type="button" :class="{ active: referenceMode === 'motion' && !editOpen }" @click="editOpen = false; referenceMode = 'motion'; playReference(activeReference)">{{ t('research.ipa.mode.motion') }}</button>
             </div>
             <button v-if="hasFrameEditor" class="btn xs" type="button" :aria-pressed="editOpen" :class="{ active: editOpen }"
-              title="选定中间稳态目标帧 (u ≈ 0.5)，以余弦升窗微调舌位并保留起收自然动程"
-              @click="editOpen ? (editOpen = false) : openRecordingEditor()">目标帧微调</button>
+              :title="t('research.ipa.btn.frameTuneTitle')"
+              @click="editOpen ? (editOpen = false) : openRecordingEditor()">{{ t('research.ipa.btn.frameTune') }}</button>
             <button type="button" class="btn xs" :disabled="!activeReference.exists" @click="playReference(activeReference)">
-              <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : activeReference.synthesized_trill ? '合成示范音' : '原录音' }}
+              <IconSvg name="play" :size="11" /> {{ personalRecording ? t('research.ipa.audio.personal') : activeReference.synthesized_trill ? t('research.ipa.audio.synthDemo') : t('research.ipa.audio.orig') }}
             </button>
             <span class="muted reference-name" :title="activeReference.file" translate="no">{{ activeReference.title }}</span>
             <button v-if="canLinkVowelRecording" type="button" class="btn xs" :disabled="linkedVowelId === activeReference.id"
               @click="linkVowelRecording">
-              {{ linkedVowelId === activeReference.id ? '已关联实测元音' : '用此录音实测点' }}
+              {{ linkedVowelId === activeReference.id ? t('research.ipa.vowelLink.linked') : t('research.ipa.vowelLink.link') }}
             </button>
           </div>
-          <button v-if="trillDemo && !activeReference?.synthesized_trill" class="btn xs" type="button" @click="playRendered(trillDemo.id,'audio')">颤音合成示范 · 默认音色</button>
-          <p v-if="excludedPose" class="unsupported-note">当前声道模型不支持这一气流机制。可查看音标说明，有录音时可试听原音。</p>
+          <button v-if="trillDemo && !activeReference?.synthesized_trill" class="btn xs" type="button" @click="playRendered(trillDemo.id,'audio')">{{ t('research.ipa.btn.trillDemo') }}</button>
+          <p v-if="excludedPose" class="unsupported-note">{{ t('research.ipa.unsupportedNote') }}</p>
           <div v-if="selectedEntry.system !== 'voqs' && !excludedPose" class="ipa-tract-box sci-plane" data-tour="ipa-tract-viewport">
             <VocalTractViewport
               v-if="hasEditedView" :params="editedViewParams" :extras="DEFAULT_TRACT_EXTRAS" :metadata="editedControlsMeta"
@@ -2840,7 +2947,7 @@ onBeforeUnmount(() => {
             >
               <template #hud-meta>
                 <small v-if="referenceStatus" class="ipa-hud-state" role="status">{{ referenceStatus }}</small>
-                <small v-else class="ipa-hud-state">目标帧声道微调</small>
+                <small v-else class="ipa-hud-state">{{ t('research.ipa.hud.frameTune') }}</small>
               </template>
             </VocalTractViewport>
             <VocalTractViewport
@@ -2854,16 +2961,16 @@ onBeforeUnmount(() => {
             >
               <template #hud-meta>
                 <small v-if="referenceStatus" class="ipa-hud-state" role="status">{{ referenceStatus }}</small>
-                <small v-else-if="!hasCustomPoseForSelected && !getSelectedIpaPoseParams(entryPreviewSymbol(selectedEntry))" class="ipa-hud-state">PhoneticToolbox 参考构型</small>
-                <small v-else class="ipa-hud-state">{{ hasCustomPoseForSelected ? '已保存的自定义构型' : '构型方案 · 录音反演或自定义' }}</small>
+                <small v-else-if="!hasCustomPoseForSelected && !getSelectedIpaPoseParams(entryPreviewSymbol(selectedEntry))" class="ipa-hud-state">{{ t('research.ipa.hud.ptbRef') }}</small>
+                <small v-else class="ipa-hud-state">{{ hasCustomPoseForSelected ? t('research.ipa.hud.customSaved') : t('research.ipa.hud.kitPose') }}</small>
               </template>
             </VocalTractViewport>
             <div v-else class="reference-svg-stage">
               <div class="reference-svg-head">
-                <span class="muted">{{ referenceMode === 'motion' ? '录音反演 · 动态构型' : '录音反演 · 静态构型' }}</span>
+                <span class="muted">{{ referenceMode === 'motion' ? t('research.ipa.hud.invMotion') : t('research.ipa.hud.invStatic') }}</span>
                 <small v-if="referenceStatus" class="ipa-hud-state" role="status">{{ referenceStatus }}</small>
               </div>
-              <svg ref="referenceSvg" class="reference-anatomy" role="img" aria-label="录音反演声道构型" />
+              <svg ref="referenceSvg" class="reference-anatomy" role="img" :aria-label="t('research.ipa.hud.invSvgAria')" />
             </div>
           </div>
 
@@ -2879,14 +2986,14 @@ onBeforeUnmount(() => {
               @add="addRecordingFrame" @remove="removeRecordingFrame" @select="seekRecording($event / IPA_RECORDING_HZ)"
               @radius="updateRecordingRadius" @change="(key,value) => updateRecordingControls({ [key]:value })"
               @save="saveRecordingEdit" @cancel="cancelRecordingEdit" @render="previewRecordingEdit" @synthesis="revisionMode = $event" />
-            <p v-if="selectedEntry.descriptionZh" class="det-para">
-              {{ selectedEntry.descriptionZh }}
+            <p v-if="entryDescription(selectedEntry)" class="det-para">
+              {{ entryDescription(selectedEntry) }}
             </p>
-            <p v-if="selectedEntry.usageZh" class="det-para">
-              {{ selectedEntry.usageZh }}
+            <p v-if="entryUsage(selectedEntry)" class="det-para">
+              {{ entryUsage(selectedEntry) }}
             </p>
-            <p v-if="selectedEntry.contrastZh" class="det-hint">
-              {{ selectedEntry.contrastZh }}
+            <p v-if="entryContrast(selectedEntry)" class="det-hint">
+              {{ entryContrast(selectedEntry) }}
             </p>
             <p v-if="selectedEntry.notesZh" class="det-para det-notes">
               {{ selectedEntry.notesZh }}
@@ -2897,23 +3004,23 @@ onBeforeUnmount(() => {
 
             <!-- Actual Insert Text Hint (when display differs from insertText, e.g. combining diacritics) -->
             <div v-if="selectedEntry.display !== selectedEntry.insertText" class="det-kv-row">
-              <span class="det-k muted">实际输入：</span>
+              <span class="det-k muted">{{ t('research.ipa.kv.actualInsert') }}</span>
               <span class="ipa det-example-glyph" translate="no">{{ selectedEntry.insertText }}</span>
             </div>
 
             <!-- Examples -->
             <div v-if="selectedEntry.examples?.length" class="det-kv-row">
-              <span class="det-k muted">例示：</span>
+              <span class="det-k muted">{{ t('research.ipa.kv.examples') }}</span>
               <div class="det-example-list" translate="no">
                 <span
                   v-for="(ex, eIdx) in selectedEntry.examples"
                   :key="eIdx"
                   class="det-example-chip"
-                  :title="ex.noteZh"
+                  :title="entryExampleNote(ex)"
                 >
                   <span class="ipa det-example-glyph" translate="no">{{ ex.text }}</span>
                   <span v-if="ex.noteZh && ex.noteZh !== '原表例示'" class="det-example-note muted">
-                    {{ ex.noteZh }}
+                    {{ entryExampleNote(ex) }}
                   </span>
                 </span>
               </div>
@@ -2924,19 +3031,19 @@ onBeforeUnmount(() => {
               v-if="selectedEntry.codePoints.length > 0 && selectedEntry.codePoints.length <= 12"
               class="det-kv-row"
             >
-              <span class="det-k muted">码位：</span>
+              <span class="det-k muted">{{ t('research.ipa.kv.codePoints') }}</span>
               <code class="mono det-codepoints">{{ selectedEntry.codePoints.join(' ') }}</code>
             </div>
 
             <!-- Aliases -->
             <div v-if="selectedEntry.aliases?.length" class="det-kv-row">
-              <span class="det-k muted">检索别名：</span>
+              <span class="det-k muted">{{ t('research.ipa.kv.aliases') }}</span>
               <span class="det-aliases muted">{{ selectedEntry.aliases.join(' · ') }}</span>
             </div>
 
             <!-- Source References -->
             <div v-if="selectedSources.length" class="det-sources">
-              <div class="det-sources-title muted">权威文献与来源定位</div>
+              <div class="det-sources-title muted">{{ t('research.ipa.sourcesTitle') }}</div>
               <div v-for="src in selectedSources" :key="src.key" class="det-source-item">
                 <div v-if="src.locator" class="det-source-loc">{{ src.locator }}</div>
                 <a
@@ -2959,15 +3066,15 @@ onBeforeUnmount(() => {
             <div class="ipa-actions-primary">
               <button type="button" class="btn sm" :disabled="store.isSynthesizing.value || (excludedPose && !activeReference?.exists)" @click="auditionSingle">
                 <IconSvg name="play" :size="12" />
-                <span>{{ personalRecording ? '试听个人录音' : activeReference?.exists ? '录音单音' : '合成试听' }}</span>
+                <span>{{ personalRecording ? t('research.ipa.act.playPersonal') : activeReference?.exists ? t('research.ipa.act.playSingle') : t('research.ipa.act.synthAudition') }}</span>
               </button>
               <button v-if="activeReference?.exists && activeReference.phones.length > 1" type="button" class="btn sm" @click="auditionAcaContext">
                 <IconSvg name="volume" :size="12" />
-                <span>/aCa/ 试听</span>
+                <span>{{ t('research.ipa.act.acaAudition') }}</span>
               </button>
               <button type="button" class="btn sm primary ipa-btn-write" :disabled="excludedPose" @click="writeToTimelinePhoneme">
                 <IconSvg name="send" :size="12" />
-                <span>{{ isStandaloneDiacriticEntry(selectedEntry) ? '叠加到当前时间轴音素' : '写入当前时间轴音素' }}</span>
+                <span>{{ isStandaloneDiacriticEntry(selectedEntry) ? t('research.ipa.act.overlayTimeline') : t('research.ipa.act.writeTimeline') }}</span>
               </button>
             </div>
             <div
@@ -2976,7 +3083,7 @@ onBeforeUnmount(() => {
             >
               <button type="button" class="btn sm success" :disabled="!draftEdited" @click="saveAsCustomPose">
                 <IconSvg name="check" :size="12" />
-                <span>{{ selectedIpaPoseSetId === RECORDED_IPA_SET_ID ? '另存为新方案' : '保存构型' }}</span>
+                <span>{{ selectedIpaPoseSetId === RECORDED_IPA_SET_ID ? t('research.ipa.act.saveAsNewSet') : t('research.ipa.act.savePose') }}</span>
               </button>
               <button
                 v-if="selectedIpaPoseSetId !== RECORDED_IPA_SET_ID"
@@ -2985,23 +3092,23 @@ onBeforeUnmount(() => {
                 :class="{ active: poseIsProtected }"
                 :aria-pressed="poseIsProtected"
                 :disabled="draftEdited && !poseIsProtected"
-                :title="draftEdited && !poseIsProtected ? '先保存修改，再保护构型' : '保护当前方案中这个音素的构型'"
+                :title="draftEdited && !poseIsProtected ? t('research.ipa.act.protectNeedSaveTitle') : t('research.ipa.act.protectTitle')"
                 @click="togglePoseProtection"
               >
-                {{ poseIsProtected ? '取消保护' : '保护构型' }}
+                {{ poseIsProtected ? t('research.ipa.act.unprotect') : t('research.ipa.act.protect') }}
               </button>
               <button
                 v-if="hasFrameEditor"
                 type="button"
                 class="btn sm"
                 :disabled="revisionBusy"
-                title="以余弦升窗将当前构型叠加至选定目标帧（默认 u≈0.5）并试听保留起收动程的动态合成"
+                :title="t('research.ipa.act.bellDynamicTitle')"
                 @click="auditionBellDynamicFromPreset"
               >
                 <IconSvg name="waveform" :size="12" />
-                <span>动态叠加试听</span>
+                <span>{{ t('research.ipa.act.bellDynamic') }}</span>
               </button>
-              <button type="button" class="btn sm" :disabled="!draftEdited" @click="setEntryPose(selectedEntry,true)">取消修改</button>
+              <button type="button" class="btn sm" :disabled="!draftEdited" @click="setEntryPose(selectedEntry,true)">{{ t('research.ipa.act.discardEdit') }}</button>
               <button
                 type="button"
                 class="btn sm"
@@ -3009,7 +3116,7 @@ onBeforeUnmount(() => {
                 @click="removeCustomPose"
               >
                 <IconSvg name="refresh" :size="12" />
-                <span>恢复默认</span>
+                <span>{{ t('research.ipa.act.restoreDefault') }}</span>
               </button>
             </div>
           </div>
@@ -3026,15 +3133,15 @@ onBeforeUnmount(() => {
               :symbol="activeReference.voqs_symbol" :render-height="voqsHeight" media-owned @apply="writeVoqsToTimeline" />
           </template>
           <div v-else class="reference-toolbar">
-            <div v-if="activeReference.animation" class="seg control-seg xs" aria-label="声道构型来源">
-              <button type="button" :class="{ active: referenceMode === 'static' }" @click="editOpen = false; referenceMode = 'static'">录音反演 · 静态</button>
-              <button type="button" :class="{ active: referenceMode === 'motion' && !editOpen }" @click="editOpen = false; referenceMode = 'motion'; playReference(activeReference)">动态构型</button>
+            <div v-if="activeReference.animation" class="seg control-seg xs" :aria-label="t('research.ipa.poseSourceAria')">
+              <button type="button" :class="{ active: referenceMode === 'static' }" @click="editOpen = false; referenceMode = 'static'">{{ t('research.ipa.mode.staticInv') }}</button>
+              <button type="button" :class="{ active: referenceMode === 'motion' && !editOpen }" @click="editOpen = false; referenceMode = 'motion'; playReference(activeReference)">{{ t('research.ipa.mode.motion') }}</button>
             </div>
             <button type="button" class="btn xs" :disabled="!activeReference.exists" @click="playReference(activeReference)">
-              <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : activeReference.synthesized_trill ? '合成示范音' : '原录音' }}
+              <IconSvg name="play" :size="11" /> {{ personalRecording ? t('research.ipa.audio.personal') : activeReference.synthesized_trill ? t('research.ipa.audio.synthDemo') : t('research.ipa.audio.orig') }}
             </button>
             <button v-if="hasFrameEditor" class="btn xs" type="button" :aria-pressed="editOpen" :class="{ active: editOpen }"
-              @click="editOpen ? (editOpen = false) : openRecordingEditor()">目标帧微调</button>
+              @click="editOpen ? (editOpen = false) : openRecordingEditor()">{{ t('research.ipa.btn.frameTune') }}</button>
           </div>
           <div v-if="activeReference.animation" class="ipa-tract-box sci-plane">
             <VocalTractViewport v-if="hasEditedView" :params="editedViewParams" :extras="DEFAULT_TRACT_EXTRAS" :metadata="editedControlsMeta"
@@ -3043,15 +3150,15 @@ onBeforeUnmount(() => {
               @drag-end="updateRecordingPose">
               <template #hud-meta>
                 <small v-if="referenceStatus" class="ipa-hud-state" role="status">{{ referenceStatus }}</small>
-                <small v-else class="ipa-hud-state">目标帧声道微调</small>
+                <small v-else class="ipa-hud-state">{{ t('research.ipa.hud.frameTune') }}</small>
               </template>
             </VocalTractViewport>
             <div v-else class="reference-svg-stage">
               <div class="reference-svg-head">
-                <span class="muted">{{ referenceMode === 'motion' ? '录音反演 · 动态构型' : '录音反演 · 静态构型' }}</span>
+                <span class="muted">{{ referenceMode === 'motion' ? t('research.ipa.hud.invMotion') : t('research.ipa.hud.invStatic') }}</span>
                 <small v-if="referenceStatus" class="ipa-hud-state" role="status">{{ referenceStatus }}</small>
               </div>
-              <svg ref="referenceSvg" class="reference-anatomy" role="img" aria-label="录音反演声道构型" />
+              <svg ref="referenceSvg" class="reference-anatomy" role="img" :aria-label="t('research.ipa.hud.invSvgAria')" />
             </div>
           </div>
           <div v-if="editOpen && editTrack" class="ipa-details-scroll selectable">
@@ -3089,8 +3196,8 @@ onBeforeUnmount(() => {
             {{ hoverEntry.display }}
           </span>
           <div class="ihc-titles">
-            <div class="ihc-zh">{{ hoverEntry.nameZh }}</div>
-            <div class="ihc-en muted">{{ hoverEntry.nameEn }}</div>
+            <div class="ihc-zh">{{ entryPrimaryName(hoverEntry) }}</div>
+            <div v-if="entrySecondaryName(hoverEntry)" class="ihc-en muted">{{ entrySecondaryName(hoverEntry) }}</div>
           </div>
           <span class="mono tree-tag">{{ hoverEntry.system.toUpperCase() }}</span>
         </div>
@@ -3101,36 +3208,40 @@ onBeforeUnmount(() => {
         >
           {{ notationStatusLabel(resolvedNotationStatus(hoverEntry)) }}
         </span>
-        <p v-if="hoverEntry.descriptionZh" class="ihc-para">{{ hoverEntry.descriptionZh }}</p>
-        <p v-if="hoverEntry.usageZh" class="ihc-para ihc-usage">{{ hoverEntry.usageZh }}</p>
-        <p v-if="hoverEntry.contrastZh" class="ihc-contrast muted">{{ hoverEntry.contrastZh }}</p>
+        <p v-if="entryDescription(hoverEntry)" class="ihc-para">{{ entryDescription(hoverEntry) }}</p>
+        <p v-if="entryUsage(hoverEntry)" class="ihc-para ihc-usage">{{ entryUsage(hoverEntry) }}</p>
+        <p v-if="entryContrast(hoverEntry)" class="ihc-contrast muted">{{ entryContrast(hoverEntry) }}</p>
         <div class="ihc-foot mono muted">
           <code v-if="hoverEntry.codePoints.length > 0 && hoverEntry.codePoints.length <= 8">
             {{ hoverEntry.codePoints.join(' ') }}
           </code>
           <span v-else>{{ hoverEntry.section }}</span>
-          <span>单击查看构型 · 双击复制符号</span>
+          <span>{{ t('research.ipa.hover.hint') }}</span>
         </div>
       </div>
 
-      <div v-if="pendingUnsavedAction" class="export-modal-mask" role="dialog" aria-modal="true" aria-label="未保存构型确认" @click.self="cancelUnsavedGuard">
+      <div v-if="pendingUnsavedAction" class="export-modal-mask" role="dialog" aria-modal="true" :aria-label="t('research.ipa.unsaved.aria')" @click.self="cancelUnsavedGuard">
         <div class="export-modal-card ipa-unsaved-modal">
           <div class="p-head">
-            <span>存在未保存修改</span>
-            <button type="button" class="btn xs icon-only" aria-label="关闭确认弹窗" @click="cancelUnsavedGuard">
+            <span>{{ t('research.ipa.unsaved.title') }}</span>
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.ipa.unsaved.closeAria')" @click="cancelUnsavedGuard">
               <IconSvg name="close" :size="12" />
             </button>
           </div>
           <div class="p-body ipa-unsaved-body">
             <p class="det-para">
-              当前{{ selectedEntry ? ` [${selectedEntry.display}] ` : '' }}有尚未保存的{{ draftEdited && editDirty ? '构型与目标帧修订' : draftEdited ? '声道构型修改' : '目标帧修订' }}，是否在{{ unsavedGuardTitle }}前保存？
+              {{ t('research.ipa.unsaved.body', {
+                symbol: selectedEntry ? ` [${selectedEntry.display}] ` : '',
+                kind: draftEdited && editDirty ? t('research.ipa.unsaved.kindBoth') : draftEdited ? t('research.ipa.unsaved.kindPose') : t('research.ipa.unsaved.kindFrame'),
+                action: unsavedGuardTitle,
+              }) }}
             </p>
             <div class="ipa-unsaved-actions">
               <button type="button" class="btn sm primary" @click="confirmUnsavedSaveAndContinue">
-                {{ selectedIpaPoseSetId === RECORDED_IPA_SET_ID ? '另存为新方案并继续' : '保存并继续' }}
+                {{ selectedIpaPoseSetId === RECORDED_IPA_SET_ID ? t('research.ipa.unsaved.saveNewAndContinue') : t('research.ipa.unsaved.saveAndContinue') }}
               </button>
-              <button type="button" class="btn sm danger" @click="confirmUnsavedDiscardAndContinue">放弃修改</button>
-              <button type="button" class="btn sm" @click="cancelUnsavedGuard">留在此处</button>
+              <button type="button" class="btn sm danger" @click="confirmUnsavedDiscardAndContinue">{{ t('research.ipa.unsaved.discard') }}</button>
+              <button type="button" class="btn sm" @click="cancelUnsavedGuard">{{ t('research.ipa.unsaved.stay') }}</button>
             </div>
           </div>
         </div>

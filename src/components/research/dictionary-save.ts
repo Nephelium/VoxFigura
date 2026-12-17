@@ -27,6 +27,7 @@ import {
   captureEntryProsodyState,
   captureSyllableProsodyState,
 } from './dictionary-synthesis';
+import { t } from '@/i18n';
 
 export interface SaveToDictionaryResult {
   ok: boolean;
@@ -43,9 +44,10 @@ export interface SaveToDictionaryResult {
 
 function uniqueDialectCopyName(baseName: string): string {
   const existing = new Set(savedDialects.value.map((d) => d.name));
-  let name = `${baseName} · 副本`;
+  const suffix = t('research.dict.save.copySuffix');
+  let name = `${baseName}${suffix}`;
   for (let i = 2; existing.has(name); i++) {
-    name = `${baseName} · 副本 ${i}`;
+    name = `${baseName}${suffix} ${i}`;
   }
   return name;
 }
@@ -103,14 +105,14 @@ export function saveCurrentEntryToDictionary(params: {
 }): SaveToDictionaryResult {
   const { project, clip, speaker, poseSetId, targetDictId, activeTarget } = params;
   const word = cleanEntryWord(params.word, clip);
-  if (!word) return { ok: false, error: '请先输入或指定词条名称' };
+  if (!word) return { ok: false, error: t('research.dict.save.errNoWord') };
 
   const dictInfo = findManagedDictionary(targetDictId);
   const isDialectTarget = dictInfo?.kind === 'dialect' || dictInfo?.kind === 'preset';
   const lang: LexiconLang = params.language ?? activeTarget?.language ?? detectWordLanguage(word);
   const rawProsody = captureEntryProsodyState(project, clip, speaker, poseSetId, lang);
   if (!rawProsody || !rawProsody.syllables.length) {
-    return { ok: false, error: '当前时间轴没有可保存的音节' };
+    return { ok: false, error: t('research.dict.save.errNoSyllables') };
   }
   const appliedScale = activeTarget?.appliedRateScale;
   const shouldUnscale =
@@ -139,11 +141,11 @@ export function saveCurrentEntryToDictionary(params: {
 
   const sep = !isDialectTarget && lang === 'en' ? '.' : ' ';
   const entryIpa = buildEntryIpaFromClip(clip, sep);
-  if (!entryIpa) return { ok: false, error: '当前时间轴缺少有效 IPA' };
+  if (!entryIpa) return { ok: false, error: t('research.dict.save.errNoIpa') };
 
   if (isDialectTarget) {
     const resolved = resolveWritableDialect(targetDictId);
-    if (!resolved) return { ok: false, error: '未找到目标方言字典' };
+    if (!resolved) return { ok: false, error: t('research.dict.save.errNoDialect') };
     const { profile, isNewCopy } = resolved;
     const rows = [...profile.lexicon];
     const nextRow: DialectLexiconEntry = {
@@ -196,7 +198,7 @@ export function saveCurrentEntryToDictionary(params: {
         savedDialectEntry: rows[targetIdx],
       };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : '写入方言字典失败' };
+      return { ok: false, error: error instanceof Error ? error.message : t('research.dict.save.errWriteDialect') };
     }
   }
 
@@ -230,9 +232,9 @@ export function saveCurrentEntryToDictionary(params: {
     phonation: singleSyl?.phonation,
     entryProsody: prosody,
   });
-  if (!entry) return { ok: false, error: '无法构建词条，请检查词条名与 IPA' };
+  if (!entry) return { ok: false, error: t('research.dict.save.errBuildEntry') };
   if (!writeUserLexiconEntries(book.id, [entry])) {
-    return { ok: false, error: '个人字典写入失败，请检查浏览器本地存储空间' };
+    return { ok: false, error: t('research.dict.save.errWritePersonal') };
   }
   return {
     ok: true,
@@ -269,17 +271,17 @@ export function saveCurrentSyllableToDictionary(params: {
 }): SaveToDictionaryResult {
   const { project, clip, syllable, speaker, poseSetId, targetDictId, selection } = params;
   const captured = captureSyllableProsodyState(project, clip, syllable, speaker, selection.language);
-  if (!captured) return { ok: false, error: '当前选中音节缺少有效音素' };
+  if (!captured) return { ok: false, error: t('research.dict.save.errNoPhones') };
 
   const dictInfo = findManagedDictionary(targetDictId);
   const isDialectTarget = dictInfo?.kind === 'dialect' || dictInfo?.kind === 'preset';
 
   if (isDialectTarget) {
     const resolved = resolveWritableDialect(targetDictId);
-    if (!resolved) return { ok: false, error: '未找到目标方言字典' };
+    if (!resolved) return { ok: false, error: t('research.dict.save.errNoDialect') };
     const { profile, isNewCopy } = resolved;
     const sylWord = syllable.text.trim() || selection.word.trim();
-    if (!sylWord) return { ok: false, error: '当前音节缺少字词文本' };
+    if (!sylWord) return { ok: false, error: t('research.dict.save.errNoWordText') };
     const sylIpa = buildSyllableIpaDisplay(syllable, 'ipa');
     const singleProsody: SavedEntryProsody = {
       version: 1,
@@ -323,7 +325,7 @@ export function saveCurrentSyllableToDictionary(params: {
         savedDialectEntry: rows[idx],
       };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : '写入方言字典失败' };
+      return { ok: false, error: error instanceof Error ? error.message : t('research.dict.save.errWriteDialect') };
     }
   }
 
@@ -347,9 +349,9 @@ export function saveCurrentSyllableToDictionary(params: {
     pressure: captured.pressure,
     phonation: captured.phonation,
   });
-  if (!entry) return { ok: false, error: '无法构建音节词条' };
+  if (!entry) return { ok: false, error: t('research.dict.save.errBuildSyl') };
   if (!writeUserLexiconEntries(book.id, [entry])) {
-    return { ok: false, error: '个人字典写入失败，请检查浏览器本地存储空间' };
+    return { ok: false, error: t('research.dict.save.errWritePersonal') };
   }
   return {
     ok: true,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue';
 import type { Clip } from '@vocalcut/core';
+import { t } from '@/i18n';
 import IconSvg from '@/components/common/IconSvg.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
@@ -84,9 +85,9 @@ async function handlePinAb(payload: { side: 'A' | 'B'; ipa: string; label: strin
       buffer: payload.buffer,
       clip: payload.clip,
     });
-    wb.pushToast(`已将 [${payload.ipa}] 固定为对比音 ${payload.side}`, 'info', 2000);
+    wb.pushToast(t('explore.view.toastPinned', { ipa: payload.ipa, side: payload.side }), 'info', 2000);
   } else {
-    wb.pushToast(`已将 [${payload.ipa}] 固定为对比音 ${payload.side}，切到右侧「双音对比台」即可对照`, 'info', 2200);
+    wb.pushToast(t('explore.view.toastPinnedSwitchHint', { ipa: payload.ipa, side: payload.side }), 'info', 2200);
   }
 }
 
@@ -140,13 +141,13 @@ const abBadgeText = computed(() => {
           <IconSvg name="compass" :size="15" />
         </span>
         <div class="pex-title-text">
-          <strong>发音探索</strong>
-          <span class="muted">多格式文献阅读、维基词典检索、划词转按钮与右侧常驻声道韵律试听</span>
+          <strong>{{ t('explore.view.title') }}</strong>
+          <span class="muted">{{ t('explore.view.subtitle') }}</span>
         </div>
       </div>
 
       <div class="pex-controls" data-tour="explore-mode-switch">
-        <div class="seg control-seg" role="tablist" aria-label="右侧声道面板视图切换">
+        <div class="seg control-seg" role="tablist" :aria-label="t('explore.view.modeSwitchAria')">
           <button
             type="button"
             role="tab"
@@ -155,7 +156,7 @@ const abBadgeText = computed(() => {
             @click="exploreSubMode = 'reader'"
           >
             <IconSvg name="book" :size="13" />
-            <span>声道与韵律</span>
+            <span>{{ t('explore.view.tabReader') }}</span>
           </button>
           <button
             type="button"
@@ -165,7 +166,7 @@ const abBadgeText = computed(() => {
             @click="exploreSubMode = 'compare'"
           >
             <IconSvg name="git-compare" :size="13" />
-            <span>双音对比台</span>
+            <span>{{ t('explore.view.tabCompare') }}</span>
             <span v-if="abBadgeText" class="tree-tag">{{ abBadgeText }}</span>
           </button>
         </div>
@@ -174,11 +175,11 @@ const abBadgeText = computed(() => {
           type="button"
           class="btn sm"
           :class="{ active: rightDockOpen }"
-          :title="rightDockOpen ? '收起右侧声道与对比面板，阅读区占满全宽' : '展开右侧声道与对比面板'"
+          :title="rightDockOpen ? t('explore.view.collapseDockTitle') : t('explore.view.expandDockTitle')"
           @click="rightDockOpen = !rightDockOpen"
         >
           <IconSvg name="sidebar-right" :size="13" />
-          <span>{{ rightDockOpen ? '收起声道栏' : '展开声道栏' }}</span>
+          <span>{{ rightDockOpen ? t('explore.view.collapseDock') : t('explore.view.expandDock') }}</span>
         </button>
 
         <ModuleGuideButton module-id="explore" />
@@ -206,7 +207,7 @@ const abBadgeText = computed(() => {
           :min="26"
           :max="65"
           :default-value="50"
-          title="拖拽调整阅读区与声道面板比例（双击恢复 1:1）"
+          :title="t('explore.view.splitTitle')"
         />
 
         <div

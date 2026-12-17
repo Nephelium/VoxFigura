@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { METHOD_REFERENCES, type MethodReference } from '@/data/references';
+import { currentLocale, t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -26,6 +27,23 @@ const MODULE_DISPLAY_ORDER: readonly string[] = [
   '发音卡工坊',
 ];
 
+function displayModuleLabel(raw: string): string {
+  switch (raw) {
+    case '核心引擎与模型': return t('modal.ref.modCoreEngine');
+    case '工作台与基础架构': return t('modal.ref.modWorkbenchInfra');
+    case '语音合成': return t('nav.main.label');
+    case '国际音标表 Plus': return t('nav.ipa.label');
+    case '声道动态重建': return t('nav.m27.label');
+    case '发声调音台': return t('nav.mixer.label');
+    case '声道连续统': return t('nav.continuum.label');
+    case '发音词典管理': return t('nav.dialect.label');
+    case '编曲': return t('nav.arranger.label');
+    case '剪辑': return t('nav.stage.label');
+    case '发音卡工坊': return t('app.asyncCardStudioLabel');
+    default: return raw;
+  }
+}
+
 const allModules = computed<SelectOption[]>(() => {
   const countsMap = new Map<string, number>();
   for (const r of METHOD_REFERENCES) {
@@ -39,11 +57,11 @@ const allModules = computed<SelectOption[]>(() => {
     if (ia !== -1 && ib !== -1) return ia - ib;
     if (ia !== -1) return -1;
     if (ib !== -1) return 1;
-    return a.localeCompare(b, 'zh-CN');
+    return a.localeCompare(b, currentLocale.value);
   });
   return [
-    { value: 'ALL', label: `全部模块 (${METHOD_REFERENCES.length})` },
-    ...sorted.map((m) => ({ value: m, label: `${m} (${countsMap.get(m) ?? 0})` })),
+    { value: 'ALL', label: t('modal.ref.allModules', { count: METHOD_REFERENCES.length }) },
+    ...sorted.map((m) => ({ value: m, label: `${displayModuleLabel(m)} (${countsMap.get(m) ?? 0})` })),
   ];
 });
 
@@ -79,9 +97,9 @@ async function copyCitation(r: MethodReference): Promise<void> {
   const txt = formatGb7714(r);
   try {
     await navigator.clipboard.writeText(txt);
-    store.pushToast(`已复制引用信息：${r.id}`, 'success', 2200);
+    store.pushToast(t('modal.ref.copiedOne', { id: r.id }), 'success', 2200);
   } catch {
-    store.pushToast('剪贴板不可用，请手动选中复制', 'warning');
+    store.pushToast(t('modal.ref.copyManual'), 'warning');
   }
 }
 
@@ -89,9 +107,9 @@ async function copyAllFiltered(): Promise<void> {
   const txt = filtered.value.map((r, i) => `[${i + 1}] ${formatGb7714(r)}`).join('\n');
   try {
     await navigator.clipboard.writeText(txt);
-    store.pushToast(`已复制当前筛选的 ${filtered.value.length} 条引用信息`, 'success', 2400);
+    store.pushToast(t('modal.ref.copiedMany', { count: filtered.value.length }), 'success', 2400);
   } catch {
-    store.pushToast('剪贴板复制失败', 'warning');
+    store.pushToast(t('modal.ref.copyFailed'), 'warning');
   }
 }
 
@@ -107,16 +125,16 @@ function close(): void {
       :class="inline ? 'references-inline' : 'export-modal-mask'"
       :role="inline ? 'region' : 'dialog'"
       :aria-modal="inline ? undefined : true"
-      aria-label="学术引用与开源软件致谢清单"
+      :aria-label="t('modal.ref.aria')"
       @click.self="!inline && close()"
     >
       <div class="export-modal-card ref-modal-card">
         <div class="p-head">
           <span style="display: flex; align-items: center; gap: 8px">
-            <strong>学术引用与开源软件致谢</strong>
-            <span class="tree-tag">共 {{ counts.total }} 条（学术 {{ counts.academic }} · 开源 {{ counts.software }}）</span>
+            <strong>{{ t('modal.ref.title') }}</strong>
+            <span class="tree-tag">{{ t('modal.ref.summaryTag', { total: counts.total, academic: counts.academic, software: counts.software }) }}</span>
           </span>
-          <button v-if="!inline" type="button" class="btn xs icon-only" title="关闭" @click="close">
+          <button v-if="!inline" type="button" class="btn xs icon-only" :title="t('common.close')" @click="close">
             <IconSvg name="close" :size="13" />
           </button>
         </div>
@@ -124,13 +142,13 @@ function close(): void {
         <div class="ref-toolbar">
           <div class="seg">
             <button type="button" :class="{ active: groupFilter === 'all' }" @click="groupFilter = 'all'">
-              全部 ({{ counts.total }})
+              {{ t('modal.ref.tabAll', { count: counts.total }) }}
             </button>
             <button type="button" :class="{ active: groupFilter === 'academic' }" @click="groupFilter = 'academic'">
-              学术文献 ({{ counts.academic }})
+              {{ t('modal.ref.tabAcademic', { count: counts.academic }) }}
             </button>
             <button type="button" :class="{ active: groupFilter === 'software' }" @click="groupFilter = 'software'">
-              开源软件与数据 ({{ counts.software }})
+              {{ t('modal.ref.tabSoftware', { count: counts.software }) }}
             </button>
           </div>
 
@@ -147,36 +165,36 @@ function close(): void {
             v-model="query"
             class="inp"
             style="flex: 1; min-width: 160px; height: 24px"
-            placeholder="检索作者、标题、模块或 DOI…"
+            :placeholder="t('modal.ref.searchPlaceholder')"
           />
 
           <button type="button" class="btn sm primary" @click="copyAllFiltered">
             <IconSvg name="copy" :size="12" />
-            <span>复制筛选 ({{ filtered.length }})</span>
+            <span>{{ t('modal.ref.copyFiltered', { count: filtered.length }) }}</span>
           </button>
         </div>
 
         <div class="p-body ref-list-body">
           <div v-if="filtered.length === 0" class="muted" style="text-align: center; padding: 32px 0">
-            没有匹配的文献或开源致谢条目。
+            {{ t('modal.ref.empty') }}
           </div>
 
           <article v-for="item in filtered" :key="item.id" class="ref-row">
             <div class="ref-row-top">
               <div style="display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap">
                 <span class="mono muted" style="font-size: 0.833333rem">{{ item.id }}</span>
-                <span class="tree-tag">{{ item.acknowledgement_group === 'academic' ? '学术文献' : '开源/资产' }}</span>
-                <span v-for="m in item.modules" :key="m" class="ref-mod-pill mono">{{ m }}</span>
+                <span class="tree-tag">{{ item.acknowledgement_group === 'academic' ? t('modal.ref.tagAcademic') : t('modal.ref.tagSoftware') }}</span>
+                <span v-for="m in item.modules" :key="m" class="ref-mod-pill mono">{{ displayModuleLabel(m) }}</span>
                 <span v-if="item.license" class="ref-lic-pill mono">{{ item.license }}</span>
               </div>
               <button type="button" class="btn xs" @click="copyCitation(item)">
                 <IconSvg name="copy" :size="11" />
-                <span>复制引用信息</span>
+                <span>{{ t('modal.ref.copyCitation') }}</span>
               </button>
             </div>
 
             <h4 class="ref-title selectable">{{ item.title }}</h4>
-            <div v-if="item.authors" class="muted selectable" style="font-size: 0.883333rem">作者/维护者：{{ item.authors }}</div>
+            <div v-if="item.authors" class="muted selectable" style="font-size: 0.883333rem">{{ t('modal.ref.authorsPrefix', { authors: item.authors }) }}</div>
             <div class="ref-cite selectable">{{ formatGb7714(item) }}</div>
             <div v-if="item.reference_note" class="muted" style="font-size: 0.866667rem">{{ item.reference_note }}</div>
 

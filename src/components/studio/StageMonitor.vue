@@ -7,6 +7,9 @@ import { getCurrentPageScale } from '@/styles/skin-registry';
 import type { StageCaptionBounds } from './stage-caption';
 import type { NleClip, StageTargetId } from './nle-timeline';
 import { RESIZE_CORNERS, type ActorTransform, type KeyframedTrackId, type ResizeCorner, type StudioAssetItem } from './stage-types';
+import { useI18n } from '@/i18n';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   showSafeMargin: boolean;
@@ -102,7 +105,7 @@ defineExpose({
   <div class="ss-center">
     <div class="panel ss-stage-panel" data-tour="stage-monitor">
       <div class="p-head monitor-head">
-        <strong><IconSvg name="stage" :size="14" />节目监视器</strong>
+        <strong><IconSvg name="stage" :size="14" />{{ t('studio.monitor.title') }}</strong>
         <button
           class="btn xs"
           type="button"
@@ -110,7 +113,7 @@ defineExpose({
           :class="{ active: showSafeMargin }"
           @click="emit('update:showSafeMargin', !showSafeMargin)"
         >
-          <IconSvg name="grid" :size="12" />安全框
+          <IconSvg name="grid" :size="12" />{{ t('studio.monitor.safeMargin') }}
         </button>
       </div>
       <div class="ss-stage-viewport">
@@ -145,7 +148,7 @@ defineExpose({
             class="stage-v0-media stage-scene-canvas"
             :width="transportRunning ? 960 : 1280"
             :height="transportRunning ? 540 : 720"
-            aria-label="序列合成画面"
+            :aria-label="t('studio.monitor.canvasAria')"
           />
 
           <span v-if="sceneError" class="scene-error">{{ sceneError }}</span>
@@ -194,7 +197,7 @@ defineExpose({
                   type="button"
                   class="stage-resize-handle"
                   :class="`corner-${corner}`"
-                  :title="`拖拽缩放 V1 (${Math.round(v1Tract.scale * 100)}%)`"
+                  :title="t('studio.monitor.resizeV1Title', { pct: Math.round(v1Tract.scale * 100) })"
                   @pointerdown="emit('actorResize', 'v1', corner, $event, bounds.clipId)"
                   @click.stop
                 />
@@ -220,7 +223,7 @@ defineExpose({
           >
             <template v-if="selectedStageTarget === 'v1'">
               <span class="actor-handle-tag mono">
-                V1 声道演员<template v-if="activeV1Ipa"> · /{{ activeV1Ipa }}/</template><template v-if="resizingTarget === 'v1'"> · {{ Math.round(v1Tract.scale * 100) }}%</template>
+                {{ t('studio.monitor.v1Actor') }}<template v-if="activeV1Ipa"> · /{{ activeV1Ipa }}/</template><template v-if="resizingTarget === 'v1'"> · {{ Math.round(v1Tract.scale * 100) }}%</template>
               </span>
               <button
                 v-for="corner in RESIZE_CORNERS"
@@ -228,7 +231,7 @@ defineExpose({
                 type="button"
                 class="stage-resize-handle"
                 :class="`corner-${corner}`"
-                :title="`拖拽缩放 V1 (${Math.round(v1Tract.scale * 100)}%)`"
+                :title="t('studio.monitor.resizeV1Title', { pct: Math.round(v1Tract.scale * 100) })"
                 @pointerdown="emit('actorResize', 'v1', corner, $event)"
                 @click.stop
               />
@@ -256,7 +259,7 @@ defineExpose({
             <img :src="activeSprite?.url" :alt="activeSprite?.name" class="sprite-img" draggable="false" />
             <template v-if="selectedStageTarget === 'v2'">
               <span class="actor-handle-tag mono">
-                V2 立绘<template v-if="resizingTarget === 'v2'"> · {{ Math.round(v2Sprite.scale * 100) }}%</template>
+                {{ t('studio.monitor.v2Sprite') }}<template v-if="resizingTarget === 'v2'"> · {{ Math.round(v2Sprite.scale * 100) }}%</template>
               </span>
               <button
                 v-for="corner in RESIZE_CORNERS"
@@ -264,7 +267,7 @@ defineExpose({
                 type="button"
                 class="stage-resize-handle"
                 :class="`corner-${corner}`"
-                :title="`拖拽缩放 V2 立绘 (${Math.round(v2Sprite.scale * 100)}%)`"
+                :title="t('studio.monitor.resizeV2Title', { pct: Math.round(v2Sprite.scale * 100) })"
                 @pointerdown="emit('actorResize', 'v2', corner, $event)"
                 @click.stop
               />
@@ -290,7 +293,7 @@ defineExpose({
           >
             <template v-if="selectedStageTarget === 'v3' && (!bounds.clipId || selectedNleClipId === bounds.clipId || subtitleBounds.length === 1)">
               <span class="actor-handle-tag mono">
-                V3 逐字字幕<template v-if="resizingTarget === 'v3'"> · {{ Math.round(v3Sub.scale * 100) }}%</template>
+                {{ t('studio.monitor.v3Sub') }}<template v-if="resizingTarget === 'v3'"> · {{ Math.round(v3Sub.scale * 100) }}%</template>
               </span>
               <button
                 v-for="corner in RESIZE_CORNERS"
@@ -298,7 +301,7 @@ defineExpose({
                 type="button"
                 class="stage-resize-handle"
                 :class="`corner-${corner}`"
-                :title="`拖拽缩放 V3 字幕 (${Math.round(v3Sub.scale * 100)}%)`"
+                :title="t('studio.monitor.resizeV3Title', { pct: Math.round(v3Sub.scale * 100) })"
                 @pointerdown="emit('actorResize', 'v3', corner, $event, bounds.clipId)"
                 @click.stop
               />
@@ -310,25 +313,25 @@ defineExpose({
       <div class="monitor-transport">
         <span class="mono monitor-time">{{ formatTimecode(playheadSmp) }} <small>/ {{ formatTimecode(durationSmp) }}</small></span>
         <div class="transport-buttons">
-          <button type="button" class="btn sm icon-only" title="回到起点 (Home)" @click="emit('seek', 0)"><IconSvg name="arrow-left" :size="14" /></button>
-          <button type="button" class="btn sm icon-only" title="上一帧 (←)" @click="emit('step', -1)"><IconSvg name="chevron-left" :size="14" /></button>
+          <button type="button" class="btn sm icon-only" :title="t('studio.monitor.toStartTitle')" @click="emit('seek', 0)"><IconSvg name="arrow-left" :size="14" /></button>
+          <button type="button" class="btn sm icon-only" :title="t('studio.monitor.prevFrameTitle')" @click="emit('step', -1)"><IconSvg name="chevron-left" :size="14" /></button>
           <button
             type="button"
             class="btn sm icon-only primary"
-            :title="transportBusy ? '取消音频准备' : transportRunning ? '暂停 (Space / K)' : '播放序列 (Space / L)'"
-            :aria-label="transportBusy ? '取消音频准备' : transportRunning ? '暂停' : '播放序列'"
+            :title="transportBusy ? t('studio.monitor.cancelPrepTitle') : transportRunning ? t('studio.monitor.pauseTitle') : t('studio.monitor.playSeqTitle')"
+            :aria-label="transportBusy ? t('studio.monitor.cancelPrepTitle') : transportRunning ? t('studio.monitor.pauseAria') : t('studio.monitor.playSeqAria')"
             :aria-busy="transportBusy"
             @click="emit('togglePlay')"
           >
             <IconSvg :name="transportRunning || transportBusy ? 'stop' : 'play'" :size="14" />
           </button>
-          <button type="button" class="btn sm icon-only" title="下一帧 (→)" @click="emit('step', 1)"><IconSvg name="chevron-right" :size="14" /></button>
+          <button type="button" class="btn sm icon-only" :title="t('studio.monitor.nextFrameTitle')" @click="emit('step', 1)"><IconSvg name="chevron-right" :size="14" /></button>
         </div>
-        <span v-if="importingArrangement" class="muted monitor-format" role="status">正在导入剪辑素材…</span>
+        <span v-if="importingArrangement" class="muted monitor-format" role="status">{{ t('studio.monitor.importing') }}</span>
         <span v-else-if="transportFocus" class="muted monitor-format" role="status" :title="transportFocus.label">
-          {{ transportBusy ? '准备片段' : '试听片段' }} · {{ transportFocus.track.toUpperCase() }} {{ transportFocus.label }}
+          {{ transportBusy ? t('studio.monitor.preparingClip') : t('studio.monitor.auditioningClip') }} · {{ transportFocus.track.toUpperCase() }} {{ transportFocus.label }}
         </span>
-        <span v-else-if="transportBusy" class="muted monitor-format" role="status">准备序列音频…</span>
+        <span v-else-if="transportBusy" class="muted monitor-format" role="status">{{ t('studio.monitor.preparingSeq') }}</span>
         <span v-else class="mono monitor-format">16:9</span>
       </div>
     </div>

@@ -1,0 +1,57 @@
+name: Feature Request
+description: Propose a new phonetic research tool, synthesis capability, dictionary workflow, or UX enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for **VoxFigura**? Describe your research, teaching, or creative workflow below.
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Target Area / Module
+      options:
+        - Pronunciation Explorer
+        - Speech Synthesis & Acoustic Quad-View
+        - IPA Chart Plus
+        - Vocal Tract Reconstruction
+        - Voice Quality Mixer (M33 14D)
+        - Vocal Tract Continuum
+        - Pronunciation Dictionaries & Dialect Studio
+        - Vocal Arranger
+        - Video Editor
+        - Phonetic Card Studio
+        - Core Kernel / G2P / Vocal Tract View Package
+        - Website / Documentation / Packaging
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation & Use Case
+      description: What linguistic, experimental phonetics, vocal pedagogy, or creative problem does this solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design / Behavior
+      description: Describe the expected controls, formats, or acoustic/articulatory outputs.
+    validations:
+      required: true
+
+  - type: textarea
+    id: i18n_phonetics
+    attributes:
+      label: Phonetic Standards & Trilingual Notes (Optional)
+      description: Reference any relevant IPA, extIPA, VoQS, Praat, or trilingual (`zh-CN` / `en` / `ja`) terminology standards.
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (Optional)
+      description: Any existing workarounds or alternative approaches you considered.

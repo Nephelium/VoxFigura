@@ -58,6 +58,14 @@
   --font-figure: var(--font-ui);
 }
 
+:root[lang="en"] {
+  --font-ui: "VC Chao Tone", "VC Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, "VC Noto Sans SC", sans-serif;
+}
+
+:root[lang="ja"] {
+  --font-ui: "VC Chao Tone", "VC Inter", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "VC Noto Sans SC", sans-serif;
+}
+
 @font-face {
   font-family: "VC Noto Sans SC";
   src: url("/fonts/notosanssc.woff2") format("woff2");

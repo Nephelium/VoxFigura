@@ -1,20 +1,32 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import GuideModuleArticle from '@/components/guide/GuideModuleArticle.vue';
 import { getGuideModuleById } from '@/data/guide-content';
 import { getTourDefinition, type TourPageId } from '@/data/onboarding-tours';
+import { ensureNamespace, useI18n } from '@/i18n';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const store = useWorkbenchStore();
 const onboarding = useOnboardingStore();
+const { t, locale } = useI18n();
 const currentModule = computed(() => getGuideModuleById(store.activeModuleGuide.value));
 const currentTourId = computed<TourPageId | null>(() => {
   const id = currentModule.value?.id;
   if (!id) return null;
   return getTourDefinition(id as TourPageId) ? (id as TourPageId) : null;
 });
+
+watch(
+  [() => Boolean(currentModule.value), locale],
+  ([open, loc]) => {
+    if (open) {
+      void ensureNamespace('prose', loc);
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
@@ -24,7 +36,7 @@ const currentTourId = computed<TourPageId | null>(() => {
       class="mg-backdrop"
       role="dialog"
       aria-modal="true"
-      :aria-label="`${currentModule.navTitle} 使用说明`"
+      :aria-label="t('gui.mod.aria', { title: currentModule.navTitle })"
       @click.self="store.closeModuleGuide()"
     >
       <div class="panel mg-dialog guide-reading-scope">
@@ -46,25 +58,25 @@ const currentTourId = computed<TourPageId | null>(() => {
               v-if="currentTourId"
               type="button"
               class="btn sm"
-              title="回到页面并重新播放聚光灯操作指引"
+              :title="t('gui.mod.replayTourTitle')"
               @click="onboarding.openTourAndNavigate(store, currentTourId)"
             >
               <IconSvg name="play" :size="13" />
-              <span>重看操作指引</span>
+              <span>{{ t('gui.mod.replayTour') }}</span>
             </button>
             <button
               type="button"
               class="btn sm"
-              title="打开整合全部模块的使用说明与速查"
+              :title="t('gui.mod.allGuidesTitle')"
               @click="store.openGuideSection(currentModule.sectionAnchor)"
             >
               <IconSvg name="book" :size="14" />
-              <span>全部模块说明</span>
+              <span>{{ t('gui.mod.allGuides') }}</span>
             </button>
             <button
               type="button"
               class="btn sm icon-only"
-              aria-label="关闭使用说明"
+              :aria-label="t('gui.mod.close')"
               @click="store.closeModuleGuide()"
             >
               <IconSvg name="close" :size="15" />

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { sessionMedia } from './studio-media';
+import { useI18n } from '@/i18n';
+
+const { t } = useI18n();
 
 const props = defineProps<{
   assetId: string;
@@ -115,6 +118,6 @@ onBeforeUnmount(() => {
 });
 </script>
 <template>
-  <canvas ref="canvasRef" class="sample-wave" role="img" aria-label="素材波形" />
+  <canvas ref="canvasRef" class="sample-wave" role="img" :aria-label="t('studio.waveformAria')" />
 </template>
 <style scoped>.sample-wave { display: block; width: 100%; height: 100%; pointer-events: none; }</style>

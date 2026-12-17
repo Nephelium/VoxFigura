@@ -1,3 +1,5 @@
+import { currentLocale, t } from '@/i18n';
+
 export interface StageDirectoryFolder {
   kind: 'directory';
   name: string;
@@ -19,7 +21,7 @@ export const supportsStageDirectoryPicker = () => Boolean((window as DirectoryWi
 type DirectoryWindow = Window & { showDirectoryPicker?: (opts: { mode: 'read' }) => Promise<DirectoryHandle> };
 
 function sorted(entries: StageDirectoryEntry[]) {
-  return entries.sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name, 'zh-CN', { numeric: true }) :
+  return entries.sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name, currentLocale.value, { numeric: true }) :
     a.kind === 'directory' ? -1 : 1);
 }
 function stageDirectory(handle: DirectoryHandle): StageDirectoryFolder {
@@ -47,7 +49,7 @@ export function stageFolderFromFiles(list: FileList | File[]): StageDirectoryFol
     const node: StageDirectoryFolder = { kind: 'directory', name, children: async () => sorted([...entries.values()]) };
     return { node, entries };
   }
-  const root = folder(files[0].webkitRelativePath.split('/')[0] || '本地目录');
+  const root = folder(files[0].webkitRelativePath.split('/')[0] || t('studio.directory.defaultName'));
   const folders = new Map<string, ReturnType<typeof folder>>([['', root]]);
   for (const file of files) {
     const levels = file.webkitRelativePath.split('/').slice(1, -1);

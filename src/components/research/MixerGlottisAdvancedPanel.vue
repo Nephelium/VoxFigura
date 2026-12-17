@@ -4,6 +4,7 @@ import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { parsePresetTitle, type MixerPreset } from './voice-mixer';
 import { M33_SOURCE14_GROUPS, M33_SOURCE14_SPECS } from './voice-mixer-m33';
+import { t } from '@/i18n';
 
 const props = defineProps<{
   open: boolean;
@@ -43,7 +44,7 @@ const saveAsMode = ref(false);
 
 const isCustomSelected = computed(() => Boolean(props.selectedPreset && !props.selectedPreset.builtin));
 const baseDisplayTitle = computed(() =>
-  props.selectedPreset ? parsePresetTitle(props.selectedPreset.label).zh : '自定义参数',
+  props.selectedPreset ? parsePresetTitle(props.selectedPreset.label).zh : t('research.mixer.adv.customParams'),
 );
 
 function syncPresetNameFromSelected(next: MixerPreset | null) {
@@ -115,8 +116,8 @@ function submitUpdateExisting() {
 
 function startSaveAsCopy() {
   saveAsMode.value = true;
-  const baseName = props.selectedPreset ? parsePresetTitle(props.selectedPreset.label).zh : '新预设';
-  presetNameInput.value = `${baseName} 副本`.slice(0, 40);
+  const baseName = props.selectedPreset ? parsePresetTitle(props.selectedPreset.label).zh : t('research.mixer.adv.newPresetBase');
+  presetNameInput.value = `${baseName}${t('research.mixer.adv.copySuffix')}`.slice(0, 40);
 }
 </script>
 
@@ -132,12 +133,12 @@ function startSaveAsCopy() {
     >
       <span class="mx-adv-toggle-left">
         <IconSvg name="sliders" :size="13" />
-        <strong>高级声门参数调节</strong>
-        <span class="muted mono">14 维 M33</span>
+        <strong>{{ t('research.mixer.adv.title') }}</strong>
+        <span class="muted mono">{{ t('research.mixer.adv.dimTag') }}</span>
       </span>
       <span class="mx-adv-toggle-right">
-        <span v-if="isDirty" class="mx-adv-dirty-tag">已微调</span>
-        <span v-else-if="isCustomSelected" class="mx-adv-custom-tag">编辑中</span>
+        <span v-if="isDirty" class="mx-adv-dirty-tag">{{ t('research.mixer.hc.modified') }}</span>
+        <span v-else-if="isCustomSelected" class="mx-adv-custom-tag">{{ t('research.mixer.adv.editingTag') }}</span>
         <IconSvg name="chevron-right" :size="13" />
       </span>
     </button>
@@ -150,46 +151,46 @@ function startSaveAsCopy() {
       class="export-modal-mask"
       role="dialog"
       aria-modal="true"
-      aria-label="高级声门参数调节（14 维 M33）"
+      :aria-label="t('research.mixer.adv.dialogAria')"
       @click.self="closeModal"
     >
       <section class="export-modal-card mx-adv-modal-card">
         <header class="mx-adv-modal-head">
           <div class="mx-adv-modal-title">
             <IconSvg name="sliders" :size="15" />
-            <strong>高级声门参数调节</strong>
-            <span class="tree-tag mono">14 维 M33</span>
-            <span class="mx-adv-base-pill" :title="`当前参数基底：${baseDisplayTitle}`">
-              {{ isCustomSelected ? `正在编辑：${baseDisplayTitle}` : `当前基底：${baseDisplayTitle}` }}
+            <strong>{{ t('research.mixer.adv.title') }}</strong>
+            <span class="tree-tag mono">{{ t('research.mixer.adv.dimTag') }}</span>
+            <span class="mx-adv-base-pill" :title="t('research.mixer.adv.baseTitleAttr', { name: baseDisplayTitle })">
+              {{ isCustomSelected ? t('research.mixer.adv.editingPill', { name: baseDisplayTitle }) : t('research.mixer.adv.basePill', { name: baseDisplayTitle }) }}
             </span>
-            <span v-if="isDirty" class="mx-adv-dirty-tag">已微调</span>
+            <span v-if="isDirty" class="mx-adv-dirty-tag">{{ t('research.mixer.hc.modified') }}</span>
           </div>
           <div class="mx-adv-modal-head-actions">
             <button
               type="button"
               class="btn xs"
               :disabled="disabled || !canLoadClipSteady"
-              title="将当前已加载录音中间 40% 稳态帧的 14 维声门参数载入滑杆，便于只改单个参数做对照实验"
+              :title="t('research.mixer.adv.loadSteadyTitle')"
               @click="emit('load-clip-steady')"
             >
               <IconSvg name="waveform" :size="11" />
-              <span>载入原声稳态</span>
+              <span>{{ t('research.mixer.adv.loadSteady') }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               :disabled="disabled || !isDirty"
-              title="恢复到当前所选发声态或预设的默认参数值"
+              :title="t('research.mixer.adv.resetBaseTitle')"
               @click="emit('reset-to-base')"
             >
               <IconSvg name="refresh" :size="11" />
-              <span>恢复基底</span>
+              <span>{{ t('research.mixer.adv.resetBase') }}</span>
             </button>
             <button
               type="button"
               class="btn icon-only xs"
-              title="关闭弹窗 (Esc)"
-              aria-label="关闭高级声门参数调节弹窗"
+              :title="t('research.mixer.adv.closeTitle')"
+              :aria-label="t('research.mixer.adv.closeAria')"
               :disabled="saving"
               @click="closeModal"
             >
@@ -200,7 +201,7 @@ function startSaveAsCopy() {
 
         <div class="mx-adv-modal-body">
           <p class="mx-adv-tip">
-            调节滑杆会实时同步到当前调制配置（双击任意滑杆可恢复基底值）；关闭弹窗后点击「生成时变调制音频」即可按当前组合合成，也可直接命名保存为个人预设。
+            {{ t('research.mixer.adv.tip') }}
           </p>
 
           <div class="mx-adv-groups">
@@ -235,7 +236,7 @@ function startSaveAsCopy() {
 
           <!-- Optional extra phonation options (F0 coupling & voiceless gating) -->
           <div class="mx-adv-options">
-            <div class="mx-adv-opt-head">可选联动设置（随预设可选保存）</div>
+            <div class="mx-adv-opt-head">{{ t('research.mixer.adv.optHead') }}</div>
 
             <div class="mx-adv-options-grid">
               <div class="mx-adv-opt-block">
@@ -246,17 +247,17 @@ function startSaveAsCopy() {
                     :disabled="disabled"
                     @change="emit('update:f0OptionEnabled', ($event.target as HTMLInputElement).checked)"
                   />
-                  <span>指定基频联动目标（可选）</span>
+                  <span>{{ t('research.mixer.adv.f0Toggle') }}</span>
                 </label>
                 <div v-if="f0OptionEnabled" class="mx-adv-f0-row">
-                  <div class="seg control-seg xs" role="group" aria-label="基频联动方式">
+                  <div class="seg control-seg xs" role="group" :aria-label="t('research.mixer.adv.f0ModeAria')">
                     <button
                       type="button"
                       :class="{ active: f0OptionMode === 'semitones' }"
                       :disabled="disabled"
                       @click="emit('update:f0OptionMode', 'semitones')"
                     >
-                      相对半音 (st)
+                      {{ t('research.mixer.adv.f0Semitones') }}
                     </button>
                     <button
                       type="button"
@@ -264,7 +265,7 @@ function startSaveAsCopy() {
                       :disabled="disabled"
                       @click="emit('update:f0OptionMode', 'target_hz')"
                     >
-                      目标基频 (Hz)
+                      {{ t('research.mixer.adv.f0TargetHz') }}
                     </button>
                   </div>
                   <input
@@ -274,7 +275,7 @@ function startSaveAsCopy() {
                     min="-24"
                     max="24"
                     step="0.5"
-                    placeholder="如 -3.0 或 +8.0"
+                    :placeholder="t('research.mixer.adv.f0StPh')"
                     :value="f0ShiftSemitones"
                     :disabled="disabled"
                     @input="emit('update:f0ShiftSemitones', ($event.target as HTMLInputElement).value)"
@@ -286,7 +287,7 @@ function startSaveAsCopy() {
                     min="20"
                     max="1200"
                     step="1"
-                    placeholder="如 65 或 380"
+                    :placeholder="t('research.mixer.adv.f0HzPh')"
                     :value="f0TargetHz"
                     :disabled="disabled"
                     @input="emit('update:f0TargetHz', ($event.target as HTMLInputElement).value)"
@@ -302,17 +303,17 @@ function startSaveAsCopy() {
                     :disabled="disabled"
                     @change="emit('update:voicelessOptionEnabled', ($event.target as HTMLInputElement).checked)"
                   />
-                  <span>自定义软门控作用范围（可选）</span>
+                  <span>{{ t('research.mixer.adv.gateToggle') }}</span>
                 </label>
                 <div v-if="voicelessOptionEnabled" class="mx-adv-vless-row">
-                  <div class="seg control-seg xs" role="group" aria-label="软门控范围">
+                  <div class="seg control-seg xs" role="group" :aria-label="t('research.mixer.adv.gateAria')">
                     <button
                       type="button"
                       :class="{ active: !isVoicelessTarget }"
                       :disabled="disabled"
                       @click="emit('update:isVoicelessTarget', false)"
                     >
-                      仅作用于带声段
+                      {{ t('research.mixer.adv.gateVoiced') }}
                     </button>
                     <button
                       type="button"
@@ -320,7 +321,7 @@ function startSaveAsCopy() {
                       :disabled="disabled"
                       @click="emit('update:isVoicelessTarget', true)"
                     >
-                      含清音 / 全语音段（耳语/清化）
+                      {{ t('research.mixer.adv.gateAll') }}
                     </button>
                   </div>
                 </div>
@@ -337,7 +338,7 @@ function startSaveAsCopy() {
           >
             <div class="mx-adv-save-head">
               <label for="mx-adv-preset-name">
-                {{ isCustomSelected && !saveAsMode ? '修改当前自定义预设（可改名及更新参数）' : '将当前参数组合保存为自定义预设' }}
+                {{ isCustomSelected && !saveAsMode ? t('research.mixer.adv.saveUpdateLabel') : t('research.mixer.adv.saveNewLabel') }}
               </label>
               <button
                 v-if="isCustomSelected && !saveAsMode"
@@ -347,7 +348,7 @@ function startSaveAsCopy() {
                 @click="startSaveAsCopy"
               >
                 <IconSvg name="copy" :size="11" />
-                <span>另存为新预设</span>
+                <span>{{ t('research.mixer.adv.saveAsCopy') }}</span>
               </button>
               <button
                 v-else-if="isCustomSelected && saveAsMode"
@@ -356,7 +357,7 @@ function startSaveAsCopy() {
                 :disabled="disabled || saving"
                 @click="saveAsMode = false; presetNameInput = selectedPreset?.label ?? ''"
               >
-                <span>返回编辑原预设</span>
+                <span>{{ t('research.mixer.adv.backEdit') }}</span>
               </button>
             </div>
 
@@ -366,7 +367,7 @@ function startSaveAsCopy() {
                 v-model="presetNameInput"
                 class="inp"
                 maxlength="40"
-                :placeholder="isCustomSelected && !saveAsMode ? '输入新名称或保留原名' : '请给这组参数起个名字，如「糙声」'"
+                :placeholder="isCustomSelected && !saveAsMode ? t('research.mixer.adv.namePhEdit') : t('research.mixer.adv.namePhNew')"
                 :disabled="disabled || saving"
               />
               <button
@@ -378,10 +379,10 @@ function startSaveAsCopy() {
                 <span>
                   {{
                     saving
-                      ? '保存中…'
+                      ? t('research.mixer.adv.saving')
                       : isCustomSelected && !saveAsMode
-                        ? '保存修改'
-                        : '存为预设'
+                        ? t('research.mixer.adv.saveUpdateBtn')
+                        : t('research.mixer.adv.saveNewBtn')
                   }}
                 </span>
               </button>
@@ -391,7 +392,7 @@ function startSaveAsCopy() {
                 :disabled="saving"
                 @click="closeModal"
               >
-                <span>完成调节</span>
+                <span>{{ t('research.mixer.adv.doneBtn') }}</span>
               </button>
             </div>
             <p v-if="saveError" class="mx-adv-err" role="alert">{{ saveError }}</p>

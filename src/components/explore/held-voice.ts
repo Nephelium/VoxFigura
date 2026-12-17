@@ -1,4 +1,5 @@
 import { defaultM27Adapter, defaultVtlTransport } from '@vocalcut/model-adapters';
+import { t } from '@/i18n';
 import {
   tractRecordToArray19,
   type GlottisM27Params,
@@ -79,13 +80,13 @@ export async function renderHeldVoice(
     },
     { signal, timeoutMs },
   );
-  if (!previewRes.ok) throw new Error(previewRes.error.hint || 'Tract2Vox-Lite 未返回试听音频');
+  if (!previewRes.ok) throw new Error(previewRes.error.hint || t('explore.audio.holdNoAudio'));
   const data = previewRes.value;
   const bytes = Uint8Array.from(atob(data.wav_base64), (c) => c.charCodeAt(0));
   const voice = {
     buffer: await context.decodeAudioData(bytes.buffer),
     modelMs: data.model_ms ?? 0,
-    device: data.device ?? '本机',
+    device: data.device ?? t('explore.audio.deviceLocal'),
   };
   if (signal.aborted) throw signal.reason;
   memory.set(key, voice);
@@ -287,7 +288,7 @@ export class VtlLiveStreamPlayer {
       this.stopImmediate();
       return false;
     }
-    this.onStatus?.('VTL 2.4 实时连续发声');
+    this.onStatus?.(t('explore.audio.vtlLiveStream'));
     this.schedulePump();
     return true;
   }

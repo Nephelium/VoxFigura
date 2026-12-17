@@ -1,5 +1,8 @@
 # 第三方组件与素材声明（THIRD_PARTY）
 
+> **English:** Authoritative third-party software, acoustic engine, neural frontend, lexicon, and font license notices for **VoxFigura** (canonical table below in Simplified Chinese). See also [README.md](./README.md) · [README.zh-CN.md](./README.zh-CN.md) · [README.ja.md](./README.ja.md) · [DISCLOSURE.md](./DISCLOSURE.md).
+> **日本語:** **VoxFigura** が利用するサードパーティ製ソフトウェア・物理声道エンジン・前処理モデル・発音辞書・フォントのライセンスおよび帰属一覧です（正本は下記の簡体字中国語表）。関連文書：[README.ja.md](./README.ja.md) · [README.md](./README.md) · [README.zh-CN.md](./README.zh-CN.md) · [DISCLOSURE.md](./DISCLOSURE.md)。
+
 | 名称 | 版本 / 来源 | 许可协议 | 用途 | 备注 |
 | --- | --- | --- | --- | --- |
 | VocalTractLab 2.4 (`VocalTractLabApi.dll`, `VocalTractLabAnalysis.dll`, `geometry_p2.dll`, `*.speaker`) | `vocaltractlab.de` / PhoneticToolbox v3 | GPL-3.0-or-later | 声道几何求解、面积函数与 48 kHz 物理声学合成 | 核心物理引擎 |

@@ -3,6 +3,7 @@ import {
   type AnnotationControls, type Clip, type F0PinPoint, type F0PinSegment, type QtaTargetSpan, type Result,
 } from '@vocalcut/core';
 import { ARRANGED_PORTAMENTO_RULE } from './arranger-score';
+import { t } from '@/i18n';
 
 export const PORTAMENTO_RATE = { min: 18, max: 65, initial: 32 } as const;
 export const ARRANGER_PIN_PREFIX = 'arranger-f0-';
@@ -67,7 +68,7 @@ export function arrangementPitchTargets(notes: readonly PitchedNote[], reference
 }
 
 export function validArrangerF0(hz: number) {
-  return assertValidF0Hz('f0_hz', hz, '手绘基频须为有限正数 (> 0 Hz)');
+  return assertValidF0Hz('f0_hz', hz, t('studio.pitch.invalidF0'));
 }
 
 export function cropArrangerPitchPin(pin: F0PinSegment, startSmp: number, endSmp: number): F0PinSegment | undefined {
@@ -151,7 +152,7 @@ export function drawArrangerPitch(
     const valid = validArrangerF0(point.f0_hz);
     if (!valid.ok) return valid;
     if (!Number.isSafeInteger(point.t_smp) || point.t_smp < 0) {
-      return outOfRange('t_smp', point.t_smp, 0, Number.MAX_SAFE_INTEGER, 'smp', '手绘基频须落在 48 kHz 的整数采样点上');
+      return outOfRange('t_smp', point.t_smp, 0, Number.MAX_SAFE_INTEGER, 'smp', t('studio.pitch.invalidSample'));
     }
     bins.set(Math.floor(point.t_smp / PIN_STEP_SMP), point);
   }

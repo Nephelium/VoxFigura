@@ -8,6 +8,7 @@ import {
   type SandhiSyllableInput,
   type Syllable,
 } from '@vocalcut/core';
+import { t } from '@/i18n';
 import {
   EXTIPA_TIMED_PAUSE_MAX_MS,
   IPA_SPACE_PAUSE_MS,
@@ -190,7 +191,7 @@ export async function applyModelIpaPosesToClip(
     });
     if (!segments.length) return isCurrent();
     if (!['JD2', 'JD2-2D'].includes(options.speaker)) {
-      throw new Error('模型默认构型适用于 JD2。其他解剖请选择当前 IPA 构型。');
+      throw new Error(t('research.compiler.errJd2Only'));
     }
     const phones = new Map<string, { ipa: string; closure: boolean }>();
     const keys = segments.map((segment) => {
@@ -214,7 +215,7 @@ export async function applyModelIpaPosesToClip(
     return true;
   } catch (error) {
     if (!isCurrent()) return false;
-    const hint = error instanceof Error ? error.message : '无法读取模型默认构型';
+    const hint = error instanceof Error ? error.message : t('research.compiler.errReadModelPose');
     options.onFallback?.(hint);
     return true;
   }
@@ -689,7 +690,12 @@ function finalizeCompiledSpeechRows(params: {
       userEntry?.pressure?.length
         ? userEntry.pressure.map((p) => {
             if (!Number.isFinite(p.pressure_pa) || p.pressure_pa < PRESSURE_LIMIT_PA.min || p.pressure_pa > PRESSURE_LIMIT_PA.max) {
-              throw new Error(`词条「${row.word}」气压控制点 ${p.pressure_pa} Pa 超出允许范围 (${PRESSURE_LIMIT_PA.min}–${PRESSURE_LIMIT_PA.max} Pa)`);
+              throw new Error(t('research.compiler.errPressureOob', {
+                word: row.word,
+                pa: p.pressure_pa,
+                min: PRESSURE_LIMIT_PA.min,
+                max: PRESSURE_LIMIT_PA.max,
+              }));
             }
             return { u: p.u, pressure_pa: Math.round(p.pressure_pa) };
           })
@@ -814,8 +820,8 @@ function finalizeCompiledSpeechRows(params: {
   const fullNeuralBadge =
     appliedMixedProsodyRuns > 0 && voqsAnchors.length === 0 && neuralPitchCoveredRows >= speechRows.length
       ? uniqueSpeechLangs.size > 1
-        ? `Text2Prosody-Lite 多语韵律 · ${syllableOrder.length} 个音节`
-        : `Text2Prosody-Lite · ${syllableOrder.length} 个音节`
+        ? t('research.compiler.badgeMulti', { count: syllableOrder.length })
+        : t('research.compiler.badgeSingle', { count: syllableOrder.length })
       : '';
 
   return {

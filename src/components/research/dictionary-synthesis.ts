@@ -26,6 +26,7 @@ import {
   splitIpaSpanTokens,
 } from '@vocalcut/g2p';
 import { planDialect, tokenizeDialect, toneDigits, type DialectLexiconEntry, type SavedDialect } from '@/data/dialect-user-library';
+import { t } from '@/i18n';
 import {
   RECORDED_IPA_SET_ID,
   isUserModifiedIpaPose,
@@ -152,7 +153,7 @@ export function assertValidAuditionTiming(timing: AuditionTimingConfig): void {
     const val = timing[key];
     const bounds = AUDITION_TIMING_BOUNDS[key];
     if (!isInRange(val, bounds.min, bounds.max)) {
-      throw new Error(`试听参数 ${key}=${val} 超出允许范围 (${bounds.min}–${bounds.max} ${bounds.unit})`);
+      throw new Error(t('research.dict.synth.errParamRange', { key, val, min: bounds.min, max: bounds.max, unit: bounds.unit }));
     }
   }
 }
@@ -566,10 +567,10 @@ function validateSavedPressurePoints(points: readonly SavedPressurePoint[] | und
   if (!points?.length) return DEFAULT_PRESSURE_ENVELOPE.map((p) => ({ ...p }));
   return points.map((p) => {
     if (!Number.isFinite(p.u) || p.u < 0 || p.u > 1) {
-      throw new Error(`词条气压控制点时间位置 u=${p.u} 超出允许范围 (0–1)`);
+      throw new Error(t('research.dict.synth.errPressureU', { u: p.u }));
     }
     if (!Number.isFinite(p.pressure_pa) || p.pressure_pa < PRESSURE_LIMIT_PA.min || p.pressure_pa > PRESSURE_LIMIT_PA.max) {
-      throw new Error(`词条气压控制点 ${p.pressure_pa} Pa 超出允许范围 (${PRESSURE_LIMIT_PA.min}–${PRESSURE_LIMIT_PA.max} Pa)`);
+      throw new Error(t('research.dict.synth.errPressureVal', { pa: p.pressure_pa, min: PRESSURE_LIMIT_PA.min, max: PRESSURE_LIMIT_PA.max }));
     }
     return { u: p.u, pressure_pa: Math.round(p.pressure_pa) };
   });
@@ -761,7 +762,7 @@ export function buildFragmentFromSavedProsody(
     totalSmp: cursor,
     f0Pins,
     voqsAnchors: dedupePhonationResetAnchors(voqsAnchors),
-    badge: `已还原词条试听状态 · ${syllableOrder.length} 个音节`,
+    badge: t('research.dict.synth.restoredBadge', { count: syllableOrder.length }),
   };
 }
 
@@ -1039,7 +1040,7 @@ function appendDialectRowsToFragment(
       if (pts.length >= 2) f0Pins.push({ id: `${sylId}_f0`, points: pts });
     } else if (toneLevels === row.levels && row.f0?.length) {
       if (row.f0.some((p) => !isValidF0Hz(p.hz) || p.u < 0 || p.u > 1)) {
-        throw new Error(`「${row.word}」的调类曲线包含无效基频`);
+        throw new Error(t('research.dict.synth.errInvalidToneF0', { word: row.word }));
       }
       if (row.f0.length >= 2) {
         f0Pins.push({
@@ -1059,7 +1060,7 @@ function appendDialectRowsToFragment(
     const pressure = userEntry?.pressure?.length
       ? userEntry.pressure.map((p) => {
           if (!Number.isFinite(p.pressure_pa) || p.pressure_pa < PRESSURE_LIMIT_PA.min || p.pressure_pa > PRESSURE_LIMIT_PA.max) {
-            throw new Error(`词条气压控制点 ${p.pressure_pa} Pa 超出允许范围 (${PRESSURE_LIMIT_PA.min}–${PRESSURE_LIMIT_PA.max} Pa)`);
+            throw new Error(t('research.dict.synth.errPressureVal', { pa: p.pressure_pa, min: PRESSURE_LIMIT_PA.min, max: PRESSURE_LIMIT_PA.max }));
           }
           return { u: p.u, pressure_pa: Math.round(p.pressure_pa) };
         })
@@ -1127,7 +1128,7 @@ function appendDialectRowsToFragment(
     totalSmp: cursor,
     f0Pins,
     voqsAnchors: mergedVoqsAnchors,
-    badge: `${profile.name} · ${syllableOrder.length} 个音节`,
+    badge: t('research.dict.synth.profileBadge', { name: profile.name, count: syllableOrder.length }),
   };
 }
 
@@ -1152,7 +1153,7 @@ export function compileDialectTextFragment(
   const mode = options.mode ?? 'flow';
   const idPrefix = options.idPrefix ?? 'dialect';
   const text = rawText.trim();
-  if (!text) throw new Error('请输入需要编译的方言文本');
+  if (!text) throw new Error(t('research.dict.synth.errEmptyText'));
 
   const voqsParsed = parseVoqsScopedText(text);
   const allRows: Array<{
@@ -1266,7 +1267,7 @@ export function compileDialectTextFragment(
     }
   }
 
-  if (!allRows.length) throw new Error(`「${text}」未在 ${profile.name} 中找到可合成词条`);
+  if (!allRows.length) throw new Error(t('research.dict.synth.errNotFound', { text, name: profile.name }));
 
   return appendDialectRowsToFragment(profile, allRows, {
     mode,
@@ -1331,7 +1332,7 @@ export async function buildDictionaryEntryCompiledData(params: {
         ...item,
         pause: citationGapMs,
       }));
-      if (!cited.length) throw new Error('词条 IPA 为空，无法试听');
+      if (!cited.length) throw new Error(t('research.dict.synth.errEmptyIpa'));
       return appendDialectRowsToFragment(dialectProfile, cited, {
         mode: 'syllable',
         speaker,
@@ -1394,7 +1395,7 @@ export async function buildDictionaryEntryCompiledData(params: {
       ...item,
       pause: 0,
     }));
-    if (!cited.length) throw new Error('词条 IPA 为空，无法试听');
+    if (!cited.length) throw new Error(t('research.dict.synth.errEmptyIpa'));
     return appendDialectRowsToFragment(dialectProfile, cited, {
       mode: 'flow',
       speaker,
@@ -1417,7 +1418,7 @@ export async function buildDictionaryEntryCompiledData(params: {
     lang === 'en' || (rawSpaceUnits.length === 1 && Boolean(entry?.ipaPhones?.length))
       ? rawSpaceUnits
       : splitCompilationIpaUnits(rawIpaForUnits);
-  if (!units.length) throw new Error('词条 IPA 为空，无法试听');
+  if (!units.length) throw new Error(t('research.dict.synth.errEmptyIpa'));
   const chars = [...row.word.trim()];
 
   const parsedUnits = units.map((unit, idx) => {
@@ -1675,7 +1676,7 @@ export async function buildDictionaryEntryCompiledData(params: {
     totalSmp: cursor,
     f0Pins,
     voqsAnchors,
-    badge: `${row.word} · ${syllableOrder.length} 个音节`,
+    badge: t('research.dict.synth.profileBadge', { name: row.word, count: syllableOrder.length }),
   };
 }
 

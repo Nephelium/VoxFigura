@@ -49,6 +49,7 @@ import {
   sampleExploreCaseFrames,
 } from './explore-case-media';
 import * as session from '../session';
+import { currentLocale, t } from '@/i18n';
 
 export type CardPlaybackSourceId =
   | 'auto'
@@ -163,7 +164,7 @@ export function row27ToTractAndGlottis(
       code: 'validation_error',
       field: 'm27_row',
       value: row.length,
-      hint: `M27 控制行维度不足（至少需要 19 维，实际 ${row.length}）`,
+      hint: t('card.playback.m27DimHint', { actual: row.length }),
     });
   }
   const f0Res = assertValidF0Hz('m27.f0_hz', row[17]);
@@ -195,7 +196,7 @@ export function computeShiftedPresetF0(baseF0Hz: number, f0ShiftSemitones: numbe
   return assertValidF0Hz(
     'preset.shifted_f0_hz',
     shifted,
-    `预设移调后基频 ${Number.isFinite(shifted) ? shifted.toFixed(1) : shifted} Hz 须为正有限值 (> 0 Hz)`,
+    t('card.playback.shiftedF0Hint', { hz: Number.isFinite(shifted) ? shifted.toFixed(1) : String(shifted) }),
   );
 }
 
@@ -330,7 +331,7 @@ export function listAvailablePlaybackSources(store: WorkbenchStore): CardPlaybac
   return [
     {
       id: 'explore',
-      label: isCompare ? '探索 · 双音同步原音对比' : '探索 · 当前单音发声',
+      label: isCompare ? t('card.playback.exploreCompare') : t('card.playback.exploreSingle'),
       hasAudio: true,
       naturalDuration_s: exploreNatDur,
       fixedTimeline: exploreUseCaseMedia,
@@ -340,61 +341,70 @@ export function listAvailablePlaybackSources(store: WorkbenchStore): CardPlaybac
     },
     {
       id: 'synthesis',
-      label: '语音合成 · 多轨标注回放',
+      label: t('card.playback.synthesis'),
       hasAudio: Boolean(syn?.audioBuffer || (clip && clip.syllable_order.length > 0)),
       naturalDuration_s: synDur > 0.15 ? Number(synDur.toFixed(2)) : 2.4,
       fixedTimeline: synDur > 0.15,
       summary: syn?.audioBuffer
-        ? `已合成音频 ${syn.audioBuffer.duration.toFixed(2)}s`
+        ? t('card.playback.synthesisReady', { sec: syn.audioBuffer.duration.toFixed(2) })
         : clip?.syllable_order.length
-          ? `工程含 ${clip.syllable_order.length} 个音节（导出可自动合成）`
-          : '待输入合成词句',
+          ? t('card.playback.synthesisSyllables', { count: clip.syllable_order.length })
+          : t('card.playback.synthesisEmpty'),
     },
     {
       id: 'reconstruct',
-      label: '声道动态重建 · 反演回放',
+      label: t('card.playback.reconstruct'),
       hasAudio: reconHasAudio,
       naturalDuration_s: reconDur > 0.15 ? Number(reconDur.toFixed(2)) : 2.5,
       fixedTimeline: reconDur > 0.15,
       summary: m27Session.rows.value.length
-        ? `${m27Session.sourceName.value || '反演片段'} · ${m27Session.rows.value.length} 帧 (50Hz)`
-        : '暂无已反演录音',
+        ? t('card.playback.reconstructReady', {
+            name: m27Session.sourceName.value || t('card.playback.reconstructFallback'),
+            frames: m27Session.rows.value.length,
+          })
+        : t('card.playback.reconstructEmpty'),
     },
     {
       id: 'mixer',
-      label: '发声调音台 · 调制成品回放',
+      label: t('card.playback.mixer'),
       hasAudio: Boolean(mix?.outputBlob),
       naturalDuration_s: mixDur > 0.15 ? Number(mixDur.toFixed(2)) : 2.5,
       fixedTimeline: mixDur > 0.15,
-      summary: mix?.outputBlob ? `${mix.presetLabel} · 已生成成品` : '当前显示调制包络预览',
+      summary: mix?.outputBlob
+        ? t('card.playback.mixerReady', { preset: mix.presetLabel })
+        : t('card.playback.mixerEmpty'),
     },
     {
       id: 'continuum',
-      label: '声道连续统 · 刺激序列演播',
+      label: t('card.playback.continuum'),
       hasAudio: Boolean(cont?.sequenceAudio) || Boolean(cont?.cells.length),
       naturalDuration_s: Number(contDur.toFixed(2)),
       fixedTimeline: Boolean(cont?.sequenceAudio),
-      summary: cont ? `${cont.labelA} → ${cont.labelB} (${cont.cells.length} 格)` : '预设连续统步进',
+      summary: cont
+        ? t('card.playback.continuumReady', { a: cont.labelA, b: cont.labelB, count: cont.cells.length })
+        : t('card.playback.continuumEmpty'),
     },
     {
       id: 'arranger',
-      label: '编曲 · 简谱唱段演播',
+      label: t('card.playback.arranger'),
       hasAudio: Boolean(arr?.audioBuffer),
       naturalDuration_s: arrDur > 0.15 ? Number(arrDur.toFixed(2)) : 3.0,
       fixedTimeline: arrDur > 0.15,
       summary: arr?.audioBuffer
-        ? `${arr.partName} · 已渲染唱段 ${arr.audioBuffer.duration.toFixed(2)}s`
+        ? t('card.playback.arrangerReady', { part: arr.partName, sec: arr.audioBuffer.duration.toFixed(2) })
         : arr?.notes.length
-          ? `${arr.notes.length} 个音符 · ${arr.bpm} BPM`
-          : '暂无已渲染唱段',
+          ? t('card.playback.arrangerNotes', { notes: arr.notes.length, bpm: arr.bpm })
+          : t('card.playback.arrangerEmpty'),
     },
     {
       id: 'ipa',
-      label: '国际音标 Plus · 音标示范',
+      label: t('card.playback.ipa'),
       hasAudio: Boolean(ipa?.recordingBlob || ipa?.symbol),
       naturalDuration_s: ipaDur > 0.15 ? Number(ipaDur.toFixed(2)) : 1.6,
       fixedTimeline: Boolean(ipa?.recordingDuration_s && ipa.recordingDuration_s > 0.15),
-      summary: ipa ? `[${ipa.symbol}] ${ipa.nameZh}` : '音标示范发声',
+      summary: ipa
+        ? `[${ipa.symbol}] ${currentLocale.value === 'zh-CN' ? ipa.nameZh : (ipa.nameEn || ipa.nameZh)}`
+        : t('card.playback.ipaEmpty'),
     },
   ];
 }
@@ -933,7 +943,7 @@ export function evaluateDynamicCardState(opts: {
     const mix = panelSnapshots.mixer.value;
     const totalSec = mix?.outputDuration_s || mix?.inputDuration_s || safeDur;
     clipProgress01 = Math.max(0, Math.min(1, absTime_s / Math.max(0.05, totalSec)));
-    utteranceIpa = mix?.presetLabel ?? '气声调制';
+    utteranceIpa = mix?.presetLabel ?? t('card.playback.mixerFallbackIpa');
     if (!mix || mix.mode !== 'dual') {
       const presetId = mix?.presetId ?? 'breathy';
       const targetPreset = VOQS_BUILTIN_PRESET_DEFAULTS[presetId] ?? VOQS_BUILTIN_PRESET_DEFAULTS.breathy;

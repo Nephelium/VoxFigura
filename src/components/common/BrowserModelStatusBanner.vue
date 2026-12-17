@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import IconSvg from './IconSvg.vue';
 import { browserModelStatusSummary, isBrowserModelBusy } from '@/data/browser-model-activity';
 import { resolveAlternateWebMirror } from '@/data/web-mirrors';
+import { t } from '@/i18n';
 
 const isStaticWebHost = __APP_STATIC_WEB__;
 const alternateMirror = computed(() => resolveAlternateWebMirror());
@@ -22,7 +23,7 @@ const alternateMirror = computed(() => resolveAlternateWebMirror());
           <div class="bm-banner-titles">
             <strong>{{ browserModelStatusSummary.title }}</strong>
             <small class="muted">
-              完成后将自动执行「{{ browserModelStatusSummary.actionLabel }}」
+              {{ t('browserModel.autoRunAfter', { action: browserModelStatusSummary.actionLabel }) }}
             </small>
           </div>
           <span v-if="browserModelStatusSummary.pct !== null" class="mono bm-pct">

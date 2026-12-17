@@ -1,6 +1,8 @@
 // Inherited and adapted from PhoneticToolbox_v3/frontend/src/design/themes.ts
 // 29 curated Codex-derived palettes + 1 custom derived palette with WCAG contrast enforcement.
 
+import { t, te } from '@/i18n';
+
 export type ColorMode = 'light' | 'dark';
 export type ThemeMode = ColorMode | 'system';
 export type Seed = readonly [background: string, foreground: string, accent: string];
@@ -17,14 +19,14 @@ export const DEFAULT_PALETTE = 'codex';
 // Built-in surface original palettes: airy whisper-tinted whites in light mode,
 // deep obsidian-tinted blacks in dark mode, each retaining its signature accent hue.
 const surfacePalettes: Readonly<Record<string, Omit<Palette, 'id'>>> = {
-  neumorphism: { name: '轻新拟态原始', light: ['#f6f9fc', '#385063', '#236499'], dark: ['#0d131a', '#e4eef6', '#92ccf5'] },
-  clay: { name: '轻黏土原始', light: ['#faf7fc', '#553c6b', '#70499b'], dark: ['#130e17', '#f5eaf7', '#d3a7ef'] },
-  glass: { name: '液态磨砂原始', light: ['#f5fcfb', '#1b505b', '#006665'], dark: ['#0b1417', '#dcf5f0', '#89e2cb'] },
-  minimal: { name: '极简仪器原始', light: ['#fbfcfd', '#262d34', '#3b4a59'], dark: ['#08090b', '#e6e9ed', '#93a0ad'] },
-  material: { name: 'Material 原始', light: ['#f9f8fe', '#3a3670', '#116969'], dark: ['#0f0f19', '#eae6fa', '#83d4ce'] },
-  swiss: { name: '瑞士网格原始', light: ['#fdfbf7', '#2c221d', '#ad1928'], dark: ['#120e0d', '#f7ece0', '#ff858b'] },
-  bauhaus: { name: '包豪斯原始', light: ['#fcfaf2', '#3b2c16', '#1341aa'], dark: ['#12100c', '#faf1d6', '#86aaff'] },
-  brutal: { name: '轻新粗野原始', light: ['#f5f8ff', '#1f2d49', '#164eaf'], dark: ['#0b101b', '#eef3ff', '#85b4ff'] },
+  neumorphism: { get name() { return t('palette.surface.neumorphism'); }, light: ['#f6f9fc', '#385063', '#236499'], dark: ['#0d131a', '#e4eef6', '#92ccf5'] },
+  clay: { get name() { return t('palette.surface.clay'); }, light: ['#faf7fc', '#553c6b', '#70499b'], dark: ['#130e17', '#f5eaf7', '#d3a7ef'] },
+  glass: { get name() { return t('palette.surface.glass'); }, light: ['#f5fcfb', '#1b505b', '#006665'], dark: ['#0b1417', '#dcf5f0', '#89e2cb'] },
+  minimal: { get name() { return t('palette.surface.minimal'); }, light: ['#fbfcfd', '#262d34', '#3b4a59'], dark: ['#08090b', '#e6e9ed', '#93a0ad'] },
+  material: { get name() { return t('palette.surface.material'); }, light: ['#f9f8fe', '#3a3670', '#116969'], dark: ['#0f0f19', '#eae6fa', '#83d4ce'] },
+  swiss: { get name() { return t('palette.surface.swiss'); }, light: ['#fdfbf7', '#2c221d', '#ad1928'], dark: ['#120e0d', '#f7ece0', '#ff858b'] },
+  bauhaus: { get name() { return t('palette.surface.bauhaus'); }, light: ['#fcfaf2', '#3b2c16', '#1341aa'], dark: ['#12100c', '#faf1d6', '#86aaff'] },
+  brutal: { get name() { return t('palette.surface.brutal'); }, light: ['#f5f8ff', '#1f2d49', '#164eaf'], dark: ['#0b101b', '#eef3ff', '#85b4ff'] },
 };
 const SURFACE_PALETTE_PREFIX = 'surface-';
 
@@ -118,7 +120,7 @@ export function customPalette(color: string): Palette {
   const hex = normalizeHex(color) ?? '#0969da';
   return {
     id: 'custom',
-    name: 'Custom 自定义',
+    get name() { return t('palette.custom'); },
     light: [mix(hex, '#ffffff', 0.94), mix(hex, '#000000', 0.82), hex],
     dark: [mix(hex, '#000000', 0.86), mix(hex, '#ffffff', 0.86), mix(hex, '#ffffff', 0.4)],
   };
@@ -206,7 +208,9 @@ export const PALETTE_LABELS_ZH: Readonly<Record<string, string>> = {
 
 export function paletteDisplayName(id: string): string {
   const norm = normalizePalette(id);
-  return PALETTE_LABELS_ZH[norm] ?? paletteDefinition(norm)?.name ?? norm;
+  const key = `palette.${norm}`;
+  if (te(key)) return t(key);
+  return paletteDefinition(norm)?.name ?? PALETTE_LABELS_ZH[norm] ?? norm;
 }
 
 export function paletteShortName(id: string): string {
@@ -287,11 +291,11 @@ export interface BackdropColorScheme {
 }
 
 export const BACKDROP_COLOR_PRESETS: BackdropColorScheme[] = [
-  { id: 'theme', label: '随主题', colors: null },
-  { id: 'prism', label: '光谱青', colors: ['#0077ff', '#00c2a8', '#7b61ff'] },
-  { id: 'sunset', label: '琥珀紫', colors: ['#f59e0b', '#ec4899', '#6366f1'] },
-  { id: 'auroraMint', label: '薄荷靛', colors: ['#10b981', '#06b6d4', '#4f46e5'] },
-  { id: 'cyber', label: '赛博霓虹', colors: ['#0ea5e9', '#a855f7', '#f43f5e'] },
+  { id: 'theme', get label() { return t('backdrop.colorPreset.theme'); }, colors: null },
+  { id: 'prism', get label() { return t('backdrop.colorPreset.prism'); }, colors: ['#0077ff', '#00c2a8', '#7b61ff'] },
+  { id: 'sunset', get label() { return t('backdrop.colorPreset.sunset'); }, colors: ['#f59e0b', '#ec4899', '#6366f1'] },
+  { id: 'auroraMint', get label() { return t('backdrop.colorPreset.auroraMint'); }, colors: ['#10b981', '#06b6d4', '#4f46e5'] },
+  { id: 'cyber', get label() { return t('backdrop.colorPreset.cyber'); }, colors: ['#0ea5e9', '#a855f7', '#f43f5e'] },
 ];
 
 export function waveformColorCss(mode: WaveformColorMode, customHex: string): string {

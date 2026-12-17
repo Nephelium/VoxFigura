@@ -13,6 +13,7 @@ import {
   type VoqsTake,
 } from '@/data/voqs-library';
 import type { useWorkbenchStore } from '@/stores/workbench';
+import { t } from '@/i18n';
 
 const DEGREE_BLEND_MAP: Record<1 | 2 | 3, number> = {
   1: 0.35,
@@ -72,7 +73,7 @@ export function writeRecordedVoqs(
   });
   const result = store.executeCommand({
     type: 'phonation.set_anchors',
-    label: `写入 VoQS ${profile.symbol} · ${profile.label}`,
+    label: t('research.voqs.cmd.write', { symbol: profile.symbol, label: profile.label }),
     payload: {
       anchors: [
         ...store.phonationAnchors.value.filter((a) => a.id !== anchor.id && a.t_smp !== anchor.t_smp),
@@ -81,12 +82,12 @@ export function writeRecordedVoqs(
     },
   });
   if (!result.ok) {
-    store.pushToast(result.error?.hint ?? 'VoQS 实录锚点写入失败', 'warning');
+    store.pushToast(result.error?.hint ?? t('research.voqs.err.writeFailed'), 'warning');
     return;
   }
   store.selectedPhonationAnchorId.value = anchor.id;
   if (anchor.glottis) store.currentGlottisParams.value = { ...anchor.glottis };
-  store.pushToast(`已写入 VoQS ${profile.symbol} · ${profile.label}`, 'success');
+  store.pushToast(t('research.voqs.toast.written', { symbol: profile.symbol, label: profile.label }), 'success');
   return anchor;
 }
 
@@ -155,7 +156,7 @@ export function writeRecordedVoqsSpan(
   const targetDesc = options?.targetLabel ?? `${(s0 / 48000).toFixed(2)}–${(s1 / 48000).toFixed(2)}s`;
   const result = store.executeCommand({
     type: 'phonation.set_anchors',
-    label: `赋予 ${targetDesc} VoQS ${profile.symbol} · ${profile.label}`,
+    label: t('research.voqs.cmd.writeSpan', { target: targetDesc, symbol: profile.symbol, label: profile.label }),
     payload: {
       anchors: nextAnchors,
       editSpan: {
@@ -168,12 +169,12 @@ export function writeRecordedVoqsSpan(
     },
   });
   if (!result.ok) {
-    store.pushToast(result.error?.hint ?? '区间 VoQS 锚点写入失败', 'warning');
+    store.pushToast(result.error?.hint ?? t('research.voqs.err.spanFailed'), 'warning');
     return undefined;
   }
   store.selectedPhonationAnchorId.value = startAnchor.id;
   if (startAnchor.glottis) store.currentGlottisParams.value = { ...startAnchor.glottis };
-  store.pushToast(`已为 ${targetDesc} 配对写入 ${profile.symbol}（末尾自动还原）`, 'success', 2600);
+  store.pushToast(t('research.voqs.toast.spanWritten', { target: targetDesc, symbol: profile.symbol }), 'success', 2600);
   return startAnchor;
 }
 
@@ -194,7 +195,7 @@ export function moveRecordedVoqsAnchor(
   ];
   const res = store.executeCommand({
     type: 'phonation.set_anchors',
-    label: `移动发声态锚点 ${voqsAnchorLabel(updated)} 至 ${(clampedSmp / 48000).toFixed(3)}s`,
+    label: t('research.voqs.cmd.moveAnchor', { label: voqsAnchorLabel(updated), sec: (clampedSmp / 48000).toFixed(3) }),
     payload: { anchors },
   });
   return res.ok;

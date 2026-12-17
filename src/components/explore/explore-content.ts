@@ -1,4 +1,5 @@
 import { stripExtIpaPauses } from '@vocalcut/g2p';
+import { t } from '@/i18n';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
 import { parseVoqsScopedText } from '@/data/voqs-parser';
 import { findMathSpans, makePendingMathElement, preserveHtmlEquations } from './explore-math';
@@ -261,7 +262,7 @@ export function sanitizeExploreHtml(
   for (const el of [...template.content.querySelectorAll('*')]) {
     if (el.tagName === 'IMG') {
       const alt = el.getAttribute('alt')?.trim();
-      el.replaceWith(alt ? `[图：${alt}]` : '');
+      el.replaceWith(alt ? t('explore.content.imgAlt', { alt }) : '');
       continue;
     }
     if (!ALLOWED_TAGS.has(el.tagName)) {
@@ -351,7 +352,7 @@ export function sanitizeExploreHtml(
         btn.type = 'button';
         btn.className = 'ex-ipa-mark';
         btn.dataset.ipa = span.ipa;
-        btn.title = `${span.inferred ? '读音标注 · ' : ''}试听 [${span.ipa}]`;
+        btn.title = `${span.inferred ? t('explore.content.inferredPrefix') : ''}${t('explore.content.auditionTitle', { ipa: span.ipa })}`;
         if (span.inferred) btn.dataset.inferred = 'true';
         btn.textContent = span.text;
         replacement = btn;
@@ -451,7 +452,7 @@ export function renderReaderMarks(
           btn.className = 'ex-ipa-mark is-custom';
           btn.dataset.ipa = mark.ipa;
           btn.dataset.markId = mark.id;
-          btn.title = `手动标注 · 试听 [${mark.ipa}]`;
+          btn.title = t('explore.content.customMarkTitle', { ipa: mark.ipa });
           btn.textContent = mark.text;
           range.deleteContents();
           range.insertNode(btn);
@@ -474,13 +475,13 @@ export function renderReaderMarks(
       if (comparing) {
         if (isA && isB) {
           btn.dataset.slot = 'AB';
-          btn.title = `当前音 A / B · 试听 [${ipa}]`;
+          btn.title = t('explore.content.slotABTitle', { ipa });
         } else if (isA) {
           btn.dataset.slot = 'A';
-          btn.title = `当前音 A · 试听 [${ipa}]`;
+          btn.title = t('explore.content.slotATitle', { ipa });
         } else if (isB) {
           btn.dataset.slot = 'B';
-          btn.title = `当前音 B · 试听 [${ipa}]`;
+          btn.title = t('explore.content.slotBTitle', { ipa });
         }
       } else if (isA) {
         btn.dataset.active = 'true';
@@ -509,7 +510,7 @@ export function renderReaderMarks(
           const emptyNote = document.createElement('p');
           emptyNote.className = 'muted';
           emptyNote.dataset.searchEmpty = 'true';
-          emptyNote.textContent = `文内未筛选到包含「${searchQuery}」的内容。`;
+          emptyNote.textContent = t('explore.content.inDocSearchEmpty', { query: searchQuery });
           root.append(emptyNote);
         }
       } else {
@@ -532,7 +533,7 @@ export function buildSingleCellIpaHtml(rawText: string, forceBareIpaColumn: bool
     btn.type = 'button';
     btn.className = 'ex-ipa-mark is-column-ipa';
     btn.dataset.ipa = clean;
-    btn.title = `音标列 · 试听 [${clean}]`;
+    btn.title = t('explore.content.ipaColTitle', { ipa: clean });
     btn.textContent = trimmed;
     return btn.outerHTML;
   }

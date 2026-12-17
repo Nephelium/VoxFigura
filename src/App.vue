@@ -4,11 +4,13 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { backdropArtworkUrl, computeDesktopViewportSize, getSkin, listBackdrops } from '@/styles/skin-registry';
 import { paletteShortName } from '@/styles/themes';
 import { sampleArtworkImage, toolbarArtworkTokens, type ArtworkImageColors } from '@/styles/artwork-hue';
-import { APP_REPO_SLUG, APP_REPO_URL, APP_WINDOW_TITLE } from '@/data/app-branding';
+import { APP_REPO_SLUG, APP_REPO_URL } from '@/data/app-branding';
+import { currentLocale, t } from '@/i18n';
+import { interfaceFontStack, normalizeInterfaceFonts } from '@/styles/interface-fonts';
 import { resolveAlternateWebMirror } from '@/data/web-mirrors';
 import { describeEngineStatus } from '@/data/engine-status';
 import { activeWorkspaceBackground, activeWorkspaceIcon, loadWorkspaceImages, workspaceIconUrl } from '@/data/workspace-images';
-import { isDesktopWindow, openExternalUrl, setDesktopWindowIcon } from '@/utils/desktop-window';
+import { isDesktopWindow, openExternalUrl, setDesktopWindowIcon, setDesktopWindowTitle } from '@/utils/desktop-window';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { initializeSpeakerReferences } from '@/data/synthesis-speaker';
 import TechBackdrop from '@/components/common/TechBackdrop.vue';
@@ -60,13 +62,13 @@ bindModalFallbackState(
 );
 
 const GuideView = defineResilientAsyncComponent(() => import('@/views/GuideView.vue'), {
-  label: '使用说明',
+  label: t('app.asyncGuideLabel'),
 });
 const ModelReportView = defineResilientAsyncComponent(() => import('@/views/ModelReportView.vue'), {
-  label: '模型报告',
+  label: t('app.asyncModelReportLabel'),
 });
 const ModuleGuideModal = defineResilientAsyncComponent(() => import('@/components/guide/ModuleGuideModal.vue'), {
-  label: '模块使用说明',
+  label: t('app.asyncModuleGuideLabel'),
   modal: true,
   isVisible: () => Boolean(store.activeModuleGuide.value),
   onClose: () => store.closeModuleGuide(),
@@ -133,7 +135,7 @@ async function openGitHubRepository(event: MouseEvent): Promise<void> {
   if (event.defaultPrevented || !isDesktopWindow()) return;
   event.preventDefault();
   if (!(await openExternalUrl(APP_REPO_URL))) {
-    store.pushToast('无法打开 GitHub，可右键复制仓库链接。', 'warning');
+    store.pushToast(t('app.openGithubFailed'), 'warning');
   }
 }
 
@@ -147,7 +149,7 @@ function handleExternalLink(event: MouseEvent): void {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
     event.preventDefault();
     void openExternalUrl(parsed.href).then((opened) => {
-      if (!opened) store.pushToast('无法打开外部链接，可右键复制网址。', 'warning');
+      if (!opened) store.pushToast(t('app.openExternalFailed'), 'warning');
     });
   } catch {
     // ignore invalid hrefs
@@ -157,7 +159,7 @@ function handleExternalLink(event: MouseEvent): void {
 const skinLabel = computed(() => getSkin(store.surfaceStyle.value)?.shortName ?? store.surfaceStyle.value);
 const paletteLabel = computed(() => paletteShortName(store.paletteId.value));
 const backdropLabel = computed(
-  () => activeWorkspaceBackground.value ? '自定义背景' : listBackdrops().find((b) => b.id === store.backdropId.value)?.label ?? store.backdropId.value,
+  () => activeWorkspaceBackground.value ? t('app.customBackdrop') : listBackdrops().find((b) => b.id === store.backdropId.value)?.label ?? store.backdropId.value,
 );
 const isOverlayDock = computed(() => store.aiDrawerDockMode.value === 'overlay');
 
@@ -347,22 +349,48 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
 const bootReadyTasks = ref<Promise<unknown>>();
 
 function onDownloadRequested(event: Event) {
-  store.pushToast('已请求下载 · ' + (event as CustomEvent<string>).detail, 'info', 2500);
+  store.pushToast(t('app.downloadRequested', { label: (event as CustomEvent<string>).detail }), 'info', 2500);
 }
 
 function onStaleChunkDetected() {
-  store.pushToast('检测到网页已发布新版本，如遇页面或功能无法加载请刷新页面。', 'warning', 6000);
+  store.pushToast(t('app.staleChunkDetected'), 'warning', 6000);
 }
+
+const isPortableDesktop = typeof __APP_PORTABLE__ !== 'undefined' && Boolean(__APP_PORTABLE__);
+let initialLocaleSynced = false;
+
+watch(
+  currentLocale,
+  (loc) => {
+    const winTitle = t('app.windowTitle');
+    if (typeof document !== 'undefined') {
+      document.title = winTitle;
+      document.documentElement.style.setProperty(
+        '--font-ui',
+        interfaceFontStack(normalizeInterfaceFonts(store.interfaceFonts.value), loc),
+      );
+    }
+    void setDesktopWindowTitle(winTitle);
+    if (isPortableDesktop && typeof fetch === 'function' && initialLocaleSynced) {
+      void fetch('/api/portable/locale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locale: loc }),
+      }).catch(() => {});
+    }
+    initialLocaleSynced = true;
+  },
+  { immediate: true },
+);
 
 onMounted(() => {
   document.addEventListener('click', handleDownloadLink, true);
   document.addEventListener('click', handleExternalLink, true);
   window.addEventListener('vocalcut:download-requested', onDownloadRequested);
   window.addEventListener('vocalcut:stale-chunk', onStaleChunkDetected);
-  document.title = APP_WINDOW_TITLE;
   const imagesReady = loadWorkspaceImages().catch(() => {});
   const speakerReady = initializeSpeakerReferences().catch(() => {
-    store.pushToast('无法恢复本机声纹，已使用默认声纹', 'warning');
+    store.pushToast(t('app.speakerRestoreFailed'), 'warning');
   });
   window.addEventListener('keydown', onGlobalKeyDown);
   const engineReady = store.probeEngine().catch(() => {});
@@ -499,7 +527,7 @@ watch(
           v-if="store.navPlacement.value === 'left'"
           class="actbar"
           data-tour="nav-rail"
-          aria-label="工作台导航"
+          :aria-label="t('nav.ariaLabel')"
         >
           <div class="actbar-nav">
             <button
@@ -526,8 +554,8 @@ watch(
               :href="APP_REPO_URL"
               target="_blank"
               rel="noopener noreferrer"
-              :title="`GitHub 仓库 · ${APP_REPO_URL}`"
-              :aria-label="`GitHub 开源仓库 ${APP_REPO_SLUG}`"
+              :title="t('app.githubRepoShortTitle', { url: APP_REPO_URL })"
+              :aria-label="t('app.githubRepoAria', { slug: APP_REPO_SLUG })"
               @click="openGitHubRepository"
             >
               <NavArtwork item="github" toolbar theme-tint />
@@ -536,8 +564,8 @@ watch(
             <button
               type="button"
               class="act-dock-toggle"
-              title="将导航按钮移至顶部"
-              aria-label="将导航按钮移至顶部"
+              :title="t('nav.dockTop')"
+              :aria-label="t('nav.dockTop')"
               @click="store.setLayoutPrefs({ navPlacement: 'top' })"
             >
               <NavArtwork item="dock-toggle" toolbar />
@@ -582,7 +610,7 @@ watch(
           {{ engineStatusLabel }}
         </span>
         <span class="mono status-meta">
-          48,000 Hz <span class="status-divider">/</span> 工程修订 {{ store.revision.value }}
+          48,000 Hz <span class="status-divider">/</span> {{ t('app.statusRevision', { rev: store.revision.value }) }}
         </span>
         <button
           v-if="isStaticWebHost && browserModelStatusSummary.active"
@@ -595,15 +623,15 @@ watch(
           <span>
             {{
               browserModelStatusSummary.pct !== null
-                ? `模型准备中 · ${browserModelStatusSummary.pct}%`
-                : '模型准备中…'
+                ? t('app.statusModelPreparingPct', { pct: browserModelStatusSummary.pct })
+                : t('app.statusModelPreparing')
             }}
           </span>
         </button>
       </div>
       <div class="mono status-right">
         <span>{{ paletteLabel }} · {{ skinLabel }} · {{ backdropLabel }}</span>
-        <span>{{ ['webgpu-high', 'cuda'].includes(store.computeDevice.value) ? '本地 GPU' : '本地 CPU' }}</span>
+        <span>{{ ['webgpu-high', 'cuda'].includes(store.computeDevice.value) ? t('app.statusLocalGpu') : t('app.statusLocalCpu') }}</span>
         <span>{{ store.interfaceFonts.value.fontSizePx }}px · {{ Math.round(store.pageScale.value * 100) }}%</span>
         <i class="status-sep" aria-hidden="true" />
         <a
@@ -621,8 +649,8 @@ watch(
           :href="APP_REPO_URL"
           target="_blank"
           rel="noopener noreferrer"
-          :title="`GitHub 开源仓库 · ${APP_REPO_URL}`"
-          :aria-label="`GitHub 开源仓库 ${APP_REPO_SLUG}`"
+          :title="t('app.githubRepoTitle', { url: APP_REPO_URL })"
+          :aria-label="t('app.githubRepoAria', { slug: APP_REPO_SLUG })"
           @click="openGitHubRepository"
         >
           <NavArtwork item="github" toolbar theme-tint class="status-github-art" />

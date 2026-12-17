@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{
   blueprintKey: 'main' | 'ipa' | 'm27' | 'mixer' | 'continuum';
@@ -11,6 +12,7 @@ const emit = defineEmits<{
   (e: 'select', hotspotId: string): void;
 }>();
 
+const { t } = useI18n();
 const m27PreviewMode = ref<'offline' | 'realtime3d'>('offline');
 const mixerPreviewMode = ref<'single' | 'dual'>('single');
 
@@ -60,13 +62,20 @@ const mainSliders = [
   { key: 'HY', val: '-4.2', pct: 55 },
 ];
 
-const ipaMatrixCols = ['双唇', '齿龈', '卷舌', '硬腭', '软腭', '声门'];
-const ipaMatrixRows: Array<{
+const ipaMatrixCols = computed(() => [
+  t('bp.ph.ipaCol0'),
+  t('bp.ph.ipaCol1'),
+  t('bp.ph.ipaCol2'),
+  t('bp.ph.ipaCol3'),
+  t('bp.ph.ipaCol4'),
+  t('bp.ph.ipaCol5'),
+]);
+const ipaMatrixRows = computed<Array<{
   manner: string;
   cells: Array<{ sym?: string; kind: 'normal' | 'selected' | 'edited' | 'impossible' | 'split' }>;
-}> = [
+}>>(() => [
   {
-    manner: '塞音',
+    manner: t('bp.ph.ipaRow0'),
     cells: [
       { sym: 'p', kind: 'selected' },
       { sym: 't', kind: 'edited' },
@@ -77,7 +86,7 @@ const ipaMatrixRows: Array<{
     ],
   },
   {
-    manner: '鼻音',
+    manner: t('bp.ph.ipaRow1'),
     cells: [
       { sym: 'm', kind: 'normal' },
       { sym: 'n', kind: 'normal' },
@@ -88,7 +97,7 @@ const ipaMatrixRows: Array<{
     ],
   },
   {
-    manner: '擦音',
+    manner: t('bp.ph.ipaRow2'),
     cells: [
       { sym: 'ɸ', kind: 'normal' },
       { sym: 's', kind: 'normal' },
@@ -99,7 +108,7 @@ const ipaMatrixRows: Array<{
     ],
   },
   {
-    manner: '近音',
+    manner: t('bp.ph.ipaRow3'),
     cells: [
       { sym: 'β̞', kind: 'normal' },
       { sym: 'ɹ', kind: 'normal' },
@@ -109,25 +118,25 @@ const ipaMatrixRows: Array<{
       { kind: 'impossible' },
     ],
   },
-];
+]);
 
-const mixerPresets = [
-  { name: '常态浊声', tag: 'Modal', active: false },
-  { name: '气声', tag: 'Breathy', active: true },
-  { name: '紧声', tag: 'Pressed', active: false },
-  { name: '嘎裂声', tag: 'Creaky', active: false },
-  { name: '假声', tag: 'Falsetto', active: false },
-  { name: '耳语', tag: 'Whisper', active: false },
-];
+const mixerPresets = computed(() => [
+  { name: t('bp.ph.mixP0'), tag: 'Modal', active: false },
+  { name: t('bp.ph.mixP1'), tag: 'Breathy', active: true },
+  { name: t('bp.ph.mixP2'), tag: 'Pressed', active: false },
+  { name: t('bp.ph.mixP3'), tag: 'Creaky', active: false },
+  { name: t('bp.ph.mixP4'), tag: 'Falsetto', active: false },
+  { name: t('bp.ph.mixP5'), tag: 'Whisper', active: false },
+]);
 
-const mixerDualTracks = [
-  { name: '声门发声态', desc: '开商 · 气声 · 紧声', on: true },
-  { name: '音高与声门下压', desc: 'F0 轮廓 · 声门下压', on: false },
-  { name: '整套声道', desc: '20 维构音轨迹', on: false },
-  { name: '说话人音色', desc: '声纹嵌入插值', on: true },
-];
+const mixerDualTracks = computed(() => [
+  { name: t('bp.ph.mixT0N'), desc: t('bp.ph.mixT0D'), on: true },
+  { name: t('bp.ph.mixT1N'), desc: t('bp.ph.mixT1D'), on: false },
+  { name: t('bp.ph.mixT2N'), desc: t('bp.ph.mixT2D'), on: false },
+  { name: t('bp.ph.mixT3N'), desc: t('bp.ph.mixT3D'), on: true },
+]);
 
-const continuumCells = [
+const continuumCells = computed(() => [
   {
     idx: 1,
     ratio: '100% A',
@@ -146,7 +155,7 @@ const continuumCells = [
   },
   {
     idx: 3,
-    ratio: '50% 中点',
+    ratio: t('bp.ph.contMid'),
     f1f2: '600 / 1100 Hz',
     active: true,
     tongue: 'M 22 68 C 26 49, 38 38, 54 39 C 66 40, 74 50, 78 66 L 78 76 L 22 76 Z',
@@ -168,13 +177,13 @@ const continuumCells = [
     tongue: 'M 22 68 C 24 44, 34 30, 52 30 C 66 30, 74 44, 78 66 L 78 76 L 22 76 Z',
     lip: 'M 14 40 C 18 40, 20 43, 18 47 C 20 51, 18 55, 14 55',
   },
-];
+]);
 
-const continuumOrganTable = [
-  { organ: '唇前突 LP', a: '-0.15', cur: '+0.14', b: '+0.42' },
-  { organ: '舌体前后 TCX', a: '-0.02', cur: '-0.68', b: '-1.35' },
-  { organ: '舌体高低 TCY', a: '-2.01', cur: '-1.46', b: '-0.92' },
-];
+const continuumOrganTable = computed(() => [
+  { organ: t('bp.ph.orgLP'), a: '-0.15', cur: '+0.14', b: '+0.42' },
+  { organ: t('bp.ph.orgTCX'), a: '-0.02', cur: '-0.68', b: '-1.35' },
+  { organ: t('bp.ph.orgTCY'), a: '-2.01', cur: '-1.46', b: '-0.92' },
+]);
 </script>
 
 <template>
@@ -193,9 +202,9 @@ const continuumOrganTable = [
           @keydown.space.prevent="selectHotspot('files')"
         >
           <span class="bp-badge">1</span>
-          <span class="btn xs"><IconSvg name="upload" :size="10" />打开文件</span>
-          <span class="btn xs"><IconSvg name="folder-open" :size="10" />语料目录(12)</span>
-          <span class="metric-chip bp-chip-sm">JD2 · 6 个音节</span>
+          <span class="btn xs"><IconSvg name="upload" :size="10" />{{ t('bp.ph.openFile') }}</span>
+          <span class="btn xs"><IconSvg name="folder-open" :size="10" />{{ t('bp.ph.corpusDir') }}</span>
+          <span class="metric-chip bp-chip-sm">{{ t('bp.ph.jd2Chip') }}</span>
         </div>
 
         <div
@@ -209,9 +218,9 @@ const continuumOrganTable = [
         >
           <span class="bp-badge">2</span>
           <span class="bp-sel">Tract2Vox-Lite<IconSvg name="chevron-down" :size="9" /></span>
-          <span class="bp-sel">默认音色<IconSvg name="chevron-down" :size="9" /></span>
-          <span class="bp-sel"><IconSvg name="send" :size="9" />发送音频<IconSvg name="chevron-down" :size="9" /></span>
-          <span class="btn xs primary"><IconSvg name="download" :size="10" />导出</span>
+          <span class="bp-sel">{{ t('bp.ph.defVoice') }}<IconSvg name="chevron-down" :size="9" /></span>
+          <span class="bp-sel"><IconSvg name="send" :size="9" />{{ t('bp.ph.sendAudio') }}<IconSvg name="chevron-down" :size="9" /></span>
+          <span class="btn xs primary"><IconSvg name="download" :size="10" />{{ t('bp.ph.export') }}</span>
         </div>
       </div>
 
@@ -229,15 +238,15 @@ const continuumOrganTable = [
         >
           <span class="bp-badge">3</span>
           <div class="p-head bp-phead">
-            <span>音素替换</span>
-            <span class="btn xs"><IconSvg name="ipa" :size="10" />完整音标表</span>
+            <span>{{ t('bp.ph.phoneRep') }}</span>
+            <span class="btn xs"><IconSvg name="ipa" :size="10" />{{ t('bp.ph.fullIpa') }}</span>
           </div>
           <div class="bp-pbody bp-col">
             <div class="seg bp-seg bp-seg-stretch">
-              <span class="bp-seg-item is-on">元音</span>
-              <span class="bp-seg-item">辅音</span>
-              <span class="bp-seg-item">附加</span>
-              <span class="bp-seg-item">收藏</span>
+              <span class="bp-seg-item is-on">{{ t('bp.ph.tabVow') }}</span>
+              <span class="bp-seg-item">{{ t('bp.ph.tabCon') }}</span>
+              <span class="bp-seg-item">{{ t('bp.ph.tabDia') }}</span>
+              <span class="bp-seg-item">{{ t('bp.ph.tabFav') }}</span>
             </div>
             <div class="bp-ipa-grid">
               <span
@@ -250,8 +259,8 @@ const continuumOrganTable = [
               </span>
             </div>
             <div class="bp-row-between bp-mt-auto">
-              <span class="bp-muted-txt">当前: <strong class="ipa">/a/</strong></span>
-              <span class="btn xs"><IconSvg name="volume" :size="10" />/V/ 试听</span>
+              <span class="bp-muted-txt">{{ t('bp.ph.curColon') }}<strong class="ipa">/a/</strong></span>
+              <span class="btn xs"><IconSvg name="volume" :size="10" />{{ t('bp.ph.vPlay') }}</span>
             </div>
           </div>
         </div>
@@ -270,13 +279,13 @@ const continuumOrganTable = [
             <span class="bp-badge">4</span>
             <div class="p-head bp-phead">
               <div class="seg bp-seg">
-                <span class="bp-seg-item is-on">2D 矢状</span>
-                <span class="bp-seg-item">3D 空间</span>
+                <span class="bp-seg-item is-on">{{ t('bp.ph.sag2d') }}</span>
+                <span class="bp-seg-item">{{ t('bp.ph.spa3d') }}</span>
               </div>
               <div class="bp-inline">
-                <span class="btn xs active"><IconSvg name="eye" :size="9" />器官标注</span>
-                <span class="btn xs active"><IconSvg name="sliders" :size="9" />精调参数</span>
-                <span class="btn xs"><IconSvg name="refresh" :size="9" />复位</span>
+                <span class="btn xs active"><IconSvg name="eye" :size="9" />{{ t('bp.ph.orgLbl') }}</span>
+                <span class="btn xs active"><IconSvg name="sliders" :size="9" />{{ t('bp.ph.fineParam') }}</span>
+                <span class="btn xs"><IconSvg name="refresh" :size="9" />{{ t('bp.ph.reset') }}</span>
               </div>
             </div>
             <div class="bp-tract-split">
@@ -330,9 +339,9 @@ const continuumOrganTable = [
                   <!-- 声门线 -->
                   <line x1="138" y1="112" x2="160" y2="112" stroke="var(--teal)" stroke-width="2" stroke-dasharray="2 2" />
                   <!-- 器官细引线 -->
-                  <text x="64" y="21" fill="var(--muted)" font-size="8">硬腭</text>
-                  <text x="148" y="30" fill="var(--muted)" font-size="8">软腭</text>
-                  <text x="163" y="114" fill="var(--teal)" font-size="7.5">声门</text>
+                  <text x="64" y="21" fill="var(--muted)" font-size="8">{{ t('bp.ph.hardPalate') }}</text>
+                  <text x="148" y="30" fill="var(--muted)" font-size="8">{{ t('bp.ph.velum') }}</text>
+                  <text x="163" y="114" fill="var(--teal)" font-size="7.5">{{ t('bp.ph.glottis') }}</text>
                   <!-- 4 个蓝色控制点手柄 -->
                   <g>
                     <circle cx="33" cy="54" r="4.2" fill="var(--accent)" stroke="var(--panel)" stroke-width="1.5" />
@@ -343,7 +352,7 @@ const continuumOrganTable = [
                 </svg>
               </div>
               <div class="bp-slider-drawer">
-                <div class="bp-drawer-title">19 维滑杆</div>
+                <div class="bp-drawer-title">{{ t('bp.ph.sliders19') }}</div>
                 <div v-for="s in mainSliders" :key="s.key" class="bp-mini-slider">
                   <div class="bp-mini-slider-top">
                     <span class="mono">{{ s.key }}</span>
@@ -367,9 +376,9 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('tract-live')"
           >
             <span class="bp-badge">5</span>
-            <span class="btn xs">浊 / 清</span>
-            <span class="btn xs active"><IconSvg name="volume" :size="9" />持续发声</span>
-            <span class="btn xs primary">赋给音标</span>
+            <span class="btn xs">{{ t('bp.ph.voicedUnv') }}</span>
+            <span class="btn xs active"><IconSvg name="volume" :size="9" />{{ t('bp.ph.sustain') }}</span>
+            <span class="btn xs primary">{{ t('bp.ph.assignIpa') }}</span>
           </div>
         </div>
 
@@ -385,19 +394,19 @@ const continuumOrganTable = [
         >
           <span class="bp-badge">6</span>
           <div class="p-head bp-phead">
-            <span>声学分析</span>
+            <span>{{ t('bp.ph.acoustics') }}</span>
             <div class="bp-inline">
               <span class="tree-tag bp-tag-xs">5 kHz</span>
-              <span class="bp-pill is-on">面积</span>
-              <span class="bp-pill is-on">共振峰</span>
-              <span class="bp-pill is-on">唇形</span>
-              <span class="bp-pill is-on">元音</span>
+              <span class="bp-pill is-on">{{ t('bp.ph.pArea') }}</span>
+              <span class="bp-pill is-on">{{ t('bp.ph.pFormant') }}</span>
+              <span class="bp-pill is-on">{{ t('bp.ph.pLip') }}</span>
+              <span class="bp-pill is-on">{{ t('bp.ph.pVowel') }}</span>
             </div>
           </div>
           <div class="bp-pbody bp-acoustics-grid">
             <!-- A(x) 面积曲线 -->
             <div class="bp-sci-box bp-mini-plot">
-              <span class="bp-plot-label">A(x) 面积</span>
+              <span class="bp-plot-label">{{ t('bp.ph.axArea') }}</span>
               <svg class="bp-svg" viewBox="0 0 110 56" aria-hidden="true">
                 <line x1="8" y1="46" x2="104" y2="46" stroke="var(--border)" stroke-width="0.9" />
                 <path
@@ -410,7 +419,7 @@ const continuumOrganTable = [
             </div>
             <!-- H(f) 共振峰曲线 -->
             <div class="bp-sci-box bp-mini-plot">
-              <span class="bp-plot-label">H(f) 共振峰</span>
+              <span class="bp-plot-label">{{ t('bp.ph.hfFormant') }}</span>
               <svg class="bp-svg" viewBox="0 0 110 56" aria-hidden="true">
                 <line x1="8" y1="46" x2="104" y2="46" stroke="var(--border)" stroke-width="0.9" />
                 <line x1="28" y1="14" x2="28" y2="46" stroke="var(--accent)" stroke-opacity="0.35" stroke-dasharray="2 2" />
@@ -426,7 +435,7 @@ const continuumOrganTable = [
             </div>
             <!-- 正面唇形椭圆 -->
             <div class="bp-sci-box bp-mini-plot">
-              <span class="bp-plot-label">正面唇形</span>
+              <span class="bp-plot-label">{{ t('bp.ph.frontLip') }}</span>
               <svg class="bp-svg" viewBox="0 0 110 56" aria-hidden="true">
                 <path
                   d="M 22 30 C 34 18, 46 21, 55 24 C 64 21, 76 18, 88 30 C 76 42, 64 44, 55 44 C 46 44, 34 42, 22 30 Z"
@@ -439,7 +448,7 @@ const continuumOrganTable = [
             </div>
             <!-- 元音四边形散点 -->
             <div class="bp-sci-box bp-mini-plot">
-              <span class="bp-plot-label">元音空间</span>
+              <span class="bp-plot-label">{{ t('bp.ph.vowelSpace') }}</span>
               <svg class="bp-svg" viewBox="0 0 110 56" aria-hidden="true">
                 <polygon
                   points="18,14 92,14 92,46 44,46"
@@ -472,11 +481,11 @@ const continuumOrganTable = [
           @keydown.space.prevent="selectHotspot('compile-bar')"
         >
           <span class="bp-badge">7</span>
-          <span class="btn xs primary"><IconSvg name="play" :size="9" />播放</span>
-          <span class="bp-fake-inp mono">你好 {F "世界" F}</span>
-          <span class="bp-sel"><IconSvg name="book" :size="9" />词典<IconSvg name="chevron-down" :size="8" /></span>
+          <span class="btn xs primary"><IconSvg name="play" :size="9" />{{ t('bp.ph.play') }}</span>
+          <span class="bp-fake-inp mono">{{ t('example.bp.ph.mockInput') }}</span>
+          <span class="bp-sel"><IconSvg name="book" :size="9" />{{ t('bp.ph.dict') }}<IconSvg name="chevron-down" :size="8" /></span>
           <span class="bp-sel">1.0×<IconSvg name="chevron-down" :size="8" /></span>
-          <span class="btn xs primary">编译入轨</span>
+          <span class="btn xs primary">{{ t('bp.ph.compile') }}</span>
         </div>
 
         <div
@@ -491,13 +500,13 @@ const continuumOrganTable = [
           <span class="bp-badge">8</span>
           <div class="bp-tl-grid">
             <!-- 1. 音节/音素层 -->
-            <div class="bp-tl-lbl">音节/音素</div>
+            <div class="bp-tl-lbl">{{ t('bp.ph.tlSyl') }}</div>
             <div class="bp-tl-lane bp-tl-stack">
               <div class="bp-tl-lane bp-tl-4">
-                <span class="bp-tl-cell">你</span>
-                <span class="bp-tl-cell is-hi">好</span>
-                <span class="bp-tl-cell">世</span>
-                <span class="bp-tl-cell">界</span>
+                <span class="bp-tl-cell">{{ t('example.bp.ph.cNi') }}</span>
+                <span class="bp-tl-cell is-hi">{{ t('example.bp.ph.cHao') }}</span>
+                <span class="bp-tl-cell">{{ t('example.bp.ph.cShi') }}</span>
+                <span class="bp-tl-cell">{{ t('example.bp.ph.cJie') }}</span>
               </div>
               <div class="bp-tl-lane bp-tl-8 ipa">
                 <span class="bp-tl-cell">n</span>
@@ -511,7 +520,7 @@ const continuumOrganTable = [
               </div>
             </div>
             <!-- 2. 构型关键帧层 -->
-            <div class="bp-tl-lbl">构型关键帧</div>
+            <div class="bp-tl-lbl">{{ t('bp.ph.tlKf') }}</div>
             <div class="bp-tl-lane bp-tl-svg bp-tl-kf">
               <svg class="bp-svg" viewBox="0 0 360 22" preserveAspectRatio="none" aria-hidden="true">
                 <line x1="0" y1="11" x2="360" y2="11" stroke="var(--border)" stroke-width="1" />
@@ -521,7 +530,7 @@ const continuumOrganTable = [
               </svg>
             </div>
             <!-- 3. F0 基频层 -->
-            <div class="bp-tl-lbl">F0 基频</div>
+            <div class="bp-tl-lbl">{{ t('bp.ph.tlF0') }}</div>
             <div class="bp-tl-lane bp-tl-svg">
               <svg class="bp-svg" viewBox="0 0 360 32" preserveAspectRatio="none" aria-hidden="true">
                 <path
@@ -543,13 +552,13 @@ const continuumOrganTable = [
               </svg>
             </div>
             <!-- 4. 发声态层 -->
-            <div class="bp-tl-lbl">发声态</div>
+            <div class="bp-tl-lbl">{{ t('bp.ph.tlVoqs') }}</div>
             <div class="bp-tl-lane bp-tl-voqs">
-              <span class="bp-voqs-span">常态浊声</span>
-              <span class="bp-voqs-pill">{F 假声}</span>
+              <span class="bp-voqs-span">{{ t('bp.ph.mixP0') }}</span>
+              <span class="bp-voqs-pill">{{ t('bp.ph.voqsFal') }}</span>
             </div>
             <!-- 5. 声门下压层 -->
-            <div class="bp-tl-lbl">声门下压</div>
+            <div class="bp-tl-lbl">{{ t('bp.ph.tlPr') }}</div>
             <div class="bp-tl-lane bp-tl-svg">
               <svg class="bp-svg" viewBox="0 0 360 26" preserveAspectRatio="none" aria-hidden="true">
                 <path
@@ -583,16 +592,16 @@ const continuumOrganTable = [
           @keydown.space.prevent="selectHotspot('tabs-search')"
         >
           <span class="bp-badge">1</span>
-          <span class="btn xs"><IconSvg name="arrow-left" :size="9" />返回标注</span>
+          <span class="btn xs"><IconSvg name="arrow-left" :size="9" />{{ t('bp.ph.backAnnot') }}</span>
           <div class="seg bp-seg">
             <span class="bp-seg-item is-on">IPA(381)</span>
             <span class="bp-seg-item">extIPA(209)</span>
             <span class="bp-seg-item">VoQS(65)</span>
           </div>
-          <span class="bp-fake-inp bp-search-inp"><IconSvg name="search" :size="9" />搜中文/符号 Ctrl+F</span>
+          <span class="bp-fake-inp bp-search-inp"><IconSvg name="search" :size="9" />{{ t('bp.ph.searchIpa') }}</span>
           <span class="bp-check-row">
             <span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>
-            <span>点击音标播放</span>
+            <span>{{ t('bp.ph.clickPlay') }}</span>
           </span>
         </div>
 
@@ -606,9 +615,9 @@ const continuumOrganTable = [
           @keydown.space.prevent="selectHotspot('pose-set')"
         >
           <span class="bp-badge">2</span>
-          <span class="bp-sel">默认构型库<IconSvg name="chevron-down" :size="9" /></span>
-          <span class="btn xs"><IconSvg name="plus" :size="9" />新建一套构型</span>
-          <span class="btn xs"><IconSvg name="book" :size="9" />参考录音库</span>
+          <span class="bp-sel">{{ t('bp.ph.defPoseSet') }}<IconSvg name="chevron-down" :size="9" /></span>
+          <span class="btn xs"><IconSvg name="plus" :size="9" />{{ t('bp.ph.newPoseSet') }}</span>
+          <span class="btn xs"><IconSvg name="book" :size="9" />{{ t('bp.ph.refCorpus') }}</span>
         </div>
       </div>
 
@@ -628,16 +637,16 @@ const continuumOrganTable = [
           >
             <span class="bp-badge">3</span>
             <div class="p-head bp-phead">
-              <span>肺部气流辅音矩阵</span>
+              <span>{{ t('bp.ph.pulmMatrix') }}</span>
               <div class="bp-inline">
-                <span class="bp-legend-dot is-accent" />选中
-                <span class="bp-legend-dot is-success" />已改构型
-                <span class="bp-legend-dot is-muted" />不可能
+                <span class="bp-legend-dot is-accent" />{{ t('bp.ph.legSel') }}
+                <span class="bp-legend-dot is-success" />{{ t('bp.ph.legEd') }}
+                <span class="bp-legend-dot is-muted" />{{ t('bp.ph.legImp') }}
               </div>
             </div>
             <div class="bp-pbody">
               <div class="bp-matrix-grid">
-                <span class="bp-mx-hdr">方式 \ 部位</span>
+                <span class="bp-mx-hdr">{{ t('bp.ph.mxCorner') }}</span>
                 <span v-for="col in ipaMatrixCols" :key="col" class="bp-mx-hdr">{{ col }}</span>
                 <template v-for="row in ipaMatrixRows" :key="row.manner">
                   <span class="bp-mx-rowhdr">{{ row.manner }}</span>
@@ -666,18 +675,18 @@ const continuumOrganTable = [
           >
             <span class="bp-badge">4</span>
             <div class="p-head bp-phead">
-              <span>元音四边形与声学元音图</span>
+              <span>{{ t('bp.ph.vowTitle') }}</span>
               <div class="bp-inline">
                 <div class="seg bp-seg">
-                  <span class="bp-seg-item is-on">原音实测</span>
-                  <span class="bp-seg-item">声道重建</span>
+                  <span class="bp-seg-item is-on">{{ t('bp.ph.origMeas') }}</span>
+                  <span class="bp-seg-item">{{ t('bp.ph.tractRecon') }}</span>
                 </div>
-                <span class="bp-sel">声纹适配<IconSvg name="chevron-down" :size="8" /></span>
+                <span class="bp-sel">{{ t('bp.ph.spkAdapt') }}<IconSvg name="chevron-down" :size="8" /></span>
               </div>
             </div>
             <div class="bp-pbody bp-two-col">
               <div class="bp-sci-box bp-vowel-card">
-                <span class="bp-plot-label">标准梯形元音图</span>
+                <span class="bp-plot-label">{{ t('bp.ph.stdTrap') }}</span>
                 <svg class="bp-svg" viewBox="0 0 160 88" aria-hidden="true">
                   <polygon points="22,16 142,16 142,76 62,76" fill="none" stroke="var(--text)" stroke-opacity="0.58" stroke-width="1.3" />
                   <line x1="82" y1="16" x2="102" y2="76" stroke="var(--border)" stroke-width="0.9" />
@@ -694,7 +703,7 @@ const continuumOrganTable = [
                 </svg>
               </div>
               <div class="bp-sci-box bp-vowel-card">
-                <span class="bp-plot-label">F1–F2 声学散点</span>
+                <span class="bp-plot-label">{{ t('bp.ph.f1f2Plot') }}</span>
                 <svg class="bp-svg" viewBox="0 0 160 88" aria-hidden="true">
                   <line x1="16" y1="14" x2="148" y2="14" stroke="var(--border)" stroke-width="0.8" />
                   <line x1="148" y1="14" x2="148" y2="78" stroke="var(--border)" stroke-width="0.8" />
@@ -724,10 +733,10 @@ const continuumOrganTable = [
           >
             <span class="bp-badge">5</span>
             <div class="p-head bp-phead">
-              <span>参考录音与重建声学对照</span>
+              <span>{{ t('bp.ph.refComp') }}</span>
               <div class="bp-inline">
-                <span class="btn xs"><IconSvg name="download" :size="9" />下载当前音标</span>
-                <span class="btn xs">打包全部音标</span>
+                <span class="btn xs"><IconSvg name="download" :size="9" />{{ t('bp.ph.dlOne') }}</span>
+                <span class="btn xs">{{ t('bp.ph.dlAll') }}</span>
               </div>
             </div>
             <div class="bp-pbody bp-col bp-gap-xs">
@@ -749,8 +758,8 @@ const continuumOrganTable = [
                 </div>
               </div>
               <div class="bp-inline">
-                <span class="btn xs active"><IconSvg name="play" :size="8" />原录音</span>
-                <span class="bp-muted-txt">帧同步游标 0.24 s</span>
+                <span class="btn xs active"><IconSvg name="play" :size="8" />{{ t('bp.ph.origRec') }}</span>
+                <span class="bp-muted-txt">{{ t('bp.ph.frameCur') }}</span>
               </div>
             </div>
           </div>
@@ -772,19 +781,19 @@ const continuumOrganTable = [
             <div class="p-head bp-phead">
               <div class="bp-inline">
                 <span class="ipa bp-ipa-hero">[y]</span>
-                <span class="bp-muted-txt">闭前圆唇元音</span>
+                <span class="bp-muted-txt">{{ t('bp.ph.yDesc') }}</span>
               </div>
-              <span class="btn xs active">收藏音标</span>
+              <span class="btn xs active">{{ t('bp.ph.favPhone') }}</span>
             </div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="seg bp-seg bp-seg-stretch">
-                <span class="bp-seg-item is-on">编辑方案构型</span>
-                <span class="bp-seg-item">录音反演 · 静态</span>
-                <span class="bp-seg-item">动态构型</span>
+                <span class="bp-seg-item is-on">{{ t('bp.ph.edPose') }}</span>
+                <span class="bp-seg-item">{{ t('bp.ph.invStatic') }}</span>
+                <span class="bp-seg-item">{{ t('bp.ph.dynPose') }}</span>
               </div>
               <div class="bp-row-between">
-                <span class="bp-muted-txt">声道 20 维 · 严式构音流形</span>
-                <span class="btn xs"><IconSvg name="sliders" :size="9" />目标帧微调</span>
+                <span class="bp-muted-txt">{{ t('bp.ph.m33Manifold') }}</span>
+                <span class="btn xs"><IconSvg name="sliders" :size="9" />{{ t('bp.ph.targetTune') }}</span>
               </div>
               <div class="bp-sci-box bp-ipa-tract-box">
                 <svg class="bp-svg" viewBox="0 0 180 140" aria-hidden="true">
@@ -837,16 +846,16 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('actions')"
           >
             <span class="bp-badge">7</span>
-            <div class="p-head bp-phead"><span>试听与写回操作</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.actHead') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="bp-two-col">
-                <span class="btn xs"><IconSvg name="mic" :size="9" />录音单音</span>
-                <span class="btn xs"><IconSvg name="volume" :size="9" />/aCa/ 试听</span>
+                <span class="btn xs"><IconSvg name="mic" :size="9" />{{ t('bp.ph.recPhone') }}</span>
+                <span class="btn xs"><IconSvg name="volume" :size="9" />{{ t('bp.ph.acaPlay') }}</span>
               </div>
-              <span class="btn xs primary bp-full">写入当前时间轴音素</span>
+              <span class="btn xs primary bp-full">{{ t('bp.ph.writeTl') }}</span>
               <div class="bp-two-col">
-                <span class="btn xs"><IconSvg name="copy" :size="9" />另存为新方案</span>
-                <span class="btn xs"><IconSvg name="refresh" :size="9" />恢复默认</span>
+                <span class="btn xs"><IconSvg name="copy" :size="9" />{{ t('bp.ph.saveAs') }}</span>
+                <span class="btn xs"><IconSvg name="refresh" :size="9" />{{ t('bp.ph.restoreDef') }}</span>
               </div>
             </div>
           </div>
@@ -858,21 +867,21 @@ const continuumOrganTable = [
     <div v-else-if="blueprintKey === 'm27'" class="bp-window">
       <!-- 交互预览模式切换条 -->
       <div class="bp-preview-bar">
-        <span class="bp-muted-txt">界面视图预览</span>
+        <span class="bp-muted-txt">{{ t('bp.ph.m27PrevLbl') }}</span>
         <div class="seg bp-seg">
           <button
             type="button"
             :class="{ active: m27PreviewMode === 'offline' }"
             @click="m27PreviewMode = 'offline'"
           >
-            离线录音分析视图
+            {{ t('bp.ph.m27Off') }}
           </button>
           <button
             type="button"
             :class="{ active: m27PreviewMode === 'realtime3d' }"
             @click="m27PreviewMode = 'realtime3d'"
           >
-            实时三维人头视图
+            {{ t('bp.ph.m27Rt') }}
           </button>
         </div>
       </div>
@@ -892,13 +901,13 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('input')"
           >
             <span class="bp-badge">1</span>
-            <div class="p-head bp-phead"><span>音频与标注输入</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.m27InH') }}</span></div>
             <div class="bp-pbody bp-wrap-ctls">
-              <span class="btn xs"><IconSvg name="upload" :size="9" />导入音频</span>
-              <span class="btn xs"><IconSvg name="mic" :size="9" />麦克风录音</span>
-              <span class="btn xs"><IconSvg name="scissors" :size="9" />编辑录音</span>
-              <span class="btn xs active">降噪输入</span>
-              <span class="btn xs"><IconSvg name="file" :size="9" />导入 TextGrid</span>
+              <span class="btn xs"><IconSvg name="upload" :size="9" />{{ t('bp.ph.impAudio') }}</span>
+              <span class="btn xs"><IconSvg name="mic" :size="9" />{{ t('bp.ph.micRec') }}</span>
+              <span class="btn xs"><IconSvg name="scissors" :size="9" />{{ t('bp.ph.editRec') }}</span>
+              <span class="btn xs active">{{ t('bp.ph.denoiseIn') }}</span>
+              <span class="btn xs"><IconSvg name="file" :size="9" />{{ t('bp.ph.impTg') }}</span>
             </div>
           </div>
 
@@ -913,14 +922,14 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('voice-run')"
           >
             <span class="bp-badge">2</span>
-            <div class="p-head bp-phead"><span>音色与重建执行</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.m27RunH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="bp-row-between bp-gap-xs">
-                <span class="bp-sel bp-grow">沿用输入音色<IconSvg name="chevron-down" :size="8" /></span>
-                <span class="btn xs"><IconSvg name="upload" :size="9" />上传参考音</span>
+                <span class="bp-sel bp-grow">{{ t('bp.ph.keepSpk') }}<IconSvg name="chevron-down" :size="8" /></span>
+                <span class="btn xs"><IconSvg name="upload" :size="9" />{{ t('bp.ph.upRef') }}</span>
               </div>
-              <span class="btn xs primary bp-full"><IconSvg name="reconstruct" :size="10" />开始声道重建</span>
-              <span class="btn xs bp-full">轨迹重合成</span>
+              <span class="btn xs primary bp-full"><IconSvg name="reconstruct" :size="10" />{{ t('bp.ph.startRecon') }}</span>
+              <span class="btn xs bp-full">{{ t('bp.ph.resynth') }}</span>
             </div>
           </div>
 
@@ -935,12 +944,12 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('realtime')"
           >
             <span class="bp-badge">3</span>
-            <div class="p-head bp-phead"><span>低延迟实时链路</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.rtH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
-              <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>实时声道构型</span>
-              <span class="bp-check-row"><span class="bp-check" :class="{ 'is-on': m27PreviewMode === 'realtime3d' }"><IconSvg v-if="m27PreviewMode === 'realtime3d'" name="check" :size="8" /></span>实时三维人头(摄像头)</span>
-              <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>实时合成音频</span>
-              <span class="btn xs active bp-full"><IconSvg name="mic" :size="9" />开始实时合成</span>
+              <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>{{ t('bp.ph.rtTract') }}</span>
+              <span class="bp-check-row"><span class="bp-check" :class="{ 'is-on': m27PreviewMode === 'realtime3d' }"><IconSvg v-if="m27PreviewMode === 'realtime3d'" name="check" :size="8" /></span>{{ t('bp.ph.rtCam') }}</span>
+              <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>{{ t('bp.ph.rtAudio') }}</span>
+              <span class="btn xs active bp-full"><IconSvg name="mic" :size="9" />{{ t('bp.ph.rtStart') }}</span>
             </div>
           </div>
 
@@ -956,7 +965,7 @@ const continuumOrganTable = [
           >
             <span class="bp-badge">8</span>
             <div class="bp-pbody">
-              <span class="bp-sel bp-full"><IconSvg name="send" :size="9" />发送音频<IconSvg name="chevron-down" :size="9" /></span>
+              <span class="bp-sel bp-full"><IconSvg name="send" :size="9" />{{ t('bp.ph.sendAudio') }}<IconSvg name="chevron-down" :size="9" /></span>
             </div>
           </div>
         </div>
@@ -975,11 +984,11 @@ const continuumOrganTable = [
               @keydown.space.prevent="selectHotspot('transport')"
             >
               <span class="bp-badge">4</span>
-              <span class="btn xs primary"><IconSvg name="play" :size="8" />播放</span>
+              <span class="btn xs primary"><IconSvg name="play" :size="8" />{{ t('bp.ph.play') }}</span>
               <div class="seg bp-seg">
-                <span class="bp-seg-item">输入原音</span>
-                <span class="bp-seg-item is-on">神经重合成</span>
-                <span class="bp-seg-item">物理重合成</span>
+                <span class="bp-seg-item">{{ t('bp.ph.inOrig') }}</span>
+                <span class="bp-seg-item is-on">{{ t('bp.ph.neuralRes') }}</span>
+                <span class="bp-seg-item">{{ t('bp.ph.physRes') }}</span>
               </div>
               <span class="bp-sel">0.5×<IconSvg name="chevron-down" :size="8" /></span>
             </div>
@@ -994,10 +1003,10 @@ const continuumOrganTable = [
               @keydown.space.prevent="selectHotspot('local-cut')"
             >
               <span class="bp-badge">5</span>
-              <span class="btn xs"><IconSvg name="volume" :size="9" />试听当前位置 ±120ms</span>
-              <span class="btn xs"><IconSvg name="ipa" :size="9" />赋给国际音标…</span>
-              <span class="btn xs"><IconSvg name="trim" :size="9" />裁剪静音</span>
-              <span class="btn xs"><IconSvg name="scissors" :size="9" />剪切选区</span>
+              <span class="btn xs"><IconSvg name="volume" :size="9" />{{ t('bp.ph.audLocal') }}</span>
+              <span class="btn xs"><IconSvg name="ipa" :size="9" />{{ t('bp.ph.assignIpaDots') }}</span>
+              <span class="btn xs"><IconSvg name="trim" :size="9" />{{ t('bp.ph.trimSil') }}</span>
+              <span class="btn xs"><IconSvg name="scissors" :size="9" />{{ t('bp.ph.cutSel') }}</span>
             </div>
           </div>
 
@@ -1016,9 +1025,9 @@ const continuumOrganTable = [
             <template v-if="m27PreviewMode === 'offline'">
               <div class="p-head bp-phead">
                 <div class="seg bp-seg">
-                  <span class="bp-seg-item is-on">全部 33 维</span>
-                  <span class="bp-seg-item">声道 20 维</span>
-                  <span class="bp-seg-item">声门 13 维</span>
+                  <span class="bp-seg-item is-on">{{ t('bp.ph.dim33') }}</span>
+                  <span class="bp-seg-item">{{ t('bp.ph.dim20') }}</span>
+                  <span class="bp-seg-item">{{ t('bp.ph.dim13') }}</span>
                 </div>
                 <span class="tree-tag bp-tag-xs">1×</span>
               </div>
@@ -1026,13 +1035,13 @@ const continuumOrganTable = [
                 <!-- 模拟语谱图 -->
                 <div class="bp-sci-box bp-m27-spec">
                   <div class="bp-spec-bands" />
-                  <span class="bp-plot-label">语谱图 (0–5 kHz)</span>
+                  <span class="bp-plot-label">{{ t('bp.ph.spec5k') }}</span>
                 </div>
                 <!-- 两行对齐格子 -->
                 <div class="bp-align-row bp-align-3">
-                  <span class="bp-tl-cell">春</span>
-                  <span class="bp-tl-cell is-hi">江</span>
-                  <span class="bp-tl-cell">潮</span>
+                  <span class="bp-tl-cell">{{ t('example.bp.ph.cChun') }}</span>
+                  <span class="bp-tl-cell is-hi">{{ t('example.bp.ph.cJiang') }}</span>
+                  <span class="bp-tl-cell">{{ t('example.bp.ph.cChao') }}</span>
                 </div>
                 <div class="bp-align-row bp-align-6 ipa">
                   <span class="bp-tl-cell">ʈʂʰ</span>
@@ -1045,10 +1054,10 @@ const continuumOrganTable = [
                 <!-- 4 条多色迷你曲线 SVG -->
                 <div class="bp-sci-box bp-m27-curves">
                   <div class="bp-curve-legends">
-                    <span class="bp-legend-item"><i class="bp-legend-dot is-accent" />喉颌</span>
-                    <span class="bp-legend-item"><i class="bp-legend-dot is-teal" />舌体</span>
-                    <span class="bp-legend-item"><i class="bp-legend-dot is-violet" />基频</span>
-                    <span class="bp-legend-item"><i class="bp-legend-dot is-warning" />声门下压</span>
+                    <span class="bp-legend-item"><i class="bp-legend-dot is-accent" />{{ t('bp.ph.legJaw') }}</span>
+                    <span class="bp-legend-item"><i class="bp-legend-dot is-teal" />{{ t('bp.ph.legTongue') }}</span>
+                    <span class="bp-legend-item"><i class="bp-legend-dot is-violet" />{{ t('bp.ph.legF0') }}</span>
+                    <span class="bp-legend-item"><i class="bp-legend-dot is-warning" />{{ t('bp.ph.tlPr') }}</span>
                   </div>
                   <svg class="bp-svg" viewBox="0 0 300 84" preserveAspectRatio="none" aria-hidden="true">
                     <line x1="0" y1="21" x2="300" y2="21" stroke="var(--border)" stroke-width="0.6" />
@@ -1072,12 +1081,12 @@ const continuumOrganTable = [
             <template v-else>
               <div class="p-head bp-phead">
                 <div class="seg bp-seg">
-                  <span class="bp-seg-item is-on">3/4 透视</span>
-                  <span class="bp-seg-item">侧面声道</span>
-                  <span class="bp-seg-item">正面特征</span>
-                  <span class="bp-seg-item">聚焦声带</span>
+                  <span class="bp-seg-item is-on">{{ t('bp.ph.cam34') }}</span>
+                  <span class="bp-seg-item">{{ t('bp.ph.camSide') }}</span>
+                  <span class="bp-seg-item">{{ t('bp.ph.camFront') }}</span>
+                  <span class="bp-seg-item">{{ t('bp.ph.camVf') }}</span>
                 </div>
-                <span class="bp-pill is-on">半剖透视</span>
+                <span class="bp-pill is-on">{{ t('bp.ph.cutaway') }}</span>
               </div>
               <div class="bp-pbody bp-col bp-gap-xs">
                 <div class="bp-sci-box bp-head3d-stage">
@@ -1108,12 +1117,12 @@ const continuumOrganTable = [
                     <!-- 内部声带发光高亮 -->
                     <ellipse cx="152" cy="134" rx="10" ry="3.5" fill="color-mix(in srgb, var(--teal) 35%, transparent)" stroke="var(--teal)" stroke-width="1.4" />
                     <path d="M 164 134 C 172 130, 178 134, 184 134" fill="none" stroke="var(--teal)" stroke-width="1.2" stroke-dasharray="2 2" />
-                    <text x="188" y="137" fill="var(--teal)" font-size="8.5">声带振动</text>
-                    <text x="206" y="88" fill="var(--muted)" font-size="8.5">面部轮廓网格</text>
+                    <text x="188" y="137" fill="var(--teal)" font-size="8.5">{{ t('bp.ph.vfVib') }}</text>
+                    <text x="206" y="88" fill="var(--muted)" font-size="8.5">{{ t('bp.ph.faceMesh') }}</text>
                   </svg>
                 </div>
                 <div class="bp-row-between">
-                  <span class="metric-chip bp-chip-sm">纯本地处理 · 画面默认隐藏</span>
+                  <span class="metric-chip bp-chip-sm">{{ t('bp.ph.localPriv') }}</span>
                   <span class="bp-muted-txt mono">28 ms · 30 fps</span>
                 </div>
               </div>
@@ -1135,8 +1144,8 @@ const continuumOrganTable = [
           <!-- 上卡: 声道正中矢状面 -->
           <div class="panel bp-panel bp-grow">
             <div class="p-head bp-phead">
-              <span>声道正中矢状面</span>
-              <span class="btn xs active"><IconSvg name="eye" :size="9" />器官标注</span>
+              <span>{{ t('bp.ph.midSag') }}</span>
+              <span class="btn xs active"><IconSvg name="eye" :size="9" />{{ t('bp.ph.orgLbl') }}</span>
             </div>
             <div class="bp-pbody">
               <div class="bp-sci-box bp-m27-sagittal">
@@ -1159,16 +1168,16 @@ const continuumOrganTable = [
           <!-- 下卡: 声门与声带 -->
           <div class="panel bp-panel">
             <div class="p-head bp-phead">
-              <span>声门与声带</span>
+              <span>{{ t('bp.ph.glotCard') }}</span>
               <div class="seg bp-seg">
-                <span class="bp-seg-item is-on">频闪</span>
-                <span class="bp-seg-item">实频</span>
+                <span class="bp-seg-item is-on">{{ t('bp.ph.strobe') }}</span>
+                <span class="bp-seg-item">{{ t('bp.ph.realFreq') }}</span>
               </div>
             </div>
             <div class="bp-pbody bp-two-col">
               <!-- 俯视声带裂隙 -->
               <div class="bp-sci-box bp-glottis-box">
-                <span class="bp-plot-label">俯视声门</span>
+                <span class="bp-plot-label">{{ t('bp.ph.topGlot') }}</span>
                 <svg class="bp-svg" viewBox="0 0 80 74" aria-hidden="true">
                   <ellipse cx="40" cy="40" rx="28" ry="26" fill="color-mix(in srgb, var(--muted) 12%, transparent)" stroke="var(--border)" stroke-width="1" />
                   <path d="M 40 18 C 30 28, 28 46, 36 60 C 38 48, 39 32, 40 18 Z" fill="var(--tract-tongue)" stroke="var(--tract-tongue-stroke)" stroke-width="1.3" />
@@ -1178,7 +1187,7 @@ const continuumOrganTable = [
               </div>
               <!-- 冠状面黏膜波 -->
               <div class="bp-sci-box bp-glottis-box">
-                <span class="bp-plot-label">冠状黏膜波</span>
+                <span class="bp-plot-label">{{ t('bp.ph.corWave') }}</span>
                 <svg class="bp-svg" viewBox="0 0 80 74" aria-hidden="true">
                   <path d="M 10 24 C 24 24, 34 32, 34 42 C 34 52, 24 60, 10 60 Z" fill="var(--tract-tongue)" stroke="var(--tract-tongue-stroke)" stroke-width="1.3" />
                   <path d="M 70 24 C 56 24, 46 32, 46 42 C 46 52, 56 60, 70 60 Z" fill="var(--tract-tongue)" stroke="var(--tract-tongue-stroke)" stroke-width="1.3" />
@@ -1195,21 +1204,21 @@ const continuumOrganTable = [
     <div v-else-if="blueprintKey === 'mixer'" class="bp-window">
       <!-- 交互预览模式切换条 -->
       <div class="bp-preview-bar">
-        <span class="bp-muted-txt">调音模式预览</span>
+        <span class="bp-muted-txt">{{ t('bp.ph.mixPrevLbl') }}</span>
         <div class="seg bp-seg">
           <button
             type="button"
             :class="{ active: mixerPreviewMode === 'single' }"
             @click="mixerPreviewMode = 'single'"
           >
-            发声态调制（单人）
+            {{ t('bp.ph.mixSingle') }}
           </button>
           <button
             type="button"
             :class="{ active: mixerPreviewMode === 'dual' }"
             @click="mixerPreviewMode = 'dual'"
           >
-            双人器官混合（A → B）
+            {{ t('bp.ph.mixDual') }}
           </button>
         </div>
       </div>
@@ -1229,13 +1238,13 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('mode-model')"
           >
             <span class="bp-badge">1</span>
-            <div class="p-head bp-phead"><span>工作模式与引擎</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.mixModeH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="seg bp-seg bp-seg-stretch">
-                <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'single' }">发声态调制</span>
-                <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'dual' }">双人器官混合</span>
+                <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'single' }">{{ t('bp.ph.mixSingleShort') }}</span>
+                <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'dual' }">{{ t('bp.ph.mixDualShort') }}</span>
               </div>
-              <span class="bp-sel bp-full">Tract2Vox-Lite 神经合成<IconSvg name="chevron-down" :size="9" /></span>
+              <span class="bp-sel bp-full">{{ t('bp.ph.t2vNeural') }}<IconSvg name="chevron-down" :size="9" /></span>
             </div>
           </div>
 
@@ -1251,13 +1260,13 @@ const continuumOrganTable = [
               @keydown.space.prevent="selectHotspot('audio-in')"
             >
               <span class="bp-badge">2</span>
-              <div class="p-head bp-phead"><span>输入音频源</span></div>
+              <div class="p-head bp-phead"><span>{{ t('bp.ph.mixInH') }}</span></div>
               <div class="bp-pbody bp-wrap-ctls">
-                <span class="btn xs"><IconSvg name="upload" :size="9" />上传音频</span>
-                <span class="btn xs"><IconSvg name="mic" :size="9" />麦克风录音</span>
-                <span class="btn xs active">示例</span>
-                <span class="btn xs">降噪</span>
-                <span class="btn xs"><IconSvg name="scissors" :size="9" />裁剪与标注</span>
+                <span class="btn xs"><IconSvg name="upload" :size="9" />{{ t('bp.ph.upAudio') }}</span>
+                <span class="btn xs"><IconSvg name="mic" :size="9" />{{ t('bp.ph.micRec') }}</span>
+                <span class="btn xs active">{{ t('bp.ph.sample') }}</span>
+                <span class="btn xs">{{ t('bp.ph.denoise') }}</span>
+                <span class="btn xs"><IconSvg name="scissors" :size="9" />{{ t('bp.ph.trimAnnot') }}</span>
               </div>
             </div>
 
@@ -1271,12 +1280,12 @@ const continuumOrganTable = [
               @keydown.space.prevent="selectHotspot('presets')"
             >
               <span class="bp-badge">3</span>
-              <div class="p-head bp-phead"><span>目标发声态预设</span></div>
+              <div class="p-head bp-phead"><span>{{ t('bp.ph.mixPresetH') }}</span></div>
               <div class="bp-pbody bp-col bp-gap-xs">
                 <div class="bp-preset-grid">
                   <div
                     v-for="p in mixerPresets"
-                    :key="p.name"
+                    :key="p.tag"
                     class="bp-preset-card"
                     :class="{ 'is-picked': p.active }"
                   >
@@ -1285,8 +1294,8 @@ const continuumOrganTable = [
                   </div>
                 </div>
                 <div class="bp-row-between bp-mt-auto">
-                  <span class="btn xs"><IconSvg name="sliders" :size="9" />高级声门参数调节</span>
-                  <span class="btn xs">存为预设</span>
+                  <span class="btn xs"><IconSvg name="sliders" :size="9" />{{ t('bp.ph.advGlot') }}</span>
+                  <span class="btn xs">{{ t('bp.ph.savePreset') }}</span>
                 </div>
               </div>
             </div>
@@ -1304,7 +1313,7 @@ const continuumOrganTable = [
               @keydown.space.prevent="selectHotspot('dual-tracks')"
             >
               <span class="bp-badge">4</span>
-              <div class="p-head bp-phead"><span>可混合生理器官轨</span></div>
+              <div class="p-head bp-phead"><span>{{ t('bp.ph.dualTrackH') }}</span></div>
               <div class="bp-pbody bp-col bp-gap-xs">
                 <div
                   v-for="tr in mixerDualTracks"
@@ -1321,7 +1330,7 @@ const continuumOrganTable = [
                   </span>
                 </div>
                 <div class="bp-mt-auto">
-                  <span class="bp-sel bp-full">自动 DTW 对齐<IconSvg name="chevron-down" :size="9" /></span>
+                  <span class="bp-sel bp-full">{{ t('bp.ph.autoDtw') }}<IconSvg name="chevron-down" :size="9" /></span>
                 </div>
               </div>
             </div>
@@ -1345,15 +1354,15 @@ const continuumOrganTable = [
             <div class="bp-pbody bp-dual-deck">
               <div class="bp-deck-slot">
                 <span class="tree-tag bp-tag-xs">0%</span>
-                <strong>说话人 A (0%)</strong>
-                <span class="btn xs active">示例</span>
+                <strong>{{ t('bp.ph.spkA0') }}</strong>
+                <span class="btn xs active">{{ t('bp.ph.sample') }}</span>
                 <span class="btn xs"><IconSvg name="upload" :size="9" /></span>
               </div>
               <span class="bp-swap-mark">↔</span>
               <div class="bp-deck-slot">
                 <span class="bp-pill is-on">100%</span>
-                <strong>说话人 B (100%)</strong>
-                <span class="btn xs active">示例</span>
+                <strong>{{ t('bp.ph.spkB100') }}</strong>
+                <span class="btn xs active">{{ t('bp.ph.sample') }}</span>
                 <span class="btn xs"><IconSvg name="upload" :size="9" /></span>
               </div>
             </div>
@@ -1373,18 +1382,18 @@ const continuumOrganTable = [
             >
               <span class="bp-badge">5</span>
               <div class="seg bp-seg">
-                <span class="bp-seg-item is-on">波形图</span>
-                <span class="bp-seg-item">语谱图</span>
+                <span class="bp-seg-item is-on">{{ t('bp.ph.waveform') }}</span>
+                <span class="bp-seg-item">{{ t('bp.ph.spectrogram') }}</span>
               </div>
-              <span class="btn xs">渐强</span>
-              <span class="btn xs">渐弱</span>
-              <span class="btn xs active">句尾过渡</span>
-              <span class="btn xs">全段 100%</span>
+              <span class="btn xs">{{ t('bp.ph.rampUp') }}</span>
+              <span class="btn xs">{{ t('bp.ph.rampDown') }}</span>
+              <span class="btn xs active">{{ t('bp.ph.endRamp') }}</span>
+              <span class="btn xs">{{ t('bp.ph.full100') }}</span>
               <div class="bp-word-pills">
-                <span class="bp-pill">春</span>
-                <span class="bp-pill">江</span>
-                <span class="bp-pill is-on">潮</span>
-                <span class="bp-pill is-on">水</span>
+                <span class="bp-pill">{{ t('example.bp.ph.cChun') }}</span>
+                <span class="bp-pill">{{ t('example.bp.ph.cJiang') }}</span>
+                <span class="bp-pill is-on">{{ t('example.bp.ph.cChao') }}</span>
+                <span class="bp-pill is-on">{{ t('example.bp.ph.cShui') }}</span>
               </div>
             </div>
 
@@ -1408,7 +1417,7 @@ const continuumOrganTable = [
                   <!-- 淡红清辅音保护带 -->
                   <rect x="64" y="0" width="38" height="118" fill="var(--vm-gate-block)" />
                   <rect x="206" y="0" width="32" height="118" fill="var(--vm-gate-block)" />
-                  <text x="67" y="13" fill="var(--danger)" font-size="8">清辅音保护</text>
+                  <text x="67" y="13" fill="var(--danger)" font-size="8">{{ t('bp.ph.voicelessGuard') }}</text>
                   <!-- 波形底图 -->
                   <path
                     d="M 0 59 L 12 59 L 18 46 L 24 72 L 32 38 L 40 80 L 48 44 L 56 74 L 68 57 L 80 61 L 96 56 L 112 40 L 124 78 L 136 34 L 148 84 L 162 42 L 176 76 L 192 48 L 210 58 L 228 60 L 248 38 L 262 80 L 276 34 L 290 84 L 306 42 L 322 76 L 338 50 L 352 59 L 360 59"
@@ -1443,7 +1452,7 @@ const continuumOrganTable = [
                   <circle cx="216" cy="34" r="4.5" fill="var(--vm-knot-active)" stroke="var(--panel)" stroke-width="1.8" />
                   <circle cx="344" cy="20" r="4" fill="var(--vm-knot-fill)" stroke="var(--vm-knot-stroke)" stroke-width="2" />
                 </svg>
-                <span class="bp-curve-cap mono">0% → 100% {{ mixerPreviewMode === 'dual' ? '器官混合权重' : '气声调制权重' }}</span>
+                <span class="bp-curve-cap mono">0% → 100% {{ mixerPreviewMode === 'dual' ? t('bp.ph.wtDual') : t('bp.ph.wtBreath') }}</span>
               </div>
             </div>
 
@@ -1459,13 +1468,13 @@ const continuumOrganTable = [
             >
               <span class="bp-badge">7</span>
               <div class="bp-inline">
-                <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>软门控</span>
-                <span class="metric-chip bp-chip-sm">平滑 25ms</span>
-                <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>F0 联动</span>
+                <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>{{ t('bp.ph.softGate') }}</span>
+                <span class="metric-chip bp-chip-sm">{{ t('bp.ph.smooth25') }}</span>
+                <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>{{ t('bp.ph.f0Link') }}</span>
               </div>
               <span class="btn xs primary">
                 <IconSvg name="waveform" :size="10" />
-                {{ mixerPreviewMode === 'dual' ? '生成双人时变混合音频' : '生成时变调制音频' }}
+                {{ mixerPreviewMode === 'dual' ? t('bp.ph.genDual') : t('bp.ph.genSingle') }}
               </span>
             </div>
           </div>
@@ -1486,32 +1495,32 @@ const continuumOrganTable = [
                 <div class="bp-mini-player">
                   <span class="btn xs"><IconSvg name="play" :size="8" /></span>
                   <div class="bp-col bp-grow">
-                    <span class="bp-player-lbl">{{ mixerPreviewMode === 'dual' ? '说话人 A' : '原声参考' }}</span>
+                    <span class="bp-player-lbl">{{ mixerPreviewMode === 'dual' ? t('bp.ph.spkA') : t('bp.ph.origRef') }}</span>
                     <span class="bp-mini-track"><span class="bp-mini-fill" style="width: 35%" /></span>
                   </div>
                 </div>
                 <div class="bp-mini-player">
                   <span class="btn xs"><IconSvg name="play" :size="8" /></span>
                   <div class="bp-col bp-grow">
-                    <span class="bp-player-lbl">{{ mixerPreviewMode === 'dual' ? '说话人 B' : '0% 基线' }}</span>
+                    <span class="bp-player-lbl">{{ mixerPreviewMode === 'dual' ? t('bp.ph.spkB') : t('bp.ph.base0') }}</span>
                     <span class="bp-mini-track"><span class="bp-mini-fill" style="width: 52%" /></span>
                   </div>
                 </div>
                 <div class="bp-mini-player is-picked">
                   <span class="btn xs primary"><IconSvg name="play" :size="8" /></span>
                   <div class="bp-col bp-grow">
-                    <span class="bp-player-lbl">{{ mixerPreviewMode === 'dual' ? '混合结果' : '调音结果' }}</span>
+                    <span class="bp-player-lbl">{{ mixerPreviewMode === 'dual' ? t('bp.ph.mixRes') : t('bp.ph.morphRes') }}</span>
                     <span class="bp-mini-track"><span class="bp-mini-fill" style="width: 78%" /></span>
                   </div>
                 </div>
               </div>
               <div class="bp-row-between bp-strip-wrap">
                 <div class="bp-inline">
-                  <span class="btn xs active">轮切 (B)</span>
-                  <span class="btn xs"><IconSvg name="download" :size="9" />下载 WAV</span>
-                  <span class="btn xs">频谱与声学对比</span>
+                  <span class="btn xs active">{{ t('bp.ph.abCycle') }}</span>
+                  <span class="btn xs"><IconSvg name="download" :size="9" />{{ t('bp.ph.dlWav') }}</span>
+                  <span class="btn xs">{{ t('bp.ph.specComp') }}</span>
                 </div>
-                <span class="bp-sel"><IconSvg name="send" :size="9" />发送音频<IconSvg name="chevron-down" :size="8" /></span>
+                <span class="bp-sel"><IconSvg name="send" :size="9" />{{ t('bp.ph.sendAudio') }}<IconSvg name="chevron-down" :size="8" /></span>
               </div>
             </div>
           </div>
@@ -1536,29 +1545,29 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('endpoints')"
           >
             <span class="bp-badge">1</span>
-            <div class="p-head bp-phead"><span>连续统端点 A / B</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.contEpH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="bp-ep-card">
                 <div class="bp-row-between">
                   <span class="tree-tag bp-tag-xs">A</span>
-                  <strong>普通话「算」</strong>
+                  <strong>{{ t('example.bp.ph.epA') }}</strong>
                 </div>
                 <div class="bp-inline">
-                  <span class="btn xs"><IconSvg name="mic" :size="9" />录音</span>
-                  <span class="btn xs"><IconSvg name="upload" :size="9" />导入</span>
+                  <span class="btn xs"><IconSvg name="mic" :size="9" />{{ t('bp.ph.rec') }}</span>
+                  <span class="btn xs"><IconSvg name="upload" :size="9" />{{ t('bp.ph.imp') }}</span>
                 </div>
               </div>
               <div class="bp-center">
-                <span class="btn xs">互换 A ↔ B</span>
+                <span class="btn xs">{{ t('bp.ph.swapAB') }}</span>
               </div>
               <div class="bp-ep-card">
                 <div class="bp-row-between">
                   <span class="bp-pill is-on">B</span>
-                  <strong>英语「swan」</strong>
+                  <strong>{{ t('bp.ph.epB') }}</strong>
                 </div>
                 <div class="bp-inline">
-                  <span class="btn xs"><IconSvg name="mic" :size="9" />录音</span>
-                  <span class="btn xs"><IconSvg name="upload" :size="9" />导入</span>
+                  <span class="btn xs"><IconSvg name="mic" :size="9" />{{ t('bp.ph.rec') }}</span>
+                  <span class="btn xs"><IconSvg name="upload" :size="9" />{{ t('bp.ph.imp') }}</span>
                 </div>
               </div>
             </div>
@@ -1575,14 +1584,14 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('axes')"
           >
             <span class="bp-badge">2</span>
-            <div class="p-head bp-phead"><span>连续维度与格数</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.axesH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
-              <span class="bp-check-row"><span class="bp-check" />启用第二维度</span>
+              <span class="bp-check-row"><span class="bp-check" />{{ t('bp.ph.enable2d') }}</span>
               <div class="bp-row-between">
-                <span class="bp-muted-txt">序列格数</span>
+                <span class="bp-muted-txt">{{ t('bp.ph.stepCount') }}</span>
                 <span class="metric-chip bp-chip-sm mono">7</span>
               </div>
-              <span class="bp-sel bp-full">端点 A → B 混合<IconSvg name="chevron-down" :size="8" /></span>
+              <span class="bp-sel bp-full">{{ t('bp.ph.abMix') }}<IconSvg name="chevron-down" :size="8" /></span>
             </div>
           </div>
 
@@ -1597,16 +1606,16 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('locks')"
           >
             <span class="bp-badge">3</span>
-            <div class="p-head bp-phead"><span>构音锁定与对齐</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.locksH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="bp-locks-wrap">
-                <span class="bp-check-row"><span class="bp-check" />唇部</span>
-                <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>舌背</span>
-                <span class="bp-check-row"><span class="bp-check" />舌尖</span>
-                <span class="bp-check-row"><span class="bp-check" />软腭鼻化</span>
-                <span class="bp-check-row"><span class="bp-check" />下颌开口</span>
+                <span class="bp-check-row"><span class="bp-check" />{{ t('bp.ph.lkLip') }}</span>
+                <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>{{ t('bp.ph.lkBack') }}</span>
+                <span class="bp-check-row"><span class="bp-check" />{{ t('bp.ph.lkTip') }}</span>
+                <span class="bp-check-row"><span class="bp-check" />{{ t('bp.ph.lkVel') }}</span>
+                <span class="bp-check-row"><span class="bp-check" />{{ t('bp.ph.lkJaw') }}</span>
               </div>
-              <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>端点等时长对齐</span>
+              <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>{{ t('bp.ph.eqDur') }}</span>
             </div>
           </div>
 
@@ -1621,10 +1630,10 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('synth-spk')"
           >
             <span class="bp-badge">4</span>
-            <div class="p-head bp-phead"><span>合成引擎与声纹</span></div>
+            <div class="p-head bp-phead"><span>{{ t('bp.ph.spkH') }}</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
-              <span class="bp-sel bp-full">Tract2Vox-Lite 神经合成<IconSvg name="chevron-down" :size="8" /></span>
-              <span class="bp-sel bp-full">固定端点 A 声纹<IconSvg name="chevron-down" :size="8" /></span>
+              <span class="bp-sel bp-full">{{ t('bp.ph.t2vNeural') }}<IconSvg name="chevron-down" :size="8" /></span>
+              <span class="bp-sel bp-full">{{ t('bp.ph.fixSpkA') }}<IconSvg name="chevron-down" :size="8" /></span>
             </div>
           </div>
         </div>
@@ -1643,14 +1652,14 @@ const continuumOrganTable = [
           >
             <span class="bp-badge">5</span>
             <div class="bp-strip-row bp-strip-wrap">
-              <span class="btn xs active"><IconSvg name="play" :size="8" />试听序列</span>
-              <span class="btn xs primary">合成全部</span>
-              <span class="btn xs"><IconSvg name="download" :size="9" />导出刺激包 ZIP</span>
+              <span class="btn xs active"><IconSvg name="play" :size="8" />{{ t('bp.ph.playSeq') }}</span>
+              <span class="btn xs primary">{{ t('bp.ph.synthAll') }}</span>
+              <span class="btn xs"><IconSvg name="download" :size="9" />{{ t('bp.ph.exportZip') }}</span>
               <span class="bp-vdiv" />
-              <span class="bp-sel"><IconSvg name="send" :size="9" />发送音频<IconSvg name="chevron-down" :size="8" /></span>
-              <span class="btn xs">下载单格 WAV</span>
+              <span class="bp-sel"><IconSvg name="send" :size="9" />{{ t('bp.ph.sendAudio') }}<IconSvg name="chevron-down" :size="8" /></span>
+              <span class="btn xs">{{ t('bp.ph.dlStepWav') }}</span>
               <span class="bp-vdiv" />
-              <span class="btn xs">收起分析</span>
+              <span class="btn xs">{{ t('bp.ph.foldAn') }}</span>
             </div>
           </div>
 
@@ -1666,8 +1675,8 @@ const continuumOrganTable = [
           >
             <span class="bp-badge">6</span>
             <div class="p-head bp-phead">
-              <span>刺激序列卡片</span>
-              <span class="bp-muted-txt">1D 线性插值 · 展示 5 格</span>
+              <span>{{ t('bp.ph.gridH') }}</span>
+              <span class="bp-muted-txt">{{ t('bp.ph.gridSub') }}</span>
             </div>
             <div class="bp-pbody bp-cont-cards">
               <div
@@ -1712,18 +1721,18 @@ const continuumOrganTable = [
             >
               <span class="bp-badge">7</span>
               <div class="p-head bp-phead">
-                <span>第 3 格 构型对比</span>
-                <span class="btn xs"><IconSvg name="play" :size="8" />对比听 A·中·B</span>
+                <span>{{ t('bp.ph.step3Cmp') }}</span>
+                <span class="btn xs"><IconSvg name="play" :size="8" />{{ t('bp.ph.playAMB') }}</span>
               </div>
               <div class="bp-pbody bp-col bp-gap-xs">
                 <div class="bp-row-between">
                   <div class="seg bp-seg">
-                    <span class="bp-seg-item is-on">A+B 叠影</span>
+                    <span class="bp-seg-item is-on">{{ t('bp.ph.abOv') }}</span>
                     <span class="bp-seg-item">A</span>
                     <span class="bp-seg-item">B</span>
                   </div>
                   <div class="bp-inline">
-                    <span class="bp-legend-item"><i class="bp-legend-dot is-accent" />当前</span>
+                    <span class="bp-legend-item"><i class="bp-legend-dot is-accent" />{{ t('bp.ph.cur') }}</span>
                     <span class="bp-legend-item"><i class="bp-legend-dot is-teal" />A</span>
                     <span class="bp-legend-item"><i class="bp-legend-dot is-warning" />B</span>
                   </div>
@@ -1759,7 +1768,7 @@ const continuumOrganTable = [
               @keydown.space.prevent="selectHotspot('vowel-table')"
             >
               <span class="bp-badge">8</span>
-              <div class="p-head bp-phead"><span>元音轨迹与关键器官变化</span></div>
+              <div class="p-head bp-phead"><span>{{ t('bp.ph.trajH') }}</span></div>
               <div class="bp-pbody bp-col bp-gap-xs">
                 <div class="bp-sci-box bp-traj-svgbox">
                   <svg class="bp-svg" viewBox="0 0 180 56" aria-hidden="true">
@@ -1777,9 +1786,9 @@ const continuumOrganTable = [
                 <table class="mini-tbl bp-mini-tbl">
                   <thead>
                     <tr>
-                      <th>变化最大器官</th>
+                      <th>{{ t('bp.ph.topOrgCol') }}</th>
                       <th>A</th>
-                      <th>第 3 格</th>
+                      <th>{{ t('bp.ph.step3Col') }}</th>
                       <th>B</th>
                     </tr>
                   </thead>

@@ -15,7 +15,8 @@ import {
 } from '@/data/ipa-pose-sets';
 import { cloneTractExtras, type TractPoseExtras } from '@/data/ptb-ipa-presets';
 import { tractRecordToArray19 } from '@/stores/workbench';
-import type { QuickIpaGroup } from './quick-ipa';
+import { t } from '@/i18n';
+import { localizedQuickIpaName, type QuickIpaGroup } from './quick-ipa';
 import {
   copyLinkedVowelRecordingsForSet,
   poseOverridesForSet,
@@ -63,21 +64,22 @@ const setSelectOptions = computed<SelectOption<string>[]>(() => {
   const opts: SelectOption<string>[] = editableSets.value.map((set) => ({
     value: set.id,
     label: set.name,
-    badge: set.id === selectedIpaPoseSetId.value ? '当前' : undefined,
+    badge: set.id === selectedIpaPoseSetId.value ? t('research.ipa.assign.badgeCurrent') : undefined,
   }));
   opts.push({
     value: CREATE_NEW_SET_VALUE,
-    label: '+ 新建自定义构型方案',
-    badge: '复制默认',
+    label: t('research.ipa.assign.newOption'),
+    badge: t('research.ipa.assign.badgeCopyDefault'),
   });
   return opts;
 });
 
 function nextDefaultSetName(): string {
-  let name = '个人构型方案';
+  const base = t('research.ipa.poseSet.defaultName');
+  let name = base;
   let suffix = 1;
   while (ipaPoseSets.value.some((set) => set.name === name)) {
-    name = `个人构型方案 ${++suffix}`;
+    name = `${base} ${++suffix}`;
   }
   return name;
 }
@@ -95,7 +97,10 @@ const filteredItems = computed<QuickIpaItem[]>(() => {
       (item) =>
         item.symbol.toLowerCase().includes(q)
         || (item.display?.toLowerCase().includes(q) ?? false)
-        || item.nameZh.toLowerCase().includes(q),
+        || item.nameZh.toLowerCase().includes(q)
+        || (item.nameEn?.toLowerCase().includes(q) ?? false)
+        || (item.nameJa?.toLowerCase().includes(q) ?? false)
+        || localizedQuickIpaName(item).toLowerCase().includes(q),
     );
   }
   return props.quickGroups
@@ -164,7 +169,7 @@ async function handleSave(): Promise<void> {
   const rawSym = normalizedSymbol.value;
   const key = normalizedKey.value;
   if (!rawSym || !key) {
-    errorMessage.value = '请输入或点选一个目标国际音标符号。';
+    errorMessage.value = t('research.ipa.assign.errEmptySymbol');
     return;
   }
 
@@ -178,11 +183,11 @@ async function handleSave(): Promise<void> {
     if (resolvedSetId === CREATE_NEW_SET_VALUE) {
       const trimmedName = newSetName.value.trim();
       if (!trimmedName) {
-        errorMessage.value = '请为新建构型方案填写名称。';
+        errorMessage.value = t('research.ipa.assign.errEmptySetName');
         return;
       }
       if (ipaPoseSets.value.some((set) => set.name === trimmedName)) {
-        errorMessage.value = `已存在同名构型方案「${trimmedName}」，请更换名称。`;
+        errorMessage.value = t('research.ipa.assign.errDupSetName', { name: trimmedName });
         return;
       }
       await loadDefaultIpaPoses();
@@ -195,7 +200,7 @@ async function handleSave(): Promise<void> {
         sourceSet?.protectedPhones ?? [],
       );
       if (!createdId) {
-        errorMessage.value = '无法创建新构型方案，请检查方案名称是否重复。';
+        errorMessage.value = t('research.ipa.assign.errCreateFailed');
         return;
       }
       for (const ov of sourceOverrides) {
@@ -216,7 +221,7 @@ async function handleSave(): Promise<void> {
     } else {
       const target = editableSets.value.find((set) => set.id === resolvedSetId);
       if (!target) {
-        errorMessage.value = '所选构型方案不存在，请重新选择。';
+        errorMessage.value = t('research.ipa.assign.errMissingSet');
         return;
       }
       resolvedSetName = target.name;
@@ -230,7 +235,7 @@ async function handleSave(): Promise<void> {
 
     const ok = saveIpaPoseToSet(rawSym, params19, resolvedSetId);
     if (!ok) {
-      errorMessage.value = '当前声道参数包含无效数值，无法写入构型方案。';
+      errorMessage.value = t('research.ipa.assign.errInvalidParams');
       return;
     }
 
@@ -238,7 +243,7 @@ async function handleSave(): Promise<void> {
       {
         id: entryId,
         symbol: rawSym,
-        nameZh: catalogHit?.nameZh ?? `自定义音标 [${rawSym}]`,
+        nameZh: catalogHit?.nameZh ?? t('research.ipa.assign.customSymbolName', { symbol: rawSym }),
         system: 'ipa',
         params: paramsSnapshot,
         extras: extrasSnapshot,
@@ -293,13 +298,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
       >
         <div class="p-head">
           <div class="ap-head-title">
-            <strong id="assign-ipa-pose-title">将当前构型赋给音标</strong>
+            <strong id="assign-ipa-pose-title">{{ t('research.ipa.assign.title') }}</strong>
             <span v-if="sourceLabel" class="metric-chip">{{ sourceLabel }}</span>
           </div>
           <button
             type="button"
             class="btn xs icon-only"
-            aria-label="关闭弹窗"
+            :aria-label="t('research.ipa.assign.closeAria')"
             @click="emit('close')"
           >
             <IconSvg name="close" :size="11" />
@@ -309,12 +314,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
         <div class="p-body ap-modal-body">
           <!-- Step 1: Target Pose Set -->
           <div class="ap-field">
-            <label class="ap-label">目标构型方案</label>
+            <label class="ap-label">{{ t('research.ipa.assign.targetSetLabel') }}</label>
             <CustomSelect
               v-model="targetSetId"
               :options="setSelectOptions"
               size="sm"
-              aria-label="目标构型方案"
+              :aria-label="t('research.ipa.assign.targetSetLabel')"
             />
             <div v-if="targetSetId === CREATE_NEW_SET_VALUE" class="ap-new-set-box">
               <input
@@ -322,80 +327,80 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
                 type="text"
                 class="inp"
                 maxlength="40"
-                placeholder="输入新构型方案名称，如：个人构型方案"
-                aria-label="新建构型方案名称"
+                :placeholder="t('research.ipa.assign.newNamePlaceholder')"
+                :aria-label="t('research.ipa.assign.newNameAria')"
                 @keydown.enter.prevent="handleSave"
               />
               <span class="ap-hint muted">
-                默认实录反演构型为只读，将基于当前激活方案复制新建可编辑方案后写入。
+                {{ t('research.ipa.assign.readonlyHint') }}
               </span>
             </div>
           </div>
 
           <!-- Step 2: Target IPA Symbol -->
           <div class="ap-field">
-            <label class="ap-label" for="ap-symbol-input">目标国际音标</label>
+            <label class="ap-label" for="ap-symbol-input">{{ t('research.ipa.assign.targetSymbolLabel') }}</label>
             <div class="ap-symbol-row">
               <input
                 id="ap-symbol-input"
                 v-model="symbolInput"
                 type="text"
                 class="inp ipa ap-symbol-inp"
-                placeholder="输入或下方点选 IPA，如 i / ʂ / ã"
+                :placeholder="t('research.ipa.assign.symbolPlaceholder')"
                 @keydown.enter.prevent="handleSave"
               />
               <input
                 v-model="filterQuery"
                 type="text"
                 class="inp ap-filter-inp"
-                placeholder="筛选符号或中文名…"
-                aria-label="筛选国际音标"
+                :placeholder="t('research.ipa.assign.filterPlaceholder')"
+                :aria-label="t('research.ipa.assign.filterAria')"
               />
             </div>
 
             <div class="ap-picker-head">
-              <div class="seg" role="group" aria-label="快捷音标分类">
+              <div class="seg" role="group" :aria-label="t('research.ipa.assign.catAria')">
                 <button
                   type="button"
                   :class="{ active: pickerTab === 'vowel' && !filterQuery.trim() }"
                   @click="filterQuery = ''; pickerTab = 'vowel'"
                 >
-                  元音
+                  {{ t('research.ipa.assign.catVowel') }}
                 </button>
                 <button
                   type="button"
                   :class="{ active: pickerTab === 'consonant' && !filterQuery.trim() }"
                   @click="filterQuery = ''; pickerTab = 'consonant'"
                 >
-                  辅音
+                  {{ t('research.ipa.assign.catConsonant') }}
                 </button>
               </div>
               <span class="ap-status muted">
                 <template v-if="normalizedKey">
                   <strong class="ipa notranslate" translate="no">[{{ normalizedSymbol }}]</strong>
-                  <template v-if="matchedCatalogItem"> · {{ matchedCatalogItem.nameZh }}</template>
-                  · {{ willOverwriteExisting ? '将覆盖该方案下现有构型' : '将写入该音标构型' }}
+                  <template v-if="matchedCatalogItem"> · {{ localizedQuickIpaName(matchedCatalogItem) }}</template>
+                  · {{ willOverwriteExisting ? t('research.ipa.assign.willOverwrite') : t('research.ipa.assign.willWrite') }}
                 </template>
                 <template v-else>
-                  请直接输入或点击下方音标
+                  {{ t('research.ipa.assign.pickHint') }}
                 </template>
               </span>
             </div>
 
-            <div class="ap-symbol-grid" role="listbox" aria-label="国际音标快捷选择">
+            <div class="ap-symbol-grid" role="listbox" :aria-label="t('research.ipa.assign.gridAria')">
               <button
                 v-for="item in filteredItems"
                 :key="item.entryId ?? item.symbol"
                 type="button"
                 class="btn xs ipa ap-symbol-cell"
                 :class="{ active: normalizedKey && ipaPoseKey(item.symbol) === normalizedKey }"
-                :title="`[${item.display ?? item.symbol}] ${item.nameZh}`"
+                :title="`[${item.display ?? item.symbol}] ${localizedQuickIpaName(item)}`"
                 @click="selectQuickItem(item)"
               >
                 <span class="notranslate" translate="no">{{ item.display ?? item.symbol }}</span>
               </button>
               <div v-if="filteredItems.length === 0" class="ap-empty muted">
-                未匹配到预置音标，可直接保留上方手输的 IPA 符号写入。
+                {{ t('research.ipa.assign.noMatchHint') }}
               </div>
             </div>
           </div>
@@ -407,22 +412,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
                 type="checkbox"
                 :disabled="targetSetId === CREATE_NEW_SET_VALUE || targetSetId === selectedIpaPoseSetId"
               />
-              <span>保存后切换为当前激活构型方案</span>
+              <span>{{ t('research.ipa.assign.activateAfterSave') }}</span>
             </label>
-            <span v-if="hasCustomExtras" class="metric-chip" title="唇宽、喉位、舌面/唇形附加通道或手动舌根">
-              含 5 项精细解剖附加参数
+            <span v-if="hasCustomExtras" class="metric-chip" :title="t('research.ipa.assign.extrasTitle')">
+              {{ t('research.ipa.assign.extrasChip') }}
             </span>
           </div>
 
           <p class="ap-hint muted">
-            提示：若存到国际音标表用于后续调音，建议配合 Tract2Vox-Lite 试听；若要演示真实构音动作对应的声学效果，建议选用 VTL 2.4 试听。
+            {{ t('research.ipa.assign.footerTip') }}
           </p>
 
           <p v-if="errorMessage" class="ap-error" role="alert">{{ errorMessage }}</p>
 
           <div class="ap-actions">
             <button type="button" class="btn sm" :disabled="saving" @click="emit('close')">
-              取消
+              {{ t('common.cancel') }}
             </button>
             <button
               type="button"
@@ -431,7 +436,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown));
               @click="handleSave"
             >
               <IconSvg name="check" :size="12" />
-              <span>{{ saving ? '写入中…' : '保存构型' }}</span>
+              <span>{{ saving ? t('research.ipa.assign.saving') : t('research.ipa.act.savePose') }}</span>
             </button>
           </div>
         </div>

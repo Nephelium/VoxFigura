@@ -1,6 +1,8 @@
 # `@vocalcut/model-adapters` — Typed Engine & Neural Model Transports
 
-Standardized TypeScript client transport layer bridging the VoxFigura frontend to both **VocalTractLab 2.4** (Pyodide WebAssembly in static browser builds or native DLLs via the local Python service) and **VoxFigura Core 1.0.0 (M33)** ONNX inference endpoints.
+> Part of **VoxFigura v1.1.2 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
+
+Standardized TypeScript client transport layer bridging the VoxFigura frontend to both **VocalTractLab 2.4** (Pyodide WebAssembly in static browser builds or native DLLs via the local Python service) and **VoxFigura Core 2.2 (M33)** ONNX inference endpoints.
 
 ---
 
@@ -22,7 +24,7 @@ Standardized TypeScript client transport layer bridging the VoxFigura frontend t
    - In **Static Web Mode (`__APP_STATIC_WEB__`)**: pose/synthesis calls execute inside `BrowserVtlClient` / Pyodide VTL WASM with fallback to `/prewarm/*` assets (no dead HTTP probes).
    - In **Desktop / Local Engine Mode**: requests proxy over `/api/vtl/*` and `/api/m27/*` to the local Python engine (`127.0.0.1:8765` or dynamic portable port), with subpath normalization via `BASE_URL`.
 2. **Structured Error Fidelity**:
-   - Both adapters parse HTTP error JSON and preserve exact `CoreErrorCode` (`out_of_range`, `rigid_floor`, `validation_error`, `device_unavailable`, `model_unavailable`, `not_found`, `unauthorized`) along with `allowed: { min, max, unit }` and Chinese hints — never flattening range rejections into generic errors.
+   - Both adapters parse HTTP error JSON and preserve exact `CoreErrorCode` (`out_of_range`, `rigid_floor`, `validation_error`, `device_unavailable`, `model_unavailable`, `not_found`, `unauthorized`) along with `allowed: { min, max, unit }` and structured hints — never flattening range rejections into generic errors.
 3. **Timeout Tiers**:
    - Interactive pose / preview calls use short cancellable `AbortSignal`s; full recording reconstruction (`/api/m27/reconstruct`) configures a `180 s` client budget aligned with the `185 s` Node proxy and `200 s` Python socket timeout.
 4. **Enforced Usage Boundary**:

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ipaReferenceUrl, referenceTarget, type IpaReference } from '@/data/ipa-reference-library';
 import { normalizeAudioFile, synthesisGainMode } from '@/data/voice-renderer';
 import { triggerDownload } from '@/components/modals/download';
+import { t } from '@/i18n';
 
 const props = defineProps<{ current?: IpaReference | null; personal?: Blob; count: number; canReconstruct: boolean }>();
 const video = ref(false);
@@ -25,8 +26,9 @@ async function downloadCurrent() {
   if (props.personal) {
     currentBusy.value = true;
     try {
-      const file = await normalizeAudioFile(props.personal, entry.id + '-个人录音.wav');
-      triggerDownload(file, entry.id + '-个人录音.wav');
+      const personalName = entry.id + t('research.ipa.dl.personalSuffix');
+      const file = await normalizeAudioFile(props.personal, personalName);
+      triggerDownload(file, personalName);
     } finally {
       currentBusy.value = false;
     }
@@ -35,10 +37,10 @@ async function downloadCurrent() {
   const movie = !__APP_STATIC_WEB__ && video.value && entry.has_glottis;
   currentBusy.value = true;
   currentMessage.value = __APP_STATIC_WEB__
-    ? '正在下载当前实录音频…'
+    ? t('research.ipa.dl.downloadingAudio')
     : movie
-      ? '正在生成声带视频…'
-      : '正在打包当前录音…';
+      ? t('research.ipa.dl.buildingVideo')
+      : t('research.ipa.dl.packingCurrent');
   downloadAbort?.abort();
   const controller = new AbortController();
   downloadAbort = controller;
@@ -46,18 +48,18 @@ async function downloadCurrent() {
   try {
     if (__APP_STATIC_WEB__) {
       const response = await fetch(ipaReferenceUrl(entry.id, 'audio', synthesisGainMode.value), { signal });
-      if (!response.ok) throw new Error('当前实录音频下载失败');
+      if (!response.ok) throw new Error(t('research.ipa.dl.errAudioFailed'));
       triggerDownload(await response.blob(), entry.id + '-IPA.mp3');
-      if (entry.id === props.current?.id) currentMessage.value = '已开始下载当前实录 MP3 音频';
+      if (entry.id === props.current?.id) currentMessage.value = t('research.ipa.dl.startedMp3');
       return;
     }
     const response = await fetch(ipaReferenceUrl(entry.id, movie ? 'bundle-video' : 'bundle', synthesisGainMode.value), { signal });
-    if (!response.ok) throw new Error((await response.json().catch(() => null))?.hint || '当前录音打包失败');
+    if (!response.ok) throw new Error((await response.json().catch(() => null))?.hint || t('research.ipa.dl.errPackCurrent'));
     triggerDownload(await response.blob(), entry.id + '-IPA.zip');
-    if (entry.id === props.current?.id) currentMessage.value = '已开始下载当前录音';
+    if (entry.id === props.current?.id) currentMessage.value = t('research.ipa.dl.startedCurrent');
   } catch (error) {
     if (!controller.signal.aborted && entry.id === props.current?.id) {
-      currentMessage.value = error instanceof Error ? error.message : '下载未完成';
+      currentMessage.value = error instanceof Error ? error.message : t('research.ipa.dl.errIncomplete');
     }
   } finally {
     if (downloadAbort === controller) {
@@ -72,7 +74,7 @@ async function libraryRequest(start: boolean, version: number) {
   if (__APP_STATIC_WEB__) {
     status.value = 'idle';
     libraryBusy.value = false;
-    if (start) libraryMessage.value = '在线体验版暂不支持服务端全库打包，请使用 Windows 桌面版或下载单条录音';
+    if (start) libraryMessage.value = t('research.ipa.dl.staticWebNoBundle');
     return;
   }
   const reportError = start || status.value === 'building';
@@ -88,15 +90,15 @@ async function libraryRequest(start: boolean, version: number) {
     });
     const result = await response.json();
     if (version !== revision) return;
-    if (!response.ok || !result.ok) throw new Error(result.hint || '全库打包服务暂不可用');
+    if (!response.ok || !result.ok) throw new Error(result.hint || t('research.ipa.dl.errBundleUnavailable'));
     status.value = result.state;
     progress.value = result.finished + ' / ' + result.total;
-    libraryMessage.value = result.state === 'failed' ? result.hint || '全库打包失败，可重试' : '';
+    libraryMessage.value = result.state === 'failed' ? result.hint || t('research.ipa.dl.errBundleFailed') : '';
     if (result.state === 'building') timer = setTimeout(() => void libraryRequest(false, version), 1800);
   } catch (error) {
     if (version !== revision) return;
     status.value = 'idle';
-    if (reportError) libraryMessage.value = error instanceof Error ? error.message : '请检查本地引擎后重试';
+    if (reportError) libraryMessage.value = error instanceof Error ? error.message : t('research.ipa.dl.errCheckEngine');
   } finally {
     if (version === revision) libraryBusy.value = false;
   }
@@ -110,24 +112,24 @@ onBeforeUnmount(() => { revision++; clearTimeout(timer); downloadAbort?.abort();
 </script>
 
 <template>
-  <section class="ipa-downloads" aria-label="音标资料下载">
+  <section class="ipa-downloads" :aria-label="t('research.ipa.dl.sectionAria')">
     <div class="download-actions">
       <button class="btn xs" type="button" :disabled="!current?.exists || currentBusy" @click="downloadCurrent">
-        {{ personal ? '下载个人录音' : '下载当前音标' }}<span v-if="current?.exists"> [{{ referenceTarget(current) }}]</span>
+        {{ personal ? t('research.ipa.dl.btnPersonal') : t('research.ipa.dl.btnCurrent') }}<span v-if="current?.exists"> [{{ referenceTarget(current) }}]</span>
       </button>
       <a v-if="status === 'ready'" class="btn xs" :href="libraryUrl + '/download' + variant"
-         :download="video ? 'IPA-VoQS-全部录音及声带视频.zip' : 'IPA-VoQS-全部录音.zip'">下载全部音标 ZIP</a>
+         :download="video ? t('research.ipa.dl.zipWithVideo') : t('research.ipa.dl.zipAudioOnly')">{{ t('research.ipa.dl.btnDownloadAll') }}</a>
       <button v-else type="button" class="btn xs" :disabled="libraryBusy || status === 'building'" @click="libraryRequest(true, revision)">
-        {{ status === 'building' ? '正在打包 ' + progress : '打包全部音标' }}
+        {{ status === 'building' ? t('research.ipa.dl.packingProgress', { progress }) : t('research.ipa.dl.btnPackAll') }}
       </button>
-      <label title="仅为有声门轨迹的录音生成 MP4。首次打包全库视频需要较长时间。"><input v-model="video" type="checkbox" />附声带运动视频</label>
+      <label :title="t('research.ipa.dl.videoTitle')"><input v-model="video" type="checkbox" />{{ t('research.ipa.dl.videoLabel') }}</label>
     </div>
     <small v-if="currentMessage || libraryMessage" role="status" :title="[currentMessage, libraryMessage].filter(Boolean).join(' · ')">
       {{ [currentMessage, libraryMessage].filter(Boolean).join(' · ') }}
     </small>
-    <small v-else-if="status === 'building'" role="status">正在逐项检查录音与缺项，可继续浏览音标。</small>
+    <small v-else-if="status === 'building'" role="status">{{ t('research.ipa.dl.buildingHint') }}</small>
     <small v-else>
-      <template v-if="current?.exists && !personal">当前含原录音{{ current.has_textgrid ? '、人工 TextGrid' : '' }}{{ canReconstruct ? '、重建音和构型轨迹' : current.voqs && current.has_glottis ? '、声门参数' : '' }} · </template>全库<span v-if="count"> {{ count }} 条</span> IPA 和 VoQS 录音，缺项见清单
+      <template v-if="current?.exists && !personal">{{ t('research.ipa.dl.metaCurrentPrefix') }}{{ current.has_textgrid ? t('research.ipa.dl.metaTextGrid') : '' }}{{ canReconstruct ? t('research.ipa.dl.metaRecon') : current.voqs && current.has_glottis ? t('research.ipa.dl.metaGlottis') : '' }} · </template>{{ t('research.ipa.dl.metaTotal', { count: count ? ` ${count}` : '' }) }}
     </small>
   </section>
 </template>

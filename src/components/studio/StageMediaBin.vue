@@ -5,6 +5,7 @@ import AudioWaveform from './AudioWaveform.vue';
 import StudioVideoThumbnail from './StudioVideoThumbnail.vue';
 import { sessionMedia } from './studio-media';
 import type { StudioAssetItem, StudioAssetKind } from './stage-types';
+import { useI18n } from '@/i18n';
 
 const props = defineProps<{
   width: number;
@@ -28,18 +29,19 @@ const emit = defineEmits<{
   dropFiles: [event: DragEvent];
 }>();
 
+const { t } = useI18n();
 const icons: Record<StudioAssetKind, string> = {
   jianpu: 'piano',
   audio: 'waveform',
   sprite: 'image',
   video: 'video',
 };
-const assetKinds: Record<StudioAssetKind, string> = {
-  jianpu: '简谱',
-  audio: '音频',
-  sprite: '图像',
-  video: '视频',
-};
+const assetKinds = computed<Record<StudioAssetKind, string>>(() => ({
+  jianpu: t('studio.mediaBin.kind.jianpu'),
+  audio: t('studio.mediaBin.kind.audio'),
+  sprite: t('studio.mediaBin.kind.sprite'),
+  video: t('studio.mediaBin.kind.video'),
+}));
 
 const assetQuery = ref('');
 const assetView = ref<'grid' | 'list'>('grid');
@@ -47,7 +49,7 @@ const assetView = ref<'grid' | 'list'>('grid');
 const filteredAssets = computed(() => {
   const q = assetQuery.value.trim().toLowerCase();
   if (!q) return props.assets;
-  return props.assets.filter(a => (a.name + assetKinds[a.kind]).toLowerCase().includes(q));
+  return props.assets.filter(a => (a.name + assetKinds.value[a.kind]).toLowerCase().includes(q));
 });
 
 const focusedAsset = computed(() => props.assets.find(a => a.id === props.focusedAssetId) ?? null);
@@ -100,7 +102,7 @@ defineExpose({ stopPreview });
   <aside
     class="panel ss-media"
     data-tour="stage-media"
-    aria-label="媒体库"
+    :aria-label="t('studio.mediaBin.title')"
     :class="{ 'drop-active': dropActive }"
     :style="{ width: `${width}px` }"
     @dragover="emit('dragOver', $event)"
@@ -108,16 +110,16 @@ defineExpose({ stopPreview });
     @drop.prevent="emit('dropFiles', $event)"
   >
     <div class="p-head">
-      <strong><IconSvg name="layers" :size="14" />媒体库 <small class="asset-count mono">{{ assets.length }}</small></strong>
+      <strong><IconSvg name="layers" :size="14" />{{ t('studio.mediaBin.title') }} <small class="asset-count mono">{{ assets.length }}</small></strong>
       <div class="asset-header-actions">
         <button type="button" class="btn xs" :disabled="projectLoading" @click="emit('pickFiles')">
-          <IconSvg name="plus" :size="12" />{{ projectLoading ? '读取项目…' : '导入' }}
+          <IconSvg name="plus" :size="12" />{{ projectLoading ? t('studio.mediaBin.loadingProject') : t('studio.mediaBin.import') }}
         </button>
         <button
           type="button"
           class="btn xs icon-only"
-          aria-label="删除所选素材"
-          title="删除所选素材"
+          :aria-label="t('studio.mediaBin.deleteSelected')"
+          :title="t('studio.mediaBin.deleteSelected')"
           :disabled="projectLoading || !selectedBinAsset"
           @click="emit('removeSelected')"
         >
@@ -129,16 +131,16 @@ defineExpose({ stopPreview });
       <div class="asset-tools">
         <label class="asset-search">
           <IconSvg name="search" :size="13" />
-          <input v-model="assetQuery" aria-label="搜索素材" placeholder="搜索素材" />
+          <input v-model="assetQuery" :aria-label="t('studio.mediaBin.searchPlaceholder')" :placeholder="t('studio.mediaBin.searchPlaceholder')" />
         </label>
-        <div class="asset-view-switch" role="group" aria-label="素材视图">
+        <div class="asset-view-switch" role="group" :aria-label="t('studio.mediaBin.viewAria')">
           <button
             type="button"
             class="btn xs icon-only"
             :class="{ active: assetView === 'list' }"
             :aria-pressed="assetView === 'list'"
-            aria-label="列表视图"
-            title="列表视图"
+            :aria-label="t('studio.mediaBin.listView')"
+            :title="t('studio.mediaBin.listView')"
             @click="assetView = 'list'"
           >
             <IconSvg name="list" :size="14" />
@@ -148,8 +150,8 @@ defineExpose({ stopPreview });
             class="btn xs icon-only"
             :class="{ active: assetView === 'grid' }"
             :aria-pressed="assetView === 'grid'"
-            aria-label="缩略图视图"
-            title="缩略图视图"
+            :aria-label="t('studio.mediaBin.gridView')"
+            :title="t('studio.mediaBin.gridView')"
             @click="assetView = 'grid'"
           >
             <IconSvg name="grid" :size="14" />
@@ -169,7 +171,7 @@ defineExpose({ stopPreview });
             :class="{ active: focusedAssetId === asset.id }"
             :aria-pressed="focusedAssetId === asset.id"
             :aria-label="asset.name"
-            :title="`${asset.name} · ${assetKinds[asset.kind]} · ${asset.detail}${asset.kind !== 'jianpu' && asset.url ? '（双击插入播放头）' : ''}`"
+            :title="`${asset.name} · ${assetKinds[asset.kind]} · ${asset.detail}${asset.kind !== 'jianpu' && asset.url ? t('studio.mediaBin.dblClickInsertHint') : ''}`"
             :draggable="asset.kind !== 'jianpu' && !!asset.url"
             @dragstart="e => e.dataTransfer?.setData('application/x-vocalcut-media', asset.id)"
             @click="emit('select', asset)"
@@ -199,8 +201,8 @@ defineExpose({ stopPreview });
                 type="button"
                 class="btn xs icon-only asset-play-pill"
                 :class="{ active: previewingAssetId === asset.id }"
-                :title="previewingAssetId === asset.id ? '停止预听' : '快速预听音频'"
-                :aria-label="previewingAssetId === asset.id ? '停止预听' : '快速预听音频'"
+                :title="previewingAssetId === asset.id ? t('studio.mediaBin.stopPreview') : t('studio.mediaBin.quickPreviewAudio')"
+                :aria-label="previewingAssetId === asset.id ? t('studio.mediaBin.stopPreview') : t('studio.mediaBin.quickPreviewAudio')"
                 @click.stop="toggleAudioPreview(asset)"
                 @dblclick.stop
               >
@@ -210,7 +212,7 @@ defineExpose({ stopPreview });
                 v-if="(assetUseCounts.get(asset.id) ?? 0) > 0"
                 type="button"
                 class="asset-use-badge mono"
-                :title="`时间轴已引用 ${assetUseCounts.get(asset.id)} 次，点击定位`"
+                :title="t('studio.mediaBin.usedCountTitle', { count: assetUseCounts.get(asset.id) ?? 0 })"
                 @click.stop="emit('locateUsage', asset.id)"
                 @dblclick.stop
               >
@@ -223,7 +225,7 @@ defineExpose({ stopPreview });
                 type="button"
                 class="btn xs icon-only asset-list-play"
                 :class="{ active: previewingAssetId === asset.id }"
-                :title="previewingAssetId === asset.id ? '停止预听' : '快速预听'"
+                :title="previewingAssetId === asset.id ? t('studio.mediaBin.stopPreview') : t('studio.mediaBin.quickPreview')"
                 @click.stop="toggleAudioPreview(asset)"
                 @dblclick.stop
               >
@@ -236,7 +238,7 @@ defineExpose({ stopPreview });
               v-if="assetView === 'list' && (assetUseCounts.get(asset.id) ?? 0) > 0"
               type="button"
               class="asset-use-inline mono"
-              :title="`时间轴已引用 ${assetUseCounts.get(asset.id)} 次，点击定位`"
+              :title="t('studio.mediaBin.usedCountTitle', { count: assetUseCounts.get(asset.id) ?? 0 })"
               @click.stop="emit('locateUsage', asset.id)"
               @dblclick.stop
             >
@@ -244,9 +246,9 @@ defineExpose({ stopPreview });
             </button>
           </div>
         </div>
-        <p v-else-if="assetQuery.trim()" class="asset-empty muted">没有匹配的素材</p>
+        <p v-else-if="assetQuery.trim()" class="asset-empty muted">{{ t('studio.mediaBin.noMatches') }}</p>
         <button v-else type="button" class="drop-target" :disabled="projectLoading" @click="emit('pickFiles')">
-          <IconSvg name="upload" :size="16" /><span>拖入素材或工程文件</span>
+          <IconSvg name="upload" :size="16" /><span>{{ t('studio.mediaBin.dropHint') }}</span>
         </button>
       </div>
 
@@ -257,16 +259,16 @@ defineExpose({ stopPreview });
           :disabled="denoiseBusy"
           @click="emit('denoise')"
         >
-          {{ denoiseBusy ? 'DPDFNet 处理中…' : focusedAsset.kind === 'video' ? '提取音轨并降噪' : 'DPDFNet 降噪' }}
+          {{ denoiseBusy ? t('studio.mediaBin.denoising') : focusedAsset.kind === 'video' ? t('studio.mediaBin.extractAndDenoise') : t('studio.mediaBin.denoise') }}
         </button>
         <button
           v-if="(assetUseCounts.get(focusedAsset.id) ?? 0) > 0"
           type="button"
           class="btn xs"
-          title="定位到时间轴上引用此素材的片段"
+          :title="t('studio.mediaBin.locateClipTitle')"
           @click="emit('locateUsage', focusedAsset.id)"
         >
-          定位片段 ({{ assetUseCounts.get(focusedAsset.id) }})
+          {{ t('studio.mediaBin.locateClip', { count: assetUseCounts.get(focusedAsset.id) ?? 0 }) }}
         </button>
       </div>
     </div>

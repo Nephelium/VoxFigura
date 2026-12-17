@@ -2,6 +2,7 @@ import { SAMPLE_RATE_HZ, type GlottisM27Params } from '@vocalcut/core';
 import { defaultVtlTransport, type SynthesisGainMode } from '@vocalcut/model-adapters';
 import { DEFAULT_TRACT_EXTRAS, type TractPoseExtras } from '@/data/ptb-ipa-presets';
 import type { VoiceRenderMode } from '@/data/voice-renderer';
+import { t } from '@/i18n';
 
 export type TractAuditionMode = 'V' | 'Ca' | 'aCa';
 
@@ -373,8 +374,8 @@ export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPl
       smoothedRttSec = smoothedRttSec * 0.7 + rttSec * 0.3;
       if (!pullRes.ok || typeof pullRes.value.pcm_f32_b64 !== 'string') {
         const hint = !pullRes.ok
-          ? (pullRes.error.hint || 'VTL 2.4 实时持续发声请求失败')
-          : 'VTL 2.4 实时持续发声未返回音频数据';
+          ? (pullRes.error.hint || t('research.audition.errVtlReq'))
+          : t('research.audition.errVtlNoAudio');
         stop();
         opts.onError?.(hint);
         return;
@@ -430,7 +431,7 @@ export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPl
       if (!active || currentSession !== sessionId) return;
       if (err instanceof DOMException && err.name === 'AbortError') return;
       stop();
-      opts.onError?.(err instanceof Error ? err.message : 'VTL 2.4 实时持续发声中断');
+      opts.onError?.(err instanceof Error ? err.message : t('research.audition.errVtlInterrupt'));
     }
   }
 
@@ -438,14 +439,14 @@ export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPl
     if (active) return true;
     const ctx = ensureContext();
     if (!ctx) {
-      opts.onError?.('当前浏览器环境不支持 Web Audio 播放');
+      opts.onError?.(t('research.audition.errNoWebAudio'));
       return false;
     }
     if (ctx.state === 'suspended') {
       try {
         await ctx.resume();
       } catch {
-        opts.onError?.('无法激活音频输出设备');
+        opts.onError?.(t('research.audition.errAudioDevice'));
         return false;
       }
     }

@@ -27,6 +27,7 @@ import {
   type LabVoiceId,
 } from './speech-plan';
 import { resolveAppAssetsBase } from './lab-assets';
+import type { LisaoLabLang } from './lab-i18n';
 
 export interface VoxFiguraLisaoLabApi {
   readonly version: string;
@@ -38,6 +39,8 @@ export interface VoxFiguraLisaoLabApi {
   isPanelOpen(): boolean;
   setMode(mode: LisaoPageMode): void;
   setVoice(voice: LabVoiceId): void;
+  setLang(lang: string): void;
+  getLang(): LisaoLabLang;
   getPlaylist(): readonly CustomPlaylistItem[];
   downloadItemWav(idOrIndex: string | number): boolean;
   pauseBatch(): void;
@@ -109,6 +112,14 @@ export const VoxFiguraLisaoLab: VoxFiguraLisaoLabApi = {
     ensureController().setVoice(voice);
   },
 
+  setLang(lang: string): void {
+    ensureController().setLang(lang);
+  },
+
+  getLang(): LisaoLabLang {
+    return controller?.getLang() ?? 'zh-CN';
+  },
+
   getPlaylist(): readonly CustomPlaylistItem[] {
     return controller?.getPlaylist() ?? [];
   },
@@ -160,5 +171,5 @@ if (typeof window !== 'undefined') {
   }
 }
 
-export type { CustomPlaylistItem, LabRuntimeStatus, LisaoLabHostApi, LisaoPageMode };
+export type { CustomPlaylistItem, LabRuntimeStatus, LisaoLabHostApi, LisaoPageMode, LisaoLabLang };
 export { LisaoLabController };

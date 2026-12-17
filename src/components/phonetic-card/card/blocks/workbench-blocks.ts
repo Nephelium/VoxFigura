@@ -23,6 +23,7 @@ import {
   fitTextEllipsis,
   roundRectPath,
 } from '../draw-primitives';
+import { currentLocale, t } from '@/i18n';
 
 function clampForDisplay(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -67,14 +68,9 @@ export interface WorkbenchBlockContext {
   time_s: number;
 }
 
-const REGIME_LABELS_ZH: Readonly<Record<PhonationRegime, string>> = {
-  modal: '常态 V',
-  breathy: '气声 V̤',
-  pressed: '紧声 V͈',
-  creaky: '嘎裂 V̰',
-  falsetto: '假声 F',
-  whisper: '耳语 W',
-};
+function regimeLabel(regime: PhonationRegime): string {
+  return t(`card.canvas.regime.${regime}`);
+}
 
 function drawMiniTractSilhouette(
   ctx: CanvasRenderingContext2D,
@@ -209,7 +205,7 @@ export function drawIpaWaveSpecBlock(w: WorkbenchBlockContext): void {
       : '';
   const curT = Math.max(0, Math.min(totalSec, w.time_s));
   const badge = `${phoneSummary ? `${phoneSummary} · ` : ''}${curT.toFixed(2)} / ${totalSec.toFixed(2)}s`;
-  const inner = drawModuleShell(ctx, box, '波形与语谱图', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.ipaWaveSpecTitle'), badge, theme, u, fontFamily, textScale);
 
   const scaleT = Math.min(1.12, Math.max(0.74, textScale * 0.86));
   const gap = 8 * u;
@@ -378,7 +374,7 @@ export function drawIpaWaveSpecBlock(w: WorkbenchBlockContext): void {
     ctx.fillStyle = theme.muted;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('正在载入或该音标暂无参考录音波形', wavePlot.x + wavePlot.w / 2, midY);
+    ctx.fillText(t('card.canvas.ipaWaveLoading'), wavePlot.x + wavePlot.w / 2, midY);
   }
   ctx.strokeStyle = theme.border;
   ctx.lineWidth = Math.max(0.7, 0.85 * u);
@@ -416,7 +412,7 @@ export function drawIpaWaveSpecBlock(w: WorkbenchBlockContext): void {
     ctx.fillStyle = theme.muted;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('待载入 0–6 kHz 语谱图', specPlot.x + specPlot.w / 2, specPlot.y + specPlot.h / 2);
+    ctx.fillText(t('card.canvas.ipaSpecLoading'), specPlot.x + specPlot.w / 2, specPlot.y + specPlot.h / 2);
   }
   ctx.strokeStyle = theme.border;
   ctx.lineWidth = Math.max(0.7, 0.85 * u);
@@ -434,7 +430,7 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
   const sys = asset?.system ?? snap?.system ?? 'ipa';
   const codePts = asset?.codePoints?.length ? asset.codePoints : (snap?.codePoints ?? []);
   const sysBadge = codePts.length ? `${sys.toUpperCase()} · ${codePts.slice(0, 2).join(' ')}` : sys.toUpperCase();
-  const inner = drawModuleShell(ctx, box, '音标物理构型与语音学阐释', sysBadge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.ipaLexiconTitle'), sysBadge, theme, u, fontFamily, textScale);
 
   // Adaptive typography matching actual module size (no tiny 1.16 ceiling when module is big!)
   const scaleT = Math.min(1.85, Math.max(0.72, textScale * 0.96));
@@ -466,26 +462,28 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
   const metaW = Math.max(24, inner.x + inner.w - metaX);
   let my = inner.y + 1 * u;
 
-  const titleZh = asset?.nameZh || snap?.nameZh || w.wordLabel || '标准国际音标构型';
-  const titleEn = asset?.nameEn || snap?.nameEn || 'International Phonetic Alphabet';
+  const rawNameZh = asset?.nameZh || snap?.nameZh || w.wordLabel || t('card.canvas.ipaDefaultName');
+  const rawNameEn = asset?.nameEn || snap?.nameEn || 'International Phonetic Alphabet';
+  const titlePrimary = currentLocale.value === 'zh-CN' ? rawNameZh : (rawNameEn || rawNameZh);
+  const titleSecondary = currentLocale.value === 'zh-CN' ? rawNameEn : (codePts.length ? codePts.join(' ') : sys.toUpperCase());
   const titleFs = Math.max(12.5, Math.min(topRowH * 0.36, 15.8 * u * scaleT));
   ctx.font = `700 ${titleFs}px ${fontFamily}`;
   ctx.fillStyle = theme.text;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.fillText(fitTextEllipsis(ctx, titleZh, metaW), metaX, my);
+  ctx.fillText(fitTextEllipsis(ctx, titlePrimary, metaW), metaX, my);
   my += titleFs * 1.24;
 
   const subFs = Math.max(9.5, Math.min(topRowH * 0.22, 11.4 * u * scaleT));
   ctx.font = `500 ${subFs}px ${MONO_TYPEFACE}`;
   ctx.fillStyle = theme.muted;
-  ctx.fillText(fitTextEllipsis(ctx, titleEn, metaW), metaX, my);
+  ctx.fillText(fitTextEllipsis(ctx, titleSecondary, metaW), metaX, my);
   my += subFs * 1.32;
 
   const refBadgeText = asset?.m27RowsPa?.length
-    ? `声道重建录音 · 50Hz (${asset.m27RowsPa.length}帧)`
+    ? t('card.canvas.ipaReconBadge', { frames: asset.m27RowsPa.length })
     : asset?.referenceTitle
-      ? `实录参考 · ${asset.referenceTitle}`
+      ? t('card.canvas.ipaRefBadge', { title: asset.referenceTitle })
       : `F0 ${Math.round(w.glottis.f0_hz)}Hz · PR ${Math.round(w.glottis.pr_pa)}Pa`;
   if (my + 13 * u <= inner.y + topRowH + 6 * u) {
     drawPillBadge(
@@ -542,7 +540,7 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
     // Subtle VTL 2.4 badge top-left + anatomical compass bottom-right
     drawPillBadge(
       ctx,
-      'VTL 2.4 · 2D 真实几何',
+      t('card.canvas.ipaVtlBadge'),
       tractBox.x + 8 * u,
       tractBox.y + 13 * u,
       u * Math.min(1.4, scaleT * 0.72),
@@ -562,9 +560,9 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('上', cx, cy - compFs * 1.15);
-      ctx.fillText('后—前', cx, cy);
-      ctx.fillText('下', cx, cy + compFs * 1.15);
+      ctx.fillText(t('card.canvas.compassUp'), cx, cy - compFs * 1.15);
+      ctx.fillText(t('card.canvas.compassBackFront'), cx, cy);
+      ctx.fillText(t('card.canvas.compassDown'), cx, cy + compFs * 1.15);
     }
     ctx.restore();
 
@@ -595,18 +593,24 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
   const desc =
     asset?.descriptionZh
     || snap?.descriptionZh
-    || `舌背 (${w.paramsA.TCX.toFixed(2)}, ${w.paramsA.TCY.toFixed(2)}) cm · 唇开 ${w.paramsA.LD.toFixed(2)} cm · 腭咽口 ${w.paramsA.VO.toFixed(2)}`;
+    || t('card.canvas.ipaPoseDescFallback', {
+      tcx: w.paramsA.TCX.toFixed(2),
+      tcy: w.paramsA.TCY.toFixed(2),
+      ld: w.paramsA.LD.toFixed(2),
+      vo: w.paramsA.VO.toFixed(2),
+    });
   const usage = asset?.usageZh || snap?.usageZh || '';
   const contrast = asset?.contrastZh || snap?.contrastZh || '';
   const notes = asset?.notesZh || snap?.notesZh || asset?.representation || '';
   const examples = asset?.examples?.length ? asset.examples : (snap?.examples ?? []);
   const sourceRefs = asset?.sourceRefs?.length ? asset.sourceRefs : (snap?.sourceRefs ?? []);
 
+  const colon = t('card.canvas.ipaColon');
   const paragraphs: Array<{ label: string; content: string; isCallout: boolean; maxLines: number }> = [
-    { label: '发音机制', content: desc, isCallout: false, maxLines: 5 },
-    { label: '用法语境', content: usage, isCallout: false, maxLines: 3 },
-    { label: '对比辨析', content: contrast, isCallout: true, maxLines: 3 },
-    { label: '语音学注记', content: notes, isCallout: false, maxLines: 2 },
+    { label: t('card.canvas.ipaSecMech'), content: desc, isCallout: false, maxLines: 5 },
+    { label: t('card.canvas.ipaSecUsage'), content: usage, isCallout: false, maxLines: 3 },
+    { label: t('card.canvas.ipaSecContrast'), content: contrast, isCallout: true, maxLines: 3 },
+    { label: t('card.canvas.ipaSecNotes'), content: notes, isCallout: false, maxLines: 2 },
   ].filter((p) => Boolean(p.content.trim()));
 
   // Auto-fit body font size to the box area so large cards have generous, editorial typography and small cards stay unclipped!
@@ -620,7 +624,7 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
     let total = 0;
     ctx.font = `400 ${fs}px ${fontFamily}`;
     for (const p of paragraphs) {
-      const prefix = p.label ? `${p.label}：` : '';
+      const prefix = p.label ? `${p.label}${colon}` : '';
       const lines = wrapTextLines(ctx, prefix + p.content, tw - (p.isCallout ? 14 * u : 0), p.maxLines);
       if (!lines.length) continue;
       total += lines.length * lh + (p.isCallout ? fs * 0.85 : fs * 0.45);
@@ -694,11 +698,11 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     if (examples.length > 0) {
-      const exTag = '例示：';
+      const exTag = t('card.canvas.ipaExamplesTag');
       ctx.fillText(exTag, cx, chipY);
       cx += ctx.measureText(exTag).width + 4 * u;
       for (const ex of examples.slice(0, 3)) {
-        const lbl = ex.noteZh && ex.noteZh !== '原表例示' ? `${ex.text} · ${ex.noteZh}` : ex.text;
+        const lbl = currentLocale.value === 'zh-CN' && ex.noteZh && ex.noteZh !== '原表例示' ? `${ex.text} · ${ex.noteZh}` : ex.text;
         const remainW = tx + tw - cx - (codePts.length ? Math.max(76 * u, metaFs * 6.5) : 0);
         if (remainW < 34 * u) break;
         const chipW = drawPillBadge(
@@ -721,7 +725,7 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
     if (codePts.length > 0) {
       drawPillBadge(
         ctx,
-        `码位 ${codePts[0]}`,
+        t('card.canvas.ipaCodepoint', { cp: codePts[0] }),
         tx + tw,
         chipY,
         pillScale * 0.94,
@@ -738,10 +742,12 @@ export function drawIpaLexiconBlock(w: WorkbenchBlockContext): void {
 
   // Authoritative provenance footer line
   if (hasRefRow) {
-    const srcText = `来源：${sourceRefs
-      .slice(0, 2)
-      .map((s) => (s.locator ? `${s.title} (${s.locator})` : s.title))
-      .join(' · ')}`;
+    const srcText = t('card.canvas.ipaSource', {
+      src: sourceRefs
+        .slice(0, 2)
+        .map((s) => (s.locator ? `${s.title} (${s.locator})` : s.title))
+        .join(' · '),
+    });
     ctx.font = `500 ${Math.max(8, bodyFs * 0.72)}px ${fontFamily}`;
     ctx.fillStyle = theme.muted;
     ctx.textAlign = 'left';
@@ -765,23 +771,23 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
   const durSec = totalSmp / SAMPLE_RATE_HZ;
 
   const badge = syn?.standardLabel ? `${syn.standardLabel} · ${durSec.toFixed(2)}s` : `${durSec.toFixed(2)} s`;
-  const inner = drawModuleShell(ctx, box, '语音合成 · 标注与韵律时间轴', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.synthTitle'), badge, theme, u, fontFamily, textScale);
 
   type LaneKind = 'waveform' | 'syllables' | 'phones' | 'phonation' | 'f0' | 'pressure';
   const enabledLanes: Array<{ kind: LaneKind; weight: number; tag: string }> = [];
-  if (synthTracks.waveform) enabledLanes.push({ kind: 'waveform', weight: 1.05, tag: '波形' });
-  if (synthTracks.syllables) enabledLanes.push({ kind: 'syllables', weight: 0.85, tag: '词条' });
-  if (synthTracks.phones) enabledLanes.push({ kind: 'phones', weight: 0.85, tag: '音素' });
-  if (synthTracks.phonation) enabledLanes.push({ kind: 'phonation', weight: 0.85, tag: '发声' });
-  if (synthTracks.f0) enabledLanes.push({ kind: 'f0', weight: 1.55, tag: '基频' });
-  if (synthTracks.pressure) enabledLanes.push({ kind: 'pressure', weight: 1.25, tag: '声门下压' });
+  if (synthTracks.waveform) enabledLanes.push({ kind: 'waveform', weight: 1.05, tag: t('card.canvas.laneWaveform') });
+  if (synthTracks.syllables) enabledLanes.push({ kind: 'syllables', weight: 0.85, tag: t('card.canvas.laneSyllables') });
+  if (synthTracks.phones) enabledLanes.push({ kind: 'phones', weight: 0.85, tag: t('card.canvas.lanePhones') });
+  if (synthTracks.phonation) enabledLanes.push({ kind: 'phonation', weight: 0.85, tag: t('card.canvas.lanePhonation') });
+  if (synthTracks.f0) enabledLanes.push({ kind: 'f0', weight: 1.55, tag: t('card.canvas.laneF0') });
+  if (synthTracks.pressure) enabledLanes.push({ kind: 'pressure', weight: 1.25, tag: t('card.canvas.lanePressure') });
   if (enabledLanes.length === 0) {
     ctx.save();
     ctx.font = `500 ${Math.max(10, 11.5 * u * textScale)}px ${fontFamily}`;
     ctx.fillStyle = theme.muted;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('请在右侧「模块细节」至少勾选 1 条展示轨道', inner.x + inner.w / 2, inner.y + inner.h / 2);
+    ctx.fillText(t('card.canvas.synthSelectLaneHint'), inner.x + inner.w / 2, inner.y + inner.h / 2);
     ctx.restore();
     return;
   }
@@ -879,7 +885,7 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
         ctx.fillStyle = theme.muted;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(syn?.lyrics || '待输入合成词句', lBox.x + lBox.w / 2, lBox.y + lBox.h / 2);
+        ctx.fillText(syn?.lyrics || t('card.canvas.synthEmptyLyrics'), lBox.x + lBox.w / 2, lBox.y + lBox.h / 2);
       }
     } else if (lane.kind === 'phones') {
       const segments = syllables.flatMap((s) => s.segments);
@@ -922,7 +928,7 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
           const s0 = Math.max(startSmp, idx === 0 ? startSmp : a.t_smp);
           const s1 = idx + 1 < anchors.length ? anchors[idx + 1].t_smp : startSmp + totalSmp;
           if (s1 > s0) {
-            const voqsTag = a.voqs?.symbol ? `${a.voqs.symbol} (${REGIME_LABELS_ZH[a.regime]})` : REGIME_LABELS_ZH[a.regime];
+            const voqsTag = a.voqs?.symbol ? `${a.voqs.symbol} (${regimeLabel(a.regime)})` : regimeLabel(a.regime);
             spans.push({ s0, s1, label: voqsTag, isNonModal: a.regime !== 'modal' || Boolean(a.voqs) });
           }
         });
@@ -934,12 +940,12 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
           spans.push({
             s0: syl.start_smp,
             s1: syl.end_smp,
-            label: REGIME_LABELS_ZH[regime],
+            label: regimeLabel(regime),
             isNonModal: regime !== 'modal',
           });
         }
         if (spans.length === 0) {
-          spans.push({ s0: startSmp, s1: startSmp + totalSmp, label: '常态浊声 (Modal · V)', isNonModal: false });
+          spans.push({ s0: startSmp, s1: startSmp + totalSmp, label: t('card.canvas.regimeModalFull'), isNonModal: false });
         }
       }
 
@@ -991,7 +997,7 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
         ctx.fillText(
-          `${hasPins ? 'F0 (qTA + 调制)' : 'qTA F0'} · ${Math.round(minF0)}–${Math.round(maxF0)} Hz`,
+          `${hasPins ? t('card.canvas.f0Modulated') : 'qTA F0'} · ${Math.round(minF0)}–${Math.round(maxF0)} Hz`,
           lBox.x + 6 * u,
           lBox.y + 3 * u,
         );
@@ -1060,7 +1066,7 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(`声门下压 PR (0–${maxPa} Pa)`, lBox.x + 6 * u, lBox.y + 3 * u);
+      ctx.fillText(t('card.canvas.prAxis', { max: maxPa }), lBox.x + 6 * u, lBox.y + 3 * u);
     }
 
     ctx.restore();
@@ -1094,22 +1100,24 @@ export function drawM27ReconstructBlock(w: WorkbenchBlockContext): void {
             : null;
   const sourceTag =
     sessionRows.length >= 2
-      ? m27Session.sourceName.value || '反演录音'
+      ? m27Session.sourceName.value || t('card.canvas.reconSourceRec')
       : ipaRows && ipaRows.length >= 2
-        ? w.ipaAsset?.referenceTitle || `[${w.ipaAsset?.symbol || 'IPA'}] 音标实录反演`
+        ? w.ipaAsset?.referenceTitle || t('card.canvas.reconSourceIpa', { symbol: w.ipaAsset?.symbol || 'IPA' })
         : synRows && synRows.length >= 2
-          ? '语音合成 50Hz'
+          ? t('card.canvas.reconSourceSynth')
           : arrRows && arrRows.length >= 2
-            ? '编曲唱段 50Hz'
-            : '静态构型';
+            ? t('card.canvas.reconSourceArranger')
+            : t('card.canvas.reconSourceStatic');
   const dur =
     sessionRows.length >= 2 && m27Session.mediaDuration.value
       ? m27Session.mediaDuration.value
       : activeRows
         ? activeRows.length / 50
         : 2.0;
-  const badge = activeRows ? `${sourceTag} · 50Hz (${activeRows.length} 帧)` : 'Vox2Tract-Lite 轨迹与声门';
-  const inner = drawModuleShell(ctx, box, '声道动态重建 · 反演轨迹与声门', badge, theme, u, fontFamily, textScale);
+  const badge = activeRows
+    ? t('card.canvas.reconBadgeFrames', { source: sourceTag, frames: activeRows.length })
+    : t('card.canvas.reconBadgeDefault');
+  const inner = drawModuleShell(ctx, box, t('card.canvas.reconTitle'), badge, theme, u, fontFamily, textScale);
 
   const canShowGlottis = w.showReconGlottis && inner.w > 250 * u;
   const gapX = 8 * u;
@@ -1210,10 +1218,10 @@ export function drawM27ReconstructBlock(w: WorkbenchBlockContext): void {
 
   // Left-Bottom: Multi-channel 50Hz articulatory & glottal trajectories (LD, TCY, F0, PR)
   const channels = [
-    { label: '唇开 LD', idx: 5, min: -1.5, max: 3.5, dash: [] as number[] },
-    { label: '舌背 TCY', idx: 9, min: -3, max: 1, dash: [4 * u, 2.5 * u] },
-    { label: '基频 F0', idx: 17, min: 70, max: 360, dash: [1.8 * u, 2 * u] },
-    { label: '声门下压 PR', idx: 18, min: 0, max: 1400, dash: [6 * u, 2.5 * u] },
+    { label: t('card.canvas.chLD'), idx: 5, min: -1.5, max: 3.5, dash: [] as number[] },
+    { label: t('card.canvas.chTCY'), idx: 9, min: -3, max: 1, dash: [4 * u, 2.5 * u] },
+    { label: t('card.canvas.chF0'), idx: 17, min: 70, max: 360, dash: [1.8 * u, 2 * u] },
+    { label: t('card.canvas.chPR'), idx: 18, min: 0, max: 1400, dash: [6 * u, 2.5 * u] },
   ];
 
   ctx.save();
@@ -1290,7 +1298,7 @@ export function drawM27ReconstructBlock(w: WorkbenchBlockContext): void {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.fillText(fitTextEllipsis(ctx, '声门与声带', gBox.w - 12 * u), gBox.x + 6 * u, gBox.y + 4 * u);
+      ctx.fillText(fitTextEllipsis(ctx, t('card.canvas.glottisShort'), gBox.w - 12 * u), gBox.x + 6 * u, gBox.y + 4 * u);
     }
     ctx.restore();
   }
@@ -1302,8 +1310,8 @@ export function drawVoiceMixerBlock(w: WorkbenchBlockContext): void {
   const mix = panelSnapshots.mixer.value;
   const fallbackPreset = VOQS_BUILTIN_PRESET_DEFAULTS.breathy;
   const mode = mix?.mode ?? 'preset';
-  const titleLabel = mode === 'dual' ? '双人声音属性混合' : (mix?.presetLabel ?? fallbackPreset.label);
-  const inner = drawModuleShell(ctx, box, '发声调音台 · 发声态时变调制', titleLabel, theme, u, fontFamily, textScale);
+  const titleLabel = mode === 'dual' ? t('card.canvas.mixerDualTitle') : (mix?.presetLabel ?? fallbackPreset.label);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.mixerTitle'), titleLabel, theme, u, fontFamily, textScale);
 
   const specs = formatGlottis9Specs(mix?.source9Phys ?? fallbackPreset.source9_phys_pa).slice(0, 5);
   const footH = specs.length ? Math.min(38 * u, inner.h * 0.25) : 0;
@@ -1463,7 +1471,7 @@ export function drawVoiceMixerBlock(w: WorkbenchBlockContext): void {
   if (w.animated) {
     const cx = gx0 + w.clipProgress01 * gw;
     drawPlayheadCursor(ctx, cx, gy0, gy0 + gh, null, theme, u, textScale);
-    drawPillBadge(ctx, `调制 ${activePct}%`, cx, gy0 + 11 * u, u * textScale * 0.72, theme.badgeBg, theme.badgeText, null, 'center');
+    drawPillBadge(ctx, t('card.canvas.mixerBlendBadge', { pct: activePct }), cx, gy0 + 11 * u, u * textScale * 0.72, theme.badgeBg, theme.badgeText, null, 'center');
   }
   ctx.restore();
 
@@ -1505,7 +1513,7 @@ export function drawContinuumGridBlock(w: WorkbenchBlockContext): void {
   const { ctx, box, theme, u, fontFamily, textScale } = w;
   const asset = w.continuumAsset;
   const labelPair = asset ? `${asset.ipaA || asset.labelA} → ${asset.ipaB || asset.labelB}` : '';
-  const inner = drawModuleShell(ctx, box, '声道连续统 · 刺激卡片序列', labelPair, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.continuumTitle'), labelPair, theme, u, fontFamily, textScale);
   if (!asset?.cells.length) return;
 
   const { columns: cols, rows, positions } = layoutContinuumGrid(
@@ -1574,7 +1582,7 @@ export function drawContinuumGridBlock(w: WorkbenchBlockContext): void {
       ctx.fillStyle = theme.muted;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('声道几何未就绪', cx + cellW / 2, imgBox.y + imgBox.h / 2, imgBox.w);
+      ctx.fillText(t('card.canvas.continuumNoTract'), cx + cellW / 2, imgBox.y + imgBox.h / 2, imgBox.w);
     }
 
     const m = cell.metrics;
@@ -1596,7 +1604,7 @@ export function drawDialectSandhiBlock(w: WorkbenchBlockContext): void {
   const fallbackPack = DIALECT_PACKS.yue;
   const packName = dia?.packName ?? fallbackPack.name;
   const tones = dia?.tones?.length ? dia.tones : fallbackPack.tones;
-  const inner = drawModuleShell(ctx, box, '方言五度调值与连读变调', packName, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.dialectTitle'), packName, theme, u, fontFamily, textScale);
 
   const splitCols = inner.w > 250 * u;
   const leftW = splitCols ? inner.w * 0.56 : inner.w;
@@ -1664,7 +1672,7 @@ export function drawDialectSandhiBlock(w: WorkbenchBlockContext): void {
     ctx.fillStyle = theme.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText('调类与变调推导', rx + 8 * u, inner.y + 7 * u);
+    ctx.fillText(t('card.canvas.dialectTraceHead'), rx + 8 * u, inner.y + 7 * u);
 
     let ry = inner.y + 26 * u * Math.min(1.2, textScale * 0.85);
     if (dia?.sandboxTrace?.length) {
@@ -1695,7 +1703,7 @@ export function drawArrangerRollBlock(w: WorkbenchBlockContext): void {
   const bpm = arr?.bpm ?? w.project.settings.tempo_map[0]?.bpm ?? 92;
   const tonic = arr?.tonic ?? 'C';
   const badge = `1 = ${tonic} · ${bpm} BPM`;
-  const inner = drawModuleShell(ctx, box, '编曲 · 逐字简谱与钢琴卷帘', badge, theme, u, fontFamily, textScale);
+  const inner = drawModuleShell(ctx, box, t('card.canvas.arrangerTitle'), badge, theme, u, fontFamily, textScale);
 
   const notes = arr?.notes?.length
     ? arr.notes
@@ -1807,8 +1815,8 @@ export function drawStageNleBlock(w: WorkbenchBlockContext): void {
   const inner = drawModuleShell(
     ctx,
     box,
-    '多轨时间线排布',
-    `${clips.length} 片段 · ${durSec.toFixed(1)}s`,
+    t('card.canvas.stageTitle'),
+    t('card.canvas.stageBadge', { count: clips.length, dur: durSec.toFixed(1) }),
     theme,
     u,
     fontFamily,
@@ -1816,10 +1824,10 @@ export function drawStageNleBlock(w: WorkbenchBlockContext): void {
   );
 
   const trackDefs = [
-    { id: 'v1', name: 'V1 声道动画' },
-    { id: 'v3', name: 'V3 字幕层' },
-    { id: 'a1', name: 'A1 主唱轨' },
-    { id: 'a2', name: 'A2 伴奏轨' },
+    { id: 'v1', name: t('card.canvas.stageV1') },
+    { id: 'v3', name: t('card.canvas.stageV3') },
+    { id: 'a1', name: t('card.canvas.stageA1') },
+    { id: 'a2', name: t('card.canvas.stageA2') },
   ];
   const labelW = Math.min(86 * u * Math.min(1.2, textScale * 0.85), inner.w * 0.25);
   const laneX = inner.x + labelW + 6 * u;
@@ -1871,7 +1879,7 @@ export function drawStageNleBlock(w: WorkbenchBlockContext): void {
       ctx.stroke();
       ctx.font = `600 ${Math.max(8, 9.2 * u * textScale)}px ${fontFamily}`;
       ctx.fillStyle = theme.text;
-      ctx.fillText(fitTextEllipsis(ctx, project.name || '工程片段', cw - 10 * u), laneX + 9 * u, ry + rowH / 2);
+      ctx.fillText(fitTextEllipsis(ctx, project.name || t('card.canvas.stageClipFallback'), cw - 10 * u), laneX + 9 * u, ry + rowH / 2);
     }
   });
 

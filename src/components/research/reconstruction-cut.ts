@@ -9,6 +9,7 @@ import {
   exciseM27TrajectoryRange,
   exciseTextGridRange,
 } from './audio-cut';
+import { t } from '@/i18n';
 
 export interface ReconstructionCutMedia {
   source: Blob;
@@ -45,8 +46,8 @@ function cutRanges(
     const toSample = (sec: number) => Math.max(0, Math.min(totalSmp, Math.round(sec * SAMPLE_RATE_HZ)));
     const from = toSample(selectionSec[0]);
     const to = toSample(selectionSec[1]);
-    if (to - from < msToSamples(15)) throw new Error('剪切区间至少需 15 ms');
-    if (totalSmp - (to - from) < msToSamples(80)) throw new Error('剪切后须保留至少 80 ms 音频');
+    if (to - from < msToSamples(15)) throw new Error(t('research.recon.err.cutMinLen'));
+    if (totalSmp - (to - from) < msToSamples(80)) throw new Error(t('research.recon.err.cutKeepMin'));
     return [[from, to]];
   }
 
@@ -129,8 +130,8 @@ export async function prepareReconstructionCut(
     m33F0,
     m33Voiced,
     outputs: {
-      physical: physical && audioBufferFile(physical, '物理重合成'),
-      neural: neural && audioBufferFile(neural, '神经重合成'),
+      physical: physical && audioBufferFile(physical, t('research.m27.verPhysical')),
+      neural: neural && audioBufferFile(neural, t('research.m27.verNeural')),
     },
     playheadSec: selectionSec ? seconds[0][0] : 0,
   };

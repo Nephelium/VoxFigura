@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { t } from '@/i18n';
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import { useWorkbenchStore } from '@/stores/workbench';
 import {
@@ -28,9 +29,10 @@ const props = withDefaults(
     min: 180,
     max: 680,
     invert: false,
-    title: '拖拽调整分栏尺寸（双击恢复默认）',
   },
 );
+
+const resolvedTitle = computed(() => props.title ?? t('splitter.dragTitle'));
 
 const emit = defineEmits<{
   'update:modelValue': [value: number];
@@ -142,8 +144,8 @@ onBeforeUnmount(() => {
 <template>
   <div
     :class="[direction === 'vertical' ? 'gutter-v' : 'gutter-h', { dragging }]"
-    :title="title"
-    role="separator" tabindex="0" :aria-label="title" :aria-valuemin="min" :aria-valuemax="max" :aria-valuenow="modelValue"
+    :title="resolvedTitle"
+    role="separator" tabindex="0" :aria-label="resolvedTitle" :aria-valuemin="min" :aria-valuemax="max" :aria-valuenow="modelValue"
     @keydown="onKey"
     :aria-orientation="direction"
     @pointerdown="onPointerDown"

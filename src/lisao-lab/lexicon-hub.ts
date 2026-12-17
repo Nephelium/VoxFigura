@@ -61,6 +61,13 @@ import {
   type OpenLocalMcpDictProgress,
   type Sqlite3Fts5Reader,
 } from './sqlite3-fts5-reader';
+import {
+  getActiveLabLang,
+  labT,
+  localizeLabFootnote,
+  normalizeLabLang,
+  type LisaoLabLang,
+} from './lab-i18n';
 
 export interface ParsedSentenceToken {
   readonly type: 'han' | 'punct';
@@ -578,11 +585,6 @@ const BEIDA_POINT_META: Readonly<Record<string, { partition: string; province: s
   福州: { partition: '闽语', province: '福建', title: '福建福州话' },
 };
 
-const BUILTIN_FOOTNOTE =
-  '注：本段音标来自 VoxFigura 内置开源音系词库；方言仅考虑单字读音与单字调值，未考虑连读变调或连读变音规则。';
-const MCPDICT_FOOTNOTE =
-  '注：本段音标由用户本地导入《汉字音典》在浏览器离线解析（零上传）；方言仅考虑单字读音与单字调值，未考虑连读变调。';
-
 /* ============================================================================
  * Helpers for Built-in Asset Fetching & Cantonese / Beida-18 Parsing
  * ============================================================================ */
@@ -602,7 +604,7 @@ async function fetchGzipText(url: string, nodeRelPath?: string): Promise<string>
     return (buf[0] === 31 && buf[1] === 139 ? gunzipSync(buf) : buf).toString('utf8');
   }
   const resp = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  if (!resp.ok) throw new Error(`词库资源下载失败 HTTP ${resp.status} (${url})`);
+  if (!resp.ok) throw new Error(labT('hubFetchFail', { status: resp.status, url }));
   const blob = await resp.blob();
   const hdr = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
   return hdr[0] === 31 && hdr[1] === 139
@@ -1022,9 +1024,19 @@ export class LexiconHub {
     cachedInOpfs: false,
   };
   private readonly mcpCharCache = new Map<string, McpDictContentRow[]>();
+  private lang: LisaoLabLang;
 
-  constructor(appAssetsBase = '/voxfigura/app/') {
+  constructor(appAssetsBase = '/voxfigura/app/', lang?: LisaoLabLang) {
     this.appAssetsBase = appAssetsBase.replace(/\/?$/, '/');
+    this.lang = lang ? normalizeLabLang(lang) : getActiveLabLang();
+  }
+
+  setLang(lang: string): void {
+    this.lang = normalizeLabLang(lang);
+  }
+
+  getLang(): LisaoLabLang {
+    return this.lang;
   }
 
   getMcpDictState(): LocalMcpDictState {
@@ -1039,7 +1051,7 @@ export class LexiconHub {
       const diaBase = this.appAssetsBase;
       const yueBase = `${this.appAssetsBase}vocal-tract/assets/yue-jyutping-v1/`;
 
-      onProgress?.('正在载入 20 套古汉语拟音词库…');
+      onProgress?.(labT('hubLoadHist', undefined, this.lang));
       const [tradMap, ...histResults] = await Promise.all([
         loadTraditionalToVariantsMap(mcBase),
         ...HISTORICAL_CHINESE_SCHEMES.map((s) =>
@@ -1065,7 +1077,7 @@ export class LexiconHub {
         this.historicalLexicons.set(id, lex);
       }
 
-      onProgress?.('正在载入粤语、吴语、闽南语、客家话、四川话与北大 18 方言…');
+      onProgress?.(labT('hubLoadDialects', undefined, this.lang));
       const [yueCharsTxt, yueWordsTxt, beidaTxt, ...diaResults] = await Promise.all([
         fetchGzipText(`${yueBase}chars.tsv.gz`, 'public/vocal-tract/assets/yue-jyutping-v1/chars.tsv.gz'),
         fetchGzipText(`${yueBase}words.tsv.gz`, 'public/vocal-tract/assets/yue-jyutping-v1/words.tsv.gz'),
@@ -1338,7 +1350,7 @@ export class LexiconHub {
           isIsland: false,
           isNaturalIntonation: pres.isNaturalIntonation,
           toneNote: pres.toneNote,
-          footnoteText: BUILTIN_FOOTNOTE,
+          footnoteText: localizeLabFootnote('builtin', this.lang),
           wordCount: lex.chars.size,
           sortOrder: pres.sortOrder,
         },
@@ -1393,7 +1405,7 @@ export class LexiconHub {
             isIsland: false,
             isNaturalIntonation: false,
             toneNote: '',
-            footnoteText: BUILTIN_FOOTNOTE,
+            footnoteText: localizeLabFootnote('builtin', this.lang),
             wordCount: 20902,
             sortOrder: 100,
           },
@@ -1432,7 +1444,7 @@ export class LexiconHub {
           isIsland: false,
           isNaturalIntonation: false,
           toneNote: '',
-          footnoteText: BUILTIN_FOOTNOTE,
+          footnoteText: localizeLabFootnote('builtin', this.lang),
           wordCount: this.cantoneseLexicon.chars.size,
           sortOrder: 105,
         },
@@ -1465,7 +1477,7 @@ export class LexiconHub {
           isIsland: false,
           isNaturalIntonation: false,
           toneNote: '',
-          footnoteText: BUILTIN_FOOTNOTE,
+          footnoteText: localizeLabFootnote('builtin', this.lang),
           wordCount: lex.chars.size,
           sortOrder: pres.sortOrder,
         },
@@ -1536,7 +1548,7 @@ export class LexiconHub {
             isIsland: false,
             isNaturalIntonation: false,
             toneNote: '',
-            footnoteText: BUILTIN_FOOTNOTE,
+            footnoteText: localizeLabFootnote('builtin', this.lang),
             wordCount: pt.chars.size,
             sortOrder: 160 + pi,
           },
@@ -1549,7 +1561,7 @@ export class LexiconHub {
     // 6. Local Offline BYOD MCPDict `.apk` / `.db` (100% browser-local FTS5 lookup!)
     let mcpAdded = 0;
     if (this.mcpReader && this.mcpItems.length > 0) {
-      onProgress?.(`正在离线检索本地《汉字音典》${this.mcpItems.length} 个方言点…`);
+      onProgress?.(labT('hubScreenMcp', { count: this.mcpItems.length }, this.lang));
       // Gather all unique characters and their script variants to fetch via FTS5
       const perPosVariants: string[][] = sentence.hanChars.map((ch) => this.getCharSearchVariants(ch));
       const uniqueQueryChars = new Set<string>();
@@ -1694,9 +1706,9 @@ export class LexiconHub {
             toneNote: isOc
               ? '上古拟音无声调，所有上古拟音采用统一平缓自然语调演示'
               : item.isHistorical
-                ? '声调说明：依历史音系调类合成'
+                ? labT('hubToneHistorical', undefined, this.lang)
                 : '',
-            footnoteText: MCPDICT_FOOTNOTE,
+            footnoteText: localizeLabFootnote('mcpdict', this.lang),
             wordCount: item.wordCount,
             sortOrder: item.isHistorical ? 50 + item.origIdx * 0.001 : 500 + item.origIdx * 0.001,
           },

@@ -1,4 +1,5 @@
 import type { TractPoseExtras, ArticulatoryPose as ExplorePose } from '@/data/ptb-ipa-presets';
+import { t } from '@/i18n';
 export type { ArticulatoryPose as ExplorePose } from '@/data/ptb-ipa-presets';
 
 export interface ExploreCase {
@@ -36,27 +37,26 @@ const PHONATION_BREATHY_POSE: ExplorePose = {
 };
 
 export const EXPLORE_DEMO_NOTES: Record<string, readonly string[]> = {
-  swan: [
-    '在重叠对比中同步或交替试听，可开启 0.5× 慢放或拖动发音进度，观察嘴唇、舌体与软腭怎样变化。',
-    '两段对比从起音到韵尾释放平滑衔接，对比普通话合口前低元音与英式后低圆唇元音的共振差异。',
-  ],
-  phonation: [
-    '在相同口腔元音 [a] 构型下，重点调节声门后端裂隙（CA）与声门下压，听辨常态浊声、气声与嘎裂声的区别。',
-  ],
+  get swan(): readonly string[] {
+    return [t('explore.sample.case.swan.note1'), t('explore.sample.case.swan.note2')];
+  },
+  get phonation(): readonly string[] {
+    return [t('explore.sample.case.phonation.note1')];
+  },
 };
 
 export const EXPLORE_CASES: ExploreCase[] = [
   {
     id: 'swan',
-    chip: '算 vs swan',
-    domainLabel: '跨语言对比',
-    word: '汉语“算”',
+    get chip() { return t('explore.sample.case.swan.chip'); },
+    get domainLabel() { return t('explore.sample.case.swan.domainLabel'); },
+    get word() { return t('explore.sample.case.swan.word'); },
     ipa: '[swan⁵¹]',
     ipaA: '[swan⁵¹]',
     ipaB: '[swɒn]',
-    question: '普通话「算」[swan⁵¹] 与英语「swan」[swɒn] 在唇形与舌后缩上的细微差异',
-    labelA: '音 A · 汉语“算” [swan⁵¹]',
-    labelB: '音 B · 英语“swan” [swɒn]',
+    get question() { return t('explore.sample.case.swan.question'); },
+    get labelA() { return t('explore.sample.case.swan.labelA'); },
+    get labelB() { return t('explore.sample.case.swan.labelB'); },
     poseA: {
       TCX: -0.462, TCY: -1.65, TTX: 3.603, TTY: -1.068, TBX: 1.163, TBY: -0.584,
       TRX: -1.73, TRY: -3.35, LD: 0.626, LP: 0.545, JA: -3.868,
@@ -69,21 +69,21 @@ export const EXPLORE_CASES: ExploreCase[] = [
       VO: -0.048, HX: 0.506, HY: -4.624, JX: -0.125, VS: 0.674, TS1: 0.181, TS2: 0.116, TS3: 0.086,
       F0: 128.9, PR: 1270.5, XB: 0.044, XT: 0.039, CA: 0.021, LAG: 1.39, RA: 0.83, PS: 0.02, FL: 7.7, SHIM: 3.8,
     },
-    tip: '同步试听两段发音，或拖动发音进度，查看重叠轮廓的唇舌差异。',
+    get tip() { return t('explore.sample.case.swan.tip'); },
   },
   {
     id: 'phonation',
-    chip: '常态 vs 气声/嘎裂',
-    domainLabel: '发声态对比',
-    word: '常态 [a]',
+    get chip() { return t('explore.sample.case.phonation.chip'); },
+    get domainLabel() { return t('explore.sample.case.phonation.domainLabel'); },
+    get word() { return t('explore.sample.case.phonation.word'); },
     ipa: '[a]',
     ipaA: '[a]',
     ipaB: '[a̤]',
-    question: '在相同口腔构型下对比常态浊声 [a]、气声 [a̤] 与嘎裂 [a̰]',
-    labelA: '音 A · 常态浊声 [a]',
-    labelB: '音 B · 气声 [a̤]',
+    get question() { return t('explore.sample.case.phonation.question'); },
+    get labelA() { return t('explore.sample.case.phonation.labelA'); },
+    get labelB() { return t('explore.sample.case.phonation.labelB'); },
     poseA: PHONATION_MODAL_POSE,
     poseB: PHONATION_BREATHY_POSE,
-    tip: '切换对比或调整下方的腭咽鼻腔耦合滑杆，观察发声态与共鸣特征变化。',
+    get tip() { return t('explore.sample.case.phonation.tip'); },
   },
 ];

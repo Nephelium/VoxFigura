@@ -37,6 +37,7 @@ import { isWhisperModelId, type WhisperModelId } from '@/data/whisper-models';
 import { initialWorkspace, exploreLabel } from '@vocalcut/edition';
 import { consumeChunkResumeWorkspace } from '@/utils/chunk-recovery';
 import { activeWorkspaceBackground, selectWorkspaceBackground } from '@/data/workspace-images';
+import { t } from '@/i18n';
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import {
   MAX_SEQUENCE_SECONDS,
@@ -327,32 +328,32 @@ export interface PlayAudioOptions {
 
 export const VTL_PARAM_META: ReadonlyArray<{
   key: TractParamName;
-  label: string;
+  readonly label: string;
   min: number;
   max: number;
   step: number;
   defaultVal: number;
   core6?: boolean;
 }> = [
-  { key: 'LP', label: '唇突 LP', min: -1, max: 1, step: 0.02, defaultVal: -0.013, core6: true },
-  { key: 'LD', label: '唇开 LD', min: -2, max: 4, step: 0.02, defaultVal: 0.875, core6: true },
-  { key: 'JA', label: '下颌开口 JA', min: -7, max: 0, step: 0.05, defaultVal: -4.507, core6: true },
-  { key: 'TCX', label: '舌体前后 TCX', min: -3, max: 4, step: 0.05, defaultVal: 0.098, core6: true },
-  { key: 'TCY', label: '舌体高低 TCY', min: -3, max: 1, step: 0.05, defaultVal: -1.73, core6: true },
-  { key: 'VO', label: '腭咽开口 VO', min: -0.1, max: 1.5, step: 0.02, defaultVal: -0.1, core6: true },
-  { key: 'HX', label: '舌骨前后 HX', min: 0, max: 1, step: 0.02, defaultVal: 0.51 },
-  { key: 'HY', label: '舌骨高度 HY', min: -6, max: -3.5, step: 0.05, defaultVal: -4.699 },
-  { key: 'JX', label: '下颌前伸 JX', min: -0.5, max: 0, step: 0.02, defaultVal: -0.119 },
-  { key: 'VS', label: '软腭形态 VS', min: 0, max: 1, step: 0.02, defaultVal: 0.35 },
-  { key: 'TTX', label: '舌尖前后 TTX', min: 1.5, max: 7.5, step: 0.05, defaultVal: 4.753 },
-  { key: 'TTY', label: '舌尖高低 TTY', min: -3, max: 2.5, step: 0.05, defaultVal: -0.972 },
-  { key: 'TBX', label: '舌叶前后 TBX', min: -3, max: 6.5, step: 0.05, defaultVal: 2.621 },
-  { key: 'TBY', label: '舌叶高低 TBY', min: -3, max: 5, step: 0.05, defaultVal: -0.974 },
-  { key: 'TRX', label: '舌根前后 TRX', min: -4, max: 2, step: 0.05, defaultVal: -2.24 },
-  { key: 'TRY', label: '舌根高低 TRY', min: -6, max: 0, step: 0.05, defaultVal: -2.95 },
-  { key: 'TS1', label: '舌后侧缘 TS1', min: 0, max: 1, step: 0.02, defaultVal: 0.3 },
-  { key: 'TS2', label: '舌中侧缘 TS2', min: 0, max: 1, step: 0.02, defaultVal: 0.198 },
-  { key: 'TS3', label: '舌尖侧缘 TS3', min: -1, max: 1, step: 0.05, defaultVal: 0.28 },
+  { key: 'LP', get label() { return t('vtl.param.LP'); }, min: -1, max: 1, step: 0.02, defaultVal: -0.013, core6: true },
+  { key: 'LD', get label() { return t('vtl.param.LD'); }, min: -2, max: 4, step: 0.02, defaultVal: 0.875, core6: true },
+  { key: 'JA', get label() { return t('vtl.param.JA'); }, min: -7, max: 0, step: 0.05, defaultVal: -4.507, core6: true },
+  { key: 'TCX', get label() { return t('vtl.param.TCX'); }, min: -3, max: 4, step: 0.05, defaultVal: 0.098, core6: true },
+  { key: 'TCY', get label() { return t('vtl.param.TCY'); }, min: -3, max: 1, step: 0.05, defaultVal: -1.73, core6: true },
+  { key: 'VO', get label() { return t('vtl.param.VO'); }, min: -0.1, max: 1.5, step: 0.02, defaultVal: -0.1, core6: true },
+  { key: 'HX', get label() { return t('vtl.param.HX'); }, min: 0, max: 1, step: 0.02, defaultVal: 0.51 },
+  { key: 'HY', get label() { return t('vtl.param.HY'); }, min: -6, max: -3.5, step: 0.05, defaultVal: -4.699 },
+  { key: 'JX', get label() { return t('vtl.param.JX'); }, min: -0.5, max: 0, step: 0.02, defaultVal: -0.119 },
+  { key: 'VS', get label() { return t('vtl.param.VS'); }, min: 0, max: 1, step: 0.02, defaultVal: 0.35 },
+  { key: 'TTX', get label() { return t('vtl.param.TTX'); }, min: 1.5, max: 7.5, step: 0.05, defaultVal: 4.753 },
+  { key: 'TTY', get label() { return t('vtl.param.TTY'); }, min: -3, max: 2.5, step: 0.05, defaultVal: -0.972 },
+  { key: 'TBX', get label() { return t('vtl.param.TBX'); }, min: -3, max: 6.5, step: 0.05, defaultVal: 2.621 },
+  { key: 'TBY', get label() { return t('vtl.param.TBY'); }, min: -3, max: 5, step: 0.05, defaultVal: -0.974 },
+  { key: 'TRX', get label() { return t('vtl.param.TRX'); }, min: -4, max: 2, step: 0.05, defaultVal: -2.24 },
+  { key: 'TRY', get label() { return t('vtl.param.TRY'); }, min: -6, max: 0, step: 0.05, defaultVal: -2.95 },
+  { key: 'TS1', get label() { return t('vtl.param.TS1'); }, min: 0, max: 1, step: 0.02, defaultVal: 0.3 },
+  { key: 'TS2', get label() { return t('vtl.param.TS2'); }, min: 0, max: 1, step: 0.02, defaultVal: 0.198 },
+  { key: 'TS3', get label() { return t('vtl.param.TS3'); }, min: -1, max: 1, step: 0.05, defaultVal: 0.28 },
 ];
 
 export const VTL_PARAM_ORDER: readonly TractParamName[] = [
@@ -447,7 +448,7 @@ export function createInitialProject(): VcProject {
     schema_version: 1,
     revision: 1,
     id: 'proj_untitled',
-    name: '未命名工程',
+    name: t('workbench.untitledProject'),
     settings: {
       sample_rate_hz: SAMPLE_RATE_HZ,
       fps: 60,
@@ -1311,7 +1312,7 @@ function createWorkbenchStore(): WorkbenchStore {
                   code: 'validation_error',
                   field: 'params',
                   value: p.params.length,
-                  hint: `params 数组必须为 ${VTL_PARAM_ORDER.length} 维声道参数`,
+                  hint: t('workbench.val.paramsArrayLen', { len: VTL_PARAM_ORDER.length }),
                 },
               };
             }
@@ -1342,7 +1343,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 code: 'validation_error',
                 field: 'params',
                 value: p.params,
-                hint: 'params 必须为 19 维数值数组或声道参数键值对象',
+                hint: t('workbench.val.paramsObject'),
               },
             };
           }
@@ -1357,7 +1358,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 code: 'validation_error',
                 field: 'delta',
                 value: p.delta,
-                hint: 'delta 必须为声道参数相对增量键值对象',
+                hint: t('workbench.val.deltaObject'),
               },
             };
           }
@@ -1381,7 +1382,7 @@ function createWorkbenchStore(): WorkbenchStore {
               field: invalidFields[0],
               value: invalidFields,
               allowed: [...VTL_PARAM_ORDER],
-              hint: `声道参数包含非法键或非有限数值: ${invalidFields.join(', ')}`,
+              hint: t('workbench.val.invalidTractKeys', { fields: invalidFields.join(', ') }),
             },
           };
         }
@@ -1396,7 +1397,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 field: `tract.${meta.key}`,
                 value: nextVal,
                 allowed: { min: meta.min, max: meta.max, unit: 'vtl' },
-                hint: `声道参数 ${meta.key} (${nextVal}) 超出解剖边界 [${meta.min}, ${meta.max}]`,
+                hint: t('workbench.val.tractOutOfRange', { key: meta.key, val: nextVal, min: meta.min, max: meta.max }),
               },
             };
           }
@@ -1448,13 +1449,13 @@ function createWorkbenchStore(): WorkbenchStore {
               field: 'pressure_pa',
               value: pressurePa,
               allowed: { min: PRESSURE_LIMIT_PA.min, max: PRESSURE_LIMIT_PA.max, unit: 'Pa' },
-              hint: `声门下压 (${pressurePa} Pa) 超出合法区间 [0, 1600] Pa`,
+              hint: t('workbench.val.pressureOutOfRange', { val: pressurePa }),
             },
           };
         }
         const prev = targetGlottis.pr_pa;
         targetGlottis.pr_pa = pressurePa;
-        changes.push({ field: '声门下压 PR (Pa)', before: `${prev} Pa`, after: `${pressurePa} Pa` });
+        changes.push({ field: t('workbench.change.pressure'), before: `${prev} Pa`, after: `${pressurePa} Pa` });
 
         const clip = targetProject.clips[String(p.clip_id ?? activeClipId.value)];
         const syllId = String(p.syllable_id ?? selectedSyllableId.value);
@@ -1471,7 +1472,7 @@ function createWorkbenchStore(): WorkbenchStore {
                   field: 'points.u',
                   value: pt?.u,
                   allowed: { min: 0, max: 1 },
-                  hint: '气压包络时间点 u 须在 [0, 1] 区间内',
+                  hint: t('workbench.val.envUOutOfRange'),
                 },
               };
             }
@@ -1483,7 +1484,7 @@ function createWorkbenchStore(): WorkbenchStore {
                   field: 'points.pressure_pa',
                   value: pt?.pressure_pa,
                   allowed: { min: PRESSURE_LIMIT_PA.min, max: PRESSURE_LIMIT_PA.max, unit: 'Pa' },
-                  hint: `包络气压 (${ptPa} Pa) 超出合法区间 [0, 1600] Pa`,
+                  hint: t('workbench.val.envPaOutOfRange', { val: ptPa }),
                 },
               };
             }
@@ -1506,7 +1507,7 @@ function createWorkbenchStore(): WorkbenchStore {
           }
           const prev = targetGlottis.f0_hz;
           targetGlottis.f0_hz = f0Hz;
-          changes.push({ field: '控制基频 F0', before: `${prev} Hz`, after: `${f0Hz} Hz` });
+          changes.push({ field: t('workbench.change.f0'), before: `${prev} Hz`, after: `${f0Hz} Hz` });
         }
         const clip = targetProject.clips[String(p.clip_id ?? activeClipId.value)];
         const syllId = String(p.syllable_id ?? selectedSyllableId.value);
@@ -1516,7 +1517,7 @@ function createWorkbenchStore(): WorkbenchStore {
           if (p.b_end_st !== undefined) {
             const val = Number(p.b_end_st);
             if (!Number.isFinite(val)) {
-              return { ok: false, error: { code: 'validation_error', field: 'b_end_st', value: p.b_end_st, hint: 'b_end_st 须为有限数值' } };
+              return { ok: false, error: { code: 'validation_error', field: 'b_end_st', value: p.b_end_st, hint: t('errors.code.validation_error', { field: 'b_end_st' }) } };
             }
             bEndSt = val;
           }
@@ -1524,7 +1525,7 @@ function createWorkbenchStore(): WorkbenchStore {
           if (p.m_st_per_s !== undefined) {
             const val = Number(p.m_st_per_s);
             if (!Number.isFinite(val)) {
-              return { ok: false, error: { code: 'validation_error', field: 'm_st_per_s', value: p.m_st_per_s, hint: 'm_st_per_s 须为有限数值' } };
+              return { ok: false, error: { code: 'validation_error', field: 'm_st_per_s', value: p.m_st_per_s, hint: t('errors.code.validation_error', { field: 'm_st_per_s' }) } };
             }
             mStPerS = val;
           }
@@ -1551,7 +1552,14 @@ function createWorkbenchStore(): WorkbenchStore {
             const prevCand = span.candidates.user ?? span.candidates.transfer ?? span.candidates.score ?? span.candidates.default;
             let nextLambda = prevCand?.lambda_per_s ?? 28;
             if (p.lambda_per_s !== undefined) {
-              const lamChk = assertInRange('lambda_per_s', Number(p.lambda_per_s), 1, 120, '1/s', 'qTA 收敛速率 lambda_per_s 须在 1–120 1/s 之间');
+              const lamChk = assertInRange(
+                'lambda_per_s',
+                Number(p.lambda_per_s),
+                1,
+                120,
+                '1/s',
+                t('errors.outOfRangeWithRange', { field: 'lambda_per_s', value: String(p.lambda_per_s), range: '1–120 1/s' }),
+              );
               if (!lamChk.ok) return { ok: false, error: lamChk.error };
               nextLambda = lamChk.value;
             }
@@ -1563,7 +1571,7 @@ function createWorkbenchStore(): WorkbenchStore {
               source: 'user',
             };
             changes.push({
-              field: `${syll.text} qTA 靶点`,
+              field: t('workbench.change.qtaTarget', { text: syll.text }),
               before: `${(prevCand?.b_end_st ?? 0).toFixed(1)} st`,
               after: `${span.candidates.user.b_end_st.toFixed(1)} st`,
             });
@@ -1593,7 +1601,11 @@ function createWorkbenchStore(): WorkbenchStore {
             exit_fit_ms: 35,
           };
           targetProject.f0_pins = [...(targetProject.f0_pins ?? []).filter((s) => s.id !== seg.id), seg];
-          changes.push({ field: '手绘 F0 曲线', before: 'qTA 自动', after: `${points.length} 锚点` });
+          changes.push({
+            field: t('workbench.change.drawnF0'),
+            before: t('workbench.change.qtaAuto'),
+            after: t('workbench.change.anchorsCount', { count: points.length }),
+          });
         }
         return { ok: true, changes };
       }
@@ -1606,17 +1618,17 @@ function createWorkbenchStore(): WorkbenchStore {
             error: {
               code: 'validation_error',
               field: 'anchors',
-              hint: '请输入发声态锚点序列',
+              hint: t('workbench.val.phonationAnchorsEmpty'),
             },
           };
         }
         const seenAnchorIds = new Set<string>();
         for (const a of anchors) {
           if (typeof a.id !== 'string' || !a.id.trim()) {
-            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: '发声态锚点 id 不能为空' } };
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: t('errors.code.validation_error', { field: 'anchors.id' }) } };
           }
           if (seenAnchorIds.has(a.id)) {
-            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: `发声态锚点 id 重复: ${a.id}` } };
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: t('errors.code.validation_error', { field: `anchors.id (${a.id})` }) } };
           }
           seenAnchorIds.add(a.id);
           if (!(PHONATION_REGIMES as readonly string[]).includes(a.regime)) {
@@ -1627,14 +1639,14 @@ function createWorkbenchStore(): WorkbenchStore {
                 field: 'phonation.regime',
                 value: a.regime,
                 allowed: [...PHONATION_REGIMES],
-                hint: `未知的兼容发声态 ${String(a.regime)}`,
+                hint: t('workbench.val.unknownRegime', { regime: String(a.regime) }),
               },
             };
           }
           const tChk = assertInRange('anchors.t_smp', a.t_smp, 0, SAMPLE_RATE_HZ * 600, 'smp');
           if (!tChk.ok) return tChk;
           if (!Number.isInteger(a.t_smp)) {
-            return { ok: false, error: { code: 'validation_error', field: 'anchors.t_smp', value: a.t_smp, hint: '发声态锚点时间 t_smp 须为非负整数采样点' } };
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.t_smp', value: a.t_smp, hint: t('errors.code.validation_error', { field: 'anchors.t_smp' }) } };
           }
           const bChk = assertInRange('anchors.blend', a.blend ?? 1, 0, 1, 'ratio');
           if (!bChk.ok) return bChk;
@@ -1663,11 +1675,19 @@ function createWorkbenchStore(): WorkbenchStore {
         const span = p.editSpan as { start_smp: number; end_smp: number; before: string; after: string; target: string } | undefined;
         if (span) {
           changes.push({
-            field: `发声态 · ${span.target} · ${(span.start_smp / 48).toFixed(1)}–${(span.end_smp / 48).toFixed(1)} ms`,
+            field: t('workbench.change.phonationSpan', {
+              target: span.target,
+              start: (span.start_smp / 48).toFixed(1),
+              end: (span.end_smp / 48).toFixed(1),
+            }),
             before: span.before, after: span.after,
           });
         } else {
-          changes.push({ field: 'PHON 发声态锚点', before: prevSummary || '无', after: nextSummary });
+          changes.push({
+            field: t('workbench.change.phonationAnchors'),
+            before: prevSummary || t('workbench.change.none'),
+            after: nextSummary,
+          });
         }
         const sampled = heldPhonationAt(sorted, playheadSmp.value);
         Object.assign(targetGlottis, sampled);
@@ -1680,19 +1700,19 @@ function createWorkbenchStore(): WorkbenchStore {
         const segId = p.segment_id ? String(p.segment_id) : '';
         const rawEnd = Number(p.end_smp);
         if (!Number.isFinite(rawEnd)) {
-          return { ok: false, error: { code: 'validation_error', field: 'end_smp', value: p.end_smp, hint: 'end_smp 须为有限数值' } };
+          return { ok: false, error: { code: 'validation_error', field: 'end_smp', value: p.end_smp, hint: t('errors.code.validation_error', { field: 'end_smp' }) } };
         }
         const newEndSmp = Math.round(rawEnd);
         let rawStartSmp: number | undefined;
         if (p.start_smp !== undefined) {
           const parsedStart = Number(p.start_smp);
           if (!Number.isFinite(parsedStart)) {
-            return { ok: false, error: { code: 'validation_error', field: 'start_smp', value: p.start_smp, hint: 'start_smp 须为有限数值' } };
+            return { ok: false, error: { code: 'validation_error', field: 'start_smp', value: p.start_smp, hint: t('errors.code.validation_error', { field: 'start_smp' }) } };
           }
           rawStartSmp = Math.round(parsedStart);
         }
         if (!clip || !clip.syllables[syllId]) {
-          return { ok: false, error: { code: 'not_found', hint: `未找到音节 ${syllId}` } };
+          return { ok: false, error: { code: 'not_found', hint: t('workbench.val.syllableNotFound', { id: syllId }) } };
         }
         const syll = clip.syllables[syllId];
 
@@ -1732,7 +1752,7 @@ function createWorkbenchStore(): WorkbenchStore {
               targetProject.phonation_anchors = curRetime.value.phonation_anchors;
               targetProject.f0_pins = curRetime.value.f0_pins;
               const nextDurMs = Math.round(((desiredEnd - targetStart) / SAMPLE_RATE_HZ) * 1000);
-              changes.push({ field: `音节「${syll.text}」时长`, before: `${prevDurMs} ms`, after: `${nextDurMs} ms` });
+              changes.push({ field: t('workbench.change.syllableDur', { text: syll.text }), before: `${prevDurMs} ms`, after: `${nextDurMs} ms` });
               return { ok: true, changes };
             }
           }
@@ -1759,13 +1779,13 @@ function createWorkbenchStore(): WorkbenchStore {
           targetProject.phonation_anchors = res.value.phonation_anchors;
           targetProject.f0_pins = res.value.f0_pins;
           const nextDurMs = Math.round(((newEndSmp - targetStart) / SAMPLE_RATE_HZ) * 1000);
-          changes.push({ field: `音节「${syll.text}」时长`, before: `${prevDurMs} ms`, after: `${nextDurMs} ms` });
+          changes.push({ field: t('workbench.change.syllableDur', { text: syll.text }), before: `${prevDurMs} ms`, after: `${nextDurMs} ms` });
           return { ok: true, changes };
         }
 
         const seg = syll.segments.find((s) => s.id === segId);
         if (!seg) {
-          return { ok: false, error: { code: 'not_found', hint: `未找到音素 ${segId}` } };
+          return { ok: false, error: { code: 'not_found', hint: t('workbench.val.phoneNotFound', { id: segId }) } };
         }
         const prevMs = Math.round(((seg.end_smp - seg.start_smp) / SAMPLE_RATE_HZ) * 1000);
         const segStart = rawStartSmp !== undefined ? Math.max(0, rawStartSmp) : seg.start_smp;
@@ -1792,7 +1812,7 @@ function createWorkbenchStore(): WorkbenchStore {
         targetProject.phonation_anchors = segRes.value.phonation_anchors;
         targetProject.f0_pins = segRes.value.f0_pins;
         const nextMs = Math.round(((newEndSmp - segStart) / SAMPLE_RATE_HZ) * 1000);
-        changes.push({ field: `音素 [${seg.ipa}] 时长`, before: `${prevMs} ms`, after: `${nextMs} ms` });
+        changes.push({ field: t('workbench.change.phoneDur', { ipa: seg.ipa }), before: `${prevMs} ms`, after: `${nextMs} ms` });
         return { ok: true, changes };
       }
 
@@ -1801,7 +1821,7 @@ function createWorkbenchStore(): WorkbenchStore {
         const syllId = String(p.syllable_id ?? selectedSyllableId.value);
         const ipaList = (p.ipa ?? []) as string[];
         if (!clip || !clip.syllables[syllId] || ipaList.length === 0) {
-          return { ok: false, error: { code: 'validation_error', hint: '多音字切音参数缺失' } };
+          return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.polyphoneMissing') } };
         }
         const syll = clip.syllables[syllId];
         const prevIpa = syll.ipa.join('');
@@ -1829,7 +1849,7 @@ function createWorkbenchStore(): WorkbenchStore {
           };
         });
         if (typeof p.tone_levels === 'string') syll.tone_levels = p.tone_levels;
-        changes.push({ field: `音节「${syll.text}」读音`, before: `[${prevIpa}]`, after: `[${ipaList.join('')}]` });
+        changes.push({ field: t('workbench.change.syllableIpa', { text: syll.text }), before: `[${prevIpa}]`, after: `[${ipaList.join('')}]` });
         return { ok: true, changes };
       }
 
@@ -1843,7 +1863,7 @@ function createWorkbenchStore(): WorkbenchStore {
               field: 'bpm',
               value: bpm,
               allowed: { min: 30, max: 260, unit: 'BPM' },
-              hint: `BPM (${bpm}) 超出合法区间 [30, 260]`,
+              hint: t('workbench.val.bpmOutOfRange', { bpm }),
             },
           };
         }
@@ -1853,7 +1873,7 @@ function createWorkbenchStore(): WorkbenchStore {
         } else {
           targetProject.settings.tempo_map[0].bpm = bpm;
         }
-        changes.push({ field: '工程速度 BPM', before: `${prev}`, after: `${bpm}` });
+        changes.push({ field: t('workbench.change.bpm'), before: `${prev}`, after: `${bpm}` });
         return { ok: true, changes };
       }
 
@@ -1867,16 +1887,16 @@ function createWorkbenchStore(): WorkbenchStore {
               code: 'validation_error',
               field: 'speaker',
               value: p.speaker,
-              hint: `说话人模型须为 ${allowedSpeakers.join(' / ')} 之一`,
+              hint: t('workbench.val.speakerAllowed', { list: allowedSpeakers.join(' / ') }),
             },
           };
         }
         const speaker = speakerRaw as (typeof allowedSpeakers)[number];
         const voice = targetProject.voices[String(p.voice_id ?? activeVoiceId.value)];
-        if (!voice) return { ok: false, error: { code: 'not_found', hint: '未找到活动声部' } };
+        if (!voice) return { ok: false, error: { code: 'not_found', hint: t('workbench.val.voiceNotFound') } };
         const prev = voice.speaker;
         voice.speaker = speaker;
-        changes.push({ field: '说话人模型', before: prev, after: speaker });
+        changes.push({ field: t('workbench.change.speaker'), before: prev, after: speaker });
         return { ok: true, changes };
       }
 
@@ -1892,14 +1912,14 @@ function createWorkbenchStore(): WorkbenchStore {
               field: 'lead_ms',
               value: leadMs,
               allowed: { min: 0, max: 280, unit: 'ms' },
-              hint: `辅音抢拍前导量 (${leadMs} ms) 超出 [0, 280] ms`,
+              hint: t('workbench.val.leadMsOutOfRange', { val: leadMs }),
             },
           };
         }
         if (clip && clip.syllables[syllId]) {
           const prev = clip.syllables[syllId].anchor.lead_ms ?? 0;
           clip.syllables[syllId].anchor.lead_ms = leadMs;
-          changes.push({ field: '辅音抢拍 lead_ms', before: `${prev} ms`, after: `${leadMs} ms` });
+          changes.push({ field: t('workbench.change.leadMs'), before: `${prev} ms`, after: `${leadMs} ms` });
         }
         return { ok: true, changes };
       }
@@ -1907,25 +1927,30 @@ function createWorkbenchStore(): WorkbenchStore {
       case 'visual.set_keys': {
         const layerId = String(p.layer_id ?? 'layer_v1_tract');
         const layer = targetProject.layers[layerId];
-        if (!layer) return { ok: false, error: { code: 'not_found', hint: `未找到视觉图层 ${layerId}` } };
+        if (!layer) return { ok: false, error: { code: 'not_found', hint: t('workbench.val.layerNotFound', { id: layerId }) } };
         if (typeof p.visible === 'boolean') {
-          changes.push({ field: `图层 ${layerId}`, before: layer.visible ? '显示' : '隐藏', after: p.visible ? '显示' : '隐藏' });
+          changes.push({
+            field: t('workbench.change.layer', { id: layerId }),
+            before: layer.visible ? t('workbench.change.visible') : t('workbench.change.hidden'),
+            after: p.visible ? t('workbench.change.visible') : t('workbench.change.hidden'),
+          });
           layer.visible = p.visible;
         }
         if (p.keys && typeof p.keys === 'object') {
           const placement = p.placement as { label: string; track: string; start_smp: number; end_smp: number } | undefined;
           if (placement) {
             changes.push({
-              field: `剪辑 ${placement.track.toUpperCase()} · ${placement.label}`, before: '待排入',
+              field: t('workbench.change.nlePlacement', { track: placement.track.toUpperCase(), label: placement.label }),
+              before: t('workbench.change.pendingPlace'),
               after: `${(placement.start_smp / SAMPLE_RATE_HZ).toFixed(3)}–${(placement.end_smp / SAMPLE_RATE_HZ).toFixed(3)} s`,
             });
           } else if ('nle_meta' in p.keys) {
             const updated = p.keys.nle_meta;
-            changes.push({ field: '剪辑时间线片段数', before: String(layer.keys?.nle_meta?.length ?? 0),
+            changes.push({ field: t('workbench.change.nleClipCount'), before: String(layer.keys?.nle_meta?.length ?? 0),
               after: String(Array.isArray(updated) ? updated.length : 0) });
           } else {
             const previous = Object.fromEntries(Object.keys(p.keys).map(key => [key, layer.keys?.[key]]));
-            changes.push({ field: `图层 ${layerId} 关键帧`, before: JSON.stringify(previous), after: JSON.stringify(p.keys) });
+            changes.push({ field: t('workbench.change.layerKeys', { id: layerId }), before: JSON.stringify(previous), after: JSON.stringify(p.keys) });
           }
           layer.keys = { ...(layer.keys ?? {}), ...(p.keys as Record<string, never[]>) };
         }
@@ -1934,62 +1959,62 @@ function createWorkbenchStore(): WorkbenchStore {
 
       case 'subtitle.style': {
         const layer = stageLayer(targetProject, 'v3');
-        if (!layer?.style) return { ok: false, error: { code: 'not_found', hint: '工程没有可编辑的字幕图层' } };
+        if (!layer?.style) return { ok: false, error: { code: 'not_found', hint: t('workbench.val.subtitleLayerMissing') } };
         if (p.font_size_px !== undefined) {
-          const check = assertInRange('font_size_px', Number(p.font_size_px), 8, 480, 'px', '字幕字号须在 8–480 px 之间');
+          const check = assertInRange('font_size_px', Number(p.font_size_px), 8, 480, 'px', t('errors.outOfRangeWithRange', { field: 'font_size_px', value: String(p.font_size_px), range: '8–480 px' }));
           if (!check.ok) return check;
         }
         if (p.tilt_deg !== undefined) {
-          const check = assertInRange('tilt_deg', Number(p.tilt_deg), -180, 180, '°', '字幕倾斜角须在 -180° 至 180° 之间');
+          const check = assertInRange('tilt_deg', Number(p.tilt_deg), -180, 180, '°', t('errors.outOfRangeWithRange', { field: 'tilt_deg', value: String(p.tilt_deg), range: '-180°..180°' }));
           if (!check.ok) return check;
         }
         if (p.size_jitter && typeof p.size_jitter === 'object') {
           const j = p.size_jitter as { min_pct?: unknown; max_pct?: unknown; seed?: unknown };
-          const cMin = assertInRange('size_jitter.min_pct', Number(j.min_pct), 20, 300, '%', '抖动下限须在 20%–300%');
+          const cMin = assertInRange('size_jitter.min_pct', Number(j.min_pct), 20, 300, '%', t('errors.outOfRangeWithRange', { field: 'size_jitter.min_pct', value: String(j.min_pct), range: '20%–300%' }));
           if (!cMin.ok) return cMin;
-          const cMax = assertInRange('size_jitter.max_pct', Number(j.max_pct), 20, 300, '%', '抖动上限须在 20%–300%');
+          const cMax = assertInRange('size_jitter.max_pct', Number(j.max_pct), 20, 300, '%', t('errors.outOfRangeWithRange', { field: 'size_jitter.max_pct', value: String(j.max_pct), range: '20%–300%' }));
           if (!cMax.ok) return cMax;
           if (cMin.value > cMax.value) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕字号抖动下限不能大于上限' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.jitterMinGtMax') } };
           }
           if (!Number.isSafeInteger(j.seed)) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕字号抖动种子须为整数' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.jitterSeedInt') } };
           }
         }
         if (p.angle_jitter && typeof p.angle_jitter === 'object') {
           const j = p.angle_jitter as { min_deg?: unknown; max_deg?: unknown; seed?: unknown };
-          const cMin = assertInRange('angle_jitter.min_deg', Number(j.min_deg), -90, 90, '°', '角度抖动下限须在 -90° 至 90°');
+          const cMin = assertInRange('angle_jitter.min_deg', Number(j.min_deg), -90, 90, '°', t('errors.outOfRangeWithRange', { field: 'angle_jitter.min_deg', value: String(j.min_deg), range: '-90°..90°' }));
           if (!cMin.ok) return cMin;
-          const cMax = assertInRange('angle_jitter.max_deg', Number(j.max_deg), -90, 90, '°', '角度抖动上限须在 -90° 至 90°');
+          const cMax = assertInRange('angle_jitter.max_deg', Number(j.max_deg), -90, 90, '°', t('errors.outOfRangeWithRange', { field: 'angle_jitter.max_deg', value: String(j.max_deg), range: '-90°..90°' }));
           if (!cMax.ok) return cMax;
           if (cMin.value > cMax.value) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕角度抖动下限不能大于上限' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.angleMinGtMax') } };
           }
           if (!Number.isSafeInteger(j.seed)) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕角度抖动种子须为整数' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.angleSeedInt') } };
           }
         }
         const validHexColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim());
         if (p.color_jitter && typeof p.color_jitter === 'object') {
           const cj = p.color_jitter as { mode?: unknown; palette_id?: unknown; colors?: unknown; seed?: unknown };
           if (cj.mode !== 'palette' && cj.mode !== 'gradient') {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动模式须为 palette 或 gradient' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.colorJitterMode') } };
           }
           if (typeof cj.palette_id !== 'string' || !cj.palette_id.trim()) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动色盘标识不能为空' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.colorJitterPaletteEmpty') } };
           }
           if (!Array.isArray(cj.colors) || cj.colors.length < 2 || cj.colors.length > 8 || !cj.colors.every(validHexColor)) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动需包含 2–8 个 6 位十六进制色值' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.colorJitterColors') } };
           }
           if (!Number.isSafeInteger(cj.seed)) {
-            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动种子须为整数' } };
+            return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.colorJitterSeedInt') } };
           }
         }
         if (p.text_color !== undefined && !validHexColor(p.text_color)) {
-          return { ok: false, error: { code: 'validation_error', hint: '字幕文字颜色须为 6 位十六进制色值（如 #eef2ff）' } };
+          return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.subtitleTextColor') } };
         }
         if (p.highlight_color !== undefined && !validHexColor(p.highlight_color)) {
-          return { ok: false, error: { code: 'validation_error', hint: '字幕高亮颜色须为 6 位十六进制色值（如 #79aaff）' } };
+          return { ok: false, error: { code: 'validation_error', hint: t('workbench.val.subtitleHighlightColor') } };
         }
         const prevMode = layer.style.reveal_mode;
         const allowedStyleKeys = [
@@ -2011,7 +2036,7 @@ function createWorkbenchStore(): WorkbenchStore {
             (layer.style as unknown as Record<string, unknown>)[key] = p[key];
           }
         }
-        changes.push({ field: '字幕样式', before: prevMode, after: layer.style.reveal_mode });
+        changes.push({ field: t('workbench.change.subtitleStyle'), before: prevMode, after: layer.style.reveal_mode });
         return { ok: true, changes };
       }
 
@@ -2051,12 +2076,16 @@ function createWorkbenchStore(): WorkbenchStore {
           }
           if (cmd.type === 'score.apply') {
             changes.push({
-              field: `编曲 · ${nextClip.source?.lyrics ?? nextClip.id}`,
-              before: previousClip?.source?.score ?? '无简谱',
+              field: t('workbench.change.arranger', { label: nextClip.source?.lyrics ?? nextClip.id }),
+              before: previousClip?.source?.score ?? t('workbench.change.noScore'),
               after: `${nextClip.source?.score ?? ''} · 1 = ${nextClip.source?.score_tonic ?? 'C3'}`,
             });
           } else {
-            changes.push({ field: `片段 ${nextClip.id}`, before: '原片段', after: '已更新' });
+            changes.push({
+              field: t('workbench.change.clip', { id: nextClip.id }),
+              before: t('workbench.change.prevClip'),
+              after: t('workbench.change.updated'),
+            });
           }
         }
         return { ok: true, changes };
@@ -2072,7 +2101,7 @@ function createWorkbenchStore(): WorkbenchStore {
           if (!Object.hasOwn(cloned, key)) Reflect.deleteProperty(targetProject, key);
         }
         Object.assign(targetProject, cloned);
-        changes.push({ field: '工程载入', before: prevName, after: incoming.name });
+        changes.push({ field: t('workbench.change.projectLoad'), before: prevName, after: incoming.name });
         return { ok: true, changes };
       }
 
@@ -2123,7 +2152,7 @@ function createWorkbenchStore(): WorkbenchStore {
     undoStack.value = undoStack.value.slice(0, -1);
     restoreSnapshot(prev);
     prev.localEdit?.undo();
-    pushToast(`已撤销：${prev.label}`, 'info', 2000);
+    pushToast(t('workbench.undoToast', { label: prev.label }), 'info', 2000);
     return true;
   };
 
@@ -2143,7 +2172,7 @@ function createWorkbenchStore(): WorkbenchStore {
     redoStack.value = redoStack.value.slice(0, -1);
     restoreSnapshot(next);
     next.localEdit?.redo();
-    pushToast(`已重做：${next.label}`, 'info', 2000);
+    pushToast(t('workbench.redoToast', { label: next.label }), 'info', 2000);
     return true;
   };
 
@@ -2159,7 +2188,7 @@ function createWorkbenchStore(): WorkbenchStore {
     return { ok: true, changes: res.changes, draft: clonedProject };
   };
 
-  const applyProposal = (commands: WorkbenchCommand[], label = '接受 AI 提案'): CommandExecResult => {
+  const applyProposal = (commands: WorkbenchCommand[], label = t('workbench.acceptAiProposal')): CommandExecResult => {
     return executeCommand({
       type: 'batch',
       label,
@@ -2352,7 +2381,9 @@ function createWorkbenchStore(): WorkbenchStore {
     );
     if (!result.ok) {
       pushToast(
-        `${targetMode === 'dark' ? '夜间' : '日间'}默认搭配最多保存 ${result.max} 份，请先删除或覆盖已有方案`,
+        targetMode === 'dark'
+          ? t('workbench.savedLookMaxNight', { max: result.max })
+          : t('workbench.savedLookMaxDay', { max: result.max }),
         'warning',
         2600,
       );
@@ -2360,7 +2391,13 @@ function createWorkbenchStore(): WorkbenchStore {
     }
     persistSavedLooks(result.state);
     activeSavedLookId.value = result.preset.id;
-    pushToast(`已保存${targetMode === 'dark' ? '夜间' : '日间'}搭配「${result.preset.name}」`, 'success', 2200);
+    pushToast(
+      targetMode === 'dark'
+        ? t('workbench.savedLookAddedNight', { name: result.preset.name })
+        : t('workbench.savedLookAddedDay', { name: result.preset.name }),
+      'success',
+      2200,
+    );
     return true;
   };
 
@@ -2370,7 +2407,7 @@ function createWorkbenchStore(): WorkbenchStore {
     runThemeViewTransition(() => {
       applySavedLookSnapshot(preset, mode);
     }, originEvent);
-    pushToast(`已切换至「${preset.name}」`, 'info', 1800);
+    pushToast(t('workbench.savedLookSwitched', { name: preset.name }), 'info', 1800);
     return true;
   };
 
@@ -2386,7 +2423,7 @@ function createWorkbenchStore(): WorkbenchStore {
     );
     persistSavedLooks(next);
     activeSavedLookId.value = id;
-    pushToast(`已用当前布局与外观更新「${nextName?.trim() || exists.name}」`, 'success', 2000);
+    pushToast(t('workbench.savedLookUpdated', { name: nextName?.trim() || exists.name }), 'success', 2000);
     return true;
   };
 
@@ -2395,7 +2432,7 @@ function createWorkbenchStore(): WorkbenchStore {
     if (!target) return;
     persistSavedLooks(deleteLookPreset(savedLooks.value, mode, id));
     if (activeSavedLookId.value === id) activeSavedLookId.value = null;
-    pushToast(`已删除搭配「${target.name}」`, 'info', 1800);
+    pushToast(t('workbench.savedLookDeleted', { name: target.name }), 'info', 1800);
   };
 
   const toggleDefaultSavedLook = (mode: ColorMode, id: string): void => {
@@ -2404,11 +2441,14 @@ function createWorkbenchStore(): WorkbenchStore {
     const isCurrentDefault = savedLooks.value.defaultIds[mode] === id;
     const next = setDefaultLookPreset(savedLooks.value, mode, isCurrentDefault ? null : id);
     persistSavedLooks(next);
-    const label = mode === 'dark' ? '夜间' : '日间';
     pushToast(
       isCurrentDefault
-        ? `已取消「${target.name}」的${label}默认身份`
-        : `已将「${target.name}」设为${label}默认，切换明暗时自动生效`,
+        ? (mode === 'dark'
+          ? t('workbench.savedLookUnsetDefaultNight', { name: target.name })
+          : t('workbench.savedLookUnsetDefaultDay', { name: target.name }))
+        : (mode === 'dark'
+          ? t('workbench.savedLookSetDefaultNight', { name: target.name })
+          : t('workbench.savedLookSetDefaultDay', { name: target.name })),
       'success',
       2400,
     );
@@ -2676,19 +2716,23 @@ function createWorkbenchStore(): WorkbenchStore {
   const resetAllSplitters = (): void => {
     resetAllSplittersToFactory();
     splitterLayoutVersion.value += 1;
-    pushToast('已将全部工作区分栏恢复为出厂默认值', 'success', 2200);
+    pushToast(t('workbench.splitterResetAll'), 'success', 2200);
   };
 
   const resetSingleSplitter = (storageKey: string): void => {
     resetSplitterToFactory(storageKey);
     splitterLayoutVersion.value += 1;
-    pushToast('已将该分栏恢复为出厂默认值', 'info', 1800);
+    pushToast(t('workbench.splitterResetOne'), 'info', 1800);
   };
 
   const resetSplitterGroup = (storageKeys: readonly string[], title?: string): void => {
     resetSplitterGroupToFactory(storageKeys);
     splitterLayoutVersion.value += 1;
-    pushToast(title ? `已将「${title}」恢复为出厂默认值` : '已将该组分栏恢复为出厂默认值', 'success', 1800);
+    pushToast(
+      title ? t('workbench.splitterResetGroupNamed', { title }) : t('workbench.splitterResetGroupAnon'),
+      'success',
+      1800,
+    );
   };
 
   const setLayoutPrefs = (patch: Partial<{
@@ -3010,7 +3054,7 @@ function createWorkbenchStore(): WorkbenchStore {
 
     try {
       return await trackForegroundModelAction(
-        mode === 'physical' ? '物理声道合成' : '语音合成',
+        mode === 'physical' ? t('workbench.synthActionPhysical') : t('workbench.synthActionNeural'),
         async () => {
     try {
       const browserNeural = __APP_STATIC_WEB__ && mode === 'neural';
@@ -3128,13 +3172,13 @@ function createWorkbenchStore(): WorkbenchStore {
           const { buffer, rows } = rendered;
           const missing = rendered.articulation?.missing_recorded_articulation;
           if (missing?.length) {
-            pushToast(missing.map(ipa => '[' + ipa + ']').join('、') + ' 暂无适用的动态参考，已按标注合成', 'warning', 4500);
+            pushToast(t('workbench.synthMissingDynamicRef', { symbols: missing.map(ipa => '[' + ipa + ']').join('、') }), 'warning', 4500);
           }
           generatedVoiceModes.set(buffer, mode);
           generatedGainModes.set(buffer, audioGain);
           renderedSynthesisInfo.set(buffer, {
             mode,
-            sourceBadge: rendered.customSpeaker ? 'Tract2Vox-Lite · 浏览器自定义音色' : 'Tract2Vox-Lite · 浏览器',
+            sourceBadge: rendered.customSpeaker ? t('workbench.synthBadgeBrowserCustom') : t('workbench.synthBadgeBrowser'),
             device: 'cpu',
             modelMs: rendered.modelMs,
             m27RowsPa: rows,
@@ -3186,7 +3230,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 totalSamples = typeof evt.total_samples === 'number' ? evt.total_samples : totalSamples;
                 sampleRate = typeof evt.sample_rate_hz === 'number' ? evt.sample_rate_hz : SAMPLE_RATE_HZ;
                 if (fullPcm || !Number.isSafeInteger(totalSamples) || totalSamples < 1 || sampleRate !== SAMPLE_RATE_HZ) {
-                  throw new Error('本地合成流返回了无效的采样信息。');
+                  throw new Error(t('workbench.synthStreamInvalidMeta'));
                 }
                 fullPcm = new Float32Array(totalSamples);
                 if (playback && !opts.streamChain) playback.state.totalSamples = totalSamples;
@@ -3213,16 +3257,16 @@ function createWorkbenchStore(): WorkbenchStore {
                 const missingArt = evt.missing_recorded_articulation as string[] | undefined;
                 if (missingArt?.length) {
                   const symbols = missingArt.map((ipa) => '[' + ipa + ']').join('、');
-                  pushToast(symbols + ' 暂无适用的动态参考，已按标注合成', 'warning', 4500);
+                  pushToast(t('workbench.synthMissingDynamicRef', { symbols }), 'warning', 4500);
                 }
                 return;
               }
               if (etype === 'chunk' && typeof evt.pcm_i16_b64 === 'string') {
-                if (!fullPcm || receivedDone) throw new Error('本地合成流音频块顺序错误。');
+                if (!fullPcm || receivedDone) throw new Error(t('workbench.synthStreamBadOrder'));
                 const bin = atob(evt.pcm_i16_b64);
                 const rawBytes = new Uint8Array(bin.length);
                 for (let i = 0; i < bin.length; i++) rawBytes[i] = bin.charCodeAt(i);
-                if (rawBytes.byteLength % 2 !== 0) throw new Error('本地合成流返回了无效的 PCM 音频块。');
+                if (rawBytes.byteLength % 2 !== 0) throw new Error(t('workbench.synthStreamInvalidPcm'));
                 const i16 = new Int16Array(rawBytes.buffer);
                 const floats = new Float32Array(i16.length);
                 for (let i = 0; i < i16.length; i++) floats[i] = i16[i] / 32768;
@@ -3236,7 +3280,7 @@ function createWorkbenchStore(): WorkbenchStore {
                   || endSample > fullPcm.length || !Number.isSafeInteger(overlapL)
                   || overlapL < 0 || overlapL > floats.length
                   || (evt.sample_count !== undefined && evt.sample_count !== floats.length)) {
-                  throw new Error('本地合成流返回了不连续的音频块。');
+                  throw new Error(t('workbench.synthStreamDiscontinuous'));
                 }
 
                 for (let k = 0; k < overlapL; k++) {
@@ -3260,7 +3304,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 };
                 return;
               }
-              throw new Error('本地合成流返回了未知或未完成的音频事件。');
+              throw new Error(t('workbench.synthStreamUnknownEvent'));
             };
 
             try {
@@ -3282,7 +3326,7 @@ function createWorkbenchStore(): WorkbenchStore {
               }
               const tailLine = (lineBuf + decoder.decode()).trim();
               if (tailLine) processEvent(JSON.parse(tailLine) as Record<string, unknown>);
-              if (!receivedDone) throw new Error('本地合成流提前结束，音频不完整。');
+              if (!receivedDone) throw new Error(t('workbench.synthStreamTruncated'));
             } finally {
               void reader.cancel().catch(() => {});
             }
@@ -3307,11 +3351,11 @@ function createWorkbenchStore(): WorkbenchStore {
             }
             return null;
           }
-          if (streamResp.ok) throw new Error('本地合成流返回了无效的响应格式。');
+          if (streamResp.ok) throw new Error(t('workbench.synthStreamInvalidFormat'));
           if (!streamResp.ok && (streamResp.status !== 404 || playback?.isActive())) {
             if (playback?.isActive()) stopPlayback();
             const result = await streamResp.json().catch(() => null) as { hint?: string; error?: { hint?: string } } | null;
-            pushToast(result?.error?.hint ?? result?.hint ?? (voiceRenderLabels[mode] + '未返回可播放的音频'), 'warning');
+            pushToast(result?.error?.hint ?? result?.hint ?? t('workbench.synthNoPlayableAudio', { mode: voiceRenderLabels[mode] }), 'warning');
             return null;
           }
         }
@@ -3346,7 +3390,7 @@ function createWorkbenchStore(): WorkbenchStore {
               chunk_stats?: { total_chunks: number; cache_hits: number; parallel_workers: number; wall_ms?: number };
               m27_control_50hz_pa?: number[][]; tract_control_50hz?: number[][] };
             if (json.synth_mode && json.synth_mode !== mode) {
-              pushToast('本地引擎返回的合成音源与选择不同，请核对引擎版本。', 'warning');
+              pushToast(t('workbench.synthSourceMismatch'), 'warning');
               return null;
             }
             details = {
@@ -3366,7 +3410,7 @@ function createWorkbenchStore(): WorkbenchStore {
             };
             if (json.missing_recorded_articulation?.length) {
               const symbols = json.missing_recorded_articulation.map(ipa => '[' + ipa + ']').join('、');
-              pushToast(symbols + ' 暂无适用的动态参考，已按标注合成', 'warning', 4500);
+              pushToast(t('workbench.synthMissingDynamicRef', { symbols }), 'warning', 4500);
             }
             if (opts.cacheWaveform !== false && json.state && generation === audioGeneration) currentTractState.value = json.state;
             if (json.wav_base64) {
@@ -3393,7 +3437,7 @@ function createWorkbenchStore(): WorkbenchStore {
           }
         } else {
           if (mode === 'neural' || !opts.prewarmAudioUrl) {
-            pushToast(synthRes.error.hint || (voiceRenderLabels[mode]+'未返回可播放的音频'), 'warning');
+            pushToast(synthRes.error.hint || t('workbench.synthNoPlayableAudio', { mode: voiceRenderLabels[mode] }), 'warning');
             return null;
           }
         }
@@ -3411,7 +3455,7 @@ function createWorkbenchStore(): WorkbenchStore {
             generatedGainModes.set(decoded, audioGain);
             if (opts.cacheWaveform === false) return decoded;
             lastAudioBuffer.value = decoded;
-            pushToast('正在试听预渲染参考样本', 'info');
+            pushToast(t('workbench.synthPlayingReference'), 'info');
             return decoded;
           }
         } catch {
@@ -3421,20 +3465,20 @@ function createWorkbenchStore(): WorkbenchStore {
 
       if (isStaleGeneration() || (synthController.signal.aborted && !timedOut)) return null;
       pushToast(__APP_STATIC_WEB__
-        ? voiceRenderLabels[mode] + '的浏览器运行时尚未就绪，请检查资源下载后再次试听。'
-        : voiceRenderLabels[mode]+'未连接到本地引擎（8765）。引擎启动后再次点击试听即可重连。', 'warning');
+        ? t('workbench.synthBrowserNotReady', { mode: voiceRenderLabels[mode] })
+        : t('workbench.synthEngineOffline', { mode: voiceRenderLabels[mode] }), 'warning');
       return null;
     } catch (err) {
       if (streamPlayback?.isActive()) stopPlayback();
       if (isStaleGeneration()) return null;
       if (timedOut) {
-        pushToast(voiceRenderLabels[mode] + '合成请求超时（>90 秒），请缩减选区或切换设备后重试。', 'warning');
+        pushToast(t('workbench.synthTimeout', { mode: voiceRenderLabels[mode] }), 'warning');
         return null;
       }
       if (synthController.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return null;
       pushToast(__APP_STATIC_WEB__
-        ? (err instanceof Error ? err.message : '浏览器合成失败，请检查模型下载后重试。')
-        : '无法读取'+voiceRenderLabels[mode]+'结果，请检查本地引擎连接。', 'warning');
+        ? (err instanceof Error ? err.message : t('workbench.synthBrowserFailed'))
+        : t('workbench.synthReadFailed', { mode: voiceRenderLabels[mode] }), 'warning');
       return null;
     }
         },
@@ -3627,7 +3671,7 @@ function createWorkbenchStore(): WorkbenchStore {
       const parsed = JSON.parse(raw) as VcProject;
       const res = executeCommand({
         type: 'project.replace',
-        label: `导入工程 ${parsed.name ?? ''}`,
+        label: t('workbench.importProjectLabel', { name: parsed.name ?? '' }),
         payload: { project: parsed },
       });
       if (res.ok) {
@@ -3638,11 +3682,11 @@ function createWorkbenchStore(): WorkbenchStore {
         activeClipId.value = project.value.clip_order[0] ?? '';
         activeVoiceId.value = project.value.voice_order[0] ?? '';
         if (typeof window !== 'undefined') window.dispatchEvent(new Event('vocalcut:project-imported'));
-        pushToast(`已导入工程：${project.value.name}`, 'success');
+        pushToast(t('workbench.importProjectSuccess', { name: project.value.name }), 'success');
       }
       return res;
     } catch {
-      const err: CoreErrorDetail = { code: 'validation_error', hint: 'JSON 解析失败，请检查 .vcproj 文件' };
+      const err: CoreErrorDetail = { code: 'validation_error', hint: t('workbench.importProjectInvalidJson') };
       pushToast(err.hint, 'danger');
       return { ok: false, revision: project.value.revision, error: err };
     }

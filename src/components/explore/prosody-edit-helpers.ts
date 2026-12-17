@@ -13,6 +13,7 @@ import {
   type Syllable,
   type VcProject,
 } from '@vocalcut/core';
+import { t } from '@/i18n';
 import {
   evaluateControlPitch,
   type UnmarkedIpaPitchMode,
@@ -251,7 +252,7 @@ export function extractExploreVoqsRegions(clip: Clip): ExploreVoqsRegion[] {
       startSmp: span.startSmp,
       endSmp: span.endSmp,
       symbol: '◌̰',
-      label: '嘎裂',
+      label: t('explore.prosody.creakyDiacriticLabel'),
       voiceless: false,
       kind: 'creaky',
     });
@@ -380,7 +381,7 @@ export function resizeClipPhoneDurationMs(clip: Clip, flatIndex: number, rawDura
         field: 'phoneme_index',
         value: flatIndex,
         allowed: { min: 0, max: Math.max(0, flat.length - 1), unit: 'index' },
-        hint: '未找到目标音素分段。',
+        hint: t('explore.prosody.errPhoneNotFound'),
       },
     };
   }
@@ -394,8 +395,18 @@ export function resizeClipPhoneDurationMs(clip: Clip, flatIndex: number, rawDura
         value: rawDurationMs,
         allowed: { min: minMs, max: MAX_SINGLE_PHONE_MS, unit: 'ms' },
         hint: target.segment.stop_timing
-          ? `塞音「${target.segment.ipa}」须保留闭塞 ≥ ${MIN_STOP_CLOSURE_MS} ms 与释放 ≥ ${MIN_STOP_RELEASE_MS} ms，时长需在 ${minMs}–${MAX_SINGLE_PHONE_MS} ms 之间（未静默截断）。`
-          : `音素「${target.segment.ipa}」时长需在 ${minMs}–${MAX_SINGLE_PHONE_MS} ms 之间（未静默截断）。`,
+          ? t('explore.prosody.errStopDurRange', {
+              ipa: target.segment.ipa,
+              closure: MIN_STOP_CLOSURE_MS,
+              release: MIN_STOP_RELEASE_MS,
+              min: minMs,
+              max: MAX_SINGLE_PHONE_MS,
+            })
+          : t('explore.prosody.errPhoneDurRange', {
+              ipa: target.segment.ipa,
+              min: minMs,
+              max: MAX_SINGLE_PHONE_MS,
+            }),
       },
     };
   }
@@ -600,8 +611,8 @@ export function applyFreehandF0Stroke(
           value: pt.f0_hz,
           allowed: { min: f0Bounds.min, max: f0Bounds.max, unit: 'Hz' },
           hint: isPhysical
-            ? `VTL 2.4 物理声门基频须在 ${f0Bounds.min}–${f0Bounds.max} Hz 之间。`
-            : `基频 F0 须在 ${f0Bounds.min}–${f0Bounds.max} Hz 之间。`,
+            ? t('explore.prosody.errPhysicalF0Range', { min: f0Bounds.min, max: f0Bounds.max })
+            : t('explore.prosody.errNeuralF0Range', { min: f0Bounds.min, max: f0Bounds.max }),
         },
       };
     }
@@ -632,7 +643,7 @@ export function applyFreehandF0Stroke(
         field: 'f0_stroke',
         value: deduped.length,
         allowed: { min: 2, max: 10000, unit: 'points' },
-        hint: '请沿时间轴横向拖动以绘制连续基频轨迹。',
+        hint: t('explore.prosody.errF0StrokeShort'),
       },
     };
   }
@@ -657,7 +668,7 @@ export function applyFreehandF0Stroke(
           field: 'f0_hz',
           value: pinHz,
           allowed: { min: f0Bounds.min, max: f0Bounds.max, unit: 'Hz' },
-          hint: '手绘基频换算后超出正有限值范围。',
+          hint: t('explore.prosody.errF0StrokeOutOfRange'),
         },
       };
     }
@@ -708,8 +719,8 @@ export function setClipF0Points(
           value: pt.f0_hz,
           allowed: { min: f0Bounds.min, max: f0Bounds.max, unit: 'Hz' },
           hint: opts?.physicalMode
-            ? `VTL 2.4 物理声门基频须在 ${f0Bounds.min}–${f0Bounds.max} Hz 之间。`
-            : `基频 F0 须在 ${f0Bounds.min}–${f0Bounds.max} Hz 之间。`,
+            ? t('explore.prosody.errPhysicalF0Range', { min: f0Bounds.min, max: f0Bounds.max })
+            : t('explore.prosody.errNeuralF0Range', { min: f0Bounds.min, max: f0Bounds.max }),
         },
       };
     }
@@ -788,8 +799,8 @@ export function transposeClipF0Semitones(
           value: shiftedEffectiveHz,
           allowed: { min: f0Bounds.min, max: f0Bounds.max, unit: 'Hz' },
           hint: isPhysical
-            ? `VTL 2.4 物理声门基频须在 ${f0Bounds.min}–${f0Bounds.max} Hz 之间（无法继续移调）。`
-            : `基频 F0 须在 ${f0Bounds.min}–${f0Bounds.max} Hz 之间（无法继续移调）。`,
+            ? t('explore.prosody.errPhysicalF0Transpose', { min: f0Bounds.min, max: f0Bounds.max })
+            : t('explore.prosody.errNeuralF0Transpose', { min: f0Bounds.min, max: f0Bounds.max }),
         },
       };
     }
@@ -802,7 +813,7 @@ export function transposeClipF0Semitones(
           field: 'f0_hz',
           value: pinHz,
           allowed: { min: f0Bounds.min, max: f0Bounds.max, unit: 'Hz' },
-          hint: '移调后基频超出有效范围。',
+          hint: t('explore.prosody.errF0TransposeOutOfRange'),
         },
       };
     }
@@ -837,7 +848,7 @@ export function scaleClipDurationFactor(clip: Clip, factor: number): ClipEditRes
         field: 'duration_scale',
         value: factor,
         allowed: { min: 0.25, max: 4, unit: '×' },
-        hint: '语速倍率须在 0.25×–4.0× 之间。',
+        hint: t('explore.prosody.errSpeedRange'),
       },
     };
   }
@@ -854,8 +865,18 @@ export function scaleClipDurationFactor(clip: Clip, factor: number): ClipEditRes
           value: scaledMs,
           allowed: { min: item.minMs, max: MAX_SINGLE_PHONE_MS, unit: 'ms' },
           hint: item.segment.stop_timing
-            ? `缩放后塞音「${item.segment.ipa}」须保留闭塞 ≥ ${MIN_STOP_CLOSURE_MS} ms 与释放 ≥ ${MIN_STOP_RELEASE_MS} ms，时长需在 ${item.minMs}–${MAX_SINGLE_PHONE_MS} ms 之间（未静默截断）。`
-            : `缩放后音素「${item.segment.ipa}」时长需在 ${item.minMs}–${MAX_SINGLE_PHONE_MS} ms 之间（未静默截断）。`,
+            ? t('explore.prosody.errScaledStopDurRange', {
+                ipa: item.segment.ipa,
+                closure: MIN_STOP_CLOSURE_MS,
+                release: MIN_STOP_RELEASE_MS,
+                min: item.minMs,
+                max: MAX_SINGLE_PHONE_MS,
+              })
+            : t('explore.prosody.errScaledPhoneDurRange', {
+                ipa: item.segment.ipa,
+                min: item.minMs,
+                max: MAX_SINGLE_PHONE_MS,
+              }),
         },
       };
     }

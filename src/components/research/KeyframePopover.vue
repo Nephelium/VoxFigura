@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { t } from '@/i18n';
 import {
   F0_UI_SLIDER_HZ,
   SAMPLE_RATE_HZ,
@@ -94,17 +95,17 @@ const closureBadge = computed(() => {
     return {
       ok: okFloor,
       text: okFloor
-        ? `塞音构型有效 · 闭塞 ${Math.round(seg.stop_timing.closure_ms)}ms / 释放 ${Math.round(seg.stop_timing.release_ms)}ms`
-        : `触及刚性下限 (>=${floorMs}ms)`,
+        ? t('research.kf.stopValid', { closure: Math.round(seg.stop_timing.closure_ms), release: Math.round(seg.stop_timing.release_ms) })
+        : t('research.kf.stopFloor', { floor: floorMs }),
     };
   }
   if (amin < 0.16) {
-    return { ok: true, text: `完全闭塞构型 · Amin ${amin.toFixed(2)} cm²` };
+    return { ok: true, text: t('research.kf.occluded', { amin: amin.toFixed(2) }) };
   }
   if (amin < 0.45) {
-    return { ok: true, text: `窄缝摩擦构型 · Amin ${amin.toFixed(2)} cm²` };
+    return { ok: true, text: t('research.kf.fricative', { amin: amin.toFixed(2) }) };
   }
-  return { ok: true, text: `通畅共鸣构型 · Amin ${amin.toFixed(2)} cm²` };
+  return { ok: true, text: t('research.kf.resonant', { amin: amin.toFixed(2) }) };
 });
 
 const minDurationMs = computed(() =>
@@ -120,7 +121,7 @@ const durationValidation = computed(() =>
     { min: minDurationMs.value, max: 60000, unit: 'ms' },
     'segment.duration_ms',
     'ms',
-    `当前音素时长 ${durationMs.value} ms 超出允许范围 [${minDurationMs.value}, 60000] ms`,
+    t('research.kf.errDurOob', { cur: durationMs.value, min: minDurationMs.value }),
   ),
 );
 
@@ -163,7 +164,7 @@ const f0Validation = computed(() =>
   assertValidF0Hz(
     'segment.f0_hz',
     f0TargetHz.value,
-    `当前 F0 靶点 ${f0TargetHz.value} Hz 须为正有限值 (> 0 Hz)`,
+    t('research.kf.errF0Oob', { cur: f0TargetHz.value }),
   ),
 );
 
@@ -222,7 +223,7 @@ function onTractDragEnd(delta: TractDelta): void {
     },
   };
   const result = store.executeCommand({
-    type: 'batch', label: `微调 [${props.segment.ipa}] 关键帧构型`,
+    type: 'batch', label: t('research.kf.cmdTunePose', { ipa: props.segment.ipa }),
     payload: { commands: [{ type: 'clip.edit', payload: { clip: next } }, posture] },
   });
   if (result.ok) void store.requestVtlPose(localParams.value, activeVoice.value?.speaker, localExtras.value);
@@ -258,7 +259,7 @@ function commitDuration(nextMs: number): void {
   }
   store.executeCommand({
     type: 'clip.edit',
-    label: `调整音素 [${props.segment.ipa}] 时长至 ${Math.round(nextMs)} ms`,
+    label: t('research.kf.cmdRetime', { ipa: props.segment.ipa, ms: Math.round(nextMs) }),
     payload: { clip: res.value.clip, retimed: res.value },
   });
 }
@@ -304,17 +305,17 @@ function commitF0(hz: number): void {
     }
     const res = store.executeCommand({
       type: 'project.replace',
-      label: `设置 ${props.syllable.text} F0 靶点 ${Math.round(hz)} Hz（自动解除覆盖钉住段）`,
+      label: t('research.kf.cmdF0Unpin', { syl: props.syllable.text, hz: Math.round(hz) }),
       payload: { project: nextProject },
     });
     if (!res.ok) {
-      retimeWarning.value = res.error?.hint ?? 'F0 靶点设置失败';
+      retimeWarning.value = res.error?.hint ?? t('research.kf.errF0Fail');
     }
     return;
   }
   const res = store.executeCommand({
     type: 'f0.set_targets',
-    label: `设置 ${props.syllable.text} F0 靶点 ${Math.round(hz)} Hz`,
+    label: t('research.kf.cmdF0', { syl: props.syllable.text, hz: Math.round(hz) }),
     payload: {
       clip_id: store.activeClipId.value,
       syllable_id: props.syllable.id,
@@ -323,7 +324,7 @@ function commitF0(hz: number): void {
     },
   });
   if (!res.ok) {
-    retimeWarning.value = res.error?.hint ?? 'F0 靶点设置失败';
+    retimeWarning.value = res.error?.hint ?? t('research.kf.errF0Fail');
   }
 }
 
@@ -426,7 +427,7 @@ watch(
       v-if="open && segment && syllable"
       ref="popRef"
       class="kf-popover"
-      aria-label="关键帧构型"
+      :aria-label="t('research.kf.dialogAria')"
       @click="onDialogBackdropClick"
       @close="emit('close')"
     >
@@ -436,7 +437,7 @@ watch(
           <span class="muted">· {{ syllable.text }}</span>
           <span class="mono kf-idx">#{{ (dotIdx ?? 0) + 1 }}</span>
         </div>
-        <button type="button" class="btn xs icon-only" title="关闭浮窗" @click="emit('close')">
+        <button type="button" class="btn xs icon-only" :title="t('research.kf.closeTitle')" @click="emit('close')">
           <IconSvg name="close" :size="12" />
         </button>
       </div>
@@ -465,7 +466,7 @@ watch(
         <div class="kf-ctrl-cell" :class="{ invalid: !durationValidation.ok }">
           <CompactSlider
             v-model="durationMs"
-            label="音素时长"
+            :label="t('research.kf.durLabel')"
             :min="sliderMinDurationMs"
             :max="sliderMaxDurationMs"
             :step="5"
@@ -478,7 +479,7 @@ watch(
         <div class="kf-ctrl-cell" :class="{ invalid: !f0Validation.ok }">
           <CompactSlider
             v-model="f0TargetHz"
-            label="F0 靶点"
+            :label="t('research.kf.f0Label')"
             :min="Math.min(F0_UI_SLIDER_HZ.min, Number.isFinite(f0TargetHz) && f0TargetHz > 0 ? Math.floor(f0TargetHz) : F0_UI_SLIDER_HZ.min)"
             :max="Math.max(F0_UI_SLIDER_HZ.max, Number.isFinite(f0TargetHz) ? Math.ceil(f0TargetHz) : F0_UI_SLIDER_HZ.max)"
             :step="1"
@@ -502,12 +503,12 @@ watch(
         <button
           type="button"
           class="btn xs primary"
-          title="合成并试听当前音素及其前后 ±200 ms 语流（含已修改构型）"
+          :title="t('research.kf.auditionTitle')"
           :disabled="store.isSynthesizing.value"
           @click="auditionLocal200ms"
         >
           <IconSvg name="play" :size="11" />
-          <span>±200 ms 局部试听</span>
+          <span>{{ t('research.kf.auditionBtn') }}</span>
         </button>
       </div>
     </dialog>

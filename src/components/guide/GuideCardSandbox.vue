@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { resolveCardTheme, type CardColorPresetId } from '@/components/phonetic-card/card/card-themes';
+import { useI18n } from '@/i18n';
 
 type LayoutPresetId = 'hero-two' | 'quad' | 'paper-blank';
 type ExportFormatId = 'png' | 'mp4' | 'gif';
@@ -13,6 +14,7 @@ interface PrewarmFrame {
   resonances_hz?: number[];
 }
 
+const { t } = useI18n();
 const baseUrl = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
 
 const layoutPreset = ref<LayoutPresetId>('hero-two');
@@ -27,30 +29,30 @@ const frames = ref<PrewarmFrame[]>([]);
 let audioEl: HTMLAudioElement | null = null;
 let rafId = 0;
 
-const COLOR_BUTTONS: ReadonlyArray<{ id: CardColorPresetId; label: string }> = [
-  { id: 'site', label: '随当前网站' },
-  { id: 'mono-light', label: '极简白底黑墨' },
-  { id: 'paper', label: '校样宣纸' },
-  { id: 'blueprint', label: '精密蓝晒' },
-];
+const colorButtons = computed<ReadonlyArray<{ id: CardColorPresetId; label: string }>>(() => [
+  { id: 'site', label: t('gui.cs.c.site') },
+  { id: 'mono-light', label: t('gui.cs.c.monoLight') },
+  { id: 'paper', label: t('gui.cs.c.paper') },
+  { id: 'blueprint', label: t('gui.cs.c.blueprint') },
+]);
 
-const FORMAT_HINT: Record<ExportFormatId, { title: string; tip: string; action: string }> = {
+const formatHint = computed<Record<ExportFormatId, { title: string; tip: string; action: string }>>(() => ({
   png: {
-    title: 'PNG 静态高清卡',
-    tip: '纯浏览器瞬间生成，拖动下方进度条定格最清晰的舌位瞬间；可点「复制图片」直接粘进 Word / PPT。',
-    action: '复制图片 / 导出 PNG',
+    title: t('gui.cs.f.png.t'),
+    tip: t('gui.cs.f.png.tip'),
+    action: t('gui.cs.f.png.act'),
   },
   mp4: {
-    title: 'MP4 有声动态卡（最长 15 秒）',
-    tip: '带同步人声音轨（48 kHz），支持 24 / 30 fps；先点「实机样片预览」，满意后一键保存免重编。',
-    action: '实机样片预览 → 导出 MP4',
+    title: t('gui.cs.f.mp4.t'),
+    tip: t('gui.cs.f.mp4.tip'),
+    action: t('gui.cs.f.mp4.act'),
   },
   gif: {
-    title: 'GIF 循环动图（无声 · 最长 15 秒）',
-    tip: '自动循环播放无需点击，适合嵌在课件、笔记或网页里展示舌位动态；可选 12 / 15 / 20 fps 控制体积。',
-    action: '实机样片预览 → 导出 GIF',
+    title: t('gui.cs.f.gif.t'),
+    tip: t('gui.cs.f.gif.tip'),
+    action: t('gui.cs.f.gif.act'),
   },
-};
+}));
 
 const resolvedTheme = computed(() => resolveCardTheme(colorPreset.value, 'follow-site'));
 
@@ -152,8 +154,8 @@ onBeforeUnmount(() => {
     <div class="gcs-head">
       <div class="gcs-head-left">
         <IconSvg name="layout" :size="15" />
-        <strong>动手试试：迷你发音卡排版与导出体验台</strong>
-        <span class="tree-tag">零引擎 · 即点即看</span>
+        <strong>{{ t('gui.cs.head') }}</strong>
+        <span class="tree-tag">{{ t('gui.cs.tag') }}</span>
       </div>
       <button
         type="button"
@@ -162,25 +164,25 @@ onBeforeUnmount(() => {
         @click="exportViewMode = !exportViewMode"
       >
         <IconSvg name="eye" :size="12" />
-        <span>{{ exportViewMode ? '当前：导出成片效果（虚线已隐去）' : '切到导出态看看留白效果' }}</span>
+        <span>{{ exportViewMode ? t('gui.cs.expOn') : t('gui.cs.expOff') }}</span>
       </button>
     </div>
 
     <div class="gcs-controls">
       <div class="gcs-ctrl-row">
-        <span class="muted">1. 换版面结构</span>
+        <span class="muted">{{ t('gui.cs.s1') }}</span>
         <div class="seg control-seg">
-          <button type="button" :class="{ active: layoutPreset === 'hero-two' }" @click="selectLayout('hero-two')">左一右二科普卡</button>
-          <button type="button" :class="{ active: layoutPreset === 'quad' }" @click="selectLayout('quad')">声道四联卡</button>
-          <button type="button" :class="{ active: layoutPreset === 'paper-blank' }" @click="selectLayout('paper-blank')">带留白论文卡</button>
+          <button type="button" :class="{ active: layoutPreset === 'hero-two' }" @click="selectLayout('hero-two')">{{ t('gui.cs.l.hero') }}</button>
+          <button type="button" :class="{ active: layoutPreset === 'quad' }" @click="selectLayout('quad')">{{ t('gui.cs.l.quad') }}</button>
+          <button type="button" :class="{ active: layoutPreset === 'paper-blank' }" @click="selectLayout('paper-blank')">{{ t('gui.cs.l.blank') }}</button>
         </div>
       </div>
 
       <div class="gcs-ctrl-row">
-        <span class="muted">2. 换卡片配色</span>
+        <span class="muted">{{ t('gui.cs.s2') }}</span>
         <div class="seg control-seg">
           <button
-            v-for="c in COLOR_BUTTONS"
+            v-for="c in colorButtons"
             :key="c.id"
             type="button"
             :class="{ active: colorPreset === c.id }"
@@ -190,11 +192,11 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="gcs-ctrl-row">
-        <span class="muted">3. 选导出格式</span>
+        <span class="muted">{{ t('gui.cs.s3') }}</span>
         <div class="seg control-seg">
-          <button type="button" :class="{ active: exportFormat === 'png' }" @click="exportFormat = 'png'">PNG 静态卡</button>
-          <button type="button" :class="{ active: exportFormat === 'mp4' }" @click="exportFormat = 'mp4'">MP4 有声视频</button>
-          <button type="button" :class="{ active: exportFormat === 'gif' }" @click="exportFormat = 'gif'">GIF 循环动图</button>
+          <button type="button" :class="{ active: exportFormat === 'png' }" @click="exportFormat = 'png'">{{ t('gui.cs.fmt.png') }}</button>
+          <button type="button" :class="{ active: exportFormat === 'mp4' }" @click="exportFormat = 'mp4'">{{ t('gui.cs.fmt.mp4') }}</button>
+          <button type="button" :class="{ active: exportFormat === 'gif' }" @click="exportFormat = 'gif'">{{ t('gui.cs.fmt.gif') }}</button>
         </div>
       </div>
     </div>
@@ -203,14 +205,14 @@ onBeforeUnmount(() => {
       <!-- Simulated Card Preview -->
       <div class="gcs-card-preview" :style="cardStyle">
         <div class="gcs-card-title" :style="{ borderColor: resolvedTheme.border }">
-          <strong>普通话「算」<span class="ipa">[swan⁵¹]</span></strong>
+          <strong>{{ t('example.gui.cs.cardTitle') }}<span class="ipa">[swan⁵¹]</span></strong>
           <span class="mono" :style="{ color: resolvedTheme.muted }">1080 × 1080</span>
         </div>
 
         <div class="gcs-card-grid" :class="`is-${layoutPreset}`">
           <!-- Main Vocal Tract Slot -->
           <div class="gcs-slot is-hero" :style="cellStyle">
-            <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">声道剖面（拖动进度条选帧）</span>
+            <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">{{ t('gui.cs.slot1') }}</span>
             <svg v-if="currentFrame?.contours" class="gcs-svg" viewBox="-4.2 -2.4 12.0 10.6" aria-hidden="true">
               <path :d="contourPath(currentFrame.contours, 'upper_cover')" fill="none" :stroke="resolvedTheme.muted" stroke-width="0.16" />
               <path :d="contourPath(currentFrame.contours, 'lower_cover')" fill="none" :stroke="resolvedTheme.muted" stroke-width="0.16" />
@@ -222,7 +224,7 @@ onBeforeUnmount(() => {
 
           <!-- Slot 2: Transfer Function Mock -->
           <div class="gcs-slot" :style="cellStyle">
-            <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">共振峰 H(f)</span>
+            <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">{{ t('gui.cs.slot2') }}</span>
             <svg class="gcs-mini-curve" viewBox="0 0 120 46" aria-hidden="true">
               <path
                 d="M 4 38 Q 22 6 34 30 T 68 12 T 102 28 L 116 36"
@@ -239,14 +241,14 @@ onBeforeUnmount(() => {
             class="gcs-slot gcs-slot-toggle"
             :class="{ 'is-empty': blankSlot3, 'is-export-hidden': blankSlot3 && exportViewMode }"
             :style="blankSlot3 ? { borderColor: exportViewMode ? 'transparent' : resolvedTheme.border, color: resolvedTheme.muted } : cellStyle"
-            title="点击切换「留白空槽 / 放入模块」"
+            :title="t('gui.cs.slot3Title')"
             @click="blankSlot3 = !blankSlot3"
           >
             <template v-if="blankSlot3">
-              <span v-if="!exportViewMode" class="gcs-empty-txt">留白空槽（点我放回模块）</span>
+              <span v-if="!exportViewMode" class="gcs-empty-txt">{{ t('gui.cs.slot3Empty') }}</span>
             </template>
             <template v-else>
-              <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">元音图 F1–F2（点我改为留白）</span>
+              <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">{{ t('gui.cs.slot3Full') }}</span>
               <svg class="gcs-mini-curve" viewBox="0 0 120 46" aria-hidden="true">
                 <polygon points="14,10 106,10 86,38 36,38" fill="none" :stroke="resolvedTheme.border" stroke-width="1.2" />
                 <circle cx="58" cy="24" r="4" :fill="resolvedTheme.primaryInk" />
@@ -257,7 +259,7 @@ onBeforeUnmount(() => {
 
           <!-- Slot 4 (quad only) -->
           <div v-if="layoutPreset === 'quad'" class="gcs-slot" :style="cellStyle">
-            <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">语音合成时间轴</span>
+            <span class="gcs-slot-lbl" :style="{ color: resolvedTheme.muted }">{{ t('gui.cs.slot4') }}</span>
             <div class="gcs-mini-bars">
               <span :style="{ background: resolvedTheme.primaryInk }" />
               <span :style="{ background: resolvedTheme.secondaryInk }" />
@@ -270,16 +272,16 @@ onBeforeUnmount(() => {
       <!-- Format Advice & Audio Scrub -->
       <div class="gcs-side-info">
         <div class="gcs-format-card">
-          <strong>{{ FORMAT_HINT[exportFormat].title }}</strong>
-          <p>{{ FORMAT_HINT[exportFormat].tip }}</p>
-          <span class="tree-tag mono">对应操作：{{ FORMAT_HINT[exportFormat].action }}</span>
+          <strong>{{ formatHint[exportFormat].title }}</strong>
+          <p>{{ formatHint[exportFormat].tip }}</p>
+          <span class="tree-tag mono">{{ t('gui.cs.actionLbl', { action: formatHint[exportFormat].action }) }}</span>
         </div>
 
         <div class="gcs-play-card">
           <div class="gcs-play-top">
             <button type="button" class="btn xs primary" @click="togglePlay">
               <IconSvg :name="playing ? 'stop' : 'play'" :size="12" />
-              <span>{{ playing ? '停止声音预览' : (exportFormat === 'png' ? '播音听效果' : '试听动态声音卡') }}</span>
+              <span>{{ playing ? t('gui.cs.stopPlay') : (exportFormat === 'png' ? t('gui.cs.playPng') : t('gui.cs.playDyn')) }}</span>
             </button>
             <span class="mono muted">{{ Math.round(progress * 100) }}%</span>
           </div>
@@ -291,11 +293,11 @@ onBeforeUnmount(() => {
             step="0.01"
             :value="progress"
             :style="{ '--fill': `${Math.round(progress * 100)}%` }"
-            aria-label="卡片预览选帧进度"
+            :aria-label="t('gui.cs.scrubAria')"
             @input="onScrub"
           />
           <span class="muted gcs-tip">
-            小互动：直接点击卡片右下格，体会「保留留白空槽」和切到「导出成片效果」后虚线消失的感觉。
+            {{ t('gui.cs.tip') }}
           </span>
         </div>
       </div>

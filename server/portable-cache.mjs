@@ -935,11 +935,36 @@ function pickFolderDialog(initialDir, { signal } = {}) {
 
 export async function handlePortableCacheRequest(req, res, url) {
   const pathname = url.pathname;
-  if (!pathname.startsWith('/api/portable/cache')) return false;
+  if (pathname !== '/api/portable/locale' && !pathname.startsWith('/api/portable/cache')) return false;
 
   if (!isPortableRuntime()) {
     const hint = '运行缓存管理仅在免安装桌面版可用';
     sendJson(res, 404, { ok: false, error: { code: 'not_found', hint }, hint });
+    return true;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/portable/locale') {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
+      sendJson(res, error.status || 400, { ok: false, code: 'invalid_json', hint: error.message || '请求格式无效' });
+      return true;
+    }
+    const locale = typeof body.locale === 'string' ? body.locale.trim() : '';
+    if (!['zh-CN', 'en', 'ja'].includes(locale)) {
+      sendJson(res, 400, { ok: false, code: 'validation_error', hint: '不支持的界面语言代码' });
+      return true;
+    }
+    try {
+      const cfg = await readLauncherConfig();
+      cfg.locale = locale;
+      await writeLauncherConfig(cfg);
+      sendJson(res, 200, { ok: true, locale });
+    } catch (error) {
+      sendJson(res, 500, { ok: false, code: 'locale_save_failed', hint: `保存界面语言失败：${error.message}` });
+    }
     return true;
   }
 
@@ -1189,7 +1214,7 @@ export async function handlePortableCacheRequest(req, res, url) {
         return true;
       }
       if (matched.locked || !matched.removable) {
-        sendJson(res, 409, { ok: false, hint: '该缓存项正被另一个运行中的 VoxFigura 实例占用，已跳过删除' });
+        sendJson(res, 409, { ok: false, code: 'CACHE_IN_USE', hint: '该缓存项正被另一个运行中的 VoxFigura 实例占用，已跳过删除' });
         return true;
       }
       targets = [matched];

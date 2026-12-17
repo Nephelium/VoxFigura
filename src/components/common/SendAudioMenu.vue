@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { t } from '@/i18n';
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import IconSvg from './IconSvg.vue';
 
@@ -24,13 +25,11 @@ const props = withDefaults(defineProps<{
   align?: 'left' | 'right';
   title?: string;
 }>(), {
-  label: '发送音频',
   busy: false,
   disabled: false,
   size: 'sm',
   fullWidth: false,
   align: 'right',
-  title: '将当前音频发送到其他工作区',
 });
 
 const emit = defineEmits<{
@@ -42,7 +41,8 @@ const triggerRef = ref<HTMLButtonElement | null>(null);
 const menuRef = ref<HTMLElement | null>(null);
 const menuStyle = ref<Record<string, string>>({});
 
-const displayLabel = computed(() => (props.busy && props.busyLabel ? props.busyLabel : props.label));
+const displayLabel = computed(() => (props.busy && props.busyLabel ? props.busyLabel : (props.label ?? t('sendAudio.label'))));
+const resolvedTitle = computed(() => props.title ?? t('sendAudio.title'));
 const iconSize = computed(() => (props.size === 'xs' ? 12 : 13));
 
 function updatePosition() {
@@ -144,7 +144,7 @@ onBeforeUnmount(() => {
       class="btn send-audio-trigger"
       :class="[size !== 'md' ? size : '', { 'is-open': open, 'is-full': fullWidth }]"
       :disabled="disabled"
-      :title="title"
+      :title="resolvedTitle"
       aria-haspopup="menu"
       :aria-expanded="open"
       @click="toggleMenu"
@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
         class="send-audio-popover panel"
         :style="menuStyle"
         role="menu"
-        aria-label="发送音频目标菜单"
+        :aria-label="t('sendAudio.menuAria')"
       >
         <template v-for="item in items" :key="item.id">
           <div v-if="item.dividerBefore" class="send-audio-divider" role="separator" />

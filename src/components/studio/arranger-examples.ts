@@ -1,6 +1,7 @@
 import type { ScoreNotationId, SongTonic } from '@vocalcut/core';
 import type { Instrument } from './instrument-voices';
 import { pipaXingExample } from './pipa-xing-example';
+import { t } from '@/i18n';
 
 export interface ArrangerAccompanimentRegion {
   /** Inclusive 0-based beat index from track start. */
@@ -70,10 +71,10 @@ const ending = `《6》 《5/ 6/》 《[1]》 《[2]》 | 《[3]/// [2]/// [3]/.
 
 export const everlastingRegretExample: ArrangerExampleSpec = {
   id: 'everlasting-regret',
-  title: '长恨歌',
+  get title() { return t('arranger.example.changHenGeTitle'); },
   badge: 'JE · B2 · 84 BPM',
-  group: '人声与伴奏示范',
-  credit: '五色石南叶演唱 · 王之炀传谱 · 沁澜斯博鹭扒谱',
+  get group() { return t('arranger.example.groupVocal'); },
+  get credit() { return t('arranger.example.changHenGeCredit'); },
   notation: 'je',
   lyrics: `汉皇重色思倾国，御宇多年求不得。
 杨家有女初长成，养在深闺人未识。
@@ -95,9 +96,9 @@ export const everlastingRegretExample: ArrangerExampleSpec = {
 
 export const melodyAndChordsExample: ArrangerExampleSpec = {
   id: 'melody-and-chords-midi',
-  title: '逐字旋律与和弦',
-  badge: 'MIDI 多轨',
-  group: '多轨 MIDI 示范',
+  get title() { return t('arranger.example.midiDemoTitle'); },
+  get badge() { return t('arranger.example.midiDemoBadge'); },
+  get group() { return t('arranger.example.groupMidi'); },
   notation: 'je',
   lyrics: '',
   tonic: 'C3',

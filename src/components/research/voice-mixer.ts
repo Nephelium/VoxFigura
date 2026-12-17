@@ -4,6 +4,7 @@ import {
   legacySource9PaToSource14Pa,
   type M33Source14Spec,
 } from './voice-mixer-m33';
+import { t, te } from '@/i18n';
 
 export interface PresetSourceParams {
   pr_pa: number;
@@ -29,21 +30,21 @@ export interface DiplophoniaModeOption {
 export const DIPLOPHONIA_MODE_OPTIONS: readonly DiplophoniaModeOption[] = [
   {
     id: 'parallel',
-    label: '左右声带',
+    get label() { return t('research.mixer.diplo.parallel.label'); },
     defaultRatio: 0.73,
-    hint: '左右声带并联不对称振动（纯线性叠加两套独立谐波族，默认频率比 0.73×）',
+    get hint() { return t('research.mixer.diplo.parallel.hint'); },
   },
   {
     id: 'ventricular',
-    label: '声带+室襞',
+    get label() { return t('research.mixer.diplo.ventricular.label'); },
     defaultRatio: 0.58,
-    hint: '真声带与室襞（假声带）串联耦合振动（叠加 28% 周期调幅生成 f₁±f₂ 组合音边带，默认频率比 0.58×）',
+    get hint() { return t('research.mixer.diplo.ventricular.hint'); },
   },
   {
     id: 'vertical',
-    label: '声带上下段',
+    get label() { return t('research.mixer.diplo.vertical.label'); },
     defaultRatio: 1.37,
-    hint: '声带上下段纵向异频轻度耦合振动（轻薄副声源叠加 16% 纵耦调幅，默认频率比 1.37×）',
+    get hint() { return t('research.mixer.diplo.vertical.hint'); },
   },
 ];
 
@@ -161,120 +162,120 @@ export const VOQS_BUILTIN_PRESET_DEFAULTS: Record<
   }
 > = {
   modal: {
-    label: '常态浊声 (Modal · V)',
-    desc: '自然均衡的常态浊声（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.modal.label'); },
+    get desc() { return t('research.mixer.preset.modal.desc'); },
     source9_phys_pa: [1020.0, 0.037, 0.036, 0.013, 1.36, 0.93, 0.44, 7.0, 0.8],
     source14_phys_pa: [1020.0, 0.037, 0.036, 0.013, 1.36, 0.93, 7.0, 0.0, 0.22, 0.015, 0.01, 0.06, 0.8, 0.05],
     f0_shift_semitones: 0.0,
     default_f0_coupling: false,
   },
   breathy: {
-    label: '气声 (Breathy · V̤)',
-    desc: '贴近语音学弛声/气嗓音（murmur）的低张力松弛闭合（SKEW −0.34、高 H1−A3 陡倾斜）与柔和内敛气噪',
+    get label() { return t('research.mixer.preset.breathy.label'); },
+    get desc() { return t('research.mixer.preset.breathy.desc'); },
     source9_phys_pa: [920.0, 0.074, 0.056, 0.072, 1.45, 0.55, -0.54, 6.8, 0.9],
     source14_phys_pa: [920.0, 0.074, 0.056, 0.072, 1.45, 0.55, 6.8, 0.0, -0.34, 0.18, 0.38, 0.08, 0.9, -0.04],
     f0_shift_semitones: -0.5,
     default_f0_coupling: false,
   },
   pressed: {
-    label: '紧声 (Pressed · V͈)',
-    desc: '适度声门内收、提升闭合偏度 SKEW 与轻抬喉，紧实明亮且自然不刺耳（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.pressed.label'); },
+    get desc() { return t('research.mixer.preset.pressed.desc'); },
     source9_phys_pa: [1220.0, 0.02, 0.02, 0.002, 1.52, 0.94, 0.68, 5.5, 0.5],
     source14_phys_pa: [1220.0, 0.02, 0.02, 0.002, 1.52, 0.94, 5.5, 0.0, 0.34, 0.0, 0.0, 0.0, 0.5, 0.12],
     f0_shift_semitones: 1.0,
     default_f0_coupling: false,
   },
   creaky: {
-    label: '嘎裂声 (Creaky · V̰)',
-    desc: '自然柔和的双脉冲（DP）与紧凑闭合，默认自动压低基频至约 66 Hz（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.creaky.label'); },
+    get desc() { return t('research.mixer.preset.creaky.desc'); },
     source9_phys_pa: [780.0, 0.03, 0.028, 0.004, 1.58, 0.84, 0.48, 10.0, 1.5],
     source14_phys_pa: [780.0, 0.03, 0.028, 0.004, 1.58, 0.84, 10.0, 0.38, 0.24, 0.01, 0.0, -0.25, 1.5, 0.0],
     f0_shift_semitones: -12.0,
     default_f0_coupling: true,
   },
   falsetto: {
-    label: '假声 (Falsetto · F)',
-    desc: '清亮贴近实录的薄声带高声区（REG 约 0.60）与低相位滞后，自动抬高基频（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.falsetto.label'); },
+    get desc() { return t('research.mixer.preset.falsetto.desc'); },
     source9_phys_pa: [880.0, 0.046, 0.046, 0.02, 0.76, 0.68, -0.01, 7.0, 0.5],
     source14_phys_pa: [880.0, 0.046, 0.046, 0.02, 0.76, 0.68, 7.0, 0.0, 0.05, 0.6, 0.03, 0.0, 0.5, 0.04],
     f0_shift_semitones: 10.0,
     default_f0_coupling: true,
   },
   whispery: {
-    label: '耳语声 (Whispery · Ṿ)',
-    desc: '清透后声门耳语摩擦（ASP_G 0.90、ASP_TILT +0.45、微提喉 LH +0.16）叠加清晰可辨的底层浊音（RA 0.15），与纯耳语自然衔接',
+    get label() { return t('research.mixer.preset.whispery.label'); },
+    get desc() { return t('research.mixer.preset.whispery.desc'); },
     source9_phys_pa: [1000.0, 0.102, 0.068, 0.13, 1.68, 0.15, -0.22, 7.0, 0.8],
     source14_phys_pa: [1000.0, 0.102, 0.068, 0.13, 1.68, 0.15, 7.0, 0.0, -0.14, 0.03, 0.9, 0.45, 0.8, 0.16],
     f0_shift_semitones: 0.0,
     default_f0_coupling: false,
   },
   whisper: {
-    label: '耳语 (Whisper · W)',
-    desc: '彻底关闭周期浊音振动（RA = −0.85），清透微提喉耳语气流（ASP_G 0.86、ASP_TILT +0.48、LH +0.22）并默认保护原有清辅音',
+    get label() { return t('research.mixer.preset.whisper.label'); },
+    get desc() { return t('research.mixer.preset.whisper.desc'); },
     source9_phys_pa: [880.0, 0.098, 0.064, 0.115, 1.7, 0.0, 0.0, 0.0, 0.0],
     source14_phys_pa: [880.0, 0.098, 0.064, 0.115, 1.7, -0.85, 0.0, 0.0, 0.0, 0.0, 0.86, 0.48, 0.0, 0.22],
     f0_shift_semitones: 0.0,
     default_f0_coupling: false,
   },
   voiceless: {
-    label: '清化 (Voiceless)',
-    desc: '声门完全张开（XB/XT 0.28 cm、CA 0.23 cm²）且关闭周期振动，气流顺畅通透通过',
+    get label() { return t('research.mixer.preset.voiceless.label'); },
+    get desc() { return t('research.mixer.preset.voiceless.desc'); },
     source9_phys_pa: [680.0, 0.28, 0.28, 0.23, 1.22, 0.0, 0.0, 0.0, 0.0],
     source14_phys_pa: [680.0, 0.28, 0.28, 0.23, 1.22, -0.4, 0.0, 0.0, 0.0, 0.0, 0.26, -0.58, 0.0, 0.0],
     f0_shift_semitones: 0.0,
     default_f0_coupling: false,
   },
   creak: {
-    label: '嘎裂 (Creak · C)',
-    desc: '极低频离散脉冲与周期倍增微扰，默认自动压低基频至约 34 Hz（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.creak.label'); },
+    get desc() { return t('research.mixer.preset.creak.desc'); },
     source9_phys_pa: [640.0, 0.032, 0.032, 0.004, 1.74, 0.72, 0.48, 12.0, 1.8],
     source14_phys_pa: [640.0, 0.032, 0.032, 0.004, 1.74, 0.72, 12.0, 0.52, 0.24, 0.01, 0.0, -0.35, 1.8, -0.1],
     f0_shift_semitones: -12.0,
     default_f0_coupling: true,
   },
   whispery_creaky: {
-    label: '耳语嘎裂声 (Whispery Creaky · V̰̣)',
-    desc: '约 60 Hz 双脉冲嘎裂叠加充沛宽裂隙耳语摩擦（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.whispery_creaky.label'); },
+    get desc() { return t('research.mixer.preset.whispery_creaky.desc'); },
     source9_phys_pa: [1280.0, 0.066, 0.046, 0.076, 1.74, 0.5, 0.35, 12.0, 2.8],
     source14_phys_pa: [1280.0, 0.066, 0.046, 0.076, 1.74, 0.5, 12.0, 0.56, 0.1, 0.02, 0.68, 0.12, 2.8, -0.06],
     f0_shift_semitones: -12.0,
     default_f0_coupling: true,
   },
   whispery_falsetto: {
-    label: '耳语假声 (Whispery Falsetto · F̣)',
-    desc: '薄声带假声（REG 约 0.64）与持续耳语气擦均衡并存，自适应抬高基频（V5-Hybrid-TD-FIR 校准版）',
+    get label() { return t('research.mixer.preset.whispery_falsetto.label'); },
+    get desc() { return t('research.mixer.preset.whispery_falsetto.desc'); },
     source9_phys_pa: [1060.0, 0.076, 0.052, 0.076, 0.78, 0.3, -0.35, 8.0, 1.1],
     source14_phys_pa: [1060.0, 0.076, 0.052, 0.076, 0.78, 0.3, 8.0, 0.0, -0.14, 0.64, 0.52, 0.12, 1.1, 0.0],
     f0_shift_semitones: 8.0,
     default_f0_coupling: true,
   },
   creaky_falsetto: {
-    label: '嘎裂假声 (Creaky Falsetto · F̰)',
-    desc: '薄声带高声区（REG 约 0.68）叠加分明低频嘎裂脉冲（DP 约 0.82）与自然微扰',
+    get label() { return t('research.mixer.preset.creaky_falsetto.label'); },
+    get desc() { return t('research.mixer.preset.creaky_falsetto.desc'); },
     source9_phys_pa: [820.0, 0.036, 0.036, 0.014, 0.88, 0.72, 0.1, 16.0, 18.0],
     source14_phys_pa: [820.0, 0.036, 0.036, 0.014, 0.88, 0.72, 16.0, 0.82, 0.05, 0.68, 0.02, -0.12, 18.0, 0.03],
     f0_shift_semitones: 7.0,
     default_f0_coupling: true,
   },
   whispery_creaky_falsetto: {
-    label: '耳语嘎裂假声 (Whispery Creaky Falsetto · F̰̣)',
-    desc: '薄声带高声区叠加清晰嘎裂脉冲（DP 约 0.80）与充沛耳语气层（ASP_G 约 0.80）',
+    get label() { return t('research.mixer.preset.whispery_creaky_falsetto.label'); },
+    get desc() { return t('research.mixer.preset.whispery_creaky_falsetto.desc'); },
     source9_phys_pa: [1080.0, 0.092, 0.064, 0.125, 1.02, 0.28, -0.16, 15.0, 16.0],
     source14_phys_pa: [1080.0, 0.092, 0.064, 0.125, 1.02, 0.28, 15.0, 0.8, -0.08, 0.62, 0.8, 0.06, 16.0, 0.0],
     f0_shift_semitones: 6.5,
     default_f0_coupling: true,
   },
   raised_larynx: {
-    label: '喉位偏高声 (Raised Larynx · L̝)',
-    desc: '独立喉位高度 LH +0.85 cm 与舌骨 HY +0.25 cm 协同缩短声道，全部共振峰物理上移清亮紧凑',
+    get label() { return t('research.mixer.preset.raised_larynx.label'); },
+    get desc() { return t('research.mixer.preset.raised_larynx.desc'); },
     source9_phys_pa: [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 0.56, 6.5, 0.8],
     source14_phys_pa: [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 6.5, 0.0, 0.28, 0.02, 0.01, 0.08, 0.8, 0.85],
     f0_shift_semitones: 1.2,
     default_f0_coupling: false,
   },
   lowered_larynx: {
-    label: '喉位偏低声 (Lowered Larynx · L̞)',
-    desc: '独立喉位高度 LH −0.85 cm 与舌骨 HY −0.25 cm 协同拉长声道，全部共振峰物理下移宽厚深沉',
+    get label() { return t('research.mixer.preset.lowered_larynx.label'); },
+    get desc() { return t('research.mixer.preset.lowered_larynx.desc'); },
     source9_phys_pa: [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 0.32, 8.5, 1.5],
     source14_phys_pa: [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 8.5, 0.0, 0.16, 0.03, 0.01, -0.12, 1.5, -0.85],
     f0_shift_semitones: -1.2,
@@ -313,10 +314,11 @@ export function normalizeMixerPreset(preset: MixerPreset): MixerPreset {
       ...(resolved14 ? { source14_phys_pa: resolved14 } : {}),
     };
   }
+  const presetId = preset.id;
   return {
     ...preset,
-    label: preset.label?.trim() || fb.label,
-    desc: preset.desc?.trim() || fb.desc,
+    get label() { return VOQS_BUILTIN_PRESET_DEFAULTS[presetId]?.label ?? preset.label; },
+    get desc() { return VOQS_BUILTIN_PRESET_DEFAULTS[presetId]?.desc ?? preset.desc; },
     ...(resolved14 ? { source14_phys_pa: resolved14 } : {}),
     source9_phys_pa: resolved9 ?? fb.source9_phys_pa,
     f0_shift_semitones:
@@ -327,19 +329,39 @@ export function normalizeMixerPreset(preset: MixerPreset): MixerPreset {
   };
 }
 
+export function localizeMixerGroup(group: MixerGroup): MixerGroup {
+  const labelKey = `research.mixer.group.${group.id}.label`;
+  const descKey = `research.mixer.group.${group.id}.desc`;
+  const noteKey = `research.mixer.group.${group.id}.note`;
+  return {
+    ...group,
+    get label() { return te(labelKey) ? t(labelKey) : group.label; },
+    get desc() { return te(descKey) ? t(descKey) : group.desc; },
+    get coupling_note() { return te(noteKey) ? t(noteKey) : group.coupling_note; },
+  };
+}
+
+export function localizeMixerSynth(item: { id: MixerSynth; label: string }): { id: MixerSynth; label: string } {
+  const key = `research.mixer.synth.${item.id}`;
+  return {
+    id: item.id,
+    get label() { return te(key) ? t(key) : item.label; },
+  };
+}
+
 export function formatGlottis9Specs(source9Pa: readonly number[] | undefined): PresetGlottisSpec[] {
   if (!source9Pa || source9Pa.length < 9) return [];
   const [prPa, xb, xt, ca, lag, ra, ps, fl, shim] = source9Pa;
   return [
-    { key: 'PR', label: '声门下压', value: String(Math.round(prPa)), unit: 'Pa' },
-    { key: 'XB', label: '下缘开度', value: xb.toFixed(3), unit: 'cm' },
-    { key: 'XT', label: '上缘开度', value: xt.toFixed(3), unit: 'cm' },
-    { key: 'CA', label: '后部隙', value: ca.toFixed(3), unit: 'cm²' },
-    { key: 'LAG', label: '相位滞后', value: lag.toFixed(2), unit: 'rad' },
-    { key: 'RA', label: '相对振幅', value: ra.toFixed(2), unit: '' },
-    { key: 'PS', label: '脉冲形状', value: ps.toFixed(2), unit: '' },
-    { key: 'FL', label: '微扰 FL', value: fl.toFixed(0), unit: '%' },
-    { key: 'SHIM', label: '振幅抖动', value: shim.toFixed(0), unit: '%' },
+    { key: 'PR', label: t('research.mixer.spec9.PR'), value: String(Math.round(prPa)), unit: 'Pa' },
+    { key: 'XB', label: t('research.mixer.spec9.XB'), value: xb.toFixed(3), unit: 'cm' },
+    { key: 'XT', label: t('research.mixer.spec9.XT'), value: xt.toFixed(3), unit: 'cm' },
+    { key: 'CA', label: t('research.mixer.spec9.CA'), value: ca.toFixed(3), unit: 'cm²' },
+    { key: 'LAG', label: t('research.mixer.spec9.LAG'), value: lag.toFixed(2), unit: 'rad' },
+    { key: 'RA', label: t('research.mixer.spec9.RA'), value: ra.toFixed(2), unit: '' },
+    { key: 'PS', label: t('research.mixer.spec9.PS'), value: ps.toFixed(2), unit: '' },
+    { key: 'FL', label: t('research.mixer.spec9.FL'), value: fl.toFixed(0), unit: '%' },
+    { key: 'SHIM', label: t('research.mixer.spec9.SHIM'), value: shim.toFixed(0), unit: '%' },
   ];
 }
 
@@ -356,12 +378,12 @@ export interface MixerGroup {
 
 export const TIMING_PROSODY_GROUP: MixerGroup = {
   id: 'timing',
-  label: '时长与韵律 (标注对齐)',
-  desc: '逐音节/音素迁移时长与停顿节律（需 A、B 完成文字或音节标注对齐）',
+  get label() { return t('research.mixer.group.timing.label'); },
+  get desc() { return t('research.mixer.group.timing.desc'); },
   recommended_delta: false,
   is_timing: true,
   requires_alignment: true,
-  coupling_note: '需双人文字或音节标注对齐：0% 保持 A 的节律时长，100% 迁移 B 的时长与停顿韵律',
+  get coupling_note() { return t('research.mixer.group.timing.note'); },
 };
 
 export type MixerSynth = 'neural' | 'physical';
@@ -426,7 +448,8 @@ export interface MixerRender {
   align_info?: MixerAlignInfo;
 }
 
-export const mixerDeviceLabel = (device: MixerDevice) => (device === 'cuda' ? '本地 GPU' : '本地 CPU');
+export const mixerDeviceLabel = (device: MixerDevice) =>
+  (device === 'cuda' ? t('research.mixer.device.gpu') : t('research.mixer.device.cpu'));
 
 const API = '/api/models/voice-morph';
 
@@ -447,9 +470,9 @@ export async function mixerRequest<T>(body?: Record<string, unknown>, signal?: A
       : { signal },
   );
   const data = await response.json().catch(() => null);
-  if (response.status === 404) throw new Error('当前运行的工作台引擎尚未加载发声调音台接口，请重启本地引擎。');
+  if (response.status === 404) throw new Error(t('research.mixer.err.endpointMissing'));
   if (!response.ok || !data?.ok) {
-    throw new Error(data?.hint ?? data?.error?.hint ?? `发声调音台未能连接本地引擎（${response.status}）`);
+    throw new Error(data?.hint ?? data?.error?.hint ?? t('research.mixer.err.connectFailed', { status: response.status }));
   }
   return data as T;
 }
@@ -521,7 +544,7 @@ export function parseTextGridContent(raw: string): TextGridDocument {
   const parsed = parseTextGrid(raw);
   if (!parsed.ok) throw new Error(parsed.error.hint);
   if (!parsed.value.tiers.some((tier) => tier.kind === 'IntervalTier' && tier.intervals.some((iv) => iv.text.trim()))) {
-    throw new Error('TextGrid 中没有可用的区间标注');
+    throw new Error(t('research.mixer.err.tgEmpty'));
   }
   return parsed.value;
 }
@@ -563,7 +586,7 @@ export function mixerAnchors(a: TextGridDocument, b: TextGridDocument, durationA
       x.length === y.length &&
       x.every((interval, i) => named(interval.text) === named(y[i].text) && inRange(interval, durationA) && inRange(y[i], durationB)),
   );
-  if (!pair) throw new Error('两份 TextGrid 需要有标签序列一致的区间层，且时间须对应各自的录音。');
+  if (!pair) throw new Error(t('research.mixer.err.tgMismatch'));
 
   const anchors: MixerAnchor[] = [];
   for (const [i, interval] of pair.a.entries()) {
@@ -576,8 +599,8 @@ export function mixerAnchors(a: TextGridDocument, b: TextGridDocument, durationA
       if (!last || (t_a > last.t_a && t_b > last.t_b)) anchors.push({ t_a, t_b });
     }
   }
-  if (!anchors.length) throw new Error('匹配的 TextGrid 区间层没有可用的内部边界。');
-  if (anchors.length > 300) throw new Error('匹配的 TextGrid 区间层超过 300 个内部边界。');
+  if (!anchors.length) throw new Error(t('research.mixer.err.tgNoBounds'));
+  if (anchors.length > 300) throw new Error(t('research.mixer.err.tgTooManyBounds'));
   return anchors;
 }
 
@@ -632,20 +655,24 @@ export function buildMixerHandoffFileName(params: {
 }): string {
   const stripExt = (n: string) => n.replace(/\.[^.]+$/, '');
   const ensureExt = (n: string) => (/\.[^.]+$/.test(n) ? n : `${n}.wav`);
-  const baseStem = stripExt(params.baseName?.trim() || '发声调音台音频') || '发声调音台音频';
+  const defaultStem = t('research.mixer.file.defaultStem');
+  const baseStem = stripExt(params.baseName?.trim() || defaultStem) || defaultStem;
 
   if (params.source === 'output') {
     if (params.mode === 'preset') {
-      const presetTitle = parsePresetTitle(params.presetLabel ?? '发声态调制').zh || '发声态调制';
+      const fallback = t('research.mixer.file.presetFallback');
+      const presetTitle = parsePresetTitle(params.presetLabel ?? fallback).zh || fallback;
       return `${baseStem} · ${presetTitle}.wav`;
     }
-    return `${baseStem} · 双人器官混合.wav`;
+    return `${baseStem} · ${t('research.mixer.file.dualSuffix')}.wav`;
   }
   if (params.source === 'baseline') {
-    return params.mode === 'preset' ? `${baseStem} · 声道重建合成.wav` : `${baseStem} · A声道重建合成.wav`;
+    return params.mode === 'preset'
+      ? `${baseStem} · ${t('research.mixer.file.baselineSingle')}.wav`
+      : `${baseStem} · ${t('research.mixer.file.baselineDual')}.wav`;
   }
   if (params.source === 'sourceB') {
-    return ensureExt(params.sourceBName?.trim() || '说话人 B 原声.wav');
+    return ensureExt(params.sourceBName?.trim() || t('research.mixer.file.sourceB'));
   }
-  return ensureExt(params.baseName?.trim() || '发声调音台音频.wav');
+  return ensureExt(params.baseName?.trim() || `${defaultStem}.wav`);
 }

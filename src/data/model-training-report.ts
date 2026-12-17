@@ -9,7 +9,43 @@
  * （5 项核心自研模型微调升级 + 2 项自研沿用 + 2 项第三方前置）。
  */
 
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 import { APP_BRAND_NAME } from './app-branding';
+
+function rp(key: string, fallback: string, params?: Record<string, string | number>): string {
+  const loc = currentLocale.value;
+  if (loc === 'zh-CN') {
+    if (!params) return fallback;
+    return fallback.replace(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, k) =>
+      Object.prototype.hasOwnProperty.call(params, k) ? String(params[k]) : m,
+    );
+  }
+  void ensureNamespace('prose', loc);
+  return t(key, params, fallback);
+}
+
+function bindField(obj: object, prop: string, key: string): void {
+  const rec = obj as Record<string, unknown>;
+  const fallback = rec[prop];
+  if (typeof fallback !== 'string') return;
+  Object.defineProperty(obj, prop, {
+    enumerable: true,
+    configurable: true,
+    get: () => rp(key, fallback),
+  });
+}
+
+function bindStringList(obj: object, prop: string, keyPrefix: string): void {
+  const rec = obj as Record<string, unknown>;
+  const fallback = rec[prop];
+  if (!Array.isArray(fallback)) return;
+  const orig = [...fallback] as string[];
+  Object.defineProperty(obj, prop, {
+    enumerable: true,
+    configurable: true,
+    get: () => orig.map((item, idx) => rp(`${keyPrefix}${idx}`, item)),
+  });
+}
 
 export interface LocalModelSpec {
   name: string;
@@ -1962,146 +1998,572 @@ export const ENGINE_LOADING_ENDPOINTS: readonly EngineEndpointSpec[] = [
   },
 ];
 
+const SOURCE_LABEL_KEYS: Record<string, string> = {
+  'VTL 后端源码': 'repd.srclbl.vtlBackend',
+  'VoxFigura 仓库': 'repd.srclbl.vfRepo',
+  'NeurIPS 2021 论文': 'repd.srclbl.neurips21',
+  '数据许可': 'repd.srclbl.dataLic',
+  'JSUT 官网': 'repd.srclbl.jsutWeb',
+  'arXiv 论文': 'repd.srclbl.arxiv',
+  'JVS 官网': 'repd.srclbl.jvsWeb',
+  'KCI 论文': 'repd.srclbl.kci',
+  'Expresso 官网': 'repd.srclbl.expressoWeb',
+  'Interspeech 2023 论文': 'repd.srclbl.is23',
+  'NeurIPS 2024 论文': 'repd.srclbl.neurips24',
+  'M4Singer 官网': 'repd.srclbl.m4Web',
+  'NeurIPS 2022 论文': 'repd.srclbl.neurips22',
+  'Opencpop 官网': 'repd.srclbl.openWeb',
+  'Interspeech 2022 论文': 'repd.srclbl.is22',
+  'USC-TIMIT 官网': 'repd.srclbl.uscWeb',
+  'PhoneticToolbox 参考库': 'repd.srclbl.ptbRef',
+};
+
+function initLocalizedReportBindings(): void {
+  // 1. LOCAL_MODEL_SPECS (and shared SELF_TRAINED_MODEL_SPECS)
+  const localSlugs = ['v2t', 'v2a', 't2v', 'v2s', 'i2t', 'dpdf', 't2p', 't2a', 'sf0'] as const;
+  LOCAL_MODEL_SPECS.forEach((m, i) => {
+    const slug = localSlugs[i];
+    if (!slug) return;
+    bindField(m, 'role', `repd.local.${slug}.role`);
+    bindField(m, 'pipelineStage', `repd.local.${slug}.stage`);
+    bindField(m, 'trainSteps', `repd.local.${slug}.steps`);
+    bindField(m, 'bestMetric', `repd.local.${slug}.metric`);
+    if (m.webModules) bindField(m, 'webModules', `repd.local.${slug}.web`);
+  });
+
+  // 2. MODEL_TRAINING_REPORT_META
+  bindField(MODEL_TRAINING_REPORT_META, 'version', 'repd.meta.version');
+  bindField(MODEL_TRAINING_REPORT_META, 'suiteName', 'repd.meta.suiteName');
+  bindField(MODEL_TRAINING_REPORT_META, 'geometryStandard', 'repd.meta.geometryStandard');
+  bindField(MODEL_TRAINING_REPORT_META, 'hardwareEnv', 'repd.meta.hardwareEnv');
+  bindField(MODEL_TRAINING_REPORT_META, 'cpuBenchmarkProtocol', 'repd.meta.cpuBenchmarkProtocol');
+  bindField(MODEL_TRAINING_REPORT_META, 'updatedNote', 'repd.meta.updatedNote');
+
+  // 3. FULL_MODEL_ZOO
+  const zooSlugs = ['v2t', 'v2a', 't2v', 'v2s', 'i2t', 't2p', 't2a'] as const;
+  FULL_MODEL_ZOO.forEach((m, i) => {
+    const slug = zooSlugs[i];
+    if (!slug) return;
+    bindField(m, 'arch', `repd.zoo.${slug}.arch`);
+    bindField(m, 'schedule', `repd.zoo.${slug}.sched`);
+    bindField(m, 'webUsage', `repd.zoo.${slug}.usage`);
+    bindField(m, 'metrics', `repd.zoo.${slug}.metrics`);
+  });
+
+  // 4. CORE22_CASCADE_STAGES
+  CORE22_CASCADE_STAGES.forEach((st, i) => {
+    bindField(st, 'stage', `repd.cascade.${i}.stage`);
+    bindField(st, 'target', `repd.cascade.${i}.target`);
+    bindField(st, 'upstreamDeps', `repd.cascade.${i}.deps`);
+    bindField(st, 'objectiveAndMethod', `repd.cascade.${i}.method`);
+    bindField(st, 'verificationOutcome', `repd.cascade.${i}.out`);
+  });
+
+  // 5. MODEL_ARCHITECTURE_LAYERS
+  MODEL_ARCHITECTURE_LAYERS.forEach((a, i) => {
+    const slug = zooSlugs[i];
+    if (!slug) return;
+    bindField(a, 'stage', `repd.layer.${slug}.stage`);
+    bindField(a, 'family', `repd.layer.${slug}.fam`);
+    if (slug !== 't2a') bindField(a, 'cnn', `repd.layer.${slug}.cnn`);
+    if (slug === 'v2t' || slug === 'v2a' || slug === 't2v' || slug === 'v2s') {
+      bindField(a, 'rnn', 'repd.layer.v2t.rnn');
+    } else if (slug === 'i2t' || slug === 't2p') {
+      bindField(a, 'rnn', `repd.layer.${slug}.rnn`);
+    }
+    if (slug !== 't2a') bindField(a, 'attention', `repd.layer.${slug}.attn`);
+    bindField(a, 'linear', `repd.layer.${slug}.lin`);
+    bindField(a, 'highlight', `repd.layer.${slug}.high`);
+  });
+
+  // 6. M33_PARAMETER_SPECS (keep `group` canonical for filters)
+  M33_PARAMETER_SPECS.forEach((p) => {
+    const codeKey = p.code.toLowerCase();
+    bindField(p, 'meaning', `repd.m33.${codeKey}`);
+    if (p.idx === 33) {
+      bindField(p, 'max', 'repd.m33.f0.max');
+      bindField(p, 'norm', 'repd.m33.f0.norm');
+    } else {
+      bindField(p, 'norm', 'repd.m33.norm.lin');
+    }
+  });
+
+  // 7. IPA32_FEATURE_SPECS (keep `group` canonical for filters)
+  const ipa32ExKeys = new Set(['manner_stop', 'vowel_height', 'vowel_backness', 'airstream_glottalic']);
+  IPA32_FEATURE_SPECS.forEach((f) => {
+    bindField(f, 'meaning', `repd.ipa32.${f.key}`);
+    if (ipa32ExKeys.has(f.key)) bindField(f, 'examples', `repd.ipa32.${f.key}.ex`);
+  });
+
+  // 8. IPA35_TRAINING_EXTENSION_SPECS
+  const ipa35Slugs = ['stiff', 'trill', 'lenis'] as const;
+  IPA35_TRAINING_EXTENSION_SPECS.forEach((e, i) => {
+    const slug = ipa35Slugs[i];
+    if (!slug) return;
+    bindField(e, 'purpose', `repd.ipa35.${slug}.purp`);
+    if (slug === 'stiff' || slug === 'lenis') bindField(e, 'examples', `repd.ipa35.${slug}.ex`);
+  });
+
+  // 9. FULL_CORPUS_INVENTORY (keep `category` canonical for filters & tests)
+  const corpusNameIndices = new Set([0, 1, 2, 3, 4, 6, 13, 16, 23, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+  const corpusUsedKeyMap: Record<number, string> = {
+    1: 'repd.c.1.used',
+    2: 'repd.c.2.used',
+    5: 'repd.c.5.used',
+    6: 'repd.c.6.used',
+    7: 'repd.c.5.used',
+    8: 'repd.c.5.used',
+    9: 'repd.c.9.used',
+    10: 'repd.c.5.used',
+    11: 'repd.c.5.used',
+    12: 'repd.c.12.used',
+    13: 'repd.c.13.used',
+    15: 'repd.c.15.used',
+    16: 'repd.c.16.used',
+    17: 'repd.c.17.used',
+    18: 'repd.c.18.used',
+    22: 'repd.c.22.used',
+    24: 'repd.c.24.used',
+    26: 'repd.c.24.used',
+    27: 'repd.c.27.used',
+    28: 'repd.c.28.used',
+    29: 'repd.c.29.used',
+    30: 'repd.c.30.used',
+    31: 'repd.c.31.used',
+    32: 'repd.c.32.used',
+    33: 'repd.c.33.used',
+    34: 'repd.c.34.used',
+    35: 'repd.c.35.used',
+    36: 'repd.c.36.used',
+    37: 'repd.c.37.used',
+    38: 'repd.c.38.used',
+  };
+  const corpusSrcKeyMap: Record<number, string> = {
+    0: 'repd.c.0.src',
+    1: 'repd.c.1.src',
+    2: 'repd.c.0.src',
+    3: 'repd.c.0.src',
+    4: 'repd.c.4.src',
+    16: 'repd.c.16.src',
+    30: 'repd.c.30.src',
+    34: 'repd.c.34.src',
+    35: 'repd.c.35.src',
+    36: 'repd.c.36.src',
+    37: 'repd.c.37.src',
+    38: 'repd.c.38.src',
+  };
+  const seenSources = new WeakSet<object>();
+  FULL_CORPUS_INVENTORY.forEach((c, i) => {
+    if (corpusNameIndices.has(i)) bindField(c, 'name', `repd.c.${i}.name`);
+    bindField(c, 'scale', `repd.c.${i}.scale`);
+    if (i !== 36) bindField(c, 'durationOrSpk', `repd.c.${i}.dur`);
+    if (corpusUsedKeyMap[i]) bindField(c, 'usedBy', corpusUsedKeyMap[i]);
+    bindField(c, 'notes', `repd.c.${i}.notes`);
+    if (corpusSrcKeyMap[i]) bindField(c, 'sourceNote', corpusSrcKeyMap[i]);
+    if (c.sources) {
+      for (const s of c.sources) {
+        if (seenSources.has(s)) continue;
+        seenSources.add(s);
+        const lblKey = SOURCE_LABEL_KEYS[s.label];
+        if (lblKey) bindField(s, 'label', lblKey);
+      }
+    }
+  });
+
+  // 10. CORPUS_FAMILY_BREAKDOWN
+  const famNameKeys: Record<number, string> = {
+    4: 'repd.fam.4',
+    6: 'repd.fam.6',
+    7: 'repd.fam.7',
+    8: 'repd.fam.8',
+    9: 'repd.fam.9',
+  };
+  CORPUS_FAMILY_BREAKDOWN.forEach((row, i) => {
+    if (famNameKeys[i]) bindField(row, 'name', famNameKeys[i]);
+    bindField(row, 'group', i < 7 ? 'repd.fam.grpReal' : 'repd.fam.grpPhys');
+  });
+
+  // 11. TRAINING_CURVES
+  TRAINING_CURVES.lossCurves.forEach((c) => {
+    bindField(c, 'label', `repd.curve.${c.id}`);
+  });
+  TRAINING_CURVES.prosody7Lang.forEach((row, i) => {
+    bindField(row, 'domain', `repd.pros.${i}`);
+  });
+  TRAINING_CURVES.vocoderHead2Head.forEach((row, i) => {
+    bindField(row, 'metric', `repd.h2h.${i}`);
+  });
+  const gateNameIndices = [0, 1, 2, 3, 4, 6, 7, 8, 10, 11];
+  const gateTargetIndices = new Set([2, 5, 10]);
+  TRAINING_CURVES.physioGates.forEach((g, i) => {
+    if (gateNameIndices.includes(i)) bindField(g, 'name', `repd.gate.${i}.name`);
+    if (gateTargetIndices.has(i)) bindField(g, 'target', `repd.gate.${i}.tgt`);
+  });
+
+  // 12. FRONTEND_AND_ROBUSTNESS_SPECS
+  const feSlugs = ['165d', 'wf0', 'dpdf'] as const;
+  FRONTEND_AND_ROBUSTNESS_SPECS.forEach((fe, i) => {
+    const slug = feSlugs[i];
+    if (!slug) return;
+    bindField(fe, 'title', `repd.fe.${slug}.title`);
+    if (slug !== '165d') bindField(fe, 'badge', `repd.fe.${slug}.badge`);
+    bindField(fe, 'sourcePath', `repd.fe.${slug}.src`);
+    bindStringList(fe, 'details', `repd.fe.${slug}.d`);
+  });
+
+  // 13. MODEL_TRAINING_RECIPES_DETAIL
+  const recSlugs = ['v2t', 'v2a', 't2v', 'v2s', 'i2t', 't2p', 't2a'] as const;
+  MODEL_TRAINING_RECIPES_DETAIL.forEach((rec, i) => {
+    const slug = recSlugs[i];
+    if (!slug) return;
+    bindField(rec, 'name', `repd.rec.${slug}.name`);
+    bindField(rec, 'stageLabel', `repd.rec.${slug}.stage`);
+    bindField(rec, 'scriptPath', `repd.rec.${slug}.script`);
+    bindField(rec, 'initSource', `repd.rec.${slug}.init`);
+    if (slug !== 'i2t' && slug !== 't2p' && slug !== 't2a') {
+      bindField(rec, 'optimizer', `repd.rec.${slug}.opt`);
+    }
+    bindField(rec, 'lrSchedule', `repd.rec.${slug}.lrs`);
+    bindField(rec, 'batchPrecision', `repd.rec.${slug}.bp`);
+    bindField(rec, 'stepsAndClip', `repd.rec.${slug}.sc`);
+    bindStringList(rec, 'lossTerms', `repd.rec.${slug}.l`);
+    bindStringList(rec, 'samplingAndAug', `repd.rec.${slug}.s`);
+    bindField(rec, 'ablationOrNotes', `repd.rec.${slug}.ab`);
+  });
+
+  // 14. RUNTIME_DSP_GUARD_SPECS
+  const dspSlugs = ['330', '360', '3200', '80', 'viterbi'] as const;
+  RUNTIME_DSP_GUARD_SPECS.forEach((d, i) => {
+    const slug = dspSlugs[i];
+    if (!slug) return;
+    bindField(d, 'name', `repd.dsp.${slug}.name`);
+    bindField(d, 'triggerRange', `repd.dsp.${slug}.trig`);
+    if (slug === '330' || slug === 'viterbi') {
+      bindField(d, 'targetSide', `repd.dsp.${slug}.side`);
+    } else {
+      bindField(d, 'targetSide', 'repd.dsp.360.side');
+    }
+    bindField(d, 'extraOnnxPass', `repd.dsp.${slug}.cost`);
+    bindField(d, 'mechanism', `repd.dsp.${slug}.mech`);
+  });
+
+  // 15. EXCLUDED_CORPUS_HYGIENE_RULES
+  EXCLUDED_CORPUS_HYGIENE_RULES.forEach((ex, i) => {
+    if (i === 4) bindField(ex, 'corpus', 'repd.excl.4.corpus');
+    bindField(ex, 'reason', `repd.excl.${i}.reason`);
+    bindField(ex, 'policy', `repd.excl.${i}.policy`);
+  });
+
+  // 16. VOCODER_FULL_BENCHMARK_ROWS, VOCODER_VOQS_8PRESET_ROWS, VOCODER_ORT_PARITY_ROWS
+  VOCODER_FULL_BENCHMARK_ROWS.forEach((r, i) => {
+    bindField(r, 'metric', `repd.voc.${i}.m`);
+    if (i === 0 || i === 1 || i === 3) bindField(r, 'frozenV5', `repd.voc.${i}.v5`);
+    bindField(r, 'notes', `repd.voc.${i}.n`);
+  });
+  VOCODER_VOQS_8PRESET_ROWS.forEach((r, i) => {
+    bindField(r, 'preset', `repd.voqs.${i}`);
+  });
+  VOCODER_ORT_PARITY_ROWS.forEach((r, i) => {
+    bindField(r, 'frames', `repd.ort.${i}.f`);
+    bindField(r, 'ortCpuMs', i === 2 ? 'repd.ort.2.ms' : 'repd.ort.numOnly');
+  });
+
+  // 17. TRACT2AREA_ZONE_METRICS
+  TRACT2AREA_ZONE_METRICS.forEach((r, i) => {
+    bindField(r, 'zone', `repd.t2a.${i}.z`);
+    bindField(r, 'role', `repd.t2a.${i}.r`);
+  });
+
+  // 18. VOX2ALIGN_VERSION_COMPARE & VOX2SPK_ABLATION_ROWS
+  VOX2ALIGN_VERSION_COMPARE.forEach((r, i) => {
+    bindField(r, 'variant', `repd.v2a.${i}.v`);
+    if (i === 3) bindField(r, 'trainHours', 'repd.v2a.3.h');
+    if (i === 1 || i === 2) bindField(r, 'timitMae', `repd.v2a.${i}.t`);
+    if (i === 2) bindField(r, 'zhPhoneMae', 'repd.v2a.2.z');
+    bindField(r, 'noiseStress', `repd.v2a.${i}.n`);
+  });
+  VOX2SPK_ABLATION_ROWS.forEach((r, i) => {
+    bindField(r, 'variant', `repd.v2s.${i}.v`);
+    bindField(r, 'decision', `repd.v2s.${i}.d`);
+  });
+
+  // 19. UCLA_EGG_7LANG_ROWS & USC_EMA_TEACHER_VS_M27_ROWS
+  UCLA_EGG_7LANG_ROWS.forEach((r, i) => {
+    bindField(r, 'lang', `repd.ucla.${i}`);
+  });
+  USC_EMA_TEACHER_VS_M27_ROWS.forEach((r, i) => {
+    bindField(r, 'pair', `repd.ema.${i}.p`);
+    bindField(r, 'note', `repd.ema.${i}.n`);
+  });
+
+  // 20. Three-gen tables & limitations
+  CORE22_THREE_GEN_PHYSIO_ROWS.forEach((r, i) => {
+    bindField(r, 'benchmark', `repd.g3.${i}.b`);
+    bindField(r, 'note', `repd.g3.${i}.n`);
+  });
+  CORE22_BY_PLACE_9_ROWS.forEach((r, i) => {
+    bindField(r, 'benchmark', `repd.pl9.${i}.b`);
+    bindField(r, 'note', `repd.pl9.${i}.n`);
+  });
+  CORE22_PHONETIC_PROBES_ROWS.forEach((r, i) => {
+    bindField(r, 'benchmark', `repd.prb.${i}.b`);
+    bindField(r, 'note', `repd.prb.${i}.n`);
+  });
+  REPORT_LIMITATIONS.forEach((r, i) => {
+    bindField(r, 'title', `repd.lim.${i}.t`);
+    bindField(r, 'detail', `repd.lim.${i}.d`);
+  });
+
+  // 21. ONNX_SLOT_CONTRACTS (and shared SELF_TRAINED_ONNX_CONTRACTS)
+  const slotInSet = new Set(['vox2spk_lite']);
+  const slotOutSet = new Set(['vox2align_lite_v2', 'vox2spk_lite', 'ipa2tract_lite', 'tract2area_proxy']);
+  ONNX_SLOT_CONTRACTS.forEach((c) => {
+    if (slotInSet.has(c.slug)) bindField(c, 'inputs', `repd.slot.${c.slug}.in`);
+    if (slotOutSet.has(c.slug)) bindField(c, 'outputs', `repd.slot.${c.slug}.out`);
+    bindField(c, 'fallback', `repd.slot.${c.slug}.fb`);
+  });
+
+  // 22. RETRAINING_RECIPES
+  const retSlugs = ['up', 'voc'] as const;
+  RETRAINING_RECIPES.forEach((r, i) => {
+    const slug = retSlugs[i];
+    if (!slug) return;
+    bindField(r, 'scenario', `repd.ret.${slug}.sc`);
+    bindField(r, 'difficulty', `repd.ret.${slug}.diff`);
+    if (slug === 'voc') bindField(r, 'targetModels', 'repd.ret.voc.tgt');
+    bindField(r, 'corpusReq', `repd.ret.${slug}.req`);
+    bindStringList(r, 'steps', `repd.ret.${slug}.s`);
+  });
+
+  // 23. ENGINE_LOADING_ENDPOINTS
+  ENGINE_LOADING_ENDPOINTS.forEach((ep, i) => {
+    bindField(ep, 'purpose', `repd.ep.${i}.p`);
+    bindField(ep, 'payload', `repd.ep.${i}.y`);
+  });
+}
+
+initLocalizedReportBindings();
+
+export function getLocalizedCorpusCategory(category: CorpusRow['category']): string {
+  return rp(`rep.cat.${category}`, category);
+}
+
+export function getLocalizedM33Group(group: M33ParamSpec['group']): string {
+  return rp(`rep.m33grp.${group}`, group);
+}
+
+export function getLocalizedIpa32Group(group: Ipa32FeatureSpec['group']): string {
+  return rp(`rep.ipaGrp.${group}`, group);
+}
+
+export function getLocalizedModelTier(tier: ModelZooRow['tier']): string {
+  return rp(`rep.tier.${tier}`, tier);
+}
+
+export function getLocalizedGateStatus(status: string): string {
+  return rp(`rep.gateStatus.${status}`, status);
+}
+
+export function getLocalizedReport() {
+  return {
+    meta: MODEL_TRAINING_REPORT_META,
+    localModels: LOCAL_MODEL_SPECS,
+    selfTrainedModels: SELF_TRAINED_MODEL_SPECS,
+    modelZoo: FULL_MODEL_ZOO,
+    cascadeStages: CORE22_CASCADE_STAGES,
+    architectureLayers: MODEL_ARCHITECTURE_LAYERS,
+    m33Params: M33_PARAMETER_SPECS,
+    ipa32Features: IPA32_FEATURE_SPECS,
+    ipa35Extensions: IPA35_TRAINING_EXTENSION_SPECS,
+    corpora: FULL_CORPUS_INVENTORY,
+    corpusFamilyBreakdown: CORPUS_FAMILY_BREAKDOWN,
+    trainingCurves: TRAINING_CURVES,
+    frontends: FRONTEND_AND_ROBUSTNESS_SPECS,
+    recipes: MODEL_TRAINING_RECIPES_DETAIL,
+    runtimeDspGuards: RUNTIME_DSP_GUARD_SPECS,
+    excludedCorpora: EXCLUDED_CORPUS_HYGIENE_RULES,
+    vocoderBenchmarks: VOCODER_FULL_BENCHMARK_ROWS,
+    vocoderVoqsPresets: VOCODER_VOQS_8PRESET_ROWS,
+    vocoderOrtParity: VOCODER_ORT_PARITY_ROWS,
+    tract2AreaZones: TRACT2AREA_ZONE_METRICS,
+    vox2AlignCompare: VOX2ALIGN_VERSION_COMPARE,
+    vox2SpkAblations: VOX2SPK_ABLATION_ROWS,
+    uclaEgg7Lang: UCLA_EGG_7LANG_ROWS,
+    uscEmaCompare: USC_EMA_TEACHER_VS_M27_ROWS,
+    threeGenPhysio: CORE22_THREE_GEN_PHYSIO_ROWS,
+    byPlace9: CORE22_BY_PLACE_9_ROWS,
+    phoneticProbes: CORE22_PHONETIC_PROBES_ROWS,
+    limitations: REPORT_LIMITATIONS,
+    onnxContracts: SELF_TRAINED_ONNX_CONTRACTS,
+    retrainingRecipes: RETRAINING_RECIPES,
+    engineEndpoints: ENGINE_LOADING_ENDPOINTS,
+  };
+}
+
 export function buildTrainingReportMarkdown(): string {
   const v5 = TRAINING_CURVES.vocoderV5Metrics;
   const iv4 = TRAINING_CURVES.ipa2tractV4Metrics;
+  const sep = currentLocale.value === 'en' ? '; ' : '；';
   const lines: string[] = [
-    `# ${APP_BRAND_NAME} · Core 2.2 (M33) 模型训练与技术报告`,
+    rp('repd.md.title', `# {brand} · Core 2.2 (M33) 模型训练与技术报告`, { brand: APP_BRAND_NAME }),
     '',
-    `> 文档版本：${MODEL_TRAINING_REPORT_META.version}`,
-    `> 模型体系：${MODEL_TRAINING_REPORT_META.suiteName}`,
-    `> 物理控制基准：${MODEL_TRAINING_REPORT_META.geometryStandard}`,
-    `> 训练与推理环境：${MODEL_TRAINING_REPORT_META.hardwareEnv}`,
+    rp('repd.md.docVer', `> 文档版本：{v}`, { v: MODEL_TRAINING_REPORT_META.version }),
+    rp('repd.md.suite', `> 模型体系：{v}`, { v: MODEL_TRAINING_REPORT_META.suiteName }),
+    rp('repd.md.geom', `> 物理控制基准：{v}`, { v: MODEL_TRAINING_REPORT_META.geometryStandard }),
+    rp('repd.md.env', `> 训练与推理环境：{v}`, { v: MODEL_TRAINING_REPORT_META.hardwareEnv }),
     '',
-    '## 1. VoxFigura Core 2.2 (M33 · 24 kHz) 自研 7 模型体系与级联依赖',
+    rp('repd.md.h1', '## 1. VoxFigura Core 2.2 (M33 · 24 kHz) 自研 7 模型体系与级联依赖'),
     '',
-    '| 模型名 | 版本定位 | 核心网络结构 | 参数量 | 导出体积 | 训练周期 | 网页端应用模块 | 实测核心指标 |',
+    `| ${rp('rep.zoo.cModel', '模型名')} | ${rp('rep.zoo.cTier', '演进定位')} | ${rp('rep.zoo.cArch', '核心网络结构')} | ${rp('rep.zoo.cParams', '参数量')} | ${rp('rep.zoo.cSize', '导出体积')} | ${rp('rep.zoo.cSched', '训练与精调周期')} | ${rp('rep.zoo.cUsage', '应用模块')} | ${rp('rep.zoo.cMetrics', '实测核心指标')} |`,
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...FULL_MODEL_ZOO.map(
-      (m) => `| ${m.name} | ${m.tier} | ${m.arch} | ${m.params} | ${m.weightSize} | ${m.schedule} | ${m.webUsage} | ${m.metrics} |`,
+      (m) => `| ${m.name} | ${getLocalizedModelTier(m.tier)} | ${m.arch} | ${m.params} | ${m.weightSize} | ${m.schedule} | ${m.webUsage} | ${m.metrics} |`,
     ),
     '',
-    `> 自研 ${SELF_TRAINED_MODEL_TOTALS.count} 项纯 ONNX 模型合计 **${SELF_TRAINED_MODEL_TOTALS.totalParamsText}** 参数、**${SELF_TRAINED_MODEL_TOTALS.totalSizeText}**（连同第三方前置共 ${LOCAL_MODEL_TOTALS.totalParamsText} / ${LOCAL_MODEL_TOTALS.totalSizeText}），无 PyTorch 运行时依赖。`,
-    `> 延迟测定口径：${MODEL_TRAINING_REPORT_META.cpuBenchmarkProtocol}`,
+    rp('repd.md.totals', '> 自研 {count} 项纯 ONNX 模型合计 **{params}** 参数、**{size}**（连同第三方前置共 {allParams} / {allSize}），无 PyTorch 运行时依赖。', {
+      count: SELF_TRAINED_MODEL_TOTALS.count,
+      params: SELF_TRAINED_MODEL_TOTALS.totalParamsText,
+      size: SELF_TRAINED_MODEL_TOTALS.totalSizeText,
+      allParams: LOCAL_MODEL_TOTALS.totalParamsText,
+      allSize: LOCAL_MODEL_TOTALS.totalSizeText,
+    }),
+    rp('repd.md.bench', '> 延迟测定口径：{v}', { v: MODEL_TRAINING_REPORT_META.cpuBenchmarkProtocol }),
     '',
-    '### Core 2.2 单向无环级联监督阶段',
+    rp('repd.md.h1b', '### Core 2.2 单向无环级联监督阶段'),
     '',
-    '| 阶段 | 目标模块 | 上游依赖 | 核心方法 | 验证结论 |',
+    `| ${rp('rep.cascade.cStage', '阶段')} | ${rp('rep.cascade.cTarget', '目标模块')} | ${rp('rep.cascade.cDeps', '上游依赖与隔离边界')} | ${rp('rep.cascade.cMethod', '核心方法')} | ${rp('rep.cascade.cOutcome', '验收结论')} |`,
     '| --- | --- | --- | --- | --- |',
     ...CORE22_CASCADE_STAGES.map(
       (s) => `| ${s.stage} | ${s.target} | ${s.upstreamDeps} | ${s.objectiveAndMethod} | ${s.verificationOutcome} |`,
     ),
     '',
-    '## 2. 33 维 M33 物理控制空间、外置基频与 32/35 维严式 IPA 特征',
+    rp('repd.md.h2', '## 2. 33 维 M33 物理控制空间、外置基频与 32/35 维严式 IPA 特征'),
     '',
-    '| 下标 | 参数 | 分组 | 下界 | 上界 | 中立值 | 单位 | 归一化 | 生理与声学意义 |',
+    `| ${rp('rep.m33.cIdx', '下标')} | ${rp('rep.m33.cCode', '缩写')} | ${rp('rep.m33.cGroup', '分组')} | ${rp('rep.m33.cMin', '下界')} | ${rp('rep.m33.cMax', '上界')} | ${rp('rep.m33.cNeu', '中立值')} | ${rp('rep.m33.cUnit', '单位')} | ${rp('rep.m33.cNorm', '归一化')} | ${rp('rep.m33.cMean', '生理与声学意义')} |`,
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...M33_PARAMETER_SPECS.map(
-      (p) => `| ${p.idx} | ${p.code} | ${p.group} | ${p.min} | ${p.max} | ${p.neutral} | ${p.unit} | ${p.norm} | ${p.meaning} |`,
+      (p) => `| ${p.idx} | ${p.code} | ${getLocalizedM33Group(p.group)} | ${p.min} | ${p.max} | ${p.neutral} | ${p.unit} | ${p.norm} | ${p.meaning} |`,
     ),
     '',
-    '### 32 维严式 IPA 特征向量与 35 维训练期无特征重叠扩展',
+    rp('repd.md.h2b', '### 32 维严式 IPA 特征向量与 35 维训练期无特征重叠扩展'),
     '',
-    '| 下标 | 特征键名 | 分组 | 取值范围 | 代表音标 | 语音学意义 |',
+    `| ${rp('rep.m33.cIdx', '下标')} | ${rp('rep.ipa32.cKey', '特征键名')} | ${rp('rep.m33.cGroup', '分组')} | ${rp('rep.ipa32.cRange', '取值')} | ${rp('rep.ipa32.cEx', '代表音标')} | ${rp('rep.ipa32.cMean', '语音学意义')} |`,
     '| --- | --- | --- | --- | --- | --- |',
     ...IPA32_FEATURE_SPECS.map(
-      (f) => `| ${f.idx} | ${f.key} | ${f.group} | ${f.range} | ${f.examples} | ${f.meaning} |`,
+      (f) => `| ${f.idx} | ${f.key} | ${getLocalizedIpa32Group(f.group)} | ${f.range} | ${f.examples} | ${f.meaning} |`,
     ),
     '',
-    ...IPA35_TRAINING_EXTENSION_SPECS.map(
-      (e) => `- 训练扩展第 ${e.idx} 维 \`${e.key}\`（${e.range}，示例 ${e.examples}）：${e.purpose}`,
+    ...IPA35_TRAINING_EXTENSION_SPECS.map((e) =>
+      rp('repd.md.ipa35Line', '- 训练扩展第 {idx} 维 `{key}`（{range}，示例 {examples}）：{purpose}', {
+        idx: e.idx,
+        key: e.key,
+        range: e.range,
+        examples: e.examples,
+        purpose: e.purpose,
+      }),
     ),
     '',
-    '## 3. 共享声学前端、自研 7 模型神经网络架构与拓扑',
+    rp('repd.md.h3', '## 3. 共享声学前端、自研 7 模型神经网络架构与拓扑'),
     '',
     ...FRONTEND_AND_ROBUSTNESS_SPECS.flatMap((fe) => [
-      `### ${fe.title}（${fe.badge}）`,
-      `- 源码实现：\`${fe.sourcePath}\``,
-      `- 表达式 / 契约：\`${fe.formulaOrSpec}\``,
+      `### ${fe.title} (${fe.badge})`,
+      rp('repd.md.feSrc', '- 源码实现：`{v}`', { v: fe.sourcePath }),
+      rp('repd.md.feSpec', '- 表达式 / 契约：`{v}`', { v: fe.formulaOrSpec }),
       ...fe.details.map((d) => `- ${d}`),
       '',
     ]),
-    '| 模型 | 阶段 | 参数量 | 架构家族 | CNN 卷积层 | RNN 层 | Attention / Conformer | Linear 层 | 核心特征 |',
+    `| ${rp('rep.s3.cModel', '模型')} | ${rp('rep.s3.cStage', '阶段')} | ${rp('rep.s3.cParams', '精确参数量')} | ${rp('rep.s3.cFamily', '架构家族')} | ${rp('rep.s3.cCnn', 'CNN 卷积层')} | ${rp('rep.s3.cRnn', 'RNN 层')} | ${rp('rep.s3.cAttn', 'Attention / Conformer')} | ${rp('rep.s3.cLin', 'Linear 层')} | ${rp('rep.s3.cHigh', 'Core 2.2 架构特征')} |`,
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
     ...MODEL_ARCHITECTURE_LAYERS.map(
       (a) => `| ${a.name} | ${a.stage} | ${a.params} | ${a.family} | ${a.cnn} | ${a.rnn} | ${a.attention} | ${a.linear} | ${a.highlight} |`,
     ),
     '',
-    '## 4. 自研 7 模型训练配方、数学目标与运行时信号后处理',
+    rp('repd.md.h4', '## 4. 自研 7 模型训练配方、数学目标与运行时信号后处理'),
     '',
     ...MODEL_TRAINING_RECIPES_DETAIL.flatMap((r) => [
-      `### ${r.name}（${r.stageLabel}）`,
-      `- 训练脚本与初始化：\`${r.scriptPath}\`；${r.initSource}`,
-      `- 优化器与学习率：${r.optimizer}；${r.lrSchedule}`,
-      `- 批规模、精度与步数：${r.batchPrecision}；${r.stepsAndClip}`,
-      `- 目标函数：\`${r.lossFormula}\``,
-      ...r.lossTerms.map((t) => `  - ${t}`),
-      ...r.samplingAndAug.map((s) => `- 采样与增广：${s}`),
-      `- 消融与选型：${r.ablationOrNotes}`,
+      `### ${r.name} (${r.stageLabel})`,
+      rp('repd.md.recInit', '- 训练脚本与初始化：`{script}`；{init}', { script: r.scriptPath, init: r.initSource }),
+      rp('repd.md.recOpt', '- 优化器与学习率：{opt}；{lrs}', { opt: r.optimizer, lrs: r.lrSchedule }),
+      rp('repd.md.recBp', '- 批规模、精度与步数：{bp}；{sc}', { bp: r.batchPrecision, sc: r.stepsAndClip }),
+      rp('repd.md.recLoss', '- 目标函数：`{v}`', { v: r.lossFormula }),
+      ...r.lossTerms.map((term) => `  - ${term}`),
+      ...r.samplingAndAug.map((s) => rp('repd.md.recSamp', '- 采样与增广：{v}', { v: s })),
+      rp('repd.md.recAbl', '- 消融与选型：{v}', { v: r.ablationOrNotes }),
       '',
     ]),
-    '### 运行时高频与极低基频信号后处理及多语音位变体解码',
+    rp('repd.md.h4b', '### 运行时高频与极低基频信号后处理及多语音位变体解码'),
     '',
-    '| 后处理与解码机制 | 触发与生效范围 | 端侧覆盖 | 额外计算开销 | 核心物理与信号策略 |',
+    `| ${rp('rep.s4.cMech', '后处理与解码机制')} | ${rp('rep.s4.cTrig', '触发与生效频域')} | ${rp('rep.s4.cSide', '端侧同构实现')} | ${rp('rep.s4.cCost', '额外推理开销')} | ${rp('rep.s4.cPrin', '信号处理原理与物理边界')} |`,
     '| --- | --- | --- | --- | --- |',
     ...RUNTIME_DSP_GUARD_SPECS.map(
       (g) => `| ${g.name} | ${g.triggerRange} | ${g.targetSide} | ${g.extraOnnxPass} | ${g.mechanism} |`,
     ),
     '',
-    '## 5. 训练语料、物理合成数据与隔离排除规范',
+    rp('repd.md.h5', '## 5. 训练语料、物理合成数据与隔离排除规范'),
     '',
-    '| 语料 / 数据集（原名/学术名） | 类别 | 规模 | 时长 / 构成 | 使用模型 | 说明 | 来源链接 |',
+    `| ${rp('rep.s5.cName', '数据集名称')} | ${rp('rep.s5.cCat', '类别')} | ${rp('rep.s5.cScale', '规模')} | ${rp('rep.s5.cDur', '时长 / 构成')} | ${rp('rep.s5.cUsed', '服务模型')} | ${rp('rep.s5.cNotes', '说明')} | ${rp('rep.s5.cSrc', '来源链接')} |`,
     '| --- | --- | --- | --- | --- | --- | --- |',
     ...FULL_CORPUS_INVENTORY.map((c) => {
       const links = (c.sources ?? []).map((s) => `[${s.label}](${s.url})`).join(' · ');
-      const sourceText = [links, c.sourceNote].filter(Boolean).join('；') || '-';
-      return `| ${c.name} | ${c.category} | ${c.scale} | ${c.durationOrSpk} | ${c.usedBy} | ${c.notes} | ${sourceText} |`;
+      const sourceText = [links, c.sourceNote].filter(Boolean).join(sep) || '-';
+      return `| ${c.name} | ${getLocalizedCorpusCategory(c.category)} | ${c.scale} | ${c.durationOrSpk} | ${c.usedBy} | ${c.notes} | ${sourceText} |`;
     }),
     '',
-    '### 显式排除语料与隔离规范',
+    rp('repd.md.h5b', '### 显式排除语料与隔离规范'),
     '',
-    '| 语料 / 集合 | 排除原因 | 隔离策略 |',
+    `| ${rp('rep.s5.cExObj', '排除 / 隔离对象')} | ${rp('rep.s5.cExReason', '排除语音学与声学理由')} | ${rp('rep.s5.cExPolicy', '全仓执行策略')} |`,
     '| --- | --- | --- |',
     ...EXCLUDED_CORPUS_HYGIENE_RULES.map((ex) => `| ${ex.corpus} | ${ex.reason} | ${ex.policy} |`),
     '',
-    '## 6. 训练收敛与三代（Core 1.0.0 / Core 2.1 / Core 2.2）客观盲测评测',
+    rp('repd.md.h6', '## 6. 训练收敛与三代（Core 1.0.0 / Core 2.1 / Core 2.2）客观盲测评测'),
     '',
-    `- **Tract2Vox-Lite V5-Hybrid-TD-FIR (Core 2.2)**：微调 3,000 步实现未见 JVS 验证集 \`val_mel_24k=${v5.valMel24k}\`、\`WavLM-L24=${v5.valWavlmL24}\`、\`WavLM-L6=${v5.valWavlmL6}\`、\`val_spk_cos=${v5.valSpkCos}\`；5 曲真声闭环重合成 PESQ 1.819、STOI 0.7879、说话人余弦 0.9111、停顿 SNR 26.36 dB（50 Hz 伪影显著度 CB 6.27 dB），9 条真人 EGG VoQS 重合成均值 STOI 升至 \`${v5.realVoqsAfter}\`、形状包络 LSD 11.82 dB，VCV \`[ata]\` 对齐后验由 0.0262 提升至 0.8751。`,
-    `- **IPA2Tract-Lite (Core 2.2)**：第 1,000 步验证集 \`val_mae33=${iv4.v4Mae33}\`（较分段常目标 3 阶 qTA 基线 \`${iv4.qtaBaselineMae33}\` 降低 \`${iv4.gainPct}%\`），闭塞区间误差 \`${iv4.valClosureAreaCm2} cm²\`，中古汉语疑母 \`[ŋa]\` 舌背最小截面积收缩至 \`0.0294 cm²\`（腭咽口中位 0.3620 cm²）。`,
-    `- **Text2Prosody-Lite (Core 2.2)**：142,666 训 / 15,495 验零泄漏缓存 \`val_score=2.7540\`，日语时长 MAE \`18.63 ms\`（F0 \`r=0.8526\`），中文时长 MAE \`22.30 ms\`（F0 \`r=0.7865\`），韩语重音短语（AP）F0 相关性由 \`0.5291\` 提升至 \`0.5643\`。`,
-    `- **Vox2Align-Lite v2 (Core 2.2)**：引导准确率 \`82.07%\`、无文本标音 \`81.91%\`、语种 \`99.77%\`、35 维特征 F1 \`0.8857\`、TIMIT 边界 MAE \`7.99 ms\`、留出 -36 dB 噪底误报率 \`0.00365\`、韩语 \`U+0348\` 预测 \`0\` 帧、留出 15 位日语说话人词中 \`/ɡ/→[ŋ]\` 实现率 \`0.5419\`（零 \`[ɣ]\` 误判）。`,
-    `- **Tract2Area-Proxy v2 6 区 R²**：口腔主声道 \`0.99787\` / 唇部 \`0.99494\` / 舌冠 \`0.99748\` / 舌背 \`0.99919\` / 咽腔 \`0.99892\` / 腭咽口 \`0.99992\`（均值 \`0.99805\`，收窄区间 MAE \`0.00975 cm²\`）。`,
+    rp('repd.md.b6_t2v', '- **Tract2Vox-Lite V5-Hybrid-TD-FIR (Core 2.2)**：微调 3,000 步实现未见 JVS 验证集 `val_mel_24k={mel}`、`WavLM-L24={l24}`、`WavLM-L6={l6}`、`val_spk_cos={spk}`；5 曲真声闭环重合成 PESQ 1.819、STOI 0.7879、说话人余弦 0.9111、停顿 SNR 26.36 dB（50 Hz 伪影显著度 CB 6.27 dB），9 条真人 EGG VoQS 重合成均值 STOI 升至 `{voqs}`、形状包络 LSD 11.82 dB，VCV `[ata]` 对齐后验由 0.0262 提升至 0.8751。', {
+      mel: v5.valMel24k,
+      l24: v5.valWavlmL24,
+      l6: v5.valWavlmL6,
+      spk: v5.valSpkCos,
+      voqs: v5.realVoqsAfter,
+    }),
+    rp('repd.md.b6_i2t', '- **IPA2Tract-Lite (Core 2.2)**：第 1,000 步验证集 `val_mae33={mae}`（较分段常目标 3 阶 qTA 基线 `{qta}` 降低 `{gain}%`），闭塞区间误差 `{cl} cm²`，中古汉语疑母 `[ŋa]` 舌背最小截面积收缩至 `0.0294 cm²`（腭咽口中位 0.3620 cm²）。', {
+      mae: iv4.v4Mae33,
+      qta: iv4.qtaBaselineMae33,
+      gain: iv4.gainPct,
+      cl: iv4.valClosureAreaCm2,
+    }),
+    rp('repd.md.b6_t2p', '- **Text2Prosody-Lite (Core 2.2)**：142,666 训 / 15,495 验零泄漏缓存 `val_score=2.7540`，日语时长 MAE `18.63 ms`（F0 `r=0.8526`），中文时长 MAE `22.30 ms`（F0 `r=0.7865`），韩语重音短语（AP）F0 相关性由 `0.5291` 提升至 `0.5643`。'),
+    rp('repd.md.b6_v2a', '- **Vox2Align-Lite v2 (Core 2.2)**：引导准确率 `82.07%`、无文本标音 `81.91%`、语种 `99.77%`、35 维特征 F1 `0.8857`、TIMIT 边界 MAE `7.99 ms`、留出 -36 dB 噪底误报率 `0.00365`、韩语 `U+0348` 预测 `0` 帧、留出 15 位日语说话人词中 `/ɡ/→[ŋ]` 实现率 `0.5419`（零 `[ɣ]` 误判）。'),
+    rp('repd.md.b6_t2a', '- **Tract2Area-Proxy v2 6 区 R²**：口腔主声道 `0.99787` / 唇部 `0.99494` / 舌冠 `0.99748` / 舌背 `0.99919` / 咽腔 `0.99892` / 腭咽口 `0.99992`（均值 `0.99805`，收窄区间 MAE `0.00975 cm²`）。'),
     '',
-    '### 人类生理盲测、9 调音部位定位与语音学探针汇总',
+    rp('repd.md.h6b', '### 人类生理盲测、9 调音部位定位与语音学探针汇总'),
     '',
-    '| 评测基准 | Core 1.0.0 | Core 2.1 | Core 2.2 | 说明 |',
+    `| ${rp('rep.t3g.cBench', '盲测基准与评价指标')} | Core 1.0.0 | Core 2.1 | Core 2.2 | ${rp('rep.t3g.cNote', '客观演进说明')} |`,
     '| --- | --- | --- | --- | --- |',
     ...CORE22_THREE_GEN_PHYSIO_ROWS.map((r) => `| ${r.benchmark} | ${r.core1} | ${r.core21} | ${r.core22} | ${r.note} |`),
     ...CORE22_PHONETIC_PROBES_ROWS.map((r) => `| ${r.benchmark} | ${r.core1} | ${r.core21} | ${r.core22} | ${r.note} |`),
     '',
-    '### 生理与声学客观指标总览',
+    rp('repd.md.h6c', '### 生理与声学客观指标总览'),
     '',
-    '| 评测项 | 实测数值 | 参考指标 | 状态 |',
+    `| ${rp('rep.tgates.cItem', '客观评测项')} | ${rp('rep.tgates.cVal', 'Core 2.2 实测数值')} | ${rp('rep.tgates.cRef', '对照基线 / 检验要求')} | ${rp('rep.tgates.cStat', '检验状态')} |`,
     '| --- | --- | --- | --- |',
-    ...TRAINING_CURVES.physioGates.map((g) => `| ${g.name} | ${g.value} | ${g.target} | ${g.status} |`),
+    ...TRAINING_CURVES.physioGates.map((g) => `| ${g.name} | ${g.value} | ${g.target} | ${getLocalizedGateStatus(g.status)} |`),
     '',
-    '### 研究限制与透明声明',
+    rp('repd.md.h6d', '### 研究限制与透明声明'),
     '',
     ...REPORT_LIMITATIONS.map((lim) => `- **${lim.title}**：${lim.detail}`),
     '',
-    '## 7. 自研 7 项 ONNX 槽位输入输出张量契约与复现指南',
+    rp('repd.md.h7', '## 7. 自研 7 项 ONNX 槽位输入输出张量契约与复现指南'),
     '',
-    '| 槽位名称 | 输入张量契约 | 输出张量契约 | 文件名匹配关键词 | 运行时协同与降级说明 |',
+    `| ${rp('rep.s7.cSlot', '槽位名称')} | ${rp('rep.s7.cIn', '输入张量契约')} | ${rp('rep.s7.cOut', '输出张量契约')} | ${rp('rep.s7.cPat', '目录匹配关键词')} | ${rp('rep.s7.cFall', '运行时协同与回退说明')} |`,
     '| --- | --- | --- | --- | --- |',
     ...SELF_TRAINED_ONNX_CONTRACTS.map(
       (c) => `| ${c.name} | \`${c.inputs}\` | \`${c.outputs}\` | \`${c.patterns}\` | ${c.fallback} |`,
     ),
     '',
     ...RETRAINING_RECIPES.flatMap((r) => [
-      `### ${r.scenario}（${r.difficulty}）`,
+      `### ${r.scenario} (${r.difficulty})`,
       '',
-      `- 目标模型：${r.targetModels}`,
-      `- 语料与算力要求：${r.corpusReq}`,
+      `- ${rp('rep.s7.recTarget', '目标模型：')}${r.targetModels}`,
+      `- ${rp('rep.s7.recCorpus', '语料与算力：')}${r.corpusReq}`,
       ...r.steps.map((s, i) => `${i + 1}. ${s}`),
       '',
       '```powershell',
@@ -2109,9 +2571,9 @@ export function buildTrainingReportMarkdown(): string {
       '```',
       '',
     ]),
-    '### 动态加载与模型替换 HTTP API',
+    rp('repd.md.h7b', '### 动态加载与模型替换 HTTP API'),
     '',
-    '| 方法 | 端点 | 用途 | 请求/响应说明 |',
+    `| ${rp('rep.s7.cMethod', '方法')} | ${rp('rep.s7.cPath', '接口路径')} | ${rp('rep.s7.cPurp', '功能职责')} | ${rp('rep.s7.cPay', '载荷 / 返回说明')} |`,
     '| --- | --- | --- | --- |',
     ...ENGINE_LOADING_ENDPOINTS.map(
       (e) => `| \`${e.method}\` | \`${e.path}\` | ${e.purpose} | ${e.payload} |`,

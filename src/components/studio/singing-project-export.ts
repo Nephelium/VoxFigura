@@ -1,6 +1,7 @@
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import type { LyricsLanguage } from '@vocalcut/g2p';
 import { gridBeat, type BeatChange, type MeterChange } from './midi-score';
+import { t } from '@/i18n';
 
 export interface SingingExportNote {
   midi: number;
@@ -610,7 +611,7 @@ function normalizeTempos(beatMap: readonly BeatChange[], shiftBeat: number): Exp
   const map = new Map<number, number>();
   for (const change of beatMap) {
     const bpm = (SAMPLE_RATE_HZ * 60) / change.samplesPerBeat;
-    if (!Number.isFinite(bpm) || bpm <= 0) throw new Error('速度超出歌声工程支持范围');
+    if (!Number.isFinite(bpm) || bpm <= 0) throw new Error(t('studio.singing.errExportTempo'));
     const beat = Math.max(0, change.beat + shiftBeat);
     map.set(beat, bpm);
   }
@@ -689,7 +690,7 @@ export function exportVsqxProject(
   projectName = 'VoxFigura',
 ): string {
   const activeTracks = parts.filter((p) => p.notes.length > 0);
-  if (!activeTracks.length) throw new Error('没有可导出的音符');
+  if (!activeTracks.length) throw new Error(t('studio.midi.errNoExportNotes'));
   const map = beatMap.length ? beatMap : [{ beat: 0, sample: 0, samplesPerBeat: (60 * SAMPLE_RATE_HZ) / 120 }];
   const shiftBeat = computeOriginShiftBeat(activeTracks, map);
   const tempos = normalizeTempos(map, shiftBeat);
@@ -810,7 +811,7 @@ export function exportSvpProject(
   projectName = 'VoxFigura',
 ): string {
   const activeTracks = parts.filter((p) => p.notes.length > 0);
-  if (!activeTracks.length) throw new Error('没有可导出的音符');
+  if (!activeTracks.length) throw new Error(t('studio.midi.errNoExportNotes'));
   const map = beatMap.length ? beatMap : [{ beat: 0, sample: 0, samplesPerBeat: (60 * SAMPLE_RATE_HZ) / 120 }];
   const shiftBeat = computeOriginShiftBeat(activeTracks, map);
   const tempos = normalizeTempos(map, shiftBeat);

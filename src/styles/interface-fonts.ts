@@ -37,10 +37,26 @@ export function normalizeInterfaceFonts(input?: Partial<InterfaceFonts> | null):
   };
 }
 
-export function interfaceFontStack(input?: Partial<InterfaceFonts>): string {
+import { currentLocale, type AppLocale } from '@/i18n';
+
+const JP_SANS_FALLBACK = '"Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP"';
+const JP_SERIF_FALLBACK = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Yu Gothic UI"';
+
+export function interfaceFontStack(input?: Partial<InterfaceFonts>, locale: AppLocale = currentLocale.value): string {
   const fonts = normalizeInterfaceFonts(input);
   const chinese = CHINESE_FONTS.find(item => item.id === fonts.chinese)!.family;
   const latin = LATIN_FONTS.find(item => item.id === fonts.latin)!.family;
+  const isSerifChoice = fonts.chinese === 'noto-serif' || fonts.chinese === 'kaiti' || fonts.chinese === 'fangsong' || fonts.chinese === 'songti';
+
+  if (locale === 'en') {
+    const primaryLatin = fonts.latin === 'system' ? '"VC Inter", "Segoe UI", -apple-system, BlinkMacSystemFont' : latin;
+    return ['"VC Chao Tone"', primaryLatin, chinese, '"PingFang SC", "Microsoft YaHei", sans-serif'].join(', ');
+  }
+  if (locale === 'ja') {
+    const jpStack = isSerifChoice ? JP_SERIF_FALLBACK : JP_SANS_FALLBACK;
+    const primaryLatin = fonts.latin === 'system' ? '"VC Inter"' : latin;
+    return ['"VC Chao Tone"', primaryLatin, jpStack, chinese, 'sans-serif'].join(', ');
+  }
   const fallback = '"PingFang SC", "Microsoft YaHei", sans-serif';
   return ['"VC Chao Tone"', fonts.unified ? chinese : latin + ', ' + chinese, fallback].join(', ');
 }

@@ -39,6 +39,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import type { SelectOption } from '@/components/common/CustomSelect.vue';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { t } from '@/i18n';
 
 const store = useWorkbenchStore();
 
@@ -88,10 +89,14 @@ const speakerPitchRange = computed<SpeakerPitchRange | null>(() => {
 });
 const speakerPitchRangeHint = computed(() => {
   if (speakerPitchMinHz.value === '' && speakerPitchMaxHz.value === '') return '';
-  if (!speakerPitchRange.value) return '参考调域须为正基频 (> 0 Hz) 且跨度不少于 3 半音';
-  return `当前按对数调域 ${speakerPitchRange.value.minHz}–${speakerPitchRange.value.maxHz} Hz 换算五度`;
+  if (!speakerPitchRange.value) return t('research.dialect.ui.rangeInvalid');
+  return t('research.dialect.ui.rangeSummary', {
+    min: speakerPitchRange.value.minHz,
+    max: speakerPitchRange.value.maxHz,
+  });
 });
-const extractedF0Summary = ref('可录制单字音或载入基频；设定说话人参考调域后可换算赵氏五度');
+const extractedF0Summary = ref<string | null>(null);
+const displayExtractedF0Summary = computed(() => extractedF0Summary.value ?? t('research.dialect.ui.f0DefaultSummary'));
 let mediaRec: MediaRecorder | null = null;
 let recordReqToken = 0;
 
@@ -163,8 +168,8 @@ function toneId(tone: DialectTone, index: number): string {
 async function beginAddTone() {
   if (newToneName.value === undefined) {
     let number = editableTones.value.length + 1;
-    while (editableTones.value.some(tone => tone.name === `自订 ${number}`)) number++;
-    newToneName.value = `自订 ${number}`;
+    while (editableTones.value.some(tone => tone.name === t('research.dialect.ui.customToneName', { n: number }))) number++;
+    newToneName.value = t('research.dialect.ui.customToneName', { n: number });
     confirmingToneDeletion.value = false;
   }
   await nextTick();
@@ -176,7 +181,7 @@ function addTone() {
   const name = newToneName.value?.trim();
   if (!name) return;
   if (editableTones.value.some(tone => tone.name.trim() === name)) {
-    store.pushToast('已有同名调类，请换一个名称', 'warning');
+    store.pushToast(t('research.dialect.ui.errDupTone'), 'warning');
     return;
   }
   const usedIds = new Set([
@@ -196,12 +201,12 @@ function commitToneName(): void {
   const trimmed = toneNameDraft.value.trim();
   if (!trimmed) {
     toneNameDraft.value = tone.name;
-    store.pushToast('调类名称不能为空', 'warning');
+    store.pushToast(t('research.dialect.ui.errEmptyTone'), 'warning');
     return;
   }
   if (editableTones.value.some((other, idx) => idx !== selectedToneIdx.value && other.name.trim() === trimmed)) {
     toneNameDraft.value = tone.name;
-    store.pushToast('已有同名调类，请换一个名称', 'warning');
+    store.pushToast(t('research.dialect.ui.errDupTone'), 'warning');
     return;
   }
   tone.name = trimmed;
@@ -217,7 +222,7 @@ function beginDeleteTone() {
   const entry = props.profile.lexicon.find(row => row.tone && (usesTone(row.tone.trim())
     || row.tone.split(/[,，+\s]+/u).some(usesTone)));
   if (entry) {
-    store.pushToast(`词条「${entry.text}」正在使用该调类，请先修改词条中的调类`, 'warning');
+    store.pushToast(t('research.dialect.ui.errToneUsedEntry', { word: entry.text }), 'warning');
     return;
   }
   const rule = [...editableSandhi.value, ...props.profile.sandhi].find(rule => {
@@ -228,7 +233,7 @@ function beginDeleteTone() {
     return trigTones.some(usesTone) || outParts.some(usesTone);
   });
   if (rule) {
-    store.pushToast(`变调规则「${rule.trig} → ${rule.out}」正在使用该调类，请先修改规则`, 'warning');
+    store.pushToast(t('research.dialect.ui.errToneUsedRule', { trig: rule.trig, out: rule.out }), 'warning');
     return;
   }
   confirmingToneDeletion.value = true;
@@ -250,10 +255,10 @@ function saveOverlayToTone() {
   const tone = activeTone.value;
   if (!tone || f0OverlayPoints.value.length < 2) return;
   const points = f0OverlayPoints.value.filter(point => point.u >= 0 && point.u <= 1 && isValidF0Hz(point.hz));
-  if (points.length !== f0OverlayPoints.value.length) { store.pushToast('该曲线包含无效基频（须大于 0 Hz）', 'warning'); return; }
+  if (points.length !== f0OverlayPoints.value.length) { store.pushToast(t('research.dialect.ui.errInvalidCurveF0'), 'warning'); return; }
   tone.f0 = points.map(point => ({ ...point }));
   isPreviewingRecordingF0.value = false;
-  store.pushToast(`已将当前基频曲线关联至调类 ${tone.name}`, 'success');
+  store.pushToast(t('research.dialect.ui.toastBoundCurve', { name: tone.name }), 'success');
 }
 
 function resetToneF0(): void {
@@ -472,7 +477,7 @@ function pitchAt(points: ReadonlyArray<{u:number; hz:number}>, u:number): number
 
 function onToneSvgPointerDown(e: PointerEvent, mode: 'chao' | 'f0'): void {
   if (!props.editable) {
-    store.pushToast('内置方言为只读示例，请先复制词典后编辑调型', 'info');
+    store.pushToast(t('research.dialect.ui.toastReadonlyTone'), 'info');
     return;
   }
   const tone = activeTone.value;
@@ -538,7 +543,7 @@ async function analyzeRecording(blob: Blob, name: string) {
   try {
     await analyzeRecordingTake(blob, name);
   } catch (error) {
-    if (mounted) store.pushToast(`无法读取录音 · ${String(error)}`, 'warning');
+    if (mounted) store.pushToast(t('research.dialect.ui.toastReadRecErr', { err: String(error) }), 'warning');
   } finally {
     analyzingRecording.value = false;
   }
@@ -553,12 +558,12 @@ async function analyzeRecordingTake(blob: Blob, name: string) {
  let clean = false;
  if (recDenoise.value) {
    try { chosen = await denoiseFile(file); clean = true; }
-   catch (error) { if (mounted) store.pushToast(`降噪失败，保留原音 · ${String(error)}`, 'warning'); }
+   catch (error) { if (mounted) store.pushToast(t('research.dialect.ui.toastDenoiseFallback', { err: String(error) }), 'warning'); }
  }
  if (!clean) chosen = await normalizeAudioFile(file, file.name);
  let points: RecordedTake['pts'] = [];
  try { points = await swiftPitchRecording(chosen); }
- catch (error) { if (mounted) store.pushToast(`录音已保留，基频提取失败 · ${String(error)}`, 'warning'); }
+ catch (error) { if (mounted) store.pushToast(t('research.dialect.ui.toastF0Fail', { err: String(error) }), 'warning'); }
  if (!mounted) return;
  recordings.value.push({ original:file, clean, text, url:URL.createObjectURL(chosen), pts:points, pack,
    toneId: [...text].length === 1 ? tone?.id : undefined });
@@ -566,7 +571,7 @@ async function analyzeRecordingTake(blob: Blob, name: string) {
  if ([...text].length === 1 && points.length >= 3) previewExtractedCurve(points, clean);
  else {
    f0OverlayPoints.value = points;
-   extractedF0Summary.value = `${text} · SwiftF0 · ${points.length} 个有声帧`;
+   extractedF0Summary.value = t('research.dialect.ui.f0Extracted', { text, count: points.length });
  }
 }
 async function toggleTakeNoise(r:typeof recordings.value[number]){
@@ -620,18 +625,18 @@ async function toggleSingleWordRecord() {
        stream.getTracks().forEach((t) => t.stop());
        if (mediaRec === recorder) mediaRec = null;
        isRecording.value = false;
-       if (mounted && chunks.length) void analyzeRecording(new Blob(chunks, { type: mime }), '录音');
+       if (mounted && chunks.length) void analyzeRecording(new Blob(chunks, { type: mime }), t('research.dialect.ui.recDefaultLabel'));
      };
      recorder.start();
    } catch (startErr) {
-     stream.getTracks().forEach((t) => t.stop());
+     stream.getTracks().forEach((tr) => tr.stop());
      throw startErr;
    }
    mediaRec = recorder;
    isRecording.value = true;
  } catch (error) {
    if (mounted && token === recordReqToken) {
-     store.pushToast('无法开始录音 · ' + String(error), 'warning');
+     store.pushToast(t('research.dialect.ui.toastMicFail', { err: String(error) }), 'warning');
    }
  } finally {
    if (token === recordReqToken) requestingMic.value = false;
@@ -640,16 +645,16 @@ async function toggleSingleWordRecord() {
 function summarizePackPitchRange(): void {
   const curves: Array<ReadonlyArray<{ hz: number }>> = [
     ...recordings.value.filter((r) => r.pack === dialectKey.value && r.pts.length >= 3).map((r) => r.pts),
-    ...editableTones.value.flatMap((t) => (t.f0 && t.f0.length >= 3 ? [t.f0] : [])),
+    ...editableTones.value.flatMap((tone) => (tone.f0 && tone.f0.length >= 3 ? [tone.f0] : [])),
   ];
   const est = estimateSpeakerPitchRangeFromCurves(curves);
   if (!est) {
-    store.pushToast('当前已采录样本音高跨度不足 3.5 半音，请采集不同音高的字词或手动填写说话人调域', 'warning');
+    store.pushToast(t('research.dialect.ui.toastRangeTooNarrow'), 'warning');
     return;
   }
   speakerPitchMinHz.value = est.minHz;
   speakerPitchMaxHz.value = est.maxHz;
-  store.pushToast(`已汇总说话人参考调域：${est.minHz}–${est.maxHz} Hz`, 'success');
+  store.pushToast(t('research.dialect.ui.toastRangeEstimated', { min: est.minHz, max: est.maxHz }), 'success');
 }
 function previewExtractedCurve(pts: Array<{ u: number; hz: number }>, clean: boolean): void {
   f0OverlayPoints.value = pts.map((p) => ({ ...p }));
@@ -658,48 +663,61 @@ function previewExtractedCurve(pts: Array<{ u: number; hz: number }>, clean: boo
   const hzMax = Math.round(Math.max(...pts.map((p) => p.hz)));
   const checked = activeTone.value?.checked ?? false;
   const fitted = fitChaoFromPitchCurve(pts, speakerPitchRange.value, checked);
+  const cleanLabel = clean ? t('research.dialect.ui.denoisedTag') : t('research.dialect.ui.rawTag');
   if (fitted) {
-    extractedF0Summary.value = `提取 F0 ${hzMin}–${hzMax} Hz (${clean ? '已降噪' : '原始'}) · 调域拟合五度 ${fitted.chao}${checked ? '̚' : ''}（未自动覆盖原调类，可点击「按调域写入调类」）`;
+    extractedF0Summary.value = t('research.dialect.ui.f0FittedSummary', {
+      min: hzMin,
+      max: hzMax,
+      clean: cleanLabel,
+      chao: `${fitted.chao}${checked ? '̚' : ''}`,
+    });
   } else {
-    extractedF0Summary.value = `提取 F0 ${hzMin}–${hzMax} Hz (${clean ? '已降噪' : '原始'}) · 未设说话人参考调域，已保留 Hz 曲线与原调类`;
+    extractedF0Summary.value = t('research.dialect.ui.f0NoRangeSummary', {
+      min: hzMin,
+      max: hzMax,
+      clean: cleanLabel,
+    });
   }
   store.pushToast(extractedF0Summary.value, 'info', 3000);
 }
 function applyFittedChaoToActiveTone(): void {
   if (!props.editable) {
-    store.pushToast('内置方言为只读示例，请先复制词典后写入调类', 'info');
+    store.pushToast(t('research.dialect.ui.toastReadonlyWrite'), 'info');
     return;
   }
   const tone = activeTone.value;
   if (!tone || f0OverlayPoints.value.length < 3) {
-    store.pushToast('请先录制或载入至少 3 帧有声基频的单字样本', 'warning');
+    store.pushToast(t('research.dialect.ui.toastNeed3Frames'), 'warning');
     return;
   }
   const fitted = fitChaoFromPitchCurve(f0OverlayPoints.value, speakerPitchRange.value, tone.checked);
   if (!fitted) {
-    store.pushToast('请先设定或汇总同一说话人的参考调域（正基频且跨度 ≥ 3 半音），再换算五度调值', 'warning');
+    store.pushToast(t('research.dialect.ui.toastNeedRange'), 'warning');
     return;
   }
   const validPts = f0OverlayPoints.value.filter(
     (point) => point.u >= 0 && point.u <= 1 && isValidF0Hz(point.hz),
   );
   if (validPts.length !== f0OverlayPoints.value.length) {
-    store.pushToast('该曲线包含无效基频（须大于 0 Hz）', 'warning');
+    store.pushToast(t('research.dialect.ui.errInvalidCurveF0'), 'warning');
     return;
   }
   tone.f0 = validPts.map((p) => ({ ...p }));
   tone.pts = [...fitted.svgPts];
   tone.chao = fitted.chao;
   isPreviewingRecordingF0.value = false;
-  store.pushToast(`已按说话人调域将 ${tone.name} 更新为 ${tone.chao}${tone.checked ? '̚' : ''}`, 'success');
+  store.pushToast(t('research.dialect.ui.toastToneUpdated', {
+    name: tone.name,
+    chao: `${tone.chao}${tone.checked ? '̚' : ''}`,
+  }), 'success');
 }
 
 // ===== Editable 3-Type Non-Recursive Sandhi Rule Table =====
-const sandhiTypeOptions: ReadonlyArray<SelectOption<'pair' | 'lexical' | 'word_pattern'>> = [
-  { value: 'pair', label: 'pair · 邻接双字变调' },
-  { value: 'lexical', label: 'lexical · 词项特例变调' },
-  { value: 'word_pattern', label: 'word_pattern · 整词广用式' },
-];
+const sandhiTypeOptions = computed<ReadonlyArray<SelectOption<'pair' | 'lexical' | 'word_pattern'>>>(() => [
+  { value: 'pair', label: t('research.dialect.ui.ruleType.pair') },
+  { value: 'lexical', label: t('research.dialect.ui.ruleType.lexical') },
+  { value: 'word_pattern', label: t('research.dialect.ui.ruleType.word_pattern') },
+]);
 
 const sandhiInspections = computed<SandhiRuleInspection[]>(() =>
   editableSandhi.value.map(rule => inspectSandhiRule(rule, editableTones.value)),
@@ -708,9 +726,9 @@ const sandhiInspections = computed<SandhiRuleInspection[]>(() =>
 const sandboxHasRewrite = computed(() => sandboxTrace.value.some(item => Boolean(item.rewritten_by)));
 
 function sandhiPlaceholders(type: DialectSandhiRule['type']): { trig: string; out: string } {
-  if (type === 'lexical') return { trig: '如 袋/盒/妹 或 一/不 + 51', out: '如 35' };
-  if (type === 'word_pattern') return { trig: '如 44 + X + Y（首字调 + 任意调）', out: '如 44 + 33 + 21' };
-  return { trig: '如 53 + 55 或 213 + X', out: '如 55 + 55 或 53 + X' };
+  if (type === 'lexical') return { trig: t('research.dialect.ui.phLexicalTrig', { ex: '袋/盒/妹 · 一/不 + 51' }), out: t('research.dialect.ui.phLexicalOut') };
+  if (type === 'word_pattern') return { trig: t('research.dialect.ui.phWordTrig'), out: t('research.dialect.ui.phWordOut') };
+  return { trig: t('research.dialect.ui.phPairTrig'), out: t('research.dialect.ui.phPairOut') };
 }
 
 function addSandhiRule(type: DialectSandhiRule['type'] = 'pair'): void {
@@ -749,9 +767,9 @@ function testRuleInSandbox(idx: number): void {
 }
 
 function formatRewriteTag(raw: string): string {
-  if (raw.startsWith('lexical:')) return '词项特例';
-  if (raw.startsWith('word_pattern:')) return '整词广用式';
-  if (raw.startsWith('pair:')) return '邻接双字';
+  if (raw.startsWith('lexical:')) return t('research.dialect.ui.tagLexical');
+  if (raw.startsWith('word_pattern:')) return t('research.dialect.ui.tagWordPattern');
+  if (raw.startsWith('pair:')) return t('research.dialect.ui.tagPair');
   return raw;
 }
 
@@ -774,8 +792,8 @@ function runSandhiSimulation(): void {
     const digits = toneDigits(rawToken);
     return categories.find(c => c.label === rawToken || c.id === rawToken || c.levels === rawToken || (digits && c.levels === digits));
   };
-  const missing = tokens.filter(t => !resolveCategory(t));
-  if(missing.length){sandboxNotice.value='当前词典没有调类 '+missing.join('、');sandboxTrace.value=[];return;}
+  const missing = tokens.filter(tok => !resolveCategory(tok));
+  if(missing.length){sandboxNotice.value=t('research.dialect.ui.missingTones', { list: missing.join(', ') });sandboxTrace.value=[];return;}
   const example = [...sandboxWord.value.trim()];
   const catById = new Map(categories.map(c => [c.id, c]));
   const testSylls = tokens.map((token, idx) => ({
@@ -816,16 +834,16 @@ async function auditionActiveTone(): Promise<void> {
 }
 
 function applyToneToSelectedSyllable(): void {
-  const t = activeTone.value;
-  if (!t) return;
+  const tone = activeTone.value;
+  if (!tone) return;
   const syl = selectedMainSyllable.value;
   if (!syl) {
-    store.pushToast('请先在语音合成主轨选中一个音节，再写入调型', 'info');
+    store.pushToast(t('research.dialect.ui.toastNeedMainSyl'), 'info');
     return;
   }
   const pts = f0OverlayPoints.value.length >= 2
     ? f0OverlayPoints.value
-    : [{ u: 0, hz: chaoYToHz(t.pts[0]) }, { u: 0.5, hz: chaoYToHz(t.pts[1]) }, { u: 1, hz: chaoYToHz(t.pts[2]) }];
+    : [{ u: 0, hz: chaoYToHz(tone.pts[0]) }, { u: 0.5, hz: chaoYToHz(tone.pts[1]) }, { u: 1, hz: chaoYToHz(tone.pts[2]) }];
   const span = Math.max(1, syl.end_smp - syl.start_smp);
   const f0Pts = pts.map((p) => ({
     t_smp: syl.start_smp + Math.round(p.u * span),
@@ -833,10 +851,14 @@ function applyToneToSelectedSyllable(): void {
   }));
   store.executeCommand({
     type: 'f0.draw',
-    label: `写入方言调型「${t.name} ${t.chao}${t.checked ? '̚' : ''}」至音节「${syl.text}」`,
+    label: t('research.dialect.ui.cmdWriteTone', {
+      name: tone.name,
+      chao: `${tone.chao}${tone.checked ? '̚' : ''}`,
+      syl: syl.text,
+    }),
     payload: { id: `dialect_${syl.id}`, points: f0Pts },
   });
-  store.pushToast(`已将 ${currentPack.value.name} ${t.name} 连续 F0 写入主时间轴`, 'success');
+  store.pushToast(t('research.dialect.ui.toastWrittenTone', { pack: currentPack.value.name, name: tone.name }), 'success');
 }
 
 watch(dialectKey, (k) => loadDialectPack(k), { immediate: true });
@@ -850,7 +872,7 @@ watch([editableTones, editableSandhi, linkedSet, speakerPitchMinHz, speakerPitch
     const { poseSetId, pitchRangeHz, tones, sandhi } = getDraft();
     const original = readDialectDraft(dialectKey.value);
     localStorage.setItem(dialectDraftKey(dialectKey.value), JSON.stringify({ ...original, poseSetId, pitchRangeHz, tones, sandhi }));
-  } catch { store.pushToast('本地空间不足，请先导出词典', 'warning'); }
+  } catch { store.pushToast(t('research.dialect.ui.toastStorageFull'), 'warning'); }
 }, { deep: true });
 watch(speakerPitchRange, () => {
   if (!activeTone.value?.f0?.length && !isPreviewingRecordingF0.value) {
@@ -885,10 +907,10 @@ watchEffect(() => {
 <template>
   <div class="dia-tools" data-tour="dialect-studio-panel">
     <div class="dia-tool-bar" data-tour="dialect-tool-tabs">
-      <div class="dia-tool-tabs seg" aria-label="方言工具">
-        <button type="button" :class="{ active: toolTab === 'tone' }" @click="toolTab = 'tone'">调型</button>
-        <button type="button" :class="{ active: toolTab === 'record' }" @click="toolTab = 'record'">采录</button>
-        <button type="button" :class="{ active: toolTab === 'guide' }" @click="toolTab = 'guide'">指引</button>
+      <div class="dia-tool-tabs seg" :aria-label="t('research.dialect.ui.tabsAria')">
+        <button type="button" :class="{ active: toolTab === 'tone' }" @click="toolTab = 'tone'">{{ t('research.dialect.ui.tabTone') }}</button>
+        <button type="button" :class="{ active: toolTab === 'record' }" @click="toolTab = 'record'">{{ t('research.dialect.ui.tabRecord') }}</button>
+        <button type="button" :class="{ active: toolTab === 'guide' }" @click="toolTab = 'guide'">{{ t('research.dialect.ui.tabGuide') }}</button>
       </div>
       <button
         v-if="editable"
@@ -898,14 +920,14 @@ watchEffect(() => {
         @click="emit('save', getDraft(), 'all')"
       >
         <IconSvg name="check" :size="11" />
-        <span>{{ hasUnsavedChanges ? '保存修改' : '已保存' }}</span>
+        <span>{{ hasUnsavedChanges ? t('research.dialect.ui.saveChanges') : t('research.dialect.ui.saved') }}</span>
       </button>
     </div>
 
     <div v-if="!editable" class="dia-readonly-banner">
-      <span>内置方言为只读示例，可试听与沙盒试算。</span>
+      <span>{{ t('research.dialect.ui.readonlyBanner') }}</span>
       <button type="button" class="btn xs" @click="emit('copy')">
-        <IconSvg name="copy" :size="11" /> 复制后编辑
+        <IconSvg name="copy" :size="11" /> {{ t('research.dialect.ui.copyToEdit') }}
       </button>
     </div>
 
@@ -915,15 +937,15 @@ watchEffect(() => {
           <div class="dia-head-ctrls">
             <button type="button" class="btn xs" @click="auditionActiveTone">
               <IconSvg name="play" :size="11" />
-              <span>试听</span>
+              <span>{{ t('research.dialect.ui.auditionBtn') }}</span>
             </button>
             <button
               type="button"
               class="btn xs primary"
-              :title="selectedMainSyllable ? `将当前调型写入音节「${selectedMainSyllable.text}」` : '请先在语音合成主轨选中一个音节'"
+              :title="selectedMainSyllable ? t('research.dialect.ui.writeMainTitleOk', { syl: selectedMainSyllable.text }) : t('research.dialect.ui.writeMainTitleNo')"
               @click="applyToneToSelectedSyllable"
             >
-              <span>写入主轨</span>
+              <span>{{ t('research.dialect.ui.writeMainBtn') }}</span>
             </button>
             <button
               v-if="editable && isPreviewingRecordingF0"
@@ -931,7 +953,7 @@ watchEffect(() => {
               class="btn xs"
               @click="saveOverlayToTone"
             >
-              应用到当前调类
+              {{ t('research.dialect.ui.applyToTone') }}
             </button>
           </div>
         </div>
@@ -939,20 +961,20 @@ watchEffect(() => {
         <div class="dia-tone-controls">
           <div class="dia-tone-actions">
             <button v-if="editable" type="button" class="btn xs" @click="beginAddTone">
-              <IconSvg name="plus" :size="11" /> 新增调类
+              <IconSvg name="plus" :size="11" /> {{ t('research.dialect.ui.addTone') }}
             </button>
             <form v-if="editable && newToneName !== undefined" class="dia-tone-create" @submit.prevent="addTone"
               @keydown.esc.stop.prevent="newToneName = undefined">
-              <input ref="newToneInput" v-model="newToneName" class="inp dia-tone-name" aria-label="新调类名称"
-                placeholder="输入调类名称" maxlength="36" required />
-              <button type="submit" class="btn xs primary">确认新增</button>
-              <button type="button" class="btn xs" @click="newToneName = undefined">取消</button>
+              <input ref="newToneInput" v-model="newToneName" class="inp dia-tone-name" :aria-label="t('research.dialect.ui.newToneAria')"
+                :placeholder="t('research.dialect.ui.newTonePh')" maxlength="36" required />
+              <button type="submit" class="btn xs primary">{{ t('research.dialect.ui.confirmAdd') }}</button>
+              <button type="button" class="btn xs" @click="newToneName = undefined">{{ t('common.cancel') }}</button>
             </form>
             <template v-else-if="activeTone">
               <input
                 v-model="toneNameDraft"
                 class="inp dia-tone-name"
-                aria-label="当前调类名称"
+                :aria-label="t('research.dialect.ui.curToneAria')"
                 maxlength="36"
                 :readonly="!editable"
                 @change="commitToneName"
@@ -963,10 +985,10 @@ watchEffect(() => {
                 type="button"
                 class="btn xs dia-tone-delete"
                 :disabled="editableTones.length <= 1"
-                :title="editableTones.length <= 1 ? '词典至少保留一个调类' : '删除当前调类'"
+                :title="editableTones.length <= 1 ? t('research.dialect.ui.delToneKeepOne') : t('research.dialect.ui.delToneTitle')"
                 @click="beginDeleteTone"
               >
-                删除调类
+                {{ t('research.dialect.ui.delToneBtn') }}
               </button>
               <label class="dia-checked-chk">
                 <input
@@ -975,27 +997,27 @@ watchEffect(() => {
                   :disabled="!editable"
                   @change="syncChaoDigitsFromPts(activeTone)"
                 />
-                <span>入声无闻除阻 <span class="ipa">[◌̚]</span></span>
+                <span>{{ t('research.dialect.ui.checkedLabel') }} <span class="ipa">[◌̚]</span></span>
               </label>
             </template>
           </div>
-          <div v-if="editable && confirmingToneDeletion && activeTone" class="dia-tone-actions" role="group" aria-label="确认删除调类">
-            <span>删除「{{ activeTone.name }}」？</span>
-            <button type="button" class="btn xs danger" @click="deleteTone">确认删除</button>
-            <button type="button" class="btn xs" @click="confirmingToneDeletion = false">取消</button>
+          <div v-if="editable && confirmingToneDeletion && activeTone" class="dia-tone-actions" role="group" :aria-label="t('research.dialect.ui.delToneAria')">
+            <span>{{ t('research.dialect.ui.delToneConfirm', { name: activeTone.name }) }}</span>
+            <button type="button" class="btn xs danger" @click="deleteTone">{{ t('research.dict.ui.confirmDelete') }}</button>
+            <button type="button" class="btn xs" @click="confirmingToneDeletion = false">{{ t('common.cancel') }}</button>
           </div>
           <div class="dia-tone-pills">
             <button
-              v-for="(t, idx) in editableTones"
-              :key="`${toneId(t, idx)}:${idx}`"
+              v-for="(toneItem, idx) in editableTones"
+              :key="`${toneId(toneItem, idx)}:${idx}`"
               type="button"
               class="btn xs"
               :class="{ active: selectedToneIdx === idx }"
               :aria-pressed="selectedToneIdx === idx"
               @click="selectedToneIdx = idx"
             >
-              <span>{{ t.name }}</span>
-              <span :class="t.checked ? 'ipa dia-chao-ipa' : 'mono'">{{ t.chao }}{{ t.checked ? '̚' : '' }}</span>
+              <span>{{ toneItem.name }}</span>
+              <span :class="toneItem.checked ? 'ipa dia-chao-ipa' : 'mono'">{{ toneItem.chao }}{{ toneItem.checked ? '̚' : '' }}</span>
             </button>
           </div>
         </div>
@@ -1004,8 +1026,8 @@ watchEffect(() => {
           <div class="chao-board acoustic-plot">
             <header class="graph-legend">
               <i></i>
-              <span>赵氏五度</span>
-              <small>相对调值 · 起 / 中 / 尾</small>
+              <span>{{ t('research.dialect.ui.chaoTitle') }}</span>
+              <small>{{ t('research.dialect.ui.chaoSub') }}</small>
             </header>
             <div class="dia-svg-host">
               <div class="dia-y-scale" aria-hidden="true">
@@ -1015,7 +1037,7 @@ watchEffect(() => {
                   class="dia-y-tick mono"
                   :style="{ top: `${(levelToY(lv) / 130) * 100}%` }"
                 >
-                  {{ lv }} 度
+                  {{ t('research.dialect.ui.chaoLevel', { lv }) }}
                 </span>
               </div>
 
@@ -1069,8 +1091,8 @@ watchEffect(() => {
 
                 <!-- Crisp HTML Checked-Tone Unreleased Stop Badge -->
                 <div v-if="activeTone?.checked" class="dia-checked-overlay">
-                  <strong class="dia-checked-title">入声无闻除阻 <span class="ipa">[p̚ / t̚ / k̚]</span></strong>
-                  <span class="dia-checked-sub">无除阻脉冲 · 截面积归零</span>
+                  <strong class="dia-checked-title">{{ t('research.dialect.ui.checkedLabel') }} <span class="ipa">[p̚ / t̚ / k̚]</span></strong>
+                  <span class="dia-checked-sub">{{ t('research.dialect.ui.checkedSub') }}</span>
                 </div>
 
                 <!-- Perfectly Circular Draggable Chao Control Handles -->
@@ -1082,7 +1104,7 @@ watchEffect(() => {
                     class="chao-handle-node"
                     :disabled="!editable"
                     :style="{ left: `${pt.pctX}%`, top: `${pt.pctY}%` }"
-                    :title="editable ? `拖曳调节五度控制点 ${pt.idx + 1}` : `五度控制点 ${pt.idx + 1}`"
+                    :title="editable ? t('research.dialect.ui.ptEditTitle', { n: pt.idx + 1 }) : t('research.dialect.ui.ptViewTitle', { n: pt.idx + 1 })"
                     @pointerdown="startDragChaoNode(pt.idx, $event)"
                     @keydown.up.prevent="editChao(activeTone!, pt.idx, pt.y - 20)"
                     @keydown.down.prevent="editChao(activeTone!, pt.idx, pt.y + 20)"
@@ -1095,16 +1117,16 @@ watchEffect(() => {
           <figure class="field-pitch acoustic-plot">
             <figcaption class="graph-legend">
               <i></i>
-              <span>合成基频</span>
+              <span>{{ t('research.dialect.ui.synthF0Title') }}</span>
               <small>
                 {{
                   isPreviewingRecordingF0
-                    ? '录音预览 · 未写入调类'
+                    ? t('research.dialect.ui.f0RecPreview')
                     : activeTone?.f0?.length
-                      ? '已细修 Hz 曲线'
+                      ? t('research.dialect.ui.f0FineTuned')
                       : speakerPitchRange
-                        ? `调域换算 · ${speakerPitchRange.minHz}–${speakerPitchRange.maxHz} Hz`
-                        : '五度换算 · 115–300 Hz'
+                        ? t('research.dialect.ui.f0RangeMap', { min: speakerPitchRange.minHz, max: speakerPitchRange.maxHz })
+                        : t('research.dialect.ui.f0DefaultMap')
                 }}
               </small>
               <button
@@ -1113,7 +1135,7 @@ watchEffect(() => {
                 class="btn xs dia-f0-reset"
                 @click="resetToneF0"
               >
-                重置为五度
+                {{ t('research.dialect.ui.resetToChao') }}
               </button>
             </figcaption>
             <div class="pitch-scale"><span>{{ pitchBounds.max }} Hz</span><span>{{ pitchBounds.min }} Hz</span></div>
@@ -1121,7 +1143,7 @@ watchEffect(() => {
               :class="{ readonly: !editable }"
               viewBox="0 0 300 130"
               preserveAspectRatio="none"
-              aria-label="手绘合成基频"
+              :aria-label="t('research.dialect.ui.drawF0Aria')"
               @pointerdown="onToneSvgPointerDown($event, 'f0')"
             >
               <line v-for="y in [16, 64, 112]" :key="y" x1="12" x2="288" :y1="y" :y2="y" stroke="var(--chart-grid)" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" />
@@ -1137,21 +1159,21 @@ watchEffect(() => {
     </div>
 
     <Teleport v-if="allowRules && ruleHost" :to="ruleHost">
-      <section class="dia-sandhi-panel" aria-label="连读变调规则">
+      <section class="dia-sandhi-panel" :aria-label="t('research.dict.ui.tabSandhi')">
         <div v-if="!editable" class="dia-readonly-banner is-sticky">
-          <span>出厂示例为只读，无法直接修改；点「复制后编辑」即可创建可编辑自建方言并自由增改规则。</span>
+          <span>{{ t('research.dialect.ui.sandhiReadonly') }}</span>
           <button type="button" class="btn xs primary" @click="emit('copy')">
-            <IconSvg name="copy" :size="11" /> 复制后编辑
+            <IconSvg name="copy" :size="11" /> {{ t('research.dialect.ui.copyToEdit') }}
           </button>
         </div>
         <div class="dia-head-ctrls dia-rule-toolbar">
           <button type="button" class="btn xs" @click="runSandhiSimulation">
             <IconSvg name="refresh" :size="11" />
-            <span>运行沙盒校验</span>
+            <span>{{ t('research.dialect.ui.runSandbox') }}</span>
           </button>
           <button v-if="editable" type="button" class="btn xs primary" @click="addSandhiRule('pair')">
             <IconSvg name="plus" :size="11" />
-            <span>新增规则</span>
+            <span>{{ t('research.dialect.ui.addRule') }}</span>
           </button>
           <button
             v-if="editable"
@@ -1161,46 +1183,47 @@ watchEffect(() => {
             @click="emit('save', getDraft(), 'sandhi')"
           >
             <IconSvg name="check" :size="11" />
-            <span>{{ hasUnsavedChanges ? '保存规则' : '已保存' }}</span>
+            <span>{{ hasUnsavedChanges ? t('research.dialect.ui.saveRules') : t('research.dialect.ui.saved') }}</span>
           </button>
         </div>
         <details class="dia-syntax-guide">
-          <summary>连读变调写法规范（3 类规则 · 脚本严格按此解析）</summary>
+          <summary>{{ t('research.dialect.ui.syntaxSummary') }}</summary>
           <div class="dia-syntax-body">
             <table class="mini-tbl dia-syntax-tbl">
               <thead>
                 <tr>
-                  <th>优先级与类型</th>
-                  <th>触发写法</th>
-                  <th>输出写法</th>
+                  <th>{{ t('research.dialect.ui.colPrioType') }}</th>
+                  <th>{{ t('research.dialect.ui.colTrigSyntax') }}</th>
+                  <th>{{ t('research.dialect.ui.colOutSyntax') }}</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td><strong>1. 词项特例</strong> <span class="mono muted">lexical</span></td>
-                  <td>单字或多字用 <code>/</code> 分隔，可选 <code>+ 后字调</code>，如 <code>袋/盒/妹</code>、<code>一/不 + 51</code></td>
-                  <td>目标五度数字，如 <code>35</code></td>
+                  <td><strong>{{ t('research.dialect.ui.synLexTitle') }}</strong> <span class="mono muted">lexical</span></td>
+                  <!-- i18n-ignore-next-line: object-language specimen -->
+                  <td>{{ t('research.dialect.ui.synLexTrig', { ex1: '袋/盒/妹', ex2: '一/不 + 51' }) }}</td>
+                  <td>{{ t('research.dialect.ui.synLexOut') }}</td>
                 </tr>
                 <tr>
-                  <td><strong>2. 整词广用式</strong> <span class="mono muted">word_pattern</span></td>
-                  <td>首字调加任意位通配 <code>X/Y/*</code>，如吴语 <code>44 + X + Y</code></td>
-                  <td>等长五度调序，如 <code>44 + 33 + 21</code></td>
+                  <td><strong>{{ t('research.dialect.ui.synWordTitle') }}</strong> <span class="mono muted">word_pattern</span></td>
+                  <td>{{ t('research.dialect.ui.synWordTrig') }}</td>
+                  <td>{{ t('research.dialect.ui.synWordOut') }}</td>
                 </tr>
                 <tr>
-                  <td><strong>3. 邻接双字</strong> <span class="mono muted">pair</span></td>
-                  <td><code>左调 + 右调</code>，可填五度、调名或 <code>X/*</code>，如 <code>53 + 55</code>、<code>213 + X</code></td>
-                  <td><code>左输出 + 右输出</code>（不变填 <code>X</code>），如 <code>55 + 55</code>、<code>53 + X</code></td>
+                  <td><strong>{{ t('research.dialect.ui.synPairTitle') }}</strong> <span class="mono muted">pair</span></td>
+                  <td>{{ t('research.dialect.ui.synPairTrig') }}</td>
+                  <td>{{ t('research.dialect.ui.synPairOut') }}</td>
                 </tr>
               </tbody>
             </table>
             <p class="dia-syntax-note muted">
-              按 <code>lexical → word_pattern → pair</code> 单次扫描，每音节最多改写一次；入声无闻除阻 <span class="ipa">[◌̚]</span> 请在右侧「调型」页勾选，不写在此处。
+              {{ t('research.dialect.ui.syntaxFoot') }}
             </p>
             <div v-if="editable" class="dia-head-ctrls">
-              <span class="muted">快速插入模板：</span>
-              <button type="button" class="btn xs" @click="addSandhiRule('lexical')">+ 词项特例</button>
-              <button type="button" class="btn xs" @click="addSandhiRule('word_pattern')">+ 整词广用式</button>
-              <button type="button" class="btn xs" @click="addSandhiRule('pair')">+ 邻接双字</button>
+              <span class="muted">{{ t('research.dialect.ui.quickTemplates') }}</span>
+              <button type="button" class="btn xs" @click="addSandhiRule('lexical')">+ {{ t('research.dialect.ui.tagLexical') }}</button>
+              <button type="button" class="btn xs" @click="addSandhiRule('word_pattern')">+ {{ t('research.dialect.ui.tagWordPattern') }}</button>
+              <button type="button" class="btn xs" @click="addSandhiRule('pair')">+ {{ t('research.dialect.ui.tagPair') }}</button>
             </div>
           </div>
         </details>
@@ -1215,13 +1238,13 @@ watchEffect(() => {
             }"
           >
             <div class="dia-rule-head">
-              <label><input v-model="rule.en" type="checkbox" :disabled="!editable" @change="runSandhiSimulation" /> 启用</label>
+              <label><input v-model="rule.en" type="checkbox" :disabled="!editable" @change="runSandhiSimulation" /> {{ t('research.dialect.ui.enableRule') }}</label>
               <CustomSelect
                 v-model="rule.type"
                 :options="sandhiTypeOptions"
                 :disabled="!editable"
                 size="xs"
-                aria-label="规则类型"
+                :aria-label="t('research.dialect.ui.ruleTypeAria')"
                 @change="onSandhiTypeChange(rule)"
               />
               <div class="dia-rule-head-acts">
@@ -1229,18 +1252,18 @@ watchEffect(() => {
                   type="button"
                   class="btn xs"
                   :disabled="!sandhiInspections[idx]?.ok || !sandhiInspections[idx]?.sampleTest"
-                  title="将匹配本条规则的示例调序与例词填入下方沙盒并立即试算"
+                  :title="t('research.dialect.ui.testInSandboxTitle')"
                   @click="testRuleInSandbox(idx)"
                 >
-                  代入沙盒
+                  {{ t('research.dialect.ui.testInSandbox') }}
                 </button>
-                <button v-if="editable" type="button" class="btn xs icon-only" aria-label="删除该规则" @click="removeSandhiRule(idx)">
+                <button v-if="editable" type="button" class="btn xs icon-only" :aria-label="t('research.dialect.ui.delRuleAria')" @click="removeSandhiRule(idx)">
                   <IconSvg name="trash" :size="11" />
                 </button>
               </div>
             </div>
             <label class="dia-rule-field">
-              <span>触发</span>
+              <span>{{ t('research.dialect.ui.lblTrigger') }}</span>
               <input
                 v-model="rule.trig"
                 type="text"
@@ -1251,7 +1274,7 @@ watchEffect(() => {
               />
             </label>
             <label class="dia-rule-field">
-              <span>输出</span>
+              <span>{{ t('research.dialect.ui.lblOutput') }}</span>
               <input
                 v-model="rule.out"
                 type="text"
@@ -1262,67 +1285,69 @@ watchEffect(() => {
               />
             </label>
             <label class="dia-rule-field dia-rule-note">
-              <span>备注</span>
-              <input v-model="rule.note" type="text" class="inp dia-cell-inp" placeholder="说明语音学来源或适用范围（仅展示，不参与解析）" :readonly="!editable" />
+              <span>{{ t('research.dict.col.note') }}</span>
+              <input v-model="rule.note" type="text" class="inp dia-cell-inp" :placeholder="t('research.dialect.ui.ruleNotePh')" :readonly="!editable" />
             </label>
             <div class="dia-rule-status" role="status">
               <template v-if="!rule.en">
-                <span class="dia-rule-pill is-muted">已停用</span>
-                <span class="muted">勾选「启用」后参与连读变调计算</span>
+                <span class="dia-rule-pill is-muted">{{ t('research.dialect.ui.pillDisabled') }}</span>
+                <span class="muted">{{ t('research.dialect.ui.disabledHint') }}</span>
               </template>
               <template v-else-if="!sandhiInspections[idx]?.ok">
-                <span class="dia-rule-pill is-error">语法未识别</span>
+                <span class="dia-rule-pill is-error">{{ t('research.dialect.ui.pillSyntaxErr') }}</span>
                 <span class="dia-rule-msg is-error">{{ sandhiInspections[idx]?.error }}</span>
               </template>
               <template v-else-if="sandhiInspections[idx]?.warning">
-                <span class="dia-rule-pill is-warn">注意</span>
+                <span class="dia-rule-pill is-warn">{{ t('research.dialect.ui.pillWarn') }}</span>
                 <span class="dia-rule-msg is-warn">{{ sandhiInspections[idx]?.warning }}</span>
               </template>
               <template v-else>
-                <span class="dia-rule-pill is-ok">脚本可执行</span>
+                <span class="dia-rule-pill is-ok">{{ t('research.dialect.ui.pillOk') }}</span>
                 <span class="dia-rule-msg">{{ sandhiInspections[idx]?.summary }}</span>
               </template>
             </div>
           </article>
-          <p v-if="!editableSandhi.length" class="muted dia-rule-empty">当前词典没有自定义变调规则。</p>
+          <p v-if="!editableSandhi.length" class="muted dia-rule-empty">{{ t('research.dialect.ui.noSandhiRules') }}</p>
           <div class="sandbox-box">
             <div class="sandbox-input">
               <label class="sandbox-field">
-                <span>测试调序</span>
+                <span>{{ t('research.dialect.ui.sandboxSeqLbl') }}</span>
+                <!-- i18n-ignore-next-line: object-language specimen -->
                 <input
                   v-model="sandboxInput"
                   class="inp"
-                  placeholder="如 53 + 55 或 阴平 + 阴上"
+                  :placeholder="t('research.dialect.ui.sandboxSeqPh', { ex: '阴平 + 阴上' })"
                   @keyup.enter="runSandhiSimulation"
                 />
               </label>
               <label class="sandbox-field">
-                <span>例词（可选）</span>
+                <span>{{ t('research.dialect.ui.sandboxWordLbl') }}</span>
+                <!-- i18n-ignore-next-line: object-language specimen -->
                 <input
                   v-model="sandboxWord"
                   class="inp"
-                  placeholder="测 lexical 特例时填写，如 胶袋"
+                  :placeholder="t('research.dialect.ui.sandboxWordPh', { ex: '胶袋' })"
                   @keyup.enter="runSandhiSimulation"
                 />
               </label>
             </div>
             <div class="dia-head-ctrls">
-              <button type="button" class="btn xs primary" @click="runSandhiSimulation">试算</button>
-              <button type="button" class="btn xs" @click="sandboxInput = ''; sandboxWord = ''; sandboxTrace = []; sandboxNotice = ''">清空沙盒</button>
+              <button type="button" class="btn xs primary" @click="runSandhiSimulation">{{ t('research.dialect.ui.sandboxRunBtn') }}</button>
+              <button type="button" class="btn xs" @click="sandboxInput = ''; sandboxWord = ''; sandboxTrace = []; sandboxNotice = ''">{{ t('research.dialect.ui.sandboxClearBtn') }}</button>
               <span v-if="sandboxNotice" class="dia-sandbox-notice">{{ sandboxNotice }}</span>
             </div>
           </div>
           <div v-if="sandboxTrace.length > 0" class="dia-trace-bar">
-            <strong>变调试算</strong>
-            <button type="button" class="btn xs" @click="sandboxTrace = []">清除结果</button>
-            <span v-for="item in sandboxTrace" :key="item.index" class="metric-chip" :title="item.rewritten_by || '未触发改写，保持原调'">
+            <strong>{{ t('research.dialect.ui.sandboxResultHead') }}</strong>
+            <button type="button" class="btn xs" @click="sandboxTrace = []">{{ t('research.dialect.ui.clearTrace') }}</button>
+            <span v-for="item in sandboxTrace" :key="item.index" class="metric-chip" :title="item.rewritten_by || t('research.dialect.ui.noRewriteTitle')">
               <span>{{ item.text }}</span>
               <span :class="item.checked ? 'ipa dia-chao-ipa' : 'mono'">
                 <template v-if="item.rewritten_by">{{ item.original_levels }}→</template>{{ item.levels }}{{ item.checked ? '̚' : '' }}
               </span>
               <span v-if="item.rewritten_by" class="tree-tag">{{ formatRewriteTag(item.rewritten_by) }}</span>
             </span>
-            <span v-if="!sandboxHasRewrite" class="muted">未命中启用规则（保持原调）</span>
+            <span v-if="!sandboxHasRewrite" class="muted">{{ t('research.dialect.ui.noRewriteHint') }}</span>
           </div>
         </div>
       </section>
@@ -1330,21 +1355,21 @@ watchEffect(() => {
 
     <div v-show="toolTab === 'record'" class="p-body dia-left-body">
       <label class="dia-library">
-        <span>音标构型套装</span>
+        <span>{{ t('research.dialect.ui.poseSetLbl') }}</span>
         <CustomSelect
           v-model="linkedSet"
           :disabled="!editable"
-          aria-label="词典关联的音标构型套装"
+          :aria-label="t('research.dialect.ui.poseSetAria')"
           size="sm"
           :options="ipaPoseSets.map(item => ({ value: item.id, label: item.name }))"
         />
       </label>
       <div class="param-sec">
         <div class="param-sec-title">
-          <span>字词采录 · SwiftF0</span>
-          <small v-if="staticWeb">首次提取会下载模型，录音在本机处理</small>
+          <span>{{ t('research.dialect.ui.recTitle') }}</span>
+          <small v-if="staticWeb">{{ t('research.dialect.ui.recWebNote') }}</small>
         </div>
-        <input v-model="recordText" class="inp" placeholder="录音字词，可输入单字、双字或短语" />
+        <input v-model="recordText" class="inp" :placeholder="t('research.dialect.ui.recWordPh')" />
         <div class="dia-rec-acts">
           <button
             type="button"
@@ -1354,10 +1379,10 @@ watchEffect(() => {
             @click="toggleSingleWordRecord"
           >
             <IconSvg name="mic" :size="12" />
-            <span>{{ isRecording ? '停止并提取' : requestingMic ? '取消授权等待' : '录制字词' }}</span>
+            <span>{{ isRecording ? t('research.dialect.ui.recStopExtract') : requestingMic ? t('research.dialect.ui.recCancelWait') : t('research.dialect.ui.recStart') }}</span>
           </button>
           <button type="button" class="btn xs" :class="{ active: recDenoise }" @click="recDenoise = !recDenoise">
-            <span>DPDFNet 降噪 {{ recDenoise ? '开' : '关' }}</span>
+            <span>{{ recDenoise ? t('research.dialect.ui.recDenoiseOn') : t('research.dialect.ui.recDenoiseOff') }}</span>
           </button>
         </div>
         <div class="dia-pitch-range-row">
@@ -1368,8 +1393,8 @@ watchEffect(() => {
             step="5"
             class="inp mono"
             :readonly="!editable"
-            placeholder="调域下限 Hz"
-            aria-label="说话人调域下限 Hz"
+            :placeholder="t('research.dialect.ui.rangeMinPh')"
+            :aria-label="t('research.dialect.ui.rangeMinAria')"
           />
           <input
             v-model.number="speakerPitchMaxHz"
@@ -1378,47 +1403,47 @@ watchEffect(() => {
             step="5"
             class="inp mono"
             :readonly="!editable"
-            placeholder="调域上限 Hz"
-            aria-label="说话人调域上限 Hz"
+            :placeholder="t('research.dialect.ui.rangeMaxPh')"
+            :aria-label="t('research.dialect.ui.rangeMaxAria')"
           />
           <button
             type="button"
             class="btn xs"
             :disabled="!editable"
-            title="根据本包已采录的多条基频自动估算 5%–95% 调域"
+            :title="t('research.dialect.ui.estRangeTitle')"
             @click="summarizePackPitchRange"
           >
-            汇总调域
+            {{ t('research.dialect.ui.estRangeBtn') }}
           </button>
         </div>
         <div v-if="speakerPitchRangeHint" class="dia-f0-note muted">{{ speakerPitchRangeHint }}</div>
         <div class="dia-rec-acts">
           <label class="btn xs">
-            {{ analyzingRecording ? '正在提取基频…' : '载入本地音频' }}
+            {{ analyzingRecording ? t('research.dialect.ui.extractingF0') : t('research.dialect.ui.loadLocalAudio') }}
             <input hidden type="file" :disabled="analyzingRecording || isRecording || requestingMic" accept="audio/*" @change="e => { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f) analyzeRecording(f, f.name); i.value = ''; }" />
           </label>
           <button
             type="button"
             class="btn xs"
             :disabled="!editable || !speakerPitchRange || f0OverlayPoints.length < 3"
-            title="使用当前说话人参考调域对数换算五度并写入选中调类"
+            :title="t('research.dialect.ui.writeByRangeTitle')"
             @click="applyFittedChaoToActiveTone"
           >
-            按调域写入调类
+            {{ t('research.dialect.ui.writeByRangeBtn') }}
           </button>
         </div>
         <div v-for="r in localRecordings" :key="r.url" class="dia-take-item">
           <div class="dia-take-head">
-            <button type="button" class="btn xs" @click="showRecording(r)">{{ r.text }} · 查看基频</button>
-            <button type="button" class="btn xs" @click="toggleTakeNoise(r)">{{ r.clean ? '恢复原音' : 'DPDFNet 降噪' }}</button>
-            <button type="button" class="btn xs icon-only" aria-label="移除该录音" title="移除该录音" @click="removeRecording(r)">
+            <button type="button" class="btn xs" @click="showRecording(r)">{{ t('research.dialect.ui.viewTakeF0', { text: r.text }) }}</button>
+            <button type="button" class="btn xs" @click="toggleTakeNoise(r)">{{ r.clean ? t('research.dialect.ui.restoreOriginal') : t('research.dialect.ui.takeDenoise') }}</button>
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.dialect.ui.removeTakeAria')" :title="t('research.dialect.ui.removeTakeAria')" @click="removeRecording(r)">
               <IconSvg name="trash" :size="11" />
             </button>
           </div>
           <audio controls preload="none" :src="r.url" class="dia-take-audio" />
         </div>
         <div class="dia-f0-note muted">
-          <template v-for="(seg, sIdx) in splitIpaText(extractedF0Summary)" :key="sIdx">
+          <template v-for="(seg, sIdx) in splitIpaText(displayExtractedF0Summary)" :key="sIdx">
             <span v-if="seg.isIpa" class="ipa">{{ seg.text }}</span>
             <template v-else>{{ seg.text }}</template>
           </template>
@@ -1429,35 +1454,35 @@ watchEffect(() => {
     <div v-show="toolTab === 'guide'" class="dia-guide">
       <div class="p-body dia-guide-body">
         <div class="editorial-card">
-          <strong>双画布联动调型</strong>
-          <p>上方「赵氏五度」画布可直接拖曳起、中、尾三个圆点或一笔勾画，自动同步五度调值（如 55 / 35 / 214 / 51）并换算下方基频曲线。</p>
-          <p>下方「合成基频」画布以 Hz 显示试听和写入主轨所用的基频，可直接拖画细修，也可随时重置为五度换算曲线。</p>
+          <strong>{{ t('research.dialect.ui.guide1Title') }}</strong>
+          <p>{{ t('research.dialect.ui.guide1P1') }}</p>
+          <p>{{ t('research.dialect.ui.guide1P2') }}</p>
         </div>
 
         <div class="editorial-card">
-          <strong>粤语与入声无闻除阻 <span class="ipa">[◌̚]</span></strong>
-          <p>勾选「入声无闻除阻 <span class="ipa">[◌̚]</span>」后，音节时长自动缩短，声道末端在闭塞点处截面积归零并关闭除阻脉冲（对应 <span class="ipa">[p̚ / t̚ / k̚]</span>）。</p>
+          <strong>{{ t('research.dialect.ui.guide2Title') }} <span class="ipa">[◌̚]</span></strong>
+          <p>{{ t('research.dialect.ui.guide2Body') }}</p>
         </div>
 
         <div v-if="allowRules" class="editorial-card">
-          <strong>变调规则的写法、优先级与实时校验</strong>
-          <p>内核按 <code>lexical</code>（词项特例，单字用 <code>/</code> 分隔，可选 <code>+ 后字调</code>）→ <code>word_pattern</code>（整词广用式，<code>首字调 + X + Y</code>）→ <code>pair</code>（邻接双字，<code>左调 + 右调</code>）顺序单次扫描，每个音节最多改写一次。</p>
-          <p>第 3 栏「连读变调规则」内置写法规范表与一键模板，每条规则都会实时回显「脚本可执行」语义或报错原因，点「代入沙盒」可一键验证命中结果。</p>
+          <strong>{{ t('research.dialect.ui.guide3Title') }}</strong>
+          <p>{{ t('research.dialect.ui.guide3P1') }}</p>
+          <p>{{ t('research.dialect.ui.guide3P2') }}</p>
         </div>
 
         <div class="editorial-card">
-          <strong>采录单字、双字和多字调</strong>
-          <p>输入要采录的字词，录制或载入音频。SwiftF0 提取实际有声帧。单字可以按说话人调域拟合五度，多字保留整词曲线和原音。</p>
+          <strong>{{ t('research.dialect.ui.guide4Title') }}</strong>
+          <p>{{ t('research.dialect.ui.guide4Body') }}</p>
         </div>
 
         <div class="editorial-card">
-          <strong>方言与神经韵律的分工</strong>
-          <p>粤语、内置/音典固定方言与自建方言不在 <code>Text2Prosody-Lite</code> 训练集内，编译时不会套用普通话或英语神经语调，严格按五度调型、自定基频曲线、连读变调和入声无闻除阻规则合成。</p>
+          <strong>{{ t('research.dialect.ui.guide5Title') }}</strong>
+          <p>{{ t('research.dialect.ui.guide5Body') }}</p>
         </div>
 
         <div class="editorial-card">
-          <strong>【…】快捷调用与《汉字音典》配合</strong>
-          <p>自建方言保存后可在上方「输入栏调用方式」绑定专属【方言名】标签，在语音合成或编曲页一键调用；若已从左栏本地挂载的《汉字音典》固定个人学习单字表，也可以点「复制词典」后在这里补充五度调型、连读变调与采录调域。</p>
+          <strong>{{ t('research.dialect.ui.guide6Title') }}</strong>
+          <p>{{ t('research.dialect.ui.guide6Body') }}</p>
         </div>
       </div>
     </div>

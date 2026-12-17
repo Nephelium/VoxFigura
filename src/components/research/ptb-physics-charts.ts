@@ -15,6 +15,7 @@
 
 import type { TractParamName } from '@vocalcut/core';
 import type { TractMetrics } from '@/stores/workbench';
+import { currentLocale, t } from '@/i18n';
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import {
   VOWEL_GAUSSIAN_STOPS,
@@ -581,7 +582,7 @@ export function drawPtbAreaChart(
 
   if (!fallbackMetrics) {
     ctx.clearRect(0, 0, w, h);
-    drawUnavailable(ctx, w, h, '暂无声道面积数据', theme, fontScale);
+    drawUnavailable(ctx, w, h, t('research.chart.noArea'), theme, fontScale);
     return null;
   }
   // Precomputed reference track retains the native tube areas.
@@ -652,7 +653,7 @@ export function drawPtbSpectrumChart(
   const theme = readChartTheme();
   if (!points.length) {
     ctx.clearRect(0, 0, w, h);
-    drawUnavailable(ctx, w, h, '暂无传递函数数据', theme, fontScale);
+    drawUnavailable(ctx, w, h, t('research.chart.noTransfer'), theme, fontScale);
     return { prefix, peaks: [], zeros: [] };
   }
   const db = points.map(p => p.db);
@@ -854,7 +855,7 @@ export function paintPtbSectionChart(
 
   let open = false;
   if (!sec || !Array.isArray(sec.upper) || !Array.isArray(sec.lower) || sec.upper.length < 2 || sec.lower.length < 2 || scale <= 0) {
-    drawUnavailable(ctx, w, h, '暂无该截面', theme, fontScale);
+    drawUnavailable(ctx, w, h, t('research.chart.noSection'), theme, fontScale);
     return { open: false, areaCm2: 0, midlineClosed: false, available: false };
   }
   let areaCm2 = 0;
@@ -903,7 +904,7 @@ export function paintPtbSectionChart(
     ctx.font = `600 ${9 * fontScale}px "Segoe UI", "PingFang SC", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('气道闭塞 0 cm²', centerX, Math.min(centerY, h - 22));
+    ctx.fillText(t('research.chart.occluded'), centerX, Math.min(centerY, h - 22));
   }
 
   // Bottom-left 1 cm physical calibration bar (exact PTB style, clears right-side readout)
@@ -1219,6 +1220,7 @@ export function drawPtbVowelSpace(
     theme.vowelRoundedRgb,
     theme.vowelRoundedText,
     opts.references.length,
+    currentLocale.value,
   ].join('|');
 
   let cached = vowelBackdropCache.get(canvas);
@@ -1262,7 +1264,7 @@ export function drawPtbVowelSpace(
     targetCtx.fillText('F1 (Hz)', 3, 2);
     targetCtx.textAlign = 'center';
     targetCtx.textBaseline = 'bottom';
-    targetCtx.fillText('F2 (Hz · 前 ← → 后)', pad.l + plotW * 0.5, h - 1);
+    targetCtx.fillText(t('research.chart.f2Axis'), pad.l + plotW * 0.5, h - 1);
 
     // Adaptive Frequency Gridlines & Ticks
     targetCtx.strokeStyle = theme.grid;
@@ -1505,7 +1507,7 @@ export function drawPtbVowelSpace(
   ctx.restore();
 
   if (!opts.references.length && !current && !activeHistory.some(inView)) {
-    drawUnavailable(ctx, w, h, '暂无实测或模型数据', theme, fontScale);
+    drawUnavailable(ctx, w, h, t('research.chart.noVowelData'), theme, fontScale);
   }
   return { axes, scale, pad, w, h, plotW, plotH, currentInView: current !== null, marks };
 }

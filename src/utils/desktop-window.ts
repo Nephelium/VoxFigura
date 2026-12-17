@@ -130,6 +130,18 @@ export async function setDesktopWindowIcon(iconUrl: string): Promise<boolean> {
   }
 }
 
+export async function setDesktopWindowTitle(title: string): Promise<boolean> {
+  const invoke = getTauriInvoke();
+  const trimmed = title.trim();
+  if (!invoke || !trimmed) return false;
+  try {
+    await invoke('plugin:window|set_title', { title: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Open an http(s) URL in the user's default system browser when inside the Tauri
  * desktop shell (where WebView2 silently drops `window.open(..., '_blank')`),

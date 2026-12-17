@@ -20,9 +20,12 @@
   "allowedRootFiles": [
     ".env.example",
     ".gitignore",
+    "CONTRIBUTING.md",
     "DISCLOSURE.md",
     "LICENSE",
     "README.md",
+    "README.zh-CN.md",
+    "README.ja.md",
     "THIRD_PARTY.md",
     "index.html",
     "package-lock.json",
@@ -42,6 +45,7 @@
     "docs/STYLE_EXTENSION_GUIDE.md",
     "docs/WORKSPACE_WALLPAPERS.md",
     "docs/browser-desktop-parity.md",
+    "docs/i18n-glossary.md",
     "docs/voqs-reference-library.md",
     "docs/specs/01-design-spec.md",
     "docs/specs/02-ui-spec.md",
@@ -63,7 +67,8 @@
     "index.html",
     "packages/vocal-tract-view/demo.html",
     "src-tauri/dist/index.html",
-    "website/index.html"
+    "website/index.html",
+    "website/credits/index.html"
   ],
   "blockedExtensions": [
     ".pdf",

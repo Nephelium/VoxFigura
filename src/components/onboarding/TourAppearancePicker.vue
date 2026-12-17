@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
 import { activeWorkspaceBackground } from '@/data/workspace-images';
+import { useI18n } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { BUILTIN_BACKDROPS, BUILTIN_SKINS, palettes } from '@/styles/skin-registry';
 import { originalSurfacePaletteId, paletteDefinition, paletteShortName } from '@/styles/themes';
 
 const store = useWorkbenchStore();
+const { t, locale, ensureNamespace } = useI18n();
+
+onMounted(() => {
+  void ensureNamespace('prose', locale.value);
+});
+
+watch(locale, (loc) => {
+  void ensureNamespace('prose', loc);
+});
 
 const FEATURED_PALETTE_IDS = [
   'codex',
@@ -44,39 +54,39 @@ function selectSurfaceStyle(skinId: string): void {
   <div class="tour-style-picker">
     <div class="tsp-mode-bar">
       <div class="tsp-mode-label">
-        <strong>明暗外观</strong>
-        <span class="muted">首次默认浅色页面，可随时切换</span>
+        <strong>{{ t('tour.picker.colorMode') }}</strong>
+        <span class="muted">{{ t('tour.picker.colorModeHint') }}</span>
       </div>
-      <div class="seg tsp-mode-seg" role="group" aria-label="明暗模式">
+      <div class="seg tsp-mode-seg" role="group" :aria-label="t('tour.picker.colorModeAria')">
         <button
           type="button"
           :class="{ active: store.themeMode.value === 'light' }"
           @click="store.setThemeMode('light', $event)"
         >
-          日间浅色
+          {{ t('tour.picker.light') }}
         </button>
         <button
           type="button"
           :class="{ active: store.themeMode.value === 'dark' }"
           @click="store.setThemeMode('dark', $event)"
         >
-          夜间深色
+          {{ t('tour.picker.dark') }}
         </button>
         <button
           type="button"
           :class="{ active: store.themeMode.value === 'system' }"
           @click="store.setThemeMode('system', $event)"
         >
-          跟随系统
+          {{ t('tour.picker.system') }}
         </button>
       </div>
     </div>
 
     <div class="tsp-sec-head">
-      <strong>表面风格</strong>
+      <strong>{{ t('tour.picker.surface') }}</strong>
       <span class="muted">{{ activeSkinDesc }}</span>
     </div>
-    <div class="tsp-skin-grid" role="group" aria-label="表面风格">
+    <div class="tsp-skin-grid" role="group" :aria-label="t('tour.picker.surface')">
       <button
         v-for="skin in BUILTIN_SKINS"
         :key="skin.id"
@@ -99,17 +109,17 @@ function selectSurfaceStyle(skinId: string): void {
     </div>
 
     <div class="tsp-sec-head">
-      <strong>主题色板</strong>
+      <strong>{{ t('tour.picker.palette') }}</strong>
       <span class="mono muted">{{ paletteShortName(store.paletteId.value) }}</span>
     </div>
-    <div class="tsp-palette-row" role="group" aria-label="主题色板">
+    <div class="tsp-palette-row" role="group" :aria-label="t('tour.picker.palette')">
       <button
         v-if="activeOriginalPalette"
         type="button"
         class="tsp-pal-dot"
         :class="{ active: store.paletteId.value === activeOriginalPalette.id }"
-        :title="`当前风格原色 · ${paletteShortName(activeOriginalPalette.id)}`"
-        :aria-label="`当前风格原色 ${paletteShortName(activeOriginalPalette.id)}`"
+        :title="t('tour.picker.originalPaletteTitle', { name: paletteShortName(activeOriginalPalette.id) })"
+        :aria-label="t('tour.picker.originalPaletteAria', { name: paletteShortName(activeOriginalPalette.id) })"
         @click="store.setPalette(activeOriginalPalette.id)"
       >
         <span
@@ -139,8 +149,8 @@ function selectSurfaceStyle(skinId: string): void {
           }"
         />
       </button>
-      <label class="tsp-custom-color" title="自定义强调色">
-        <span>自选</span>
+      <label class="tsp-custom-color" :title="t('tour.picker.customAccentTitle')">
+        <span>{{ t('tour.picker.customAccentShort') }}</span>
         <input
           type="color"
           :value="store.accentPickerColor.value"
@@ -150,10 +160,10 @@ function selectSurfaceStyle(skinId: string): void {
     </div>
 
     <div class="tsp-sec-head">
-      <strong>工作区背景</strong>
-      <span class="muted">随时可在右上角外观面板微调</span>
+      <strong>{{ t('tour.picker.backdrop') }}</strong>
+      <span class="muted">{{ t('tour.picker.backdropHint') }}</span>
     </div>
-    <div class="tsp-backdrop-row" role="group" aria-label="工作区背景">
+    <div class="tsp-backdrop-row" role="group" :aria-label="t('tour.picker.backdrop')">
       <button
         v-for="b in BUILTIN_BACKDROPS"
         :key="b.id"

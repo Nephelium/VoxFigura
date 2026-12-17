@@ -6,6 +6,7 @@ import { defaultM27Adapter, type M27TrajectoryAnim } from '@vocalcut/model-adapt
 import { VTL_PARAM_META, VTL_PARAM_ORDER } from '@/stores/workbench';
 import { M27RealtimeGain } from './m27-realtime-gain';
 import type { BrowserM27Realtime } from './browser-m27-realtime';
+import { t } from '@/i18n';
 
 export const REALTIME_DELAY_TARGETS_MS = [700, 800, 900, 1000, 1500, 2000] as const;
 export type RealtimeDelayTargetMs = typeof REALTIME_DELAY_TARGETS_MS[number];
@@ -448,7 +449,7 @@ export async function prepareRealtimeSpeakerReference(
   }
   const res = await defaultM27Adapter.prepareRealtimeSpeaker(wavBase64, { signal });
   if (!res.ok) {
-    throw new Error(res.error.hint || '参考音色提取失败');
+    throw new Error(res.error.hint || t('research.recon.rt.errTimbre'));
   }
   return {
     speakerKey: res.value.speaker_key,
@@ -493,7 +494,7 @@ export async function warmUpRealtimeModels(options: RealtimeOptions, signal: Abo
     { signal },
   );
   if (!res.ok) {
-    throw new Error(res.error.hint || '实时模型准备失败');
+    throw new Error(res.error.hint || t('research.recon.rt.errPrep'));
   }
 }
 
@@ -650,7 +651,7 @@ export class M27RealtimeController {
   async start(): Promise<void> {
     if (this.active) return;
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error('当前浏览器不支持麦克风实时采集');
+      throw new Error(t('research.recon.rt.errNoMic'));
     }
     const mySeq = ++this.startSeq;
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -874,7 +875,7 @@ export class M27RealtimeController {
         if (this.consecutiveErrors >= 3) {
           this.stopScheduledAudio();
         }
-        this.onError(stepRes.error.hint || '实时声道推理请求失败');
+        this.onError(stepRes.error.hint || t('research.recon.rt.errStep'));
         return;
       }
       this.consecutiveErrors = 0;
@@ -947,7 +948,7 @@ export class M27RealtimeController {
         if (this.consecutiveErrors >= 3) {
           this.stopScheduledAudio();
         }
-        this.onError(err instanceof Error ? err.message : '实时连接中断');
+        this.onError(err instanceof Error ? err.message : t('research.recon.rt.errDisconnect'));
       }
     } finally {
       if (!signal?.aborted) this.inFlight = false;

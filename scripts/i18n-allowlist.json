@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "ratchet": {
+    "maxVueTemplateViolations": 0,
+    "maxWebsiteHtmlViolations": 0,
+    "requireWebsiteLocales": true,
+    "requireTrilingualReadmes": true,
+    "note": "Locked permanently at zero regressions after full trilingual rollout."
+  },
+  "enHanAllowedKeys": [
+    "lang.zh-CN",
+    "lang.ja",
+    "nav.lisao",
+    "hero.act2.mandarinBtn",
+    "hero.act2.pairTitle",
+    "hero.act3.moonLabel",
+    "credits.hanziDict",
+    "footer.qq"
+  ],
+  "enHanAllowedKeyPrefixes": [
+    "example.",
+    "specimen.",
+    "dialect.",
+    "historical.",
+    "lisao.",
+    "explore.sample.",
+    "arranger.example."
+  ],
+  "jaSimplifiedAllowedKeys": [
+    "lang.zh-CN"
+  ],
+  "jaSimplifiedAllowedKeyPrefixes": [
+    "example.",
+    "specimen.",
+    "dialect.",
+    "historical.",
+    "lisao.",
+    "explore.sample.",
+    "arranger.example."
+  ],
+  "ignoredTemplatePaths": [],
+  "allowedLiteralSnippets": [
+    "简体中文",
+    "日本語",
+    "琵琶行",
+    "长恨歌",
+    "离骚",
+    "春江花月夜",
+    "汉字音典",
+    "切韵",
+    "广韵"
+  ]
+}

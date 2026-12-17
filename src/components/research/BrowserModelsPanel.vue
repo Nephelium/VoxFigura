@@ -11,6 +11,7 @@ import {
   removeCustomBrowserModel,
 } from '@/data/browser-models';
 import { LOCAL_MODEL_SPECS, LOCAL_MODEL_TOTALS } from '@/data/model-training-report';
+import { t } from '@/i18n';
 
 interface BrowserModelCardState {
   catalogId: string;
@@ -82,8 +83,8 @@ async function onDownloadCard(card: BrowserModelCardState): Promise<void> {
     const entry = await browserModelCacheEntry(card.catalogId).catch(() => undefined);
     card.cached = Boolean(entry?.present);
     message.value = card.cached
-      ? `${card.displayName} 已校验并缓存在浏览器`
-      : `${card.displayName} 已校验就绪`;
+      ? t('research.bm.verifiedCached', { name: card.displayName })
+      : t('research.bm.verifiedReady', { name: card.displayName });
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -98,7 +99,7 @@ async function onClearCardCache(card: BrowserModelCardState): Promise<void> {
   try {
     await clearCachedBrowserModel(card.catalogId);
     card.cached = false;
-    message.value = `已清理 ${card.displayName} 浏览器缓存（下次使用时按需重新拉取）`;
+    message.value = t('research.bm.evicted', { name: card.displayName });
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -129,7 +130,7 @@ async function onSingleOnnxPicked(event: Event): Promise<void> {
     card.customFilename = info.filename;
     card.customBytes = info.bytes;
     card.sizeMb = info.bytes / 1048576;
-    message.value = `已将本地权重「${info.filename}」热插拔挂载到 ${card.displayName}`;
+    message.value = t('research.bm.mountedCustom', { file: info.filename, name: card.displayName });
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -144,7 +145,7 @@ async function onRestoreBuiltin(card: BrowserModelCardState): Promise<void> {
   try {
     await removeCustomBrowserModel(card.catalogId);
     await refreshCards();
-    message.value = `已恢复 ${card.displayName} 为内置 M33 权重`;
+    message.value = t('research.bm.restoredBuiltin', { name: card.displayName });
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -155,7 +156,7 @@ async function onRestoreBuiltin(card: BrowserModelCardState): Promise<void> {
 async function onDownloadAll(): Promise<void> {
   if (batchBusy.value) return;
   batchBusy.value = true;
-  message.value = '正在逐项下载并校验全部浏览器模型…';
+  message.value = t('research.bm.cachingAll');
   try {
     for (const card of cards.value) {
       if (card.cached || card.customFilename) continue;
@@ -168,7 +169,7 @@ async function onDownloadAll(): Promise<void> {
         card.busy = false;
       }
     }
-    message.value = `已完成全部模型缓存核验（${cachedCount.value}/${cards.value.length}）`;
+    message.value = t('research.bm.verifiedAll', { ready: cachedCount.value, total: cards.value.length });
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -185,7 +186,7 @@ async function onClearAllCache(): Promise<void> {
       await clearCachedBrowserModel(card.catalogId);
       card.cached = false;
     }
-    message.value = '已清空全部内置模型浏览器缓存（外置换模文件已保留）';
+    message.value = t('research.bm.clearedAll');
   } catch (error) {
     message.value = error instanceof Error ? error.message : String(error);
   } finally {
@@ -201,21 +202,25 @@ onMounted(() => {
 <template>
   <div class="panel">
     <div class="p-head bm-matrix-head">
-      <span>浏览器轻量化模型矩阵（{{ LOCAL_MODEL_TOTALS.count }} 项纯 ONNX 模型）</span>
+      <span>{{ t('research.bm.title', { count: LOCAL_MODEL_TOTALS.count }) }}</span>
       <div class="bm-matrix-toolbar">
         <span class="mono muted bm-status-readout">
-          ONNX Runtime Web · 已就绪 {{ cachedCount }}/{{ cards.length || LOCAL_MODEL_TOTALS.count }}{{ customCount ? `（${customCount} 项外置）` : '' }}
+          {{ t('research.bm.summaryReady', {
+            ready: cachedCount,
+            total: cards.length || LOCAL_MODEL_TOTALS.count,
+            custom: customCount ? t('research.bm.summaryCustom', { count: customCount }) : '',
+          }) }}
         </span>
         <button type="button" class="btn xs" :disabled="batchBusy" @click="onDownloadAll">
           <IconSvg name="download" :size="11" />
-          <span>全部缓存</span>
+          <span>{{ t('research.bm.btnCacheAll') }}</span>
         </button>
         <button type="button" class="btn xs" :disabled="batchBusy || cachedCount === 0" @click="onClearAllCache">
-          <span>清空缓存</span>
+          <span>{{ t('research.bm.btnClearAll') }}</span>
         </button>
         <button type="button" class="btn xs" :disabled="batchBusy" @click="refreshCards">
           <IconSvg name="refresh" :size="11" />
-          <span>核验状态</span>
+          <span>{{ t('research.bm.btnVerify') }}</span>
         </button>
       </div>
     </div>
@@ -246,7 +251,7 @@ onMounted(() => {
           <div class="bm-spec-head">
             <div class="bm-spec-title-wrap">
               <strong class="mono bm-spec-name">{{ card.displayName }}</strong>
-              <span v-if="card.customFilename" class="bm-ext-tag mono" :title="card.customFilename">外置</span>
+              <span v-if="card.customFilename" class="bm-ext-tag mono" :title="card.customFilename">{{ t('research.bm.tagExternal') }}</span>
             </div>
             <span
               class="bm-status-pill mono"
@@ -260,12 +265,12 @@ onMounted(() => {
             >
               {{
                 card.busy
-                  ? '处理中…'
+                  ? t('research.bm.stBusy')
                   : card.customFilename
-                    ? '已换模'
+                    ? t('research.bm.stSwapped')
                     : card.cached
-                      ? '已缓存'
-                      : '按需下载'
+                      ? t('research.bm.stCached')
+                      : t('research.bm.stOnDemand')
               }}
             </span>
           </div>
@@ -281,7 +286,7 @@ onMounted(() => {
           <div class="muted bm-spec-role">{{ card.role }}</div>
 
           <div v-if="card.customFilename" class="mono bm-ext-file" :title="card.customFilename">
-            外部权重：{{ card.customFilename }}
+            {{ t('research.bm.externalWeights', { file: card.customFilename }) }}
           </div>
 
           <div class="bm-card-actions">
@@ -292,7 +297,7 @@ onMounted(() => {
               :disabled="card.busy || batchBusy"
               @click="onDownloadCard(card)"
             >
-              <span>{{ card.busy ? '下载中…' : '提前下载' }}</span>
+              <span>{{ card.busy ? t('research.bm.btnDownloading') : t('research.bm.btnPrefetch') }}</span>
             </button>
             <button
               v-else
@@ -301,17 +306,17 @@ onMounted(() => {
               :disabled="card.busy || batchBusy"
               @click="onClearCardCache(card)"
             >
-              <span>清缓存</span>
+              <span>{{ t('research.bm.btnEvict') }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               :disabled="card.busy || batchBusy"
-              title="从本地选择兼容契约的 .onnx 文件进行浏览器热插拔换模"
+              :title="t('research.bm.swapTitle')"
               @click="triggerSingleHotplug(card.catalogId)"
             >
               <IconSvg name="file" :size="11" />
-              <span>换模</span>
+              <span>{{ t('research.bm.btnSwap') }}</span>
             </button>
             <button
               v-if="card.customFilename"
@@ -320,7 +325,7 @@ onMounted(() => {
               :disabled="card.busy || batchBusy"
               @click="onRestoreBuiltin(card)"
             >
-              <span>恢复内置</span>
+              <span>{{ t('research.bm.btnRestoreBuiltin') }}</span>
             </button>
           </div>
         </div>
@@ -329,11 +334,11 @@ onMounted(() => {
       <div class="bm-total-bar">
         <div class="bm-total-meta">
           <IconSvg name="cpu" :size="15" />
-          <strong>浏览器 ONNX 模型包汇总（默认启用 {{ LOCAL_MODEL_TOTALS.count }} 个模型）</strong>
-          <span class="muted">VoxFigura Core 2.2 · M33 全套 9 项纯 ONNX Runtime 浏览器离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行依赖</span>
+          <strong>{{ t('research.bm.footerTitle', { count: LOCAL_MODEL_TOTALS.count }) }}</strong>
+          <span class="muted">{{ t('research.bm.footerDesc') }}</span>
         </div>
         <span class="mono bm-total-readout">
-          {{ LOCAL_MODEL_TOTALS.totalParamsText }} 参数 · {{ LOCAL_MODEL_TOTALS.totalSizeText }}
+          {{ t('research.bm.footerTotals', { params: LOCAL_MODEL_TOTALS.totalParamsText, size: LOCAL_MODEL_TOTALS.totalSizeText }) }}
         </span>
       </div>
     </div>

@@ -45,6 +45,7 @@ import {
   type StageCinemaDemoPayload,
 } from '@/data/guide-demo-runner';
 import type { GuideDemoSpec } from '@/data/guide-types';
+import { ensureNamespace, useI18n } from '@/i18n';
 
 type MixerRegimeView = MixerPhonationDemoPayload['regimes'][number] & {
   dpPct?: number;
@@ -73,12 +74,15 @@ const props = defineProps<{
   spec: GuideDemoSpec;
 }>();
 
+const { t, locale } = useI18n();
+const proseRevision = ref(0);
 const cached = ref<CachedGuideDemo<AnyGuideDemoPayload> | null>(null);
 const fromCacheBadge = ref(false);
 const running = ref(false);
 const errorMsg = ref<string | null>(null);
 const runNonce = ref(0);
 const rerunToast = ref<string | null>(null);
+const chartRev = computed(() => `${runNonce.value}:${locale.value}:${proseRevision.value}`);
 let lastLocalSavedAt = 0;
 let skipAutoRunOnce = false;
 let rerunToastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -116,50 +120,50 @@ let stageLastTs = 0;
 let stageAudio: HTMLAudioElement | null = null;
 let stageAudioUrl: string | null = null;
 
-const STAGE_LOOK_CHIPS: ReadonlyArray<[StageLookId, string]> = [
-  ['figura', '声形海报'],
-  ['default', '青灰'],
-  ['midnight', '午夜'],
-  ['aurora', '极光'],
-  ['ember', '余烬'],
-  ['graphite', '石墨'],
-  ['lime', '荧绿'],
-  ['paper', '暖纸'],
-  ['porcelain', '瓷白'],
-  ['sand', '暖沙'],
-];
-const STAGE_CAMERA_CHIPS: ReadonlyArray<[CameraPresetId, string]> = [
-  ['none', '静态'],
-  ['slow-push-in', '慢推'],
-  ['pull-back', '拉远'],
-  ['dutch-roll-level', '斜角滚正'],
-  ['crash-zoom', '急推回弹'],
-  ['jump-cut-punch', '三级跳切'],
-];
-const STAGE_TRANS_CHIPS: ReadonlyArray<[TransitionPresetId, string]> = [
-  ['none', '无'],
-  ['crossfade', '叠化'],
-  ['whip-pan', '甩镜'],
-  ['clock-wipe', '时钟'],
-  ['barn-door', '对开门'],
-  ['blinds-slice', '百叶窗'],
-  ['circle-iris', '光圈'],
-  ['light-leak-burn', '漏光'],
-  ['glitch-displace', '故障'],
-  ['flash-cut', '闪白'],
-];
-const STAGE_RHYTHM_CHIPS: ReadonlyArray<[RhythmFxId, string]> = [
-  ['none', '关'],
-  ['beat-pump', '脉冲'],
-  ['drop-slam', '震屏'],
-  ['strobe-black', '频闪'],
-];
-const STAGE_OUTRO_CHIPS: ReadonlyArray<[OutroPresetId, string]> = [
-  ['none', '无'],
-  ['fade-black', '渐暗'],
-  ['grain-condense', '颗粒凝聚'],
-  ['title-lockup', '字标落幕'],
-];
+const stageLookChips = computed<ReadonlyArray<[StageLookId, string]>>(() => [
+  ['figura', t('gdm.look.figura')],
+  ['default', t('gdm.look.default')],
+  ['midnight', t('gdm.look.midnight')],
+  ['aurora', t('gdm.look.aurora')],
+  ['ember', t('gdm.look.ember')],
+  ['graphite', t('gdm.look.graphite')],
+  ['lime', t('gdm.look.lime')],
+  ['paper', t('gdm.look.paper')],
+  ['porcelain', t('gdm.look.porcelain')],
+  ['sand', t('gdm.look.sand')],
+]);
+const stageCameraChips = computed<ReadonlyArray<[CameraPresetId, string]>>(() => [
+  ['none', t('gdm.cam.none')],
+  ['slow-push-in', t('gdm.cam.slowPushIn')],
+  ['pull-back', t('gdm.cam.pullBack')],
+  ['dutch-roll-level', t('gdm.cam.dutchRoll')],
+  ['crash-zoom', t('gdm.cam.crashZoom')],
+  ['jump-cut-punch', t('gdm.cam.jumpCut')],
+]);
+const stageTransChips = computed<ReadonlyArray<[TransitionPresetId, string]>>(() => [
+  ['none', t('gdm.tr.none')],
+  ['crossfade', t('gdm.tr.crossfade')],
+  ['whip-pan', t('gdm.tr.whipPan')],
+  ['clock-wipe', t('gdm.tr.clockWipe')],
+  ['barn-door', t('gdm.tr.barnDoor')],
+  ['blinds-slice', t('gdm.tr.blinds')],
+  ['circle-iris', t('gdm.tr.iris')],
+  ['light-leak-burn', t('gdm.tr.lightLeak')],
+  ['glitch-displace', t('gdm.tr.glitch')],
+  ['flash-cut', t('gdm.tr.flash')],
+]);
+const stageRhythmChips = computed<ReadonlyArray<[RhythmFxId, string]>>(() => [
+  ['none', t('gdm.rhy.none')],
+  ['beat-pump', t('gdm.rhy.pump')],
+  ['drop-slam', t('gdm.rhy.slam')],
+  ['strobe-black', t('gdm.rhy.strobe')],
+]);
+const stageOutroChips = computed<ReadonlyArray<[OutroPresetId, string]>>(() => [
+  ['none', t('gdm.out.none')],
+  ['fade-black', t('gdm.out.fade')],
+  ['grain-condense', t('gdm.out.grain')],
+  ['title-lockup', t('gdm.out.title')],
+]);
 
 // Audio playback + rAF synchronized contour animation
 const playingKey = ref<string | null>(null);
@@ -273,7 +277,7 @@ function cleanGuideLabel(raw: string): string {
   return raw
     .replace(/《长恨歌\.mid》/g, '《长恨歌》')
     .replace(/\/api\/models\/voice-morph\s*/g, '')
-    .replace(/buildContinuum2D\s*/g, '语音连续统引擎')
+    .replace(/buildContinuum2D\s*/g, t('gdm.contEngine'))
     .replace(/\s*\(main-T\d+[^)]*\)/g, '')
     .replace(/（main-T\d+[^）]*）/g, '')
     .trim();
@@ -351,11 +355,11 @@ async function runDemoNow(isManual = false): Promise<void> {
       }
     }
     if (isManual) {
-      showRerunToast('已重新演算完成');
+      showRerunToast(t('gdm.rerunDone'));
     }
   } catch (err) {
     if (disposed || (err instanceof DOMException && err.name === 'AbortError')) return;
-    errorMsg.value = err instanceof Error ? err.message : '演示计算失败，请检查本机引擎是否已启动';
+    errorMsg.value = err instanceof Error ? err.message : t('gdm.runErr');
   } finally {
     if (!disposed) running.value = false;
   }
@@ -387,7 +391,16 @@ watch(guideDemoCacheTick, () => {
   void hydrateFromCache();
 });
 
+watch(locale, (loc) => {
+  void ensureNamespace('prose', loc).then(() => {
+    if (!disposed) proseRevision.value += 1;
+  });
+});
+
 onMounted(() => {
+  void ensureNamespace('prose', locale.value).then(() => {
+    if (!disposed) proseRevision.value += 1;
+  });
   void hydrateFromCache();
 });
 
@@ -483,13 +496,13 @@ function playMixerRegime(regime: string): void {
 function formatMixerPitchHint(r: MixerRegimeView): string {
   if (typeof r.f0TargetHz === 'number' && Number.isFinite(r.f0TargetHz) && r.f0TargetHz > 0) {
     const hz = Math.round(r.f0TargetHz);
-    if (r.f0ShiftSt > 0.5 || hz >= 280) return `自动抬高至约 ${hz} Hz`;
-    if (r.f0ShiftSt < -0.5 || hz <= 105) return `自动压低至约 ${hz} Hz`;
-    return `保持原音高（约 ${hz} Hz）`;
+    if (r.f0ShiftSt > 0.5 || hz >= 280) return t('gdm.mix.upHz', { hz });
+    if (r.f0ShiftSt < -0.5 || hz <= 105) return t('gdm.mix.downHz', { hz });
+    return t('gdm.mix.keepHz', { hz });
   }
-  if (r.f0ShiftSt > 0.5) return `自动抬高 +${r.f0ShiftSt} 半音`;
-  if (r.f0ShiftSt < -0.5) return `自动压低 ${r.f0ShiftSt} 半音`;
-  return '保持原音高';
+  if (r.f0ShiftSt > 0.5) return t('gdm.mix.upSt', { st: r.f0ShiftSt });
+  if (r.f0ShiftSt < -0.5) return t('gdm.mix.downSt', { st: r.f0ShiftSt });
+  return t('gdm.mix.keep');
 }
 
 // 5. Continuum Suan <-> Swan
@@ -622,7 +635,7 @@ const stagePayload = computed(() =>
 
 function formatStageVocalNotice(note: string): string {
   if (note.includes('重新演一遍') || note.includes('歌唱合成')) return note;
-  return `${note}；连上本机声学引擎后点右上角「重新演一遍」即可加入本地声道歌唱合成。`;
+  return t('gdm.stg.vocalTip', { note });
 }
 
 const stageBeatGrid = computed<StageBeatGrid | null>(() => {
@@ -697,8 +710,8 @@ function drawStageDemoCanvas(): void {
     outroSec: 1.15,
     outroTitle: 'VoxFigura Studio',
     outroSubtitle: p.hasVocal
-      ? '《长恨歌》声道歌唱 · 舞台同核预览'
-      : '《长恨歌》原谱伴奏 · 舞台同核预览',
+      ? t('gdm.stg.outroVocal')
+      : t('gdm.stg.outroBgm'),
   };
 
   ctx.save();
@@ -810,16 +823,16 @@ function drawStageDemoCanvas(): void {
       ctx.font = '700 22px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
       if (curFrame?.contours) {
-        const pitchLabel = curFrame.f0 !== null && curFrame.f0 !== undefined ? `${curFrame.f0} Hz` : '无周期基频';
+        const pitchLabel = curFrame.f0 !== null && curFrame.f0 !== undefined ? `${curFrame.f0} Hz` : t('gdm.unvoicedF0');
         ctx.fillText(
-          `声道实时轮廓 · 音高 ${pitchLabel} · 气压 ${curFrame.prPa ?? 0} Pa`,
+          t('gdm.stg.canvasTelemetry', { pitch: pitchLabel, pr: curFrame.prPa ?? 0 }),
           cx - cardW / 2 + 28,
           cy - cardH / 2 + 44,
           Math.max(120, cardW - 270),
         );
       } else {
         ctx.fillText(
-          p.hasVocal ? '声道实时轮廓 · 当前模式未返回逐帧轨迹' : '声道实时轮廓 · 尚未合成人声轨迹',
+          p.hasVocal ? t('gdm.stg.canvasNoFrames') : t('gdm.stg.canvasNoVocal'),
           cx - cardW / 2 + 28,
           cy - cardH / 2 + 44,
           Math.max(120, cardW - 270),
@@ -831,8 +844,8 @@ function drawStageDemoCanvas(): void {
         ctx.textAlign = 'center';
         ctx.fillText(
           p.hasVocal
-            ? '人声与伴奏已合成就绪，当前引擎模式未返回逐帧声道轮廓'
-            : '未连接声学引擎 · 连接后点「重新演一遍」生成同步声道轮廓',
+            ? t('gdm.stg.canvasNoFramesSub')
+            : t('gdm.stg.canvasNoVocalSub'),
           cx,
           cy + 16,
           cardW - 96,
@@ -989,7 +1002,7 @@ function toggleStagePlayback(): void {
 }
 
 watch(
-  [stagePayload, stageLook, stageGridFloor, stageCamera, stageTransition, stageRhythm, stageOutro, stageTimeSec],
+  [stagePayload, stageLook, stageGridFloor, stageCamera, stageTransition, stageRhythm, stageOutro, stageTimeSec, locale, proseRevision],
   () => {
     if (!stagePayload.value) return;
     drawStageDemoCanvas();
@@ -1001,35 +1014,36 @@ watch(
 const explorePayload = computed(() => payload.value?.kind === 'explore-compare' ? payload.value as ExploreCompareDemoPayload : null);
 
 // ECharts option builders (explicit matching itemStyle + readable 12-13px typography)
-function buildIpaTransferChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildIpaTransferChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const items = ipaPayload.value?.items ?? [];
   if (!items.length) return {};
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: t.text, fontSize: 12.5 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: ct.text, fontSize: 12.5 } },
     grid: { left: 54, right: 20, top: 48, bottom: 40 },
     xAxis: {
       type: 'value',
-      name: '频率 (Hz)',
+      name: t('gdm.ch.freqHz'),
       min: 0,
       max: 4500,
       nameLocation: 'middle',
       nameGap: 24,
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     yAxis: {
       type: 'value',
-      name: '声道共振响应 (dB)',
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      name: t('gdm.ch.respDb'),
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     series: items.map((it, idx) => {
-      const c = t.series[idx % t.series.length];
+      const c = ct.series[idx % ct.series.length];
       return {
-        name: `${it.label}（F2 = ${it.f2Hz} Hz）`,
+        name: t('gdm.ch.f2Tag', { label: it.label, f2: it.f2Hz }),
         type: 'line',
         smooth: true,
         symbol: 'none',
@@ -1041,225 +1055,233 @@ function buildIpaTransferChart(t: ChartThemeTokens): EChartsCoreOption {
   };
 }
 
-function buildM27TrajectoryChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildM27TrajectoryChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const m = m27Payload.value;
   if (!m) return {};
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: t.text, fontSize: 12.5 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: ct.text, fontSize: 12.5 } },
     grid: { left: 54, right: 56, top: 48, bottom: 36 },
     xAxis: {
       type: 'category',
       data: m.timesSec.map((v) => `${v}s`),
-      axisLabel: { color: t.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
     },
     yAxis: [
-      { type: 'value', name: '位置 (cm)', nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12 }, splitLine: { lineStyle: { color: t.gridLine } } },
-      { type: 'value', name: '音高 (Hz)', nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12 }, splitLine: { show: false } },
+      { type: 'value', name: t('gdm.ch.posCm'), nameTextStyle: { color: ct.muted, fontSize: 12 }, axisLabel: { color: ct.muted, fontSize: 12 }, splitLine: { lineStyle: { color: ct.gridLine } } },
+      { type: 'value', name: t('gdm.ch.pitchHz'), nameTextStyle: { color: ct.muted, fontSize: 12 }, axisLabel: { color: ct.muted, fontSize: 12 }, splitLine: { show: false } },
     ],
     series: [
-      { name: '舌体前后位置', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.4, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: m.tcx },
-      { name: '上下唇间距', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.4, color: t.series[1] }, itemStyle: { color: t.series[1] }, data: m.ld },
-      { name: '实测/反演音高', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { width: 2.0, type: 'dashed', color: t.series[2] }, itemStyle: { color: t.series[2] }, data: m.f0 },
+      { name: t('gdm.ch.tcx'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.4, color: ct.series[0] }, itemStyle: { color: ct.series[0] }, data: m.tcx },
+      { name: t('gdm.ch.ld'), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.4, color: ct.series[1] }, itemStyle: { color: ct.series[1] }, data: m.ld },
+      { name: t('gdm.ch.invF0'), type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { width: 2.0, type: 'dashed', color: ct.series[2] }, itemStyle: { color: ct.series[2] }, data: m.f0 },
     ],
   };
 }
 
-function buildMixerChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildMixerChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const m = mixerPayload.value;
   if (!m) return {};
   if (mixerChartTab.value === 'gate') {
     return {
-      tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-      legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: t.text, fontSize: 12.5 } },
+      tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+      legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: ct.text, fontSize: 12.5 } },
       grid: { left: 56, right: 24, top: 48, bottom: 38 },
       xAxis: {
         type: 'category',
         data: m.timesSec.map((s) => `${s}s`),
-        axisLabel: { color: t.muted, fontSize: 12 },
+        axisLabel: { color: ct.muted, fontSize: 12 },
       },
       yAxis: {
         type: 'value',
-        name: '保护 / 生效强度',
+        name: t('gdm.ch.gateY'),
         min: 0,
         max: 1.08,
-        nameTextStyle: { color: t.muted, fontSize: 12 },
-        axisLabel: { color: t.muted, fontSize: 12 },
-        splitLine: { lineStyle: { color: t.gridLine } },
+        nameTextStyle: { color: ct.muted, fontSize: 12 },
+        axisLabel: { color: ct.muted, fontSize: 12 },
+        splitLine: { lineStyle: { color: ct.gridLine } },
       },
       series: [
         {
-          name: '浊音检测（自动保护清辅音与停顿）',
+          name: t('gdm.ch.gateVoiced'),
           type: 'line',
           smooth: true,
           symbol: 'none',
-          lineStyle: { width: 2.2, type: 'dashed', color: t.series[1] },
-          itemStyle: { color: t.series[1] },
-          areaStyle: { color: t.series[1], opacity: 0.12 },
+          lineStyle: { width: 2.2, type: 'dashed', color: ct.series[1] },
+          itemStyle: { color: ct.series[1] },
+          areaStyle: { color: ct.series[1], opacity: 0.12 },
           data: m.voicedGate,
         },
         {
-          name: '实际生效调制强度（25 ms 平滑过渡）',
+          name: t('gdm.ch.gateEff'),
           type: 'line',
           smooth: true,
           symbol: 'none',
-          lineStyle: { width: 2.8, color: t.series[0] },
-          itemStyle: { color: t.series[0] },
+          lineStyle: { width: 2.8, color: ct.series[0] },
+          itemStyle: { color: ct.series[0] },
           data: m.effectiveWeight,
         },
       ],
     };
   }
   return {
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 16, itemHeight: 8, textStyle: { color: t.text, fontSize: 12 } },
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 16, itemHeight: 8, textStyle: { color: ct.text, fontSize: 12 } },
     grid: { left: 56, right: 58, top: 56, bottom: 36 },
     xAxis: {
       type: 'category',
       data: m.regimes.map((r) => r.label),
-      axisLabel: { color: t.muted, fontSize: 12, interval: 0 },
+      axisLabel: { color: ct.muted, fontSize: 12, interval: 0 },
     },
     yAxis: [
-      { type: 'value', name: '声源强度 (%)', max: 110, nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12, formatter: '{value}%' }, splitLine: { lineStyle: { color: t.gridLine } } },
-      { type: 'value', name: '声门后裂隙 (cm²)', max: 0.18, nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12 }, splitLine: { show: false } },
+      { type: 'value', name: t('gdm.ch.srcPct'), max: 110, nameTextStyle: { color: ct.muted, fontSize: 12 }, axisLabel: { color: ct.muted, fontSize: 12, formatter: '{value}%' }, splitLine: { lineStyle: { color: ct.gridLine } } },
+      { type: 'value', name: t('gdm.ch.caCm2'), max: 0.18, nameTextStyle: { color: ct.muted, fontSize: 12 }, axisLabel: { color: ct.muted, fontSize: 12 }, splitLine: { show: false } },
     ],
     series: [
-      { name: '声带周期振动 (%)', type: 'bar', barMaxWidth: 18, itemStyle: { color: t.series[1], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.raPct) },
-      { name: '声区位置 (%)', type: 'bar', barMaxWidth: 18, itemStyle: { color: t.series[3], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.regPct ?? 0) },
-      { name: '漏气噪声 (%)', type: 'bar', barMaxWidth: 18, itemStyle: { color: t.series[6], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.aspGPct ?? 0) },
-      { name: '嘎裂双脉冲 (%)', type: 'bar', barMaxWidth: 18, itemStyle: { color: t.series[2], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.dpPct ?? 0) },
-      { name: '声门后裂隙 (cm²)', type: 'line', yAxisIndex: 1, smooth: false, symbol: 'circle', symbolSize: 9, lineStyle: { width: 2.5, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: m.regimes.map((r) => r.caCm2) },
+      { name: t('gdm.ch.raPct'), type: 'bar', barMaxWidth: 18, itemStyle: { color: ct.series[1], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.raPct) },
+      { name: t('gdm.ch.regPct'), type: 'bar', barMaxWidth: 18, itemStyle: { color: ct.series[3], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.regPct ?? 0) },
+      { name: t('gdm.ch.aspPct'), type: 'bar', barMaxWidth: 18, itemStyle: { color: ct.series[6], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.aspGPct ?? 0) },
+      { name: t('gdm.ch.dpPct'), type: 'bar', barMaxWidth: 18, itemStyle: { color: ct.series[2], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.dpPct ?? 0) },
+      { name: t('gdm.ch.caCm2'), type: 'line', yAxisIndex: 1, smooth: false, symbol: 'circle', symbolSize: 9, lineStyle: { width: 2.5, color: ct.series[0] }, itemStyle: { color: ct.series[0] }, data: m.regimes.map((r) => r.caCm2) },
     ],
   };
 }
 
-function buildContinuumChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildContinuumChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const steps = contPayload.value?.steps ?? [];
   if (!steps.length) return {};
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-    legend: { top: 4, left: 'center', textStyle: { color: t.text, fontSize: 12.5 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+    legend: { top: 4, left: 'center', textStyle: { color: ct.text, fontSize: 12.5 } },
     grid: { left: 58, right: 20, top: 46, bottom: 36 },
     xAxis: {
       type: 'category',
-      data: steps.map((s) => `第 ${s.index + 1} 格`),
-      axisLabel: { color: t.muted, fontSize: 12 },
+      data: steps.map((s) => t('gdm.ch.stepN', { n: s.index + 1 })),
+      axisLabel: { color: ct.muted, fontSize: 12 },
     },
     yAxis: {
       type: 'value',
-      name: '共振峰 (Hz)',
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      name: t('gdm.ch.formantHz'),
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     series: [
-      { name: 'F1', type: 'line', smooth: true, symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.3, color: t.series[1] }, itemStyle: { color: t.series[1] }, data: steps.map((s) => s.f1Hz) },
-      { name: 'F2', type: 'line', smooth: true, symbol: 'circle', symbolSize: 8, lineStyle: { width: 2.7, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: steps.map((s) => s.f2Hz) },
-      { name: 'F3', type: 'line', smooth: true, symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.1, type: 'dashed', color: t.series[2] }, itemStyle: { color: t.series[2] }, data: steps.map((s) => s.f3Hz) },
+      { name: 'F1', type: 'line', smooth: true, symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.3, color: ct.series[1] }, itemStyle: { color: ct.series[1] }, data: steps.map((s) => s.f1Hz) },
+      { name: 'F2', type: 'line', smooth: true, symbol: 'circle', symbolSize: 8, lineStyle: { width: 2.7, color: ct.series[0] }, itemStyle: { color: ct.series[0] }, data: steps.map((s) => s.f2Hz) },
+      { name: 'F3', type: 'line', smooth: true, symbol: 'circle', symbolSize: 7, lineStyle: { width: 2.1, type: 'dashed', color: ct.series[2] }, itemStyle: { color: ct.series[2] }, data: steps.map((s) => s.f3Hz) },
     ],
   };
 }
 
-function buildDialectChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildDialectChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const c = activeDialectCase.value;
   if (!c) return {};
   const isDurationCase = c.id === 'yue-checked';
+  const rawTones = c.rawTones.join('+');
+  const sandhiTones = c.sandhiTones.join('+');
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: t.text, fontSize: 12.5 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: ct.text, fontSize: 12.5 } },
     grid: { left: 56, right: 20, top: 48, bottom: 38 },
     xAxis: {
       type: 'category',
       data: c.timesMs.map((ms) => `${ms}ms`),
-      axisLabel: { color: t.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
     },
     yAxis: {
       type: 'value',
-      name: '基频音高 (Hz)',
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      name: t('gdm.ch.f0Hz'),
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     series: [
       {
-        name: isDurationCase ? `等长未缩短基线（${c.rawTones.join('+')}，时长 1.0×）` : `原调（${c.rawTones.join('+')}）`,
+        name: isDurationCase ? t('gdm.ch.diaBaseDur', { tones: rawTones }) : t('gdm.ch.diaBase', { tones: rawTones }),
         type: 'line',
         smooth: true,
         connectNulls: false,
         symbol: 'none',
-        lineStyle: { width: 2.2, type: 'dashed', color: t.series[7] },
-        itemStyle: { color: t.series[7] },
+        lineStyle: { width: 2.2, type: 'dashed', color: ct.series[7] },
+        itemStyle: { color: ct.series[7] },
         data: c.rawF0Hz.map((v) => (Number.isFinite(v) ? v : null)),
       },
       {
-        name: isDurationCase ? `入声短促变调（${c.sandhiTones.join('+')}，时长 0.5×）` : `规则变调实算（${c.sandhiTones.join('+')}）`,
+        name: isDurationCase ? t('gdm.ch.diaSanDur', { tones: sandhiTones }) : t('gdm.ch.diaSan', { tones: sandhiTones }),
         type: 'line',
         smooth: true,
         connectNulls: false,
         symbol: 'none',
-        lineStyle: { width: 2.9, color: t.series[0] },
-        itemStyle: { color: t.series[0] },
+        lineStyle: { width: 2.9, color: ct.series[0] },
+        itemStyle: { color: ct.series[0] },
         data: c.sandhiF0Hz.map((v) => (Number.isFinite(v) ? v : null)),
       },
     ],
   };
 }
 
-function buildStageBeatChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildStageBeatChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const s = stagePayload.value;
   if (!s) return {};
   const strongSet = new Set(s.strongHitSec.map((v) => v.toFixed(2)));
+  const strongLbl = t('gdm.ch.strongBeat');
   const markLines = s.beatTimesSec.map((sec) => {
     const isStrong = strongSet.has(sec.toFixed(2));
     return {
       xAxis: sec,
       lineStyle: {
-        color: isStrong ? t.series[0] : t.series[2],
+        color: isStrong ? ct.series[0] : ct.series[2],
         width: isStrong ? 2.2 : 1.2,
         type: isStrong ? ('solid' as const) : ('dashed' as const),
       },
       label: isStrong
-        ? { show: true, formatter: '重拍', color: t.series[0], fontSize: 11.5, position: 'insideEndTop' as const }
+        ? { show: true, formatter: strongLbl, color: ct.series[0], fontSize: 11.5, position: 'insideEndTop' as const }
         : { show: false },
     };
   });
   return {
     tooltip: {
       trigger: 'axis',
-      backgroundColor: t.tooltipBg,
-      borderColor: t.border,
-      textStyle: { color: t.text, fontSize: 13 },
+      backgroundColor: ct.tooltipBg,
+      borderColor: ct.border,
+      textStyle: { color: ct.text, fontSize: 13 },
     },
     grid: { left: 52, right: 20, top: 38, bottom: 40 },
     xAxis: {
       type: 'value',
-      name: '时间 (s)',
+      name: t('gdm.ch.timeS'),
       min: 0,
       max: s.durationSec,
       nameLocation: 'middle',
       nameGap: 24,
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     yAxis: {
       type: 'value',
-      name: '音量能量包络',
+      name: t('gdm.ch.envY'),
       min: 0,
       max: 1.15,
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     series: [
       {
-        name: '《长恨歌》音频音量包络',
+        name: t('gdm.ch.envSeries'),
         type: 'line',
         smooth: true,
         symbol: 'none',
-        lineStyle: { width: 2.3, color: t.series[1] },
-        itemStyle: { color: t.series[1] },
-        areaStyle: { color: t.series[1], opacity: 0.16 },
+        lineStyle: { width: 2.3, color: ct.series[1] },
+        itemStyle: { color: ct.series[1] },
+        areaStyle: { color: ct.series[1], opacity: 0.16 },
         data: s.envelopeTimesSec.map((sec, i) => [sec, s.envelopeValues[i] ?? 0]),
         markLine: {
           silent: true,
@@ -1271,34 +1293,35 @@ function buildStageBeatChart(t: ChartThemeTokens): EChartsCoreOption {
   };
 }
 
-function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
+function buildExploreChart(ct: ChartThemeTokens): EChartsCoreOption {
+  void proseRevision.value;
   const ex = explorePayload.value;
   if (!ex) return {};
   return {
-    tooltip: { trigger: 'axis', backgroundColor: t.tooltipBg, borderColor: t.border, textStyle: { color: t.text, fontSize: 13 } },
-    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: t.text, fontSize: 12.5 } },
+    tooltip: { trigger: 'axis', backgroundColor: ct.tooltipBg, borderColor: ct.border, textStyle: { color: ct.text, fontSize: 13 } },
+    legend: { top: 4, left: 'center', icon: 'roundRect', itemWidth: 18, itemHeight: 4, textStyle: { color: ct.text, fontSize: 12.5 } },
     grid: { left: 54, right: 20, top: 46, bottom: 38 },
     xAxis: {
       type: 'value',
-      name: '频率 (Hz)',
+      name: t('gdm.ch.freqHz'),
       min: 0,
       max: 4500,
       nameLocation: 'middle',
       nameGap: 24,
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     yAxis: {
       type: 'value',
-      name: '声道共振响应 (dB)',
-      nameTextStyle: { color: t.muted, fontSize: 12 },
-      axisLabel: { color: t.muted, fontSize: 12 },
-      splitLine: { lineStyle: { color: t.gridLine } },
+      name: t('gdm.ch.respDb'),
+      nameTextStyle: { color: ct.muted, fontSize: 12 },
+      axisLabel: { color: ct.muted, fontSize: 12 },
+      splitLine: { lineStyle: { color: ct.gridLine } },
     },
     series: [
-      { name: `${ex.left.label}（F2 = ${ex.left.f2Hz} Hz）`, type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.5, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: ex.left.transferFn.map((p) => [p.f_hz, p.db]) },
-      { name: `${ex.right.label}（F2 = ${ex.right.f2Hz} Hz）`, type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.5, color: t.series[2] }, itemStyle: { color: t.series[2] }, data: ex.right.transferFn.map((p) => [p.f_hz, p.db]) },
+      { name: t('gdm.ch.f2Tag', { label: ex.left.label, f2: ex.left.f2Hz }), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.5, color: ct.series[0] }, itemStyle: { color: ct.series[0] }, data: ex.left.transferFn.map((p) => [p.f_hz, p.db]) },
+      { name: t('gdm.ch.f2Tag', { label: ex.right.label, f2: ex.right.f2Hz }), type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.5, color: ct.series[2] }, itemStyle: { color: ct.series[2] }, data: ex.right.transferFn.map((p) => [p.f_hz, p.db]) },
     ],
   };
 }
@@ -1308,7 +1331,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
   <section class="demo-card selectable">
     <header class="demo-head">
       <div class="demo-title-wrap">
-        <span class="tree-tag">本机实算演示</span>
+        <span class="tree-tag">{{ t('gdm.badgeLive') }}</span>
         <strong>{{ spec.title }}</strong>
       </div>
       <div class="demo-head-actions">
@@ -1317,7 +1340,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <span>{{ rerunToast }}</span>
         </span>
         <span v-if="cached" class="demo-status-badge mono" :class="{ hit: fromCacheBadge, fresh: !fromCacheBadge }">
-          {{ fromCacheBadge ? '已缓存' : '刚刚算好' }} · {{ cached.computeMs }} ms
+          {{ fromCacheBadge ? t('gdm.badgeHit') : t('gdm.badgeFresh') }} · {{ cached.computeMs }} ms
         </span>
         <button
           v-if="running"
@@ -1326,7 +1349,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           @click="cancelRunNow"
         >
           <IconSvg name="close" :size="12" />
-          <span>取消</span>
+          <span>{{ t('gdm.cancel') }}</span>
         </button>
         <button
           type="button"
@@ -1335,18 +1358,18 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           @click="runDemoNow(true)"
         >
           <IconSvg :name="running ? 'refresh' : 'play'" :size="13" />
-          <span>{{ running ? '正在本机演算…' : cached ? '重新演一遍' : spec.buttonLabel }}</span>
+          <span>{{ running ? t('gdm.running') : cached ? t('gdm.rerun') : spec.buttonLabel }}</span>
         </button>
         <button
           v-if="cached"
           type="button"
           class="btn xs"
           :disabled="running"
-          title="清除这项演示的本地缓存"
+          :title="t('gdm.clearTitle')"
           @click="clearThisCache"
         >
           <IconSvg name="trash" :size="12" />
-          <span>清缓存</span>
+          <span>{{ t('gdm.clear') }}</span>
         </button>
       </div>
     </header>
@@ -1361,8 +1384,8 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
     <div v-if="errorMsg" class="demo-error">
       <IconSvg name="warn" :size="15" />
       <div>
-        <strong>暂时无法运行本机实算演示</strong>
-        <p>{{ errorMsg }}（请确认声学引擎已连接；上方的界面图解与内置音频试听不受影响）</p>
+        <strong>{{ t('gdm.errHead') }}</strong>
+        <p>{{ t('gdm.errTail', { msg: errorMsg }) }}</p>
       </div>
     </div>
 
@@ -1370,15 +1393,15 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
     <div v-if="!cached && !running && !errorMsg" class="demo-empty">
       <IconSvg name="sparkles" :size="15" />
       <span>
-        点击右上角「{{ spec.buttonLabel }}」即可在本机现场演算并听效果，算完后会自动缓存，下次打开直接回放。
+        {{ t('gdm.emptyHint', { btn: spec.buttonLabel }) }}
       </span>
     </div>
 
     <!-- Cached Interactive Result Views -->
     <div v-if="cached" class="demo-result">
       <div class="demo-meta-bar mono muted">
-        <span>计算来源：{{ cleanGuideLabel(cached.engineLabel) }}</span>
-        <span>缓存时间：{{ new Date(cached.createdAt).toLocaleString() }}</span>
+        <span>{{ t('gdm.srcLabel', { src: cleanGuideLabel(cached.engineLabel) }) }}</span>
+        <span>{{ t('gdm.cacheTime', { time: new Date(cached.createdAt).toLocaleString() }) }}</span>
       </div>
 
       <!-- 1. ResearchMainView: VoQS 4-way real calibrated cards + synced sagittal tract motion -->
@@ -1398,7 +1421,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                 @click.stop="selectAndPlayVoqs(clip.id)"
               >
                 <IconSvg :name="playingKey === clip.id ? 'stop' : 'play'" :size="12" />
-                <span>{{ playingKey === clip.id ? '停止' : '试听' }}</span>
+                <span>{{ playingKey === clip.id ? t('gdm.stop') : t('gdm.play') }}</span>
               </button>
               <strong>{{ clip.label }}</strong>
               <code class="mono demo-code">{{ clip.notation }}</code>
@@ -1409,7 +1432,14 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="demo-svg-panel">
           <div class="demo-scrub-row">
             <span class="mono">
-              {{ activeVoqsClip.label }} · 时间 {{ activeVoqsFrame.t }}s · 音高 {{ activeVoqsFrame.f0 !== null ? `${activeVoqsFrame.f0} Hz` : '无周期基频' }} · 声带间距 {{ activeVoqsFrame.xbCm ?? activeVoqsClip.xbCm }} cm · 后裂隙 {{ activeVoqsFrame.caCm2 ?? activeVoqsClip.caCm2 }} cm² · 振动强度 {{ activeVoqsFrame.raPct ?? activeVoqsClip.raPct }}%
+              {{ t('gdm.voqsFrameStat', {
+                label: activeVoqsClip.label,
+                t: activeVoqsFrame.t,
+                pitch: activeVoqsFrame.f0 !== null ? `${activeVoqsFrame.f0} Hz` : t('gdm.unvoicedF0'),
+                xb: activeVoqsFrame.xbCm ?? activeVoqsClip.xbCm,
+                ca: activeVoqsFrame.caCm2 ?? activeVoqsClip.caCm2,
+                ra: activeVoqsFrame.raPct ?? activeVoqsClip.raPct,
+              }) }}
             </span>
             <input
               v-model.number="activeVoqsFrameIdx"
@@ -1420,7 +1450,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
               :style="rangeFillStyle(activeVoqsFrameIdx, 0, Math.max(0, activeVoqsClip.frames.length - 1))"
             />
           </div>
-          <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg" aria-label="动态声道矢状面轮廓">
+          <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg" :aria-label="t('gdm.tractSvgAria')">
             <path v-for="(d, i) in renderContourEntries(activeVoqsFrame.contours).walls" :key="`w${i}`" :d="d" class="t-wall" />
             <path v-for="(d, i) in renderContourEntries(activeVoqsFrame.contours).teeth" :key="`t${i}`" :d="d" class="t-teeth" />
             <path v-for="(d, i) in renderContourEntries(activeVoqsFrame.contours).lips" :key="`l${i}`" :d="d" class="t-lip" />
@@ -1449,7 +1479,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio(`${activeIpaItem.symbol}_rec`, undefined, 0.9)"
           >
             <IconSvg :name="playingKey === `${activeIpaItem.symbol}_rec` ? 'stop' : 'play'" :size="12" />
-            <span>听真人实录 /{{ activeIpaItem.symbol }}/</span>
+            <span>{{ t('gdm.ipa.playRec', { sym: activeIpaItem.symbol }) }}</span>
           </button>
           <button
             v-if="activeIpaItem.hasReconAudio"
@@ -1458,20 +1488,20 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio(`${activeIpaItem.symbol}_recon`, undefined, 0.9)"
           >
             <IconSvg :name="playingKey === `${activeIpaItem.symbol}_recon` ? 'stop' : 'play'" :size="12" />
-            <span>听声道重建 /{{ activeIpaItem.symbol }}/</span>
+            <span>{{ t('gdm.ipa.playRecon', { sym: activeIpaItem.symbol }) }}</span>
           </button>
         </div>
         <div class="demo-body-grid">
           <div class="demo-svg-panel">
             <div class="demo-svg-cap mono">
-              <span>{{ activeIpaItem.label }} · 稳态帧 {{ activeIpaItem.coreSec }}s · 最窄截面积 {{ activeIpaItem.aminCm2 }} cm²</span>
+              <span>{{ t('gdm.ipa.cap', { label: activeIpaItem.label, sec: activeIpaItem.coreSec, amin: activeIpaItem.aminCm2 }) }}</span>
             </div>
             <div class="demo-svg-metrics mono">
               <span v-if="activeIpaItem.recordedF1Hz !== null">
-                真人实测共振峰：F1 {{ activeIpaItem.recordedF1Hz }} · F2 {{ activeIpaItem.recordedF2Hz }}<template v-if="activeIpaItem.recordedF3Hz !== null"> · F3 {{ activeIpaItem.recordedF3Hz }}</template> Hz
+                {{ t('gdm.ipa.recFormants', { f1: activeIpaItem.recordedF1Hz, f2: activeIpaItem.recordedF2Hz, f3: activeIpaItem.recordedF3Hz !== null ? ` · F3 ${activeIpaItem.recordedF3Hz}` : '' }) }}
               </span>
               <span>
-                声道模型共振峰：F1 {{ activeIpaItem.f1Hz }} · F2 {{ activeIpaItem.f2Hz }} · F3 {{ activeIpaItem.f3Hz }} Hz
+                {{ t('gdm.ipa.modFormants', { f1: activeIpaItem.f1Hz, f2: activeIpaItem.f2Hz, f3: activeIpaItem.f3Hz }) }}
               </span>
             </div>
             <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg">
@@ -1482,11 +1512,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             </svg>
           </div>
           <TechChart
-            title="三元音共振峰曲线叠影对比"
-            subtitle="对比 /i/ → /y/（圆唇降 F2/F3）与 /y/ → /u/（舌后缩降 F2）"
-            badge="参考库实测"
+            :title="t('gdm.ipa.chT')"
+            :subtitle="t('gdm.ipa.chSub')"
+            :badge="t('gdm.ipa.chBadge')"
             :height="280"
-            :revision="runNonce"
+            :revision="chartRev"
             :option-builder="buildIpaTransferChart"
           />
         </div>
@@ -1498,20 +1528,20 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <span class="tree-tag mono">{{ m27Payload.sourceTitle }}</span>
           <button type="button" class="btn sm primary" @click="playM27Stream('source')">
             <IconSvg :name="playingKey === 'source' ? 'stop' : 'play'" :size="12" />
-            <span>1. 听真人原声</span>
+            <span>{{ t('gdm.m27.playSrc') }}</span>
           </button>
           <button v-if="cached.audios?.vtl" type="button" class="btn sm" @click="playM27Stream('vtl')">
             <IconSvg :name="playingKey === 'vtl' ? 'stop' : 'play'" :size="12" />
-            <span>2. 物理声道模型重合成</span>
+            <span>{{ t('gdm.m27.playVtl') }}</span>
           </button>
           <button v-if="cached.audios?.neural" type="button" class="btn sm" @click="playM27Stream('neural')">
             <IconSvg :name="playingKey === 'neural' ? 'stop' : 'play'" :size="12" />
-            <span>3. 神经声码器重合成（Tract2Vox-Lite）</span>
+            <span>{{ t('gdm.m27.playNeural') }}</span>
           </button>
-          <span v-else class="demo-hint-text">（未装载神经声码器 Tract2Vox-Lite 时自动跳过第 3 路）</span>
+          <span v-else class="demo-hint-text">{{ t('gdm.m27.noNeural') }}</span>
         </div>
         <div v-if="m27Payload.alignmentNote" class="demo-note-box">
-          <strong>对齐提示</strong>
+          <strong>{{ t('gdm.m27.alignHead') }}</strong>
           <p>{{ m27Payload.alignmentNote }}</p>
         </div>
         <div v-if="m27Payload.alignedPhones.length" class="demo-align-strip">
@@ -1528,7 +1558,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="demo-body-grid">
           <div v-if="activeM27Frame" class="demo-svg-panel">
             <div class="demo-scrub-row">
-              <span class="mono">回放时间 {{ activeM27Frame.t }}s · 音高 {{ activeM27Frame.f0 !== null ? `${activeM27Frame.f0} Hz` : '无周期基频' }}</span>
+              <span class="mono">{{ t('gdm.m27.scrubStat', { t: activeM27Frame.t, pitch: activeM27Frame.f0 !== null ? `${activeM27Frame.f0} Hz` : t('gdm.unvoicedF0') }) }}</span>
               <input
                 v-model.number="activeM27FrameIdx"
                 type="range"
@@ -1546,11 +1576,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             </svg>
           </div>
           <TechChart
-            title="反演恢复的舌体前后、唇间距与音高轨迹"
-            subtitle="真实语料语音反演轨迹"
-            badge="声道运动轨迹"
+            :title="t('gdm.m27.chT')"
+            :subtitle="t('gdm.m27.chSub')"
+            :badge="t('gdm.m27.chBadge')"
             :height="280"
-            :revision="runNonce"
+            :revision="chartRev"
             :option-builder="buildM27TrajectoryChart"
           />
         </div>
@@ -1567,7 +1597,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('orig', undefined, mixerPayload.durationSec)"
           >
             <IconSvg :name="playingKey === 'orig' ? 'stop' : 'play'" :size="12" />
-            <span>1. 听真人原声</span>
+            <span>{{ t('gdm.m27.playSrc') }}</span>
           </button>
           <button
             v-if="mixerPayload.hasBaseline && cached.audios?.baseline"
@@ -1576,11 +1606,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('baseline', undefined, mixerPayload.durationSec)"
           >
             <IconSvg :name="playingKey === 'baseline' ? 'stop' : 'play'" :size="12" />
-            <span>2. 听原声重建对照</span>
+            <span>{{ t('gdm.mix.playBase') }}</span>
           </button>
-          <div class="seg control-seg" role="group" aria-label="发声调音图表切换">
-            <button type="button" :class="{ active: mixerChartTab === 'gate' }" @click="mixerChartTab = 'gate'">清音保护曲线</button>
-            <button type="button" :class="{ active: mixerChartTab === 'presets' }" @click="mixerChartTab = 'presets'">{{ mixerPayload.regimes.length }} 档发声参数对比</button>
+          <div class="seg control-seg" role="group" :aria-label="t('gdm.mix.chartAria')">
+            <button type="button" :class="{ active: mixerChartTab === 'gate' }" @click="mixerChartTab = 'gate'">{{ t('gdm.mix.tabGate') }}</button>
+            <button type="button" :class="{ active: mixerChartTab === 'presets' }" @click="mixerChartTab = 'presets'">{{ t('gdm.mix.tabPresets', { n: mixerPayload.regimes.length }) }}</button>
           </div>
         </div>
         <div class="demo-cont-grid">
@@ -1592,21 +1622,21 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             :class="{ active: activeMixerRegime === r.presetId, playing: playingKey === r.presetId }"
             @click="playMixerRegime(r.presetId)"
           >
-            <strong>{{ playingKey === r.presetId ? '播放中 · ' : '' }}{{ r.label }}</strong>
+            <strong>{{ playingKey === r.presetId ? t('gdm.mix.playingPrefix') : '' }}{{ r.label }}</strong>
             <span class="demo-cell-pitch">{{ formatMixerPitchHint(r) }}</span>
             <span class="demo-cell-desc">{{ r.note }}</span>
           </button>
         </div>
         <TechChart
           :title="mixerChartTab === 'gate'
-            ? '清浊音门控保护与实际生效调制曲线'
-            : `${mixerPayload.regimes.length} 档代表发声态声源参数对比`"
+            ? t('gdm.mix.gateT')
+            : t('gdm.mix.presetsT', { n: mixerPayload.regimes.length })"
           :subtitle="mixerChartTab === 'gate'
-            ? '自动识别清辅音与句中停顿并降低调制强度，避免送气音失真'
-            : '点击上方任意发声卡片，即时试听同一真人诗句的发声变换'"
-          :badge="mixerChartTab === 'gate' ? '清音自动保护' : `${mixerPayload.regimes.length} 档发声对照`"
+            ? t('gdm.mix.gateSub')
+            : t('gdm.mix.presetsSub')"
+          :badge="mixerChartTab === 'gate' ? t('gdm.mix.gateBadge') : t('gdm.mix.presetsBadge', { n: mixerPayload.regimes.length })"
           :height="285"
-          :revision="`${mixerChartTab}:${runNonce}`"
+          :revision="`${mixerChartTab}:${chartRev}`"
           :option-builder="buildMixerChart"
         />
       </div>
@@ -1614,7 +1644,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
       <!-- 5. ContinuumView: Real 8-step 「算」 <-> 「swan」 with endpoint recordings -->
       <div v-else-if="contPayload && activeContStep" class="demo-stack">
         <div class="demo-pill-row">
-          <span class="tree-tag mono">等时长对齐 {{ contPayload.equalizedDurationSec }}s · {{ contPayload.steps.length }} 格平滑渐变</span>
+          <span class="tree-tag mono">{{ t('gdm.cont.pill', { sec: contPayload.equalizedDurationSec, n: contPayload.steps.length }) }}</span>
           <button
             v-if="cached.audios?.endpointA"
             type="button"
@@ -1622,7 +1652,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('endpointA', undefined, contPayload.equalizedDurationSec)"
           >
             <IconSvg :name="playingKey === 'endpointA' ? 'stop' : 'play'" :size="12" />
-            <span>听端点 A 实录（{{ contPayload.endpointALabel }}）</span>
+            <span>{{ t('gdm.cont.playA', { label: contPayload.endpointALabel }) }}</span>
           </button>
           <button
             v-if="cached.audios?.endpointB"
@@ -1631,7 +1661,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('endpointB', undefined, contPayload.equalizedDurationSec)"
           >
             <IconSvg :name="playingKey === 'endpointB' ? 'stop' : 'play'" :size="12" />
-            <span>听端点 B 实录（{{ contPayload.endpointBLabel }}）</span>
+            <span>{{ t('gdm.cont.playB', { label: contPayload.endpointBLabel }) }}</span>
           </button>
         </div>
         <div v-if="contPayload.fallbackNote" class="demo-warn-strip">
@@ -1647,7 +1677,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             :class="{ active: activeContinuumIdx === st.index, playing: playingKey === `s${st.index}` }"
             @click="playContinuumStep(st.index)"
           >
-            <strong class="mono">第 {{ st.index + 1 }} 格 · {{ st.label }}</strong>
+            <strong class="mono">{{ t('gdm.cont.cellLbl', { n: st.index + 1, label: st.label }) }}</strong>
             <span class="mono demo-cell-meta">F2 {{ st.f2Hz }} Hz</span>
           </button>
         </div>
@@ -1655,7 +1685,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <div v-if="activeContFrame" class="demo-svg-panel">
             <div class="demo-scrub-row">
               <span class="mono">
-                第 {{ activeContStep.index + 1 }} 格（{{ activeContStep.label }}）· 时间 {{ activeContFrame.t }}s · 韵腹 F2 {{ activeContStep.f2Hz }} Hz
+                {{ t('gdm.cont.scrubStat', { n: activeContStep.index + 1, label: activeContStep.label, t: activeContFrame.t, f2: activeContStep.f2Hz }) }}
               </span>
               <input
                 v-model.number="activeContinuumFrameIdx"
@@ -1674,11 +1704,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             </svg>
           </div>
           <TechChart
-            title="汉语「算」↔ 英语「swan」连续统韵腹共振峰迁移"
-            subtitle="点击上方任意格子试听，并同步观察声道形态的平滑渐变"
-            badge="8 格连续统"
+            :title="t('example.gdm.cont.chT')"
+            :subtitle="t('gdm.cont.chSub')"
+            :badge="t('gdm.cont.chBadge')"
             :height="275"
-            :revision="runNonce"
+            :revision="chartRev"
             :option-builder="buildContinuumChart"
           />
         </div>
@@ -1716,11 +1746,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           </div>
         </div>
         <TechChart
-          :title="`方言连读变调音高对比：${activeDialectCase.title}`"
-          subtitle="由本地汉语方言连读变调规则与连续音高模型现场演算（无需连接后端）"
-          badge="方言连读变调"
+          :title="t('gdm.dia.chT', { title: activeDialectCase.title })"
+          :subtitle="t('gdm.dia.chSub')"
+          :badge="t('gdm.dia.chBadge')"
           :height="285"
-          :revision="`${activeDialectCase.id}:${runNonce}`"
+          :revision="`${activeDialectCase.id}:${chartRev}`"
           :option-builder="buildDialectChart"
         />
       </div>
@@ -1729,17 +1759,17 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
       <div v-else-if="arrangerPayload && activeArrangerVariant && arrangerRollLayout" class="demo-stack">
         <div class="demo-pill-row">
           <span class="tree-tag mono">{{ arrangerPayload.songTitle }} · 1={{ arrangerPayload.tonic }} · BPM {{ arrangerPayload.bpm }}</span>
-          <div class="seg control-seg" role="group" aria-label="辅音抢拍 A/B 对照">
+          <div class="seg control-seg" role="group" :aria-label="t('gdm.arr.aria')">
             <button
               type="button"
               :class="{ active: arrangerLeadMode === 'on' }"
               @click="arrangerLeadMode = 'on'"
-            >辅音抢拍：开（清音提前、浊音/介音踩拍）</button>
+            >{{ t('gdm.arr.leadOn') }}</button>
             <button
               type="button"
               :class="{ active: arrangerLeadMode === 'off' }"
               @click="arrangerLeadMode = 'off'"
-            >辅音抢拍：关（机械拍点起音）</button>
+            >{{ t('gdm.arr.leadOff') }}</button>
           </div>
           <button
             v-if="arrangerPayload.leadOn.hasAudio"
@@ -1749,7 +1779,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playArrangerVariant('on')"
           >
             <IconSvg :name="playingKey === 'leadOn' ? 'stop' : 'play'" :size="12" />
-            <span>{{ playingKey === 'leadOn' ? '停止试唱' : '试唱：抢拍开' }}</span>
+            <span>{{ playingKey === 'leadOn' ? t('gdm.arr.stopSing') : t('gdm.arr.playOn') }}</span>
           </button>
           <button
             v-if="arrangerPayload.leadOff.hasAudio"
@@ -1759,13 +1789,13 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playArrangerVariant('off')"
           >
             <IconSvg :name="playingKey === 'leadOff' ? 'stop' : 'play'" :size="12" />
-            <span>{{ playingKey === 'leadOff' ? '停止试唱' : '试唱：抢拍关' }}</span>
+            <span>{{ playingKey === 'leadOff' ? t('gdm.arr.stopSing') : t('gdm.arr.playOff') }}</span>
           </button>
         </div>
 
         <div class="demo-pill-row">
           <code class="mono demo-code">{{ arrangerPayload.scoreText }}</code>
-          <span class="demo-hint-text">真实编译时长 {{ activeArrangerVariant.totalSec }}s · {{ arrangerPayload.notes.length }} 音符</span>
+          <span class="demo-hint-text">{{ t('gdm.arr.compileStat', { sec: activeArrangerVariant.totalSec, n: arrangerPayload.notes.length }) }}</span>
         </div>
 
         <p v-if="arrangerPayload.audioStatusNote" class="demo-arr-note">
@@ -1776,11 +1806,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <svg
             :viewBox="`0 0 ${arrangerRollLayout.width} ${arrangerRollLayout.height}`"
             class="demo-roll-svg"
-            aria-label="《长恨歌》「杨家有女初长成」真实音素边界、钢琴卷帘与音高曲线"
+            :aria-label="t('example.gdm.arr.svgAria')"
           >
             <!-- Top lane label -->
-            <text x="6" :y="arrangerRollLayout.phoneTop + 16" class="r-meta">字 / 音节</text>
-            <text x="6" :y="arrangerRollLayout.phoneTop + 36" class="r-meta">真实音素</text>
+            <text x="6" :y="arrangerRollLayout.phoneTop + 16" class="r-meta">{{ t('gdm.arr.svgChar') }}</text>
+            <text x="6" :y="arrangerRollLayout.phoneTop + 36" class="r-meta">{{ t('gdm.arr.svgPhone') }}</text>
 
             <!-- Pitch rows & labels -->
             <g v-for="(midi, rIdx) in arrangerRollLayout.rows" :key="midi">
@@ -1894,13 +1924,13 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           >
             <strong>{{ syl.char }}</strong>
             <span class="mono muted">[{{ syl.ipa }}]</span>
-            <span class="mono">{{ syl.leadMs > 0 ? `辅音抢拍提前 ${syl.leadMs} ms` : '拍点直接起音' }}</span>
+            <span class="mono">{{ syl.leadMs > 0 ? t('gdm.arr.leadMs', { ms: syl.leadMs }) : t('gdm.arr.onBeat') }}</span>
           </div>
         </div>
 
         <p class="demo-arr-credit">
-          曲谱来源：内置示例《长恨歌》（{{ arrangerPayload.credit }}）。辅音抢拍思路启发自开源物理声道歌唱合成器
-          <strong class="demo-inline-strong">CHIMERA</strong>（<code class="mono">jamesondh/chimera-vocal-synth</code>，MIT），由 VoxFigura 自动将音节开头的连续清音段（清塞音、清擦音、清塞擦音及清化辅音等）排在拍点前，让介音（如「家」中的 [j]）、浊辅音与元音自拍点自然起音。
+          {{ t('gdm.arr.creditPre', { credit: arrangerPayload.credit }) }}
+          <strong class="demo-inline-strong">CHIMERA</strong>{{ t('example.gdm.arr.creditMid') }}<code class="mono">jamesondh/chimera-vocal-synth</code>{{ t('example.gdm.arr.creditPost') }}
         </p>
       </div>
 
@@ -1908,15 +1938,15 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
       <div v-else-if="stagePayload" class="demo-stack">
         <div class="demo-pill-row">
           <span class="tree-tag mono">
-            {{ cleanGuideLabel(stagePayload.sourceTitle) }} · 曲谱 {{ stagePayload.scoreBpm }} BPM · 实测 {{ stagePayload.bpm }} BPM（置信度 {{ Math.round(stagePayload.confidence * 100) }}%）
+            {{ t('gdm.stg.pill', { title: cleanGuideLabel(stagePayload.sourceTitle), sBpm: stagePayload.scoreBpm, bpm: stagePayload.bpm, conf: Math.round(stagePayload.confidence * 100) }) }}
           </span>
           <button type="button" class="btn sm primary" @click="toggleStagePlayback">
             <IconSvg :name="stagePlaying ? 'stop' : 'play'" :size="12" />
-            <span>{{ stagePlaying ? '暂停音画播放' : (stagePayload.hasVocal ? '播放演唱与舞台预览' : '播放伴奏与舞台预览') }}</span>
+            <span>{{ stagePlaying ? t('gdm.stg.pause') : (stagePayload.hasVocal ? t('gdm.stg.playVocal') : t('gdm.stg.playBgm')) }}</span>
           </button>
-          <button type="button" class="btn xs" @click="seekStageTime(0.28)">看入场转场</button>
-          <button type="button" class="btn xs" @click="seekStageTime(stagePayload.durationSec * 0.5)">看中段运镜</button>
-          <button type="button" class="btn xs" @click="seekStageTime(stagePayload.durationSec - 0.55)">看片尾落幕</button>
+          <button type="button" class="btn xs" @click="seekStageTime(0.28)">{{ t('gdm.stg.seekIn') }}</button>
+          <button type="button" class="btn xs" @click="seekStageTime(stagePayload.durationSec * 0.5)">{{ t('gdm.stg.seekMid') }}</button>
+          <button type="button" class="btn xs" @click="seekStageTime(stagePayload.durationSec - 0.55)">{{ t('gdm.stg.seekOut') }}</button>
         </div>
 
         <div v-if="!stagePayload.hasVocal && stagePayload.vocalStatusNote" class="demo-warn-strip">
@@ -1928,7 +1958,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <div class="demo-svg-panel">
             <div class="demo-scrub-row">
               <span class="mono">
-                {{ stageTimeSec.toFixed(2) }}s / {{ stagePayload.durationSec.toFixed(2) }}s · 16:9 实时效果画布
+                {{ t('gdm.stg.canvasMeta', { cur: stageTimeSec.toFixed(2), dur: stagePayload.durationSec.toFixed(2) }) }}
               </span>
               <input
                 :value="stageTimeSec"
@@ -1945,13 +1975,13 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
               width="960"
               height="540"
               class="demo-stage-canvas"
-              aria-label="剪辑台电影舞台、转场与片尾实时预览画布"
+              :aria-label="t('gdm.stg.canvasAria')"
             />
             <div class="demo-stage-controls">
               <div class="demo-stage-row">
-                <span class="muted">调色</span>
+                <span class="muted">{{ t('gdm.stg.lblLook') }}</span>
                 <button
-                  v-for="[id, lbl] in STAGE_LOOK_CHIPS"
+                  v-for="[id, lbl] in stageLookChips"
                   :key="id"
                   type="button"
                   class="btn xs"
@@ -1963,12 +1993,12 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                   class="btn xs"
                   :class="{ active: stageGridFloor }"
                   @click="stageGridFloor = !stageGridFloor"
-                >透视网格</button>
+                >{{ t('gdm.stg.gridFloor') }}</button>
               </div>
               <div class="demo-stage-row">
-                <span class="muted">运镜</span>
+                <span class="muted">{{ t('gdm.stg.lblCam') }}</span>
                 <button
-                  v-for="[id, lbl] in STAGE_CAMERA_CHIPS"
+                  v-for="[id, lbl] in stageCameraChips"
                   :key="id"
                   type="button"
                   class="btn xs"
@@ -1977,9 +2007,9 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                 >{{ lbl }}</button>
               </div>
               <div class="demo-stage-row">
-                <span class="muted">转场</span>
+                <span class="muted">{{ t('gdm.stg.lblTrans') }}</span>
                 <button
-                  v-for="[id, lbl] in STAGE_TRANS_CHIPS"
+                  v-for="[id, lbl] in stageTransChips"
                   :key="id"
                   type="button"
                   class="btn xs"
@@ -1988,18 +2018,18 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                 >{{ lbl }}</button>
               </div>
               <div class="demo-stage-row">
-                <span class="muted">节拍</span>
+                <span class="muted">{{ t('gdm.stg.lblRhy') }}</span>
                 <button
-                  v-for="[id, lbl] in STAGE_RHYTHM_CHIPS"
+                  v-for="[id, lbl] in stageRhythmChips"
                   :key="id"
                   type="button"
                   class="btn xs"
                   :class="{ active: stageRhythm === id }"
                   @click="stageRhythm = id"
                 >{{ lbl }}</button>
-                <span class="muted">片尾</span>
+                <span class="muted">{{ t('gdm.stg.lblOut') }}</span>
                 <button
-                  v-for="[id, lbl] in STAGE_OUTRO_CHIPS"
+                  v-for="[id, lbl] in stageOutroChips"
                   :key="id"
                   type="button"
                   class="btn xs"
@@ -2011,14 +2041,14 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           </div>
 
           <details class="demo-beat-fold">
-            <summary>查看节拍识别鼓点波形图（可选展开）</summary>
+            <summary>{{ t('gdm.stg.beatSum') }}</summary>
             <div class="demo-beat-fold-body">
               <TechChart
-                title="《长恨歌》配乐鼓点能量与自动识别拍点"
-                subtitle="实线是小节强拍（触发震屏/频闪），虚线是常规拍点（用于拖片段磁吸卡点）"
-                badge="节拍网格"
+                :title="t('gdm.stg.chT')"
+                :subtitle="t('gdm.stg.chSub')"
+                :badge="t('gdm.stg.chBadge')"
                 :height="260"
-                :revision="runNonce"
+                :revision="chartRev"
                 :option-builder="buildStageBeatChart"
               />
             </div>
@@ -2036,7 +2066,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('left_rec', undefined, 0.9)"
           >
             <IconSvg :name="playingKey === 'left_rec' ? 'stop' : 'play'" :size="12" />
-            <span>听 {{ explorePayload.left.label }} 真人实录</span>
+            <span>{{ t('gdm.exp.playRec', { label: explorePayload.left.label }) }}</span>
           </button>
           <button
             v-if="explorePayload.left.hasReconAudio"
@@ -2045,7 +2075,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('left_recon', undefined, 0.9)"
           >
             <IconSvg :name="playingKey === 'left_recon' ? 'stop' : 'play'" :size="12" />
-            <span>听 /i/ 重建</span>
+            <span>{{ t('gdm.exp.playReconI') }}</span>
           </button>
           <button
             v-if="explorePayload.right.hasRecordedAudio"
@@ -2054,7 +2084,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('right_rec', undefined, 0.9)"
           >
             <IconSvg :name="playingKey === 'right_rec' ? 'stop' : 'play'" :size="12" />
-            <span>听 {{ explorePayload.right.label }} 真人实录</span>
+            <span>{{ t('gdm.exp.playRec', { label: explorePayload.right.label }) }}</span>
           </button>
           <button
             v-if="explorePayload.right.hasReconAudio"
@@ -2063,21 +2093,21 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
             @click="playCachedAudio('right_recon', undefined, 0.9)"
           >
             <IconSvg :name="playingKey === 'right_recon' ? 'stop' : 'play'" :size="12" />
-            <span>听 /y/ 重建</span>
+            <span>{{ t('gdm.exp.playReconY') }}</span>
           </button>
-          <div class="seg control-seg" role="group" aria-label="声道对比视图切换">
-            <button type="button" :class="{ active: exploreViewMode === 'side' }" @click="exploreViewMode = 'side'">并排对比</button>
-            <button type="button" :class="{ active: exploreViewMode === 'overlay' }" @click="exploreViewMode = 'overlay'">重叠叠影</button>
+          <div class="seg control-seg" role="group" :aria-label="t('gdm.exp.viewAria')">
+            <button type="button" :class="{ active: exploreViewMode === 'side' }" @click="exploreViewMode = 'side'">{{ t('gdm.exp.side') }}</button>
+            <button type="button" :class="{ active: exploreViewMode === 'overlay' }" @click="exploreViewMode = 'overlay'">{{ t('gdm.exp.overlay') }}</button>
           </div>
         </div>
         <div v-if="exploreViewMode === 'side'" class="demo-explore-tracts">
           <div class="demo-svg-panel">
             <div class="demo-svg-cap mono">
-              <span>{{ explorePayload.left.label }} · 唇前突度 {{ explorePayload.left.lp }}</span>
+              <span>{{ t('gdm.exp.lpCap', { label: explorePayload.left.label, lp: explorePayload.left.lp }) }}</span>
             </div>
             <div class="demo-svg-metrics mono">
-              <span v-if="explorePayload.left.recordedF1Hz !== null">真人实测共振峰：F1 {{ explorePayload.left.recordedF1Hz }} / F2 {{ explorePayload.left.recordedF2Hz }} Hz</span>
-              <span>声道模型共振峰：F2 {{ explorePayload.left.f2Hz }} / F3 {{ explorePayload.left.f3Hz }} Hz</span>
+              <span v-if="explorePayload.left.recordedF1Hz !== null">{{ t('gdm.exp.recF12', { f1: explorePayload.left.recordedF1Hz, f2: explorePayload.left.recordedF2Hz }) }}</span>
+              <span>{{ t('gdm.exp.modF23', { f2: explorePayload.left.f2Hz, f3: explorePayload.left.f3Hz }) }}</span>
             </div>
             <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg">
               <path v-for="(d, i) in renderContourEntries(explorePayload.left.contours).walls" :key="`elw${i}`" :d="d" class="t-wall" />
@@ -2088,11 +2118,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           </div>
           <div class="demo-svg-panel">
             <div class="demo-svg-cap mono">
-              <span>{{ explorePayload.right.label }} · 唇前突度 {{ explorePayload.right.lp }}</span>
+              <span>{{ t('gdm.exp.lpCap', { label: explorePayload.right.label, lp: explorePayload.right.lp }) }}</span>
             </div>
             <div class="demo-svg-metrics mono">
-              <span v-if="explorePayload.right.recordedF1Hz !== null">真人实测共振峰：F1 {{ explorePayload.right.recordedF1Hz }} / F2 {{ explorePayload.right.recordedF2Hz }} Hz</span>
-              <span>声道模型共振峰：F2 {{ explorePayload.right.f2Hz }} / F3 {{ explorePayload.right.f3Hz }} Hz</span>
+              <span v-if="explorePayload.right.recordedF1Hz !== null">{{ t('gdm.exp.recF12', { f1: explorePayload.right.recordedF1Hz, f2: explorePayload.right.recordedF2Hz }) }}</span>
+              <span>{{ t('gdm.exp.modF23', { f2: explorePayload.right.f2Hz, f3: explorePayload.right.f3Hz }) }}</span>
             </div>
             <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg">
               <path v-for="(d, i) in renderContourEntries(explorePayload.right.contours).walls" :key="`erw${i}`" :d="d" class="t-wall" />
@@ -2106,14 +2136,14 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <div class="demo-overlay-legend mono">
             <span class="demo-overlay-key">
               <span class="demo-overlay-swatch" aria-hidden="true" />
-              <span>{{ explorePayload.left.label }}（实线 · 唇前突度 {{ explorePayload.left.lp }} · 声道模型共振峰 F2 {{ explorePayload.left.f2Hz }} Hz）</span>
+              <span>{{ t('gdm.exp.ovSolid', { label: explorePayload.left.label, lp: explorePayload.left.lp, f2: explorePayload.left.f2Hz }) }}</span>
             </span>
             <span class="demo-overlay-key">
               <span class="demo-overlay-swatch is-dashed" aria-hidden="true" />
-              <span>{{ explorePayload.right.label }}（虚线 · 唇前突度 {{ explorePayload.right.lp }} · 声道模型共振峰 F2 {{ explorePayload.right.f2Hz }} Hz）</span>
+              <span>{{ t('gdm.exp.ovDash', { label: explorePayload.right.label, lp: explorePayload.right.lp, f2: explorePayload.right.f2Hz }) }}</span>
             </span>
           </div>
-          <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg demo-tract-svg-overlay" aria-label="/i/ 与 /y/ 声道重叠叠影对比">
+          <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg demo-tract-svg-overlay" :aria-label="t('gdm.exp.ovAria')">
             <path v-for="(d, i) in renderContourEntries(explorePayload.left.contours).teeth" :key="`eolt${i}`" :d="d" class="t-teeth" />
             <path v-for="(d, i) in renderContourEntries(explorePayload.left.contours).walls" :key="`eolw${i}`" :d="d" class="t-overlay-a-wall" />
             <path v-for="(d, i) in renderContourEntries(explorePayload.left.contours).lips" :key="`eoll${i}`" :d="d" class="t-overlay-a-lip" />
@@ -2124,11 +2154,11 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           </svg>
         </div>
         <TechChart
-          title="/i/ 与 /y/ 声道共振峰曲线同屏对比"
-          subtitle="对比不圆唇 /i/ 与圆唇 /y/ 的高频共振峰下降差异"
-          badge="双音实录对比"
+          :title="t('gdm.exp.chT')"
+          :subtitle="t('gdm.exp.chSub')"
+          :badge="t('gdm.exp.chBadge')"
           :height="275"
-          :revision="runNonce"
+          :revision="chartRev"
           :option-builder="buildExploreChart"
         />
       </div>

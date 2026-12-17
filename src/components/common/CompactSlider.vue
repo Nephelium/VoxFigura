@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { t } from '@/i18n';
 
 const props = withDefaults(
   defineProps<{
@@ -60,7 +61,7 @@ function onReset(): void {
 </script>
 
 <template>
-  <div class="p-row" @dblclick="onReset" :title="defaultValue !== undefined ? '双击重置默认值' : undefined">
+  <div class="p-row" @dblclick="onReset" :title="defaultValue !== undefined ? t('slider.resetTitle') : undefined">
     <div class="p-row-top">
       <span class="sl-lbl">{{ label }}</span>
       <span class="val">{{ formattedValue }}</span>

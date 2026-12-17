@@ -334,7 +334,7 @@ const pxSize = computed(() => `${props.size}px`);
       <path d="M7.5 4v16M12 4v16M16.5 4v16" />
       <path d="M6.5 4v9h2V4M11 4v9h2V4M15.5 4v9h2V4" fill="currentColor" stroke="none" />
     </template>
-    <template v-else-if="name === 'dialect'">
+    <template v-else-if="name === 'dialect' || name === 'globe'">
       <circle cx="12" cy="12" r="9" />
       <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
     </template>

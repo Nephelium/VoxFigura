@@ -3,6 +3,7 @@ import { referenceRegisterRatio } from './annotation-audio';
 import { referenceForClip, renderSpeakerF0 } from './annotation-reference-context';
 import { phoneTraits, stripDottedCirclePlaceholders } from "@/data/ipa-segments";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { t } from '@/i18n';
 import {
   PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
@@ -354,7 +355,7 @@ function toggleVibrato(): void {
   };
   const res = store.executeCommand({
     type: 'project.replace',
-    label: nextProject.vibrato.enabled ? '开启颤音 (L4 · 语流可见)' : '关闭颤音 (L4)',
+    label: nextProject.vibrato.enabled ? t('research.tl.cmdVibOn') : t('research.tl.cmdVibOff'),
     payload: { project: nextProject },
   });
   if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -370,7 +371,7 @@ function togglePerturb(): void {
   };
   const res = store.executeCommand({
     type: 'project.replace',
-    label: nextOn ? '开启声源微扰 (Flutter/Shimmer)' : '关闭声源微扰',
+    label: nextOn ? t('research.tl.cmdPerturbOn') : t('research.tl.cmdPerturbOff'),
     payload: { project: nextProject },
   });
   if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -388,6 +389,7 @@ const emit = defineEmits<{
   'save-dictionary': [];
   'playhead-scrub': [smp: number];
   'phoneme-focus': [];
+  'selection-change': [syllableIds: string[]];
 }>();
 const openKfIdx = computed(() => {
   const index = flatPhones.value.findIndex(({ seg }) => seg.id === openKfId.value);
@@ -422,6 +424,7 @@ const readingMenuSyl = ref<Syllable | null>(null);
 const readingMenuStyle = ref<Record<string, string>>({});
 const readingMenuRef = ref<HTMLDivElement | null>(null);
 const selectedSyllableIds = ref<string[]>([]);
+watch(selectedSyllableIds, (ids) => emit('selection-change', [...ids]), { deep: true });
 const selectedSyllableSet = computed(() => new Set(selectedSyllableIds.value));
 const focusedSyllableId = computed(() => selectedSyllableIds.value[0]
   ?? (selectedPhoneSet.value.size === 0 ? store.selectedSyllableId.value : ''));
@@ -492,7 +495,7 @@ function applyReadingCandidate(syl: Syllable, candidate: string): void {
   const segments = buildSegmentsForSyllable(syl.id, phonemes, syl.start_smp, syl.end_smp, activeVoice.value?.speaker);
   if (segments.some((segment) => segment.end_smp <= segment.start_smp || (segment.stop_timing
     && samplesToMs(segment.end_smp - segment.start_smp) < 11))) {
-    store.pushToast('音节时长不足，无法容纳此读音', 'warning');
+    store.pushToast(t('research.tl.toastShortSyl'), 'warning');
     return;
   }
   row.ipa = phonemes;
@@ -508,7 +511,7 @@ function applyReadingCandidate(syl: Syllable, candidate: string): void {
   }
   const res = store.executeCommand({
     type: 'project.replace',
-    label: `切换多音字「${syl.text}」读音为 ${candidate}`,
+    label: t('research.tl.cmdPolyphone', { text: syl.text, cand: candidate }),
     payload: { project: nextProject },
   });
   if (res.ok) {
@@ -589,7 +592,7 @@ function applyAnnotationEdit(): void {
   if (draft.gap) {
     const requestedMs = Math.round(Number(draft.durationMs));
     if (!Number.isFinite(requestedMs) || requestedMs < 0 || requestedMs > 60000) {
-      editError.value = '无声段时长须在 0–60000 ms 之间（设为 0 可消除停顿）';
+      editError.value = t('research.tl.errGapRange');
       return;
     }
     const retimed = resizeAnnotationSilenceGap(
@@ -601,7 +604,7 @@ function applyAnnotationEdit(): void {
     );
     const res = store.executeCommand({
       type: 'clip.edit',
-      label: requestedMs === 0 ? '消除无声段停顿' : `调整无声段时长至 ${requestedMs} ms`,
+      label: requestedMs === 0 ? t('research.tl.cmdGapRemove') : t('research.tl.cmdGapSet', { ms: requestedMs }),
       payload: { clip: retimed.clip, retimed },
     });
     if (res.ok) {
@@ -615,7 +618,7 @@ function applyAnnotationEdit(): void {
 
   const text = draft.text.trim();
   if (!text) {
-    editError.value = draft.phoneId ? '请输入音素符号' : '请输入音节文字';
+    editError.value = draft.phoneId ? t('research.tl.errNeedPhone') : t('research.tl.errNeedSyl');
     return;
   }
   const nextProject = JSON.parse(JSON.stringify(store.project.value));
@@ -632,14 +635,14 @@ function applyAnnotationEdit(): void {
     const phone = syllable.segments[index];
     const symbol = text.replace(/^\[|\]$/g, '');
     if (!symbol || /\s/.test(symbol)) {
-      editError.value = '请输入单个音素，可包含附加符号';
+      editError.value = t('research.tl.errSinglePhone');
       return;
     }
     const effectiveDurMs = durChanged ? requestedDurMs : samplesToMs(phone.end_smp - phone.start_smp);
     if (!Number.isFinite(effectiveDurMs) || effectiveDurMs < (phoneTraits(symbol).stop ? 11 : 15) || effectiveDurMs > 60000) {
       editError.value = phoneTraits(symbol).stop
-        ? '塞音时长须在 11–60000 ms 之间（闭塞 ≥10 ms、释放 ≥1 ms）'
-        : '音素时长须在 15–60000 ms 之间';
+        ? t('research.tl.errStopRange')
+        : t('research.tl.errPhoneRange');
       return;
     }
     const prevIpa = syllable.segments.map((s) => s.ipa);
@@ -676,7 +679,7 @@ function applyAnnotationEdit(): void {
     }
   } else {
     if (!/^[1-5]{0,5}$/.test(draft.tone.trim())) {
-      editError.value = '调值使用 1–5 的数字，可留空';
+      editError.value = t('research.tl.errToneDigits');
       return;
     }
     const prevTone = syllable.tone_levels ?? '';
@@ -688,7 +691,7 @@ function applyAnnotationEdit(): void {
     }
     if (durChanged) {
       if (!Number.isFinite(requestedDurMs) || requestedDurMs < 20 || requestedDurMs > 60000) {
-        editError.value = '音节时长须在 20–60000 ms 之间';
+        editError.value = t('research.tl.errSylRange');
         return;
       }
       const rt = retime(
@@ -717,7 +720,7 @@ function applyAnnotationEdit(): void {
   }
   const result = store.executeCommand({
     type: 'project.replace',
-    label: draft.phoneId ? '编辑音素' : '编辑音节与声调',
+    label: draft.phoneId ? t('research.tl.cmdEditPhone') : t('research.tl.cmdEditSyl'),
     payload: { project: nextProject },
   });
   if (result.ok) {
@@ -857,7 +860,7 @@ function commitQuickSegmentDuration(): void {
   const requestedMs = Math.round(Number(quickDurationMs.value));
   const minMs = item.seg.stop_timing ? 11 : 15;
   if (!Number.isFinite(requestedMs) || requestedMs < minMs || requestedMs > 60000) {
-    store.pushToast(`音素时长须在 ${minMs}–60000 ms 之间`, 'danger', 3400);
+    store.pushToast(t('research.tl.toastPhoneRange', { min: minMs }), 'danger', 3400);
     return;
   }
   const rt = retime(
@@ -878,12 +881,12 @@ function commitQuickSegmentDuration(): void {
   }
   const res = store.executeCommand({
     type: 'clip.edit',
-    label: `调整音素 [${item.seg.ipa}] 时长至 ${requestedMs} ms`,
+    label: t('research.kf.cmdRetime', { ipa: item.seg.ipa, ms: requestedMs }),
     payload: { clip: rt.value.clip, retimed: rt.value },
   });
   if (res.ok) {
     invalidateSynthesisBufferIfNeeded();
-    store.pushToast(`已调整 [${item.seg.ipa}] 时长至 ${requestedMs} ms`, 'success', 2000);
+    store.pushToast(t('research.tl.toastRetimeDone', { ipa: item.seg.ipa, ms: requestedMs }), 'success', 2000);
   }
 }
 
@@ -912,11 +915,11 @@ function applyQuickIpaEdit(): void {
   if (!item || !clip) return;
   const symbol = stripDottedCirclePlaceholders(quickEditIpa.value.trim().replace(/^\[|\]$/g, ''));
   if (!symbol || /\s/u.test(symbol)) {
-    store.pushToast('请输入单个音素符号（可含附加符号）', 'warning');
+    store.pushToast(t('research.tl.errSinglePhone'), 'warning');
     return;
   }
   if (phoneTraits(symbol).stop && samplesToMs(item.seg.end_smp - item.seg.start_smp) < 11) {
-    store.pushToast('塞音至少需要闭塞 10 ms 与释放 1 ms', 'warning');
+    store.pushToast(t('research.tl.toastStopFloor'), 'warning');
     return;
   }
   const idx = singlePhoneSegIndex.value;
@@ -937,12 +940,12 @@ function applyQuickIpaEdit(): void {
   syncSyllableTextFromSegments(syl, prevIpa);
   const res = store.executeCommand({
     type: 'clip.edit',
-    label: `修改音素为 [${symbol}]`,
+    label: t('research.tl.cmdSetPhone', { sym: symbol }),
     payload: { clip: next },
   });
   if (res.ok) {
     invalidateSynthesisBufferIfNeeded();
-    store.pushToast(`已更新音素为 [${symbol}]`, 'success', 2000);
+    store.pushToast(t('research.tl.toastSetPhone', { sym: symbol }), 'success', 2000);
   }
 }
 
@@ -959,7 +962,7 @@ function splitSelectedPhone(mode: 'playhead' | 'midpoint' = 'playhead'): void {
   const updated = splitAnnotationPhone(item.syl, index, splitSmp, rightId);
   if (!updated) {
     store.pushToast(
-      mode === 'midpoint' ? '当前音素过短，无法对半拆分' : '请先选中普通音素，并将播放头移到音素内部',
+      mode === 'midpoint' ? t('research.tl.toastSplitShort') : t('research.tl.toastSplitPlayhead'),
       'warning',
     );
     return;
@@ -967,13 +970,13 @@ function splitSelectedPhone(mode: 'playhead' | 'midpoint' = 'playhead'): void {
   const next = { ...clip, syllables: { ...clip.syllables, [updated.id]: updated } };
   const result = store.executeCommand({
     type: 'clip.edit',
-    label: `${mode === 'midpoint' ? '从中点' : '从播放头'}拆分 [${item.seg.ipa}]`,
+    label: mode === 'midpoint' ? t('research.tl.cmdSplitMid', { ipa: item.seg.ipa }) : t('research.tl.cmdSplitHead', { ipa: item.seg.ipa }),
     payload: { clip: next },
   });
   if (result.ok) {
     store.selectedPhonemeIds.value = [rightId];
     store.playheadSmp.value = splitSmp;
-    store.pushToast('已拆分为两段音素，可直接修改音标。', 'success');
+    store.pushToast(t('research.tl.toastSplitDone'), 'success');
   }
 }
 
@@ -1017,12 +1020,12 @@ function mergeSelectedPhone(direction: 'prev' | 'next'): void {
 
   const res = store.executeCommand({
     type: 'clip.edit',
-    label: `合并音素 [${kept.ipa}] + [${dropped.ipa}]`,
+    label: t('research.tl.cmdMerge', { a: kept.ipa, b: dropped.ipa }),
     payload: { clip: next },
   });
   if (res.ok) {
     store.selectedPhonemeIds.value = [kept.id];
-    store.pushToast(`已合并为 [${kept.ipa}]`, 'success', 2000);
+    store.pushToast(t('research.tl.toastMergeDone', { ipa: kept.ipa }), 'success', 2000);
   }
 }
 
@@ -1031,14 +1034,14 @@ function insertAtSelection(direction: 'before' | 'after', silence = false): void
   if (!clip || activeClip.value?.source?.score || (!silence && !canInsertIpa.value)) return;
   const rawMs = Number(silence ? insertSilenceMs.value : insertIpaMs.value);
   if (!Number.isFinite(rawMs) || rawMs < 20 || rawMs > 2000) {
-    store.pushToast('插入时长须在 20–2000 ms 之间', 'warning');
+    store.pushToast(t('research.tl.toastInsRange'), 'warning');
     return;
   }
   const item = singlePhone.value;
   const target = insertionSyllable.value ?? (silence ? syllables.value.at(-1) : undefined);
   const syl = target && clip.syllables[target.id];
   if (!syl) {
-    store.pushToast('请先选中一个音素或音节', 'warning');
+    store.pushToast(t('research.tl.toastSelTarget'), 'warning');
     return;
   }
   const symbol = silence
@@ -1046,7 +1049,7 @@ function insertAtSelection(direction: 'before' | 'after', silence = false): void
     : stripDottedCirclePlaceholders(insertIpa.value.trim().replace(/^\[|\]$/gu, '').trim());
   const splitParts = silence ? ['sil'] : splitIpaToPhonemes(symbol);
   if (!silence && (!symbol || splitParts.length !== 1 || splitParts[0] !== symbol)) {
-    store.pushToast('请输入单个 IPA 音素，可带附加符号', 'warning');
+    store.pushToast(t('research.tl.toastSingleIpa'), 'warning');
     return;
   }
   const before = direction === 'before';
@@ -1061,7 +1064,9 @@ function insertAtSelection(direction: 'before' | 'after', silence = false): void
         role: syl.segments.length === 0 ? 'nucleus' as const : (index <= syl.nucleus_index ? 'onset' as const : 'coda' as const) };
   const id = `seg_${crypto.randomUUID()}`;
   const retimed = insertAnnotationSegment(clip, syl.id, index, { ...segment, id }, store.project.value);
-  const label = `插入 ${Math.round(rawMs)} ms ${silence ? '静音段' : '音素'} [${symbol}]`;
+  const label = silence
+    ? t('research.tl.cmdInsSil', { ms: Math.round(rawMs), sym: symbol })
+    : t('research.tl.cmdInsPhone', { ms: Math.round(rawMs), sym: symbol });
   const res = store.executeCommand({
     type: 'clip.edit',
     label,
@@ -1075,7 +1080,7 @@ function insertAtSelection(direction: 'before' | 'after', silence = false): void
     selectedSyllableIds.value = [];
     store.playheadSmp.value = at;
     invalidateSynthesisBufferIfNeeded();
-    store.pushToast(`已${label}`, 'success', 2200);
+    store.pushToast(t('research.tl.toastDonePrefix', { label }), 'success', 2200);
   }
 }
 
@@ -1084,15 +1089,17 @@ function deleteSelectedPhones(targetIds?: readonly string[]): void {
   if (!clip || clip.source?.score) return;
   const ids = targetIds?.length ? [...targetIds] : [...store.selectedPhonemeIds.value];
   if (!ids.length) {
-    store.pushToast('请先在时间轴选中要删除的音素', 'warning', 2000);
+    store.pushToast(t('research.tl.toastDelNeedSel'), 'warning', 2000);
     return;
   }
   const retimed = deleteAnnotationSegments(clip, ids, store.project.value);
   if (!retimed) {
-    store.pushToast('至少需保留 1 个音素，无法全部删除', 'warning', 2400);
+    store.pushToast(t('research.tl.toastDelKeepOne'), 'warning', 2400);
     return;
   }
-  const label = retimed.deletedCount === 1 ? '删除 1 个音素' : `删除 ${retimed.deletedCount} 个音素`;
+  const label = retimed.deletedCount === 1
+    ? t('research.tl.cmdDelOne')
+    : t('research.tl.cmdDelMany', { count: retimed.deletedCount });
   const res = store.executeCommand({
     type: 'clip.edit',
     label,
@@ -1106,7 +1113,7 @@ function deleteSelectedPhones(targetIds?: readonly string[]): void {
     store.selectedSyllableId.value = retimed.nextFocusSyllableId ?? retimed.clip.syllable_order[0] ?? '';
     selectedSyllableIds.value = [];
     invalidateSynthesisBufferIfNeeded();
-    store.pushToast(`已${label}（可 Ctrl+Z 撤销）`, 'success', 2200);
+    store.pushToast(t('research.tl.toastUndoable', { label }), 'success', 2200);
   }
 }
 
@@ -1117,7 +1124,7 @@ function commitStopVot(): void {
   const seg = item.seg;
   const totalMs = samplesToMs(seg.end_smp - seg.start_smp);
   if (totalMs < 11) {
-    store.pushToast('塞音总长不足 11 ms（闭塞 ≥10 ms，释放 ≥1 ms）', 'warning');
+    store.pushToast(t('research.tl.toastStopShort'), 'warning');
     return;
   }
   const requestedVot = Number(votDraftMs.value);
@@ -1125,7 +1132,7 @@ function commitStopVot(): void {
   const minNegVot = -Math.floor(totalMs - 1);
   if (!Number.isFinite(requestedVot) || requestedVot < minNegVot || requestedVot > maxPosVot) {
     store.pushToast(
-      `VOT (${requestedVot} ms) 超出当前塞音允许范围 [${minNegVot}, ${maxPosVot}] ms（需保留 ≥10 ms 闭塞与 ≥1 ms 释放）`,
+      t('research.tl.toastVotOob', { val: requestedVot, min: minNegVot, max: maxPosVot }),
       'danger',
     );
     return;
@@ -1169,12 +1176,12 @@ function commitStopVot(): void {
   targetSyl.segments[idx].voiced = requestedVot < 0 ? true : phoneTraits(seg.ipa).voiced;
   const res = store.executeCommand({
     type: 'clip.edit',
-    label: `调节 [${seg.ipa}] VOT 至 ${requestedVot} ms`,
+    label: t('research.tl.cmdVot', { ipa: seg.ipa, val: requestedVot }),
     payload: { clip: next },
   });
   if (res.ok) {
     invalidateSynthesisBufferIfNeeded();
-    store.pushToast(`已设置 [${seg.ipa}] VOT = ${requestedVot} ms`, 'success', 2000);
+    store.pushToast(t('research.tl.toastVotDone', { ipa: seg.ipa, val: requestedVot }), 'success', 2000);
   }
 }
 
@@ -1189,7 +1196,7 @@ function markStopRelease(): void {
   const closureMs = samplesToMs(closureSmp);
   const remainingMs = samplesToMs(item.seg.end_smp - store.playheadSmp.value);
   if (closureSmp < msToSamples(10) || remainingMs < 1) {
-    store.pushToast('持阻至少 10 ms，除阻至少 1 ms', 'warning');
+    store.pushToast(t('research.tl.toastStopHoldFloor'), 'warning');
     return;
   }
   const releaseMs = Math.min(timing.release_ms, remainingMs);
@@ -1202,7 +1209,7 @@ function markStopRelease(): void {
     },
   } : segment);
   const next = { ...clip, syllables: { ...clip.syllables, [item.syl.id]: { ...item.syl, segments } } };
-  store.executeCommand({ type: 'clip.edit', label: `标记 [${item.seg.ipa}] 除阻起点`, payload: { clip: next } });
+  store.executeCommand({ type: 'clip.edit', label: t('research.tl.cmdRelease', { ipa: item.seg.ipa }), payload: { clip: next } });
 }
 
 const canSynthesizeSelected = computed(() => {
@@ -1247,10 +1254,10 @@ async function synthesizeSelectedPhone(): Promise<void> {
     for (let channel = 0; channel < audio.numberOfChannels; channel++) {
       patch.getChannelData(channel).set(spliceAnnotationPcm(audio.getChannelData(channel), mono, start, end, audio.sampleRate));
     }
-    store.commitAnnotationAudio(patch, `局部重合成 [${item.seg.ipa}]`);
-    store.pushToast(`已更新 [${item.seg.ipa}] 的录音区间`, 'success');
+    store.commitAnnotationAudio(patch, t('research.tl.cmdLocalResynth', { ipa: item.seg.ipa }));
+    store.pushToast(t('research.tl.toastLocalResynthDone', { ipa: item.seg.ipa }), 'success');
   } catch (error) {
-    store.pushToast(error instanceof Error ? error.message : '局部重合成失败', 'warning');
+    store.pushToast(error instanceof Error ? error.message : t('research.tl.toastLocalResynthErr'), 'warning');
   }
 }
 
@@ -1507,8 +1514,8 @@ function startSyllableSlideDrag(syl: Syllable, e: PointerEvent): void {
       const ms = Math.round(samplesToMs(committedDelta));
       const sign = ms > 0 ? '+' : '';
       const label = slideIds.length === 1
-        ? `平移音节「${syl.text}」${sign}${ms} ms`
-        : `平移 ${slideIds.length} 个音节 ${sign}${ms} ms`;
+        ? t('research.tl.cmdSlideSylOne', { text: syl.text, sign, ms })
+        : t('research.tl.cmdSlideSylMany', { count: slideIds.length, sign, ms });
       const res = store.executeCommand({
         type: 'clip.edit',
         label,
@@ -1516,7 +1523,7 @@ function startSyllableSlideDrag(syl: Syllable, e: PointerEvent): void {
       });
       if (res.ok) {
         invalidateSynthesisBufferIfNeeded();
-        store.pushToast(`已${label}`, 'success', 1800);
+        store.pushToast(t('research.tl.toastDonePrefix', { label }), 'success', 1800);
       }
     }
   };
@@ -1606,8 +1613,8 @@ function startPhoneSlideDrag(item: FlatPhoneItem, e: PointerEvent): void {
       const ms = Math.round(samplesToMs(committedDelta));
       const sign = ms > 0 ? '+' : '';
       const label = slideIds.length === 1
-        ? `平移音素 [${item.seg.ipa}] ${sign}${ms} ms`
-        : `平移 ${slideIds.length} 个音素 ${sign}${ms} ms`;
+        ? t('research.tl.cmdSlidePhoneOne', { ipa: item.seg.ipa, sign, ms })
+        : t('research.tl.cmdSlidePhoneMany', { count: slideIds.length, sign, ms });
       const res = store.executeCommand({
         type: 'clip.edit',
         label,
@@ -1615,7 +1622,7 @@ function startPhoneSlideDrag(item: FlatPhoneItem, e: PointerEvent): void {
       });
       if (res.ok) {
         invalidateSynthesisBufferIfNeeded();
-        store.pushToast(`已${label}`, 'success', 1800);
+        store.pushToast(t('research.tl.toastDonePrefix', { label }), 'success', 1800);
       }
     }
   };
@@ -1689,7 +1696,7 @@ function startSilenceGapDrag(gap: SilenceGapItem, e: PointerEvent): void {
     const ms = Math.round(samplesToMs(targetDur));
     const res = store.executeCommand({
       type: 'clip.edit',
-      label: ms === 0 ? '消除无声段停顿' : `调整无声段时长至 ${ms} ms`,
+      label: ms === 0 ? t('research.tl.cmdGapRemove') : t('research.tl.cmdGapSet', { ms }),
       payload: { clip: retimed.clip, retimed },
     });
     if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -1770,7 +1777,7 @@ function startBoundaryDrag(item: FlatPhoneItem, e: PointerEvent): void {
     if (retimed && baseClip === activeClip.value) {
       store.executeCommand({
         type: 'clip.edit',
-        label: `拖拽音素 [${item.seg.ipa}] 边界重定时`,
+        label: t('research.tl.cmdDragPhone', { ipa: item.seg.ipa }),
         payload: { clip: retimed.clip, retimed },
       });
     }
@@ -1940,7 +1947,7 @@ function startSyllableBoundaryDrag(syl: Syllable, side: 'left' | 'right', e: Poi
     if (hadPreview && baseClip === activeClip.value) {
       store.executeCommand({
         type: 'textgrid.set_boundary',
-        label: `拖拽音节「${syl.text}」边界调整宽度`,
+        label: t('research.tl.cmdDragSyl', { text: syl.text }),
         payload: {
           clip_id: baseClip.id,
           syllable_id: syl.id,
@@ -2101,7 +2108,7 @@ function removeSelectedPhonationAnchor(): void {
   const nextList = store.phonationAnchors.value.filter((a) => a.id !== id);
   const res = store.executeCommand({
     type: 'phonation.set_anchors',
-    label: '删除发声态锚点',
+    label: t('research.tl.cmdDelPhon'),
     payload: { anchors: nextList },
   });
   if (res.ok) store.selectedPhonationAnchorId.value = nextList[0]?.id ?? null;
@@ -2196,7 +2203,7 @@ function startPhonDrag(anchor: PhonationAnchor, e: PointerEvent): void {
     const updated = [...store.phonationAnchors.value.filter((a) => a.id !== anchor.id && a.t_smp !== draftT), draft];
     store.executeCommand({
       type: 'phonation.set_anchors',
-      label: `移动发声态锚点至 ${voqsAnchorLabel(draft)}`,
+      label: t('research.tl.cmdMovePhon', { label: voqsAnchorLabel(draft) }),
       payload: { anchors: updated },
     });
   };
@@ -2418,7 +2425,7 @@ function sendPitchToPiano() {
     if (seg && seg.start_smp <= time && isSegmentVoicedAt(seg, time) && ev.f0_hz[i] > 0) points.push({ t_smp: time, f0_hz: ev.f0_hz[i] });
   }
   if (points.length) emit('send-pitch', points);
-  else store.pushToast('当前基频轨没有可定音的有声帧', 'info');
+  else store.pushToast(t('research.tl.toastNoVoicedF0'), 'info');
 }
 
 const f0Curves = computed(() => {
@@ -2617,14 +2624,14 @@ function onF0PointerDown(e: PointerEvent): void {
         nextProject.f0_pins = trimmed;
         const res = store.executeCommand({
           type: 'project.replace',
-          label: `手绘 F0 曲线 (${storedPoints.length} 点)`,
+          label: t('research.tl.cmdDrawF0', { count: storedPoints.length }),
           payload: { project: nextProject },
         });
         if (res.ok) invalidateSynthesisBufferIfNeeded();
       } else {
         const res = store.executeCommand({
           type: 'f0.draw',
-          label: `手绘 F0 曲线 (${storedPoints.length} 点)`,
+          label: t('research.tl.cmdDrawF0', { count: storedPoints.length }),
           payload: { points: storedPoints },
         });
         if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -2701,7 +2708,7 @@ function startF0TargetDrag(syl: Syllable, targetIdx: number, e: PointerEvent): v
       }
       const res = store.executeCommand({
         type: 'project.replace',
-        label: `调整 ${syl.text} qTA 靶点 ${Math.round(lastHz)} Hz（自动解除覆盖钉住段）`,
+        label: t('research.tl.cmdQtaUnpin', { syl: syl.text, hz: Math.round(lastHz) }),
         payload: { project: nextProject },
       });
       if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -2710,7 +2717,7 @@ function startF0TargetDrag(syl: Syllable, targetIdx: number, e: PointerEvent): v
 
     const res = store.executeCommand({
       type: 'f0.set_targets',
-      label: `调整 ${syl.text} qTA 靶点 ${Math.round(lastHz)} Hz`,
+      label: t('research.tl.cmdQta', { syl: syl.text, hz: Math.round(lastHz) }),
       payload: {
         clip_id: store.activeClipId.value,
         syllable_id: syl.id,
@@ -2832,12 +2839,12 @@ function onPsPointerDown(e: PointerEvent): void {
       }
     }
     if (updatedCount === 0) {
-      store.pushToast('请在包含音节的区间内手绘声门下压曲线', 'info', 2400);
+      store.pushToast(t('research.tl.toastPsNeedSyl'), 'info', 2400);
       return;
     }
     const res = store.executeCommand({
       type: 'batch',
-      label: `手绘 PS 声门下压曲线 (${pts.length} 点, 均值 ${avgPa} Pa)`,
+      label: t('research.tl.cmdDrawPs', { count: pts.length, avg: avgPa }),
       payload: {
         commands: [
           { type: 'clip.edit', payload: { clip: cloned } },
@@ -2974,7 +2981,7 @@ const effectiveCutRangeSmp = computed<{ startSmp: number; endSmp: number; source
 function triggerCutSelectedRange(): void {
   const target = effectiveCutRangeSmp.value;
   if (!target) {
-    store.pushToast('请在时间标尺或轨道上拖拽框选区间，或先选中需要剪切的静音段/音素/音节', 'info');
+    store.pushToast(t('research.tl.toastCutNeedSel'), 'info');
     return;
   }
   emit('cut-range', { startSmp: target.startSmp, endSmp: target.endSmp });
@@ -3113,7 +3120,7 @@ function copyTimelineSelection(): boolean {
   if (plain && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     void navigator.clipboard.writeText(plain).catch(() => {});
   }
-  store.pushToast(`已复制 ${payload.summary}（Ctrl+V 粘贴）`, 'success', 2000);
+  store.pushToast(t('research.tl.toastCopied', { summary: payload.summary }), 'success', 2000);
   return true;
 }
 
@@ -3122,7 +3129,7 @@ function pasteTimelineClipboard(explicitPayload?: AnnotationClipboardPayload): b
   const payload = explicitPayload ?? timelineClipboard.value;
   if (!clip || clip.source?.score || !payload) {
     if (!explicitPayload && !payload) {
-      store.pushToast('剪贴板为空，请先选中音素或音节按 Ctrl+C 复制', 'info', 2200);
+      store.pushToast(t('research.tl.toastClipEmpty'), 'info', 2200);
     }
     return false;
   }
@@ -3145,7 +3152,7 @@ function pasteTimelineClipboard(explicitPayload?: AnnotationClipboardPayload): b
     store.project.value,
   );
   if (!pasted) return false;
-  const label = `粘贴 ${payload.summary}`;
+  const label = t('research.tl.cmdPaste', { summary: payload.summary });
   const res = store.executeCommand({
     type: 'clip.edit',
     label,
@@ -3166,7 +3173,7 @@ function pasteTimelineClipboard(explicitPayload?: AnnotationClipboardPayload): b
     }
     store.playheadSmp.value = pasted.pasteEndSmp;
     invalidateSynthesisBufferIfNeeded();
-    store.pushToast(`已${label}（可 Ctrl+Z 撤销）`, 'success', 2000);
+    store.pushToast(t('research.tl.toastUndoable', { label }), 'success', 2000);
     return true;
   }
   return false;
@@ -3501,23 +3508,23 @@ onBeforeUnmount(() => {
       <div class="rt-tb-left">
         <span class="rt-title">
           <IconSvg name="timeline" :size="13" />
-          多轨联动时间轴
+          {{ t('research.tl.ui.head') }}
         </span>
         <span class="mono metric-chip">
           {{ formatTimecode(store.playheadSmp.value) }} / {{ formatTimecode(totalDurationSmp) }}
         </span>
-        <span v-if="cutSelectionSmp" class="mono rt-range-chip" title="当前框选的时间区间（点击 × 或按 Esc 取消）">
-          选区 {{ (cutSelectionSmp.startSmp / SAMPLE_RATE_HZ).toFixed(2) }}–{{ (cutSelectionSmp.endSmp / SAMPLE_RATE_HZ).toFixed(2) }}s
+        <span v-if="cutSelectionSmp" class="mono rt-range-chip" :title="t('research.tl.ui.selChipTitle')">
+          {{ t('research.tl.ui.selChip', { start: (cutSelectionSmp.startSmp / SAMPLE_RATE_HZ).toFixed(2), end: (cutSelectionSmp.endSmp / SAMPLE_RATE_HZ).toFixed(2) }) }}
           ({{ Math.round(samplesToMs(cutSelectionSmp.endSmp - cutSelectionSmp.startSmp)) }}ms)
-          <button type="button" class="rt-range-clear" title="清除时间选区 (Esc)" aria-label="清除时间选区" @click="cutSelectionSmp = null">×</button>
+          <button type="button" class="rt-range-clear" :title="t('research.tl.ui.clearSelTitle')" :aria-label="t('research.tl.ui.clearSelAria')" @click="cutSelectionSmp = null">×</button>
         </span>
         <span v-else-if="selectedSyllableIds.length || store.selectedPhonemeIds.value.length" class="mono muted rt-hint-xs">
-          <template v-if="selectedSyllableIds.length">已选 {{ selectedSyllableIds.length }} 音节</template>
-          <template v-else>已选 {{ store.selectedPhonemeIds.value.length }} 音素</template>
+          <template v-if="selectedSyllableIds.length">{{ t('research.tl.ui.selSylCount', { count: selectedSyllableIds.length }) }}</template>
+          <template v-else>{{ t('research.tl.ui.selPhoneCount', { count: store.selectedPhonemeIds.value.length }) }}</template>
         </span>
         <span v-else class="muted rt-hint-xs rt-drop-formats"
-          title="音频可拖到时间轴试听，TextGrid 可载入标注，.vcproj 可打开工程。">
-          <IconSvg name="upload" :size="11" />拖入音频、TextGrid 或 .vcproj
+          :title="t('research.tl.ui.dropTip')">
+          <IconSvg name="upload" :size="11" />{{ t('research.tl.ui.dropChip') }}
         </span>
         <span v-if="rigidGuardMsg" class="rt-rigid-badge">
           <IconSvg name="warn" :size="11" />
@@ -3526,45 +3533,45 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="rt-tb-right">
-        <button type="button" class="btn xs rt-phon-editor-button" title="近全屏选择发声态并编辑锚点"
-          aria-haspopup="dialog" @click="phonEditorOpen = true">放大发声态</button>
-        <button type="button" class="btn xs" title="试听选中音段或框选时间区间" @click="playSelection">
+        <button type="button" class="btn xs rt-phon-editor-button" :title="t('research.tl.ui.expandPhonTitle')"
+          aria-haspopup="dialog" @click="phonEditorOpen = true">{{ t('research.tl.ui.expandPhonBtn') }}</button>
+        <button type="button" class="btn xs" :title="t('research.tl.ui.playSelTitle')" @click="playSelection">
           <IconSvg name="play" :size="11" />
-          <span>试听选区</span>
+          <span>{{ t('research.arp.playSelBtn') }}</span>
         </button>
         <button
           type="button"
           class="btn xs"
-          title="一键自动检测并切除音频与时间轴前后的冗余静音段（支持 Ctrl+Z 撤销）"
+          :title="t('research.tl.ui.trimSilTitle')"
           @click="emit('trim-silence')"
         >
           <IconSvg name="trim" :size="11" />
-          <span>裁剪静音</span>
+          <span>{{ t('research.m27.ui.trimSilBtn') }}</span>
         </button>
         <button
           type="button"
           class="btn xs"
           :disabled="!effectiveCutRangeSmp"
           :title="effectiveCutRangeSmp
-            ? `剪切删除已选 ${(samplesToMs(effectiveCutRangeSmp.endSmp - effectiveCutRangeSmp.startSmp) / 1000).toFixed(2)}s 区间并使后方左移衔接（可在标尺或轨道拖拽框选任意区间）`
-            : '在时间标尺或轨道拖拽框选区间（或选中音素/静音段）后点击剪切删除'"
+            ? t('research.tl.ui.cutSelActiveTitle', { sec: (samplesToMs(effectiveCutRangeSmp.endSmp - effectiveCutRangeSmp.startSmp) / 1000).toFixed(2) })
+            : t('research.tl.ui.cutSelIdleTitle')"
           @click="triggerCutSelectedRange"
         >
           <IconSvg name="scissors" :size="11" />
-          <span>剪切选区</span>
+          <span>{{ t('research.tl.ui.cutSelBtn') }}</span>
         </button>
-        <button type="button" class="btn xs" title="移至选中音素/音节起点并居中视口（无选中时归零并闪烁高亮播放头）" @click="centerPlayhead">
-          <span>定位播放头</span>
+        <button type="button" class="btn xs" :title="t('research.tl.ui.locateTitle')" @click="centerPlayhead">
+          <span>{{ t('research.tl.ui.locateBtn') }}</span>
         </button>
         <button
           type="button"
           class="btn xs"
           :disabled="!store.selectedSyllableId.value && !selectedSyllableIds.length"
-          title="将当前选中字/音节的读音存入个人词典"
+          :title="t('research.tl.ui.saveDictTitle')"
           @click="emit('save-dictionary')"
         >
           <IconSvg name="book" :size="11" />
-          <span>存词典</span>
+          <span>{{ t('research.tl.ui.saveDictBtn') }}</span>
         </button>
         <button
           ref="insertPhoneBtnRef"
@@ -3574,24 +3581,24 @@ onBeforeUnmount(() => {
           :disabled="!canInsertIpa"
           aria-haspopup="dialog"
           :aria-expanded="phoneEditMenuOpen"
-          title="在当前选中音素前方或后方插入新 IPA 音素（也可右键音素块操作）"
+          :title="t('research.tl.ui.insPhoneTitle')"
           @click="openPhoneInsertPopover()"
         >
           <IconSvg name="plus" :size="11" />
-          <span>插入音素</span>
+          <span>{{ t('research.tl.ui.insPhoneBtn') }}</span>
         </button>
         <button
           type="button"
           class="btn xs"
           :disabled="!canDeleteSelectedPhones"
-          title="删除当前选中的音素并自动左移衔接与同步音节标注（快捷键 Delete / Backspace）"
+          :title="t('research.tl.ui.delPhoneTitle')"
           @click="deleteSelectedPhones()"
         >
           <IconSvg name="trash" :size="11" />
-          <span>删除音素</span>
+          <span>{{ t('research.tl.ui.delPhoneBtn') }}</span>
         </button>
-        <label class="rt-zoom-box" title="横向缩放（Ctrl + 滚轮，或聚焦时间线后按 + / −）">
-          <span class="muted">缩放</span>
+        <label class="rt-zoom-box" :title="t('research.tl.ui.zoomTitle')">
+          <span class="muted">{{ t('research.tl.ui.zoomLbl') }}</span>
           <input
             :value="hZoom"
             type="range"
@@ -3605,28 +3612,28 @@ onBeforeUnmount(() => {
           <span class="mono">{{ Math.round(hZoom * 100) }}%</span>
         </label>
         <details class="rt-help">
-          <summary class="btn xs">快捷键</summary>
+          <summary class="btn xs">{{ t('research.tl.ui.shortcutsBtn') }}</summary>
           <dl>
-            <dt>Space / P</dt><dd>播放或停止</dd>
-            <dt>Ctrl + 滚轮 / + / −</dt><dd>横向缩放</dd>
-            <dt>Home</dt><dd>定位播放头</dd>
-            <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>撤销 / 重做</dd>
-            <dt>Ctrl + C / X / V</dt><dd>复制 / 剪切 / 粘贴音素、音节或选区</dd>
-            <dt>Ctrl + D / Ctrl + A</dt><dd>原地复制一份 / 全选音素</dd>
-            <dt>拖选</dt><dd>连续选取字或音素（空白区可框选时间区间）</dd>
-            <dt>拖拽标尺 / 轨道</dt><dd>框选时间区间并保持高亮（可试听或剪切）</dd>
-            <dt>拖拽播放头三角</dt><dd>逐帧移动播放头并实时显示当前舌位</dd>
-            <dt>拖动已选音节 / 音素</dt><dd>在相邻无声段内左右平移（不改时长）</dd>
-            <dt>双击块 / 无声段</dt><dd>编辑文字、调值、音素或无声段时长</dd>
-            <dt>右键音素</dt><dd>插入、拆分、合并或删除音素</dd>
-            <dt>Delete / Backspace</dt><dd>删除选中音素、静音段或选区</dd>
+            <dt>Space / P</dt><dd>{{ t('research.tl.ui.scPlay') }}</dd>
+            <dt>{{ t('research.tl.ui.scZoomKey') }}</dt><dd>{{ t('research.tl.ui.scZoomDesc') }}</dd>
+            <dt>Home</dt><dd>{{ t('research.tl.ui.scHomeDesc') }}</dd>
+            <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>{{ t('research.tl.ui.scUndoDesc') }}</dd>
+            <dt>Ctrl + C / X / V</dt><dd>{{ t('research.tl.ui.scClipDesc') }}</dd>
+            <dt>Ctrl + D / Ctrl + A</dt><dd>{{ t('research.tl.ui.scDupDesc') }}</dd>
+            <dt>{{ t('research.tl.ui.scDragSelKey') }}</dt><dd>{{ t('research.tl.ui.scDragSelDesc') }}</dd>
+            <dt>{{ t('research.tl.ui.scRulerKey') }}</dt><dd>{{ t('research.tl.ui.scRulerDesc') }}</dd>
+            <dt>{{ t('research.tl.ui.scHeadKey') }}</dt><dd>{{ t('research.tl.ui.scHeadDesc') }}</dd>
+            <dt>{{ t('research.tl.ui.scSlideKey') }}</dt><dd>{{ t('research.tl.ui.scSlideDesc') }}</dd>
+            <dt>{{ t('research.tl.ui.scDblKey') }}</dt><dd>{{ t('research.tl.ui.scDblDesc') }}</dd>
+            <dt>{{ t('research.tl.ui.scCtxKey') }}</dt><dd>{{ t('research.tl.ui.scCtxDesc') }}</dd>
+            <dt>Delete / Backspace</dt><dd>{{ t('research.tl.ui.scDelDesc') }}</dd>
           </dl>
         </details>
       </div>
     </div>
 
     <!-- Scrollable Multi-Track Body: Fixed Track Headers + Synchronized Horizontal Scroll Lanes -->
-    <div ref="lanesScrollRef" class="rt-body-scroll" tabindex="0" aria-label="时间线轨道"
+    <div ref="lanesScrollRef" class="rt-body-scroll" tabindex="0" :aria-label="t('research.tl.ui.tracksAria')"
       @scroll="onLanesScroll">
       <!-- Left Fixed Track Headers Column -->
       <div ref="headerRef" class="rt-headers-col">
@@ -3636,41 +3643,41 @@ onBeforeUnmount(() => {
         <div class="rt-hdr-row rt-hdr-annotation" :style="{ height: `${hTextgrid}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="collapsedPlainHeights.tg !== undefined"
-              @click="togglePlainTrack('tg')">音节 <span aria-hidden="true">{{ collapsedPlainHeights.tg !== undefined ? '▾' : '▸' }}</span></button>
+              @click="togglePlainTrack('tg')">{{ t('research.tl.ui.hdrSyl') }} <span aria-hidden="true">{{ collapsedPlainHeights.tg !== undefined ? '▾' : '▸' }}</span></button>
             <span class="muted">TextGrid</span>
           </div>
-          <div class="rt-hdr-sub">音素</div>
-          <div class="rt-row-resizer" title="拖拽调整 TextGrid 轨高" @pointerdown="startTrackResize('tg', $event)" />
+          <div class="rt-hdr-sub">{{ t('research.tl.ui.hdrPhone') }}</div>
+          <div class="rt-row-resizer" :title="t('research.tl.ui.resizeTg')" @pointerdown="startTrackResize('tg', $event)" />
         </div>
 
         <!-- 2. ART Keyframes Header -->
         <div class="rt-hdr-row rt-hdr-art" :style="{ height: `${hArt}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="collapsedPlainHeights.art !== undefined"
-              @click="togglePlainTrack('art')">构型关键帧 <span aria-hidden="true">{{ collapsedPlainHeights.art !== undefined ? '▾' : '▸' }}</span></button>
+              @click="togglePlainTrack('art')">{{ t('research.tl.ui.hdrArt') }} <span aria-hidden="true">{{ collapsedPlainHeights.art !== undefined ? '▾' : '▸' }}</span></button>
           </div>
-          <div class="rt-row-resizer" title="拖拽调整 ART 轨高" @pointerdown="startTrackResize('art', $event)" />
+          <div class="rt-row-resizer" :title="t('research.tl.ui.resizeArt')" @pointerdown="startTrackResize('art', $event)" />
         </div>
 
         <!-- 3. F0 Control Pitch (qTA / Hand-draw) Header -->
         <div class="rt-hdr-row rt-hdr-f0" :style="{ height: `${effF0Height}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="f0Expanded"
-              @click="toggleSpecialTrack('f0')">F0 基频 <span aria-hidden="true">{{ f0Expanded ? '▾' : '▸' }}</span></button>
+              @click="toggleSpecialTrack('f0')">{{ t('research.tl.ui.hdrF0') }} <span aria-hidden="true">{{ f0Expanded ? '▾' : '▸' }}</span></button>
             <div class="rt-pills">
               <button
                 type="button"
                 class="rt-cap"
                 :class="{ active: f0AutoScale }"
-                :title="`纵轴当前范围 ${f0ViewMinHz}–${f0ViewMaxHz} Hz · 点击切换自动贴合上下限（F0 轨内 Alt + 滚轮可自由缩放纵轴）`"
+                :title="t('research.tl.ui.f0FitTitle', { min: f0ViewMinHz, max: f0ViewMaxHz })"
                 @click="toggleF0AutoScale"
               >
-                自适应
+                {{ t('research.tl.ui.f0FitBtn') }}
               </button>
               <button
                 type="button"
                 class="rt-cap mono"
-                title="放大基频纵轴细节（收紧显示跨度）"
+                :title="t('research.tl.ui.f0ZoomIn')"
                 @click="zoomF0VerticalRange(1 / 1.25)"
               >
                 +
@@ -3678,73 +3685,70 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="rt-cap mono"
-                title="缩小基频纵轴（扩大显示跨度）"
+                :title="t('research.tl.ui.f0ZoomOut')"
                 @click="zoomF0VerticalRange(1.25)"
               >
                 −
               </button>
-              <button type="button" class="rt-cap" :disabled="!f0Eval" title="把当前有声 F0 曲线送到编曲钢琴卷帘定音" @click="sendPitchToPiano">定音</button>
+              <button type="button" class="rt-cap" :disabled="!f0Eval" :title="t('research.tl.ui.toPianoTitle')" @click="sendPitchToPiano">{{ t('research.tl.ui.toPianoBtn') }}</button>
             </div>
           </div>
-          <!-- 靶点 / 钉住 / 颤音 / 微扰 / 平调或语调 / 手绘 -->
           <div class="rt-f0-capsules">
             <button type="button" class="rt-cap" :class="{ active: showF0Targets }" @click="showF0Targets = !showF0Targets">
-              靶点
+              {{ t('research.tl.ui.targetsBtn') }}
             </button>
-            <button type="button" class="rt-cap" :class="{ active: showF0Pins }" title="基频曲线始终与合成一致；关闭时另以虚线显示未钉住的 qTA 规则曲线作对照" @click="showF0Pins = !showF0Pins">
-              钉住
+            <button type="button" class="rt-cap" :class="{ active: showF0Pins }" :title="t('research.tl.ui.pinsTitle')" @click="showF0Pins = !showF0Pins">
+              {{ t('research.tl.ui.pinsBtn') }}
             </button>
             <button type="button" class="rt-cap" :class="{ active: vibratoEnabled }" @click="toggleVibrato">
-              颤音
+              {{ t('research.tl.ui.vibBtn') }}
             </button>
             <button type="button" class="rt-cap" :class="{ active: perturbEnabled }" @click="togglePerturb">
-              微扰
+              {{ t('research.tl.ui.perturbBtn') }}
             </button>
             <button
               type="button"
               class="rt-cap"
               :class="{ active: naturalIpaPitch }"
-              :title="naturalIpaPitch
-                ? '当前：未标调 IPA 自动叠加轻微自然语调（微拱与句末缓降），点击切回严格平基频'
-                : '当前：未标调 IPA 保持严格平基频（便于科研对照），点击切换为轻微自然语调'"
+              :title="naturalIpaPitch ? t('research.tl.ui.ipaPitchOn') : t('research.tl.ui.ipaPitchOff')"
               @click="toggleUnmarkedIpaPitch"
             >
-              {{ naturalIpaPitch ? '语调' : '平调' }}
+              {{ naturalIpaPitch ? t('research.tl.ui.ipaPitchNat') : t('research.tl.ui.ipaPitchFlat') }}
             </button>
             <button
               type="button"
               class="rt-cap accent"
               :class="{ active: f0DrawMode }"
-              title="开启后鼠标直接在 F0 轨内描画连续基频曲线"
+              :title="t('research.tl.ui.drawF0Title')"
               @click="f0DrawMode = !f0DrawMode"
             >
-              手绘
+              {{ t('research.tl.ui.drawBtn') }}
             </button>
           </div>
-          <div class="rt-row-resizer" title="拖拽调整 F0 轨高" @pointerdown="startTrackResize('f0', $event)" />
+          <div class="rt-row-resizer" :title="t('research.tl.ui.resizeF0')" @pointerdown="startTrackResize('f0', $event)" />
         </div>
 
         <!-- 4. Real VoQS anchors -->
         <div class="rt-hdr-row rt-hdr-phon" :style="{ height: `${effPhonHeight}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="phonExpanded"
-              @click="toggleSpecialTrack('phon')">发声态 <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
+              @click="toggleSpecialTrack('phon')">{{ t('research.m27.ui.phonationLbl') }} <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
             <div class="rt-pills">
               <button
                 type="button"
                 class="btn xs"
-                title="在播放头新增发声态锚点"
+                :title="t('research.tl.ui.addPhonTitle')"
                 @click="addPhonationAnchorAt(store.playheadSmp.value)"
               >
-                + 加点
+                {{ t('research.tl.ui.addPhonBtn') }}
               </button>
               <button
                 type="button"
                 class="btn xs"
-                title="删除选中锚点"
+                :title="t('research.tl.ui.delPhonTitle')"
                 @click="removeSelectedPhonationAnchor"
               >
-                删点
+                {{ t('research.tl.ui.delPhonBtn') }}
               </button>
             </div>
           </div>
@@ -3753,28 +3757,28 @@ onBeforeUnmount(() => {
               {{ lane.symbol }} {{ lane.label }}
             </span>
           </div>
-          <div class="rt-row-resizer" title="拖拽调整 PHON 轨高" @pointerdown="startTrackResize('phon', $event)" />
+          <div class="rt-row-resizer" :title="t('research.tl.ui.resizePhon')" @pointerdown="startTrackResize('phon', $event)" />
         </div>
 
         <!-- 5. PS Subglottal Pressure (0-1600 Pa) Header -->
         <div class="rt-hdr-row rt-hdr-ps" :style="{ height: `${effPsHeight}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="psExpanded"
-              @click="toggleSpecialTrack('ps')">声门下压 <span aria-hidden="true">{{ psExpanded ? '▾' : '▸' }}</span></button>
+              @click="toggleSpecialTrack('ps')">{{ t('research.m27.lane.pressure') }} <span aria-hidden="true">{{ psExpanded ? '▾' : '▸' }}</span></button>
             <div class="rt-pills">
               <span class="mono muted">0–1600 Pa</span>
               <button
                 type="button"
                 class="rt-cap accent"
                 :class="{ active: psDrawMode }"
-                title="开启后鼠标直接手绘连续音强包络（突破 201 点上限）"
+                :title="t('research.tl.ui.drawPsTitle')"
                 @click="psDrawMode = !psDrawMode"
               >
-                手绘
+                {{ t('research.tl.ui.drawBtn') }}
               </button>
             </div>
           </div>
-          <div class="rt-row-resizer" title="拖拽调整 PS 轨高" @pointerdown="startTrackResize('ps', $event)" />
+          <div class="rt-row-resizer" :title="t('research.tl.ui.resizePs')" @pointerdown="startTrackResize('ps', $event)" />
         </div>
       </div>
 
@@ -3803,13 +3807,13 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- Time Ruler -->
-          <div class="rt-ruler" title="点击定位播放头并显示该帧舌位 · 横向拖拽框选时间区间（松手保持高亮，可试听或剪切）" @pointerdown="onRulerPointerDown">
+          <div class="rt-ruler" :title="t('research.tl.ui.rulerTip')" @pointerdown="onRulerPointerDown">
             <button
               type="button"
               class="rt-playhead-handle"
               :style="{ left: `${smpToX(store.playheadSmp.value)}px` }"
-              title="拖拽播放头逐帧查看当前时刻舌位与声学特征"
-              aria-label="拖拽播放头"
+              :title="t('research.tl.ui.headTip')"
+              :aria-label="t('research.tl.ui.headAria')"
               @pointerdown="startPlayheadScrub"
               @click.stop
             />
@@ -3836,8 +3840,8 @@ onBeforeUnmount(() => {
             <div v-if="tgDropActive || !syllables.length" class="tg-import-hint" :style="{ left: `${viewScroll + 10}px` }">
               <IconSvg name="upload" :size="13" />
               <div>
-                <strong>{{ tgDropActive ? '松开即可导入' : '拖入 TextGrid 加载标注' }}</strong>
-                <span class="muted">音频拖到此处会进入声道重建</span>
+                <strong>{{ tgDropActive ? t('research.tl.ui.tgDropActive') : t('research.tl.ui.tgDropIdle') }}</strong>
+                <span class="muted">{{ t('research.tl.ui.tgDropSub') }}</span>
               </div>
             </div>
             <div class="tg-tier tg-syllables" @pointerdown="onAnnotationLanePointerDown('words', $event)">
@@ -3863,7 +3867,7 @@ onBeforeUnmount(() => {
                   left: `${smpToX(syl.start_smp)}px`,
                   width: `${spanWidthPx(syl.start_smp, syl.end_smp)}px`,
                 }"
-                :title="`${syl.text}${syl.tone_levels ? ' ' + syl.tone_levels : ''} · ${Math.round(samplesToMs(syl.end_smp - syl.start_smp))} ms · ${canSlideSyllable(syl) ? '可左右拖动平移至相邻无声段 · ' : ''}拖拽左右边缘调宽 · 双击编辑文字、调值与时长`"
+                :title="t('research.tl.ui.sylBlockTip', { label: `${syl.text}${syl.tone_levels ? ' ' + syl.tone_levels : ''}`, ms: Math.round(samplesToMs(syl.end_smp - syl.start_smp)), slide: canSlideSyllable(syl) ? t('research.tl.ui.sylSlideNote') : '' })"
                 role="button"
                 :aria-pressed="selectedSyllableSet.has(syl.id) || focusedSyllableId === syl.id"
                 tabindex="0"
@@ -3875,7 +3879,7 @@ onBeforeUnmount(() => {
               >
                 <div
                   class="syl-edge-handle left"
-                  title="拖拽音节左边界调整起点与宽度"
+                  :title="t('research.tl.ui.sylLeftTip')"
                   @pointerdown="startSyllableBoundaryDrag(syl, 'left', $event)"
                   @click.stop
                   @dblclick.stop
@@ -3886,17 +3890,17 @@ onBeforeUnmount(() => {
                   v-if="syl.reading_candidates && syl.reading_candidates.length > 1"
                   type="button"
                   class="poly-tri-btn"
-                  title="多音字：仅点击此右下角三角切换读音"
+                  :title="t('research.tl.ui.polyTip')"
                   @click.stop="openPolyphoneMenu(syl, $event)"
                   @dblclick.stop
                   @keydown.enter.stop
-                  aria-label="切换多音字读音"
+                  :aria-label="t('research.tl.ui.polyAria')"
                 >
                   ◢
                 </button>
                 <div
                   class="syl-edge-handle right"
-                  title="拖拽音节右边界弹性伸缩整音节时长（含单音节与末音节）"
+                  :title="t('research.tl.ui.sylRightTip')"
                   @pointerdown="startSyllableBoundaryDrag(syl, 'right', $event)"
                   @click.stop
                   @dblclick.stop
@@ -3911,7 +3915,7 @@ onBeforeUnmount(() => {
                   left: `${smpToX(gap.startSmp)}px`,
                   width: `${spanWidthPx(gap.startSmp, gap.endSmp)}px`,
                 }"
-                :title="`无声段 ${Math.round(samplesToMs(gap.endSmp - gap.startSmp))} ms · 拖拽右边缘或双击直接调整时长（前后音节长度不变）`"
+                :title="t('research.tl.ui.gapTip', { ms: Math.round(samplesToMs(gap.endSmp - gap.startSmp)) })"
                 role="button"
                 tabindex="0"
                 @pointerdown.stop
@@ -3925,7 +3929,7 @@ onBeforeUnmount(() => {
                 <div
                   v-if="!activeClip?.source?.score"
                   class="gap-edge-handle"
-                  title="拖拽调整无声段时长（整体平移后方音节，不改变前后音节长度）"
+                  :title="t('research.tl.ui.gapRightTip')"
                   @pointerdown="startSilenceGapDrag(gap, $event)"
                   @click.stop
                   @dblclick.stop
@@ -3961,7 +3965,7 @@ onBeforeUnmount(() => {
                   left: `${smpToX(item.seg.start_smp)}px`,
                   width: `${spanWidthPx(item.seg.start_smp, item.seg.end_smp)}px`,
                 }"
-                :title="`音素 [${item.seg.ipa}] · ${Math.round(samplesToMs(item.seg.end_smp - item.seg.start_smp))} ms · ${canSlidePhone(item.seg) ? '可左右拖动平移至相邻无声段 · ' : ''}双击编辑 · 右键插入/删除 · Delete 删除`"
+                :title="t('research.tl.ui.phoneBlockTip', { ipa: item.seg.ipa, ms: Math.round(samplesToMs(item.seg.end_smp - item.seg.start_smp)), slide: canSlidePhone(item.seg) ? t('research.tl.ui.sylSlideNote') : '' })"
                 role="button"
                 :aria-pressed="selectedPhoneSet.has(item.seg.id)"
                 tabindex="0"
@@ -3976,10 +3980,10 @@ onBeforeUnmount(() => {
                 <span v-if="spanWidthPx(item.seg.start_smp, item.seg.end_smp) >= 42" class="mono tg-phone-ms">{{ Math.round(samplesToMs(item.seg.end_smp - item.seg.start_smp)) }}</span>
                 <span v-if="item.seg.stop_timing" class="tg-stop-release"
                   :style="stopPhaseStyle(item.seg)"
-                  :title="`持阻 ${item.seg.stop_timing.closure_ms.toFixed(1)} ms · 除阻 ${item.seg.stop_timing.release_ms.toFixed(1)} ms · VOT ${item.seg.stop_timing.vot_ms} ms`" />
+                  :title="t('research.tl.ui.stopTip', { clos: item.seg.stop_timing.closure_ms.toFixed(1), rel: item.seg.stop_timing.release_ms.toFixed(1), vot: item.seg.stop_timing.vot_ms })" />
                 <div
                   class="seg-edge-handle"
-                  title="拖拽右边界重定时（受塞音闭塞 10ms / 释放 1ms 刚性下限保护）"
+                  :title="t('research.tl.ui.phoneRightTip')"
                   @pointerdown="startBoundaryDrag(item, $event)"
                 />
               </div>
@@ -4003,7 +4007,7 @@ onBeforeUnmount(() => {
               :style="{
                 left: `${smpToX((item.seg.start_smp + item.seg.end_smp) * 0.5)}px`,
               }"
-              :title="`关键帧 #${item.idx + 1} [${item.seg.ipa}] · 点击弹出悬浮构型窗`"
+              :title="t('research.tl.ui.kfTip', { idx: item.idx + 1, ipa: item.seg.ipa })"
               @click.stop="openKeyframePopover(item)"
             >
               <span class="kf-diamond" />
@@ -4021,8 +4025,8 @@ onBeforeUnmount(() => {
             @dblclick="f0AutoScale = true"
           >
             <div v-if="f0Expanded" class="f0-legend-pill" :style="{ left: `${viewScroll + 56}px` }">
-              <span>{{ f0ViewMinHz }}–{{ f0ViewMaxHz }}Hz ({{ f0AutoScale ? '自适应' : '手动 · 双击复位' }}) · 实线：合成基频 · 圆点：qTA 靶标</span>
-              <span v-if="perturbEnabled" class="f0-perturb-badge">微扰包络已开启</span>
+              <span>{{ t('research.tl.ui.f0Legend', { min: f0ViewMinHz, max: f0ViewMaxHz, mode: f0AutoScale ? t('research.tl.ui.f0ScaleAuto') : t('research.tl.ui.f0ScaleManual') }) }}</span>
+              <span v-if="perturbEnabled" class="f0-perturb-badge">{{ t('research.tl.ui.perturbBadge') }}</span>
             </div>
             <svg class="lane-svg" :width="viewSvgWidth" :height="effF0Height" :viewBox="viewSvg(effF0Height)">
               <g v-for="hz in f0AxisTicks" :key="hz">
@@ -4061,7 +4065,7 @@ onBeforeUnmount(() => {
                 stroke-opacity="0.5"
                 stroke-width="1.1"
                 stroke-dasharray="2 3"
-              ><title>qTA 规则曲线（未钉住，仅作对照；合成使用钉住曲线）</title></path>
+              ><title>{{ t('research.tl.ui.qtaRuleTip') }}</title></path>
 
               <!-- Perturbation Flutter/Shimmer Jitter Envelope Band (T-14) -->
               <path
@@ -4115,7 +4119,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="f0-target-dot"
                 :style="{ left: `${tg.x2 - 5}px`, top: `${tg.y2}px` }"
-                :title="`${tg.syl.text} 靶点 ${tg.hzEnd} Hz · 上下拖拽调整 qTA 靶高（自动解除覆盖钉住段）`"
+                :title="t('research.tl.ui.qtaDotTip', { syl: tg.syl.text, hz: tg.hzEnd })"
                 @pointerdown="startF0TargetDrag(tg.syl, tg.targetIdx, $event)"
               />
             </template>
@@ -4126,7 +4130,7 @@ onBeforeUnmount(() => {
           <div
             class="rt-lane rt-lane-phon phon-lane-canvas sci-plane"
             :style="{ height: `${effPhonHeight}px` }"
-            :title="`单击定位播放头 · 折叠态拖拽可框选时间区间 · 双击或点轨头展开 ${SYNTHESIS_VOQS_PROFILES.length} 泳道`"
+            :title="t('research.tl.ui.phonLaneTip', { count: SYNTHESIS_VOQS_PROFILES.length })"
             @pointerdown="onPhonLanePointerDown"
             @click="onPhonLaneClick"
             @dblclick="toggleSpecialTrack('phon')"
@@ -4162,7 +4166,7 @@ onBeforeUnmount(() => {
                 left: `${smpToX(anc.t_smp)}px`,
                 top: `${phonLaneY(anc, effPhonHeight)}px`,
               }"
-              :title="`${voqsAnchorLabel(anc)} (${(anc.t_smp / SAMPLE_RATE_HZ).toFixed(2)}s) · 拖拽吸附泳道`"
+              :title="t('research.tl.ui.phonAncTip', { label: voqsAnchorLabel(anc), sec: (anc.t_smp / SAMPLE_RATE_HZ).toFixed(2) })"
               @pointerdown="startPhonDrag(anc, $event)"
             >
               <span class="phon-node-lbl ipa notranslate" translate="no">{{ voqsLane(anc) }}</span>
@@ -4230,32 +4234,32 @@ onBeforeUnmount(() => {
         class="rt-phone-popover panel"
         :style="phoneEditMenuStyle"
         role="dialog"
-        aria-label="插入音素工具面板"
+        :aria-label="t('research.tl.ui.insPopAria')"
       >
         <div class="rt-pop-head">
-          <strong>插入音素</strong>
+          <strong>{{ t('research.tl.ui.insPhoneBtn') }}</strong>
           <span v-if="singlePhone" class="ipa mono tree-tag notranslate" translate="no">[{{ singlePhone.seg.ipa }}]</span>
           <span v-else-if="insertionSyllable" class="ipa mono tree-tag notranslate" translate="no">{{ insertionSyllable.text }}</span>
         </div>
 
         <div v-if="!activeClip?.source?.score" class="rt-pop-sec">
-          <span class="rt-pop-lbl">插入新 IPA 音素</span>
+          <span class="rt-pop-lbl">{{ t('research.tl.ui.insNewLbl') }}</span>
           <div class="rt-pop-row">
             <input ref="insertIpaInputRef" v-model="insertIpa" type="text" class="inp ipa notranslate" translate="no"
-              aria-label="要插入的 IPA 音素" placeholder="如 ʃ 或 a" :disabled="!canInsertIpa"
+              :aria-label="t('research.tl.ui.insIpaAria')" :placeholder="t('research.tl.ui.insIpaPh')" :disabled="!canInsertIpa"
               @keydown.enter.prevent="insertAtSelection('after')" />
             <input v-model.number="insertIpaMs" type="number" class="inp mono rt-insert-duration"
-              min="20" max="2000" aria-label="插入音素时长（毫秒）" :disabled="!canInsertIpa" />
+              min="20" max="2000" :aria-label="t('research.tl.ui.insDurAria')" :disabled="!canInsertIpa" />
             <span class="muted">ms</span>
           </div>
           <div class="rt-pop-grid2">
-            <button type="button" class="btn xs" :disabled="!canInsertIpa" @click="insertAtSelection('before')">插到选区前</button>
-            <button type="button" class="btn xs primary" :disabled="!canInsertIpa" @click="insertAtSelection('after')">插到选区后</button>
+            <button type="button" class="btn xs" :disabled="!canInsertIpa" @click="insertAtSelection('before')">{{ t('research.tl.ui.insBefore') }}</button>
+            <button type="button" class="btn xs primary" :disabled="!canInsertIpa" @click="insertAtSelection('after')">{{ t('research.tl.ui.insAfter') }}</button>
           </div>
         </div>
 
         <div v-if="!props.recordingActive" class="rt-pop-sec">
-          <label class="rt-pop-lbl">在后方插入静音休止段 (ms)</label>
+          <label class="rt-pop-lbl">{{ t('research.tl.ui.insSilLbl') }}</label>
           <div class="rt-pop-row">
             <input
               v-model.number="insertSilenceMs"
@@ -4273,7 +4277,7 @@ onBeforeUnmount(() => {
               :disabled="!singlePhone && !syllables.length"
               @click="insertAtSelection('after', true)"
             >
-              插入静音段 [sil]
+              {{ t('research.tl.ui.insSilBtn') }}
             </button>
           </div>
         </div>
@@ -4285,21 +4289,21 @@ onBeforeUnmount(() => {
         class="rt-phone-ctx panel"
         :style="phoneContextMenu.style"
         role="menu"
-        aria-label="音素快捷操作菜单"
+        :aria-label="t('research.tl.ui.ctxAria')"
       >
         <button
           type="button"
           class="rt-ctx-item"
           @click="editContextMenuPhone()"
         >
-          <span>编辑音标与时长…</span>
+          <span>{{ t('research.tl.ui.ctxEdit') }}</span>
         </button>
         <button
           type="button"
           class="rt-ctx-item"
           @click="phoneContextMenu = null; copyTimelineSelection()"
         >
-          <span>复制 (Ctrl+C)</span>
+          <span>{{ t('research.tl.ui.ctxCopy') }}</span>
         </button>
         <button
           type="button"
@@ -4307,7 +4311,7 @@ onBeforeUnmount(() => {
           :disabled="Boolean(activeClip?.source?.score)"
           @click="phoneContextMenu = null; cutTimelineSelection()"
         >
-          <span>剪切 (Ctrl+X)</span>
+          <span>{{ t('research.tl.ui.ctxCut') }}</span>
         </button>
         <button
           v-if="timelineClipboard"
@@ -4316,7 +4320,7 @@ onBeforeUnmount(() => {
           :disabled="Boolean(activeClip?.source?.score)"
           @click="phoneContextMenu = null; pasteTimelineClipboard()"
         >
-          <span>粘贴 (Ctrl+V)</span>
+          <span>{{ t('research.tl.ui.ctxPaste') }}</span>
         </button>
         <button
           v-if="canInsertIpa"
@@ -4325,7 +4329,7 @@ onBeforeUnmount(() => {
           @click="openPhoneInsertPopover(true)"
         >
           <IconSvg name="plus" :size="12" />
-          <span>在前方 / 后方插入音素…</span>
+          <span>{{ t('research.tl.ui.ctxIns') }}</span>
         </button>
         <button
           type="button"
@@ -4333,7 +4337,7 @@ onBeforeUnmount(() => {
           :disabled="!canSplitMidpoint"
           @click="phoneContextMenu = null; splitSelectedPhone('midpoint')"
         >
-          <span>中点拆分为两段</span>
+          <span>{{ t('research.tl.ui.ctxSplitMid') }}</span>
         </button>
         <button
           type="button"
@@ -4341,7 +4345,7 @@ onBeforeUnmount(() => {
           :disabled="!splitInsidePhone || isSelectedStop"
           @click="phoneContextMenu = null; splitSelectedPhone('playhead')"
         >
-          <span>播放头处拆分</span>
+          <span>{{ t('research.tl.ui.ctxSplitHead') }}</span>
         </button>
         <button
           v-if="canSynthesizeSelected"
@@ -4349,7 +4353,7 @@ onBeforeUnmount(() => {
           class="rt-ctx-item"
           @click="phoneContextMenu = null; synthesizeSelectedPhone()"
         >
-          <span>局部重合成写回录音</span>
+          <span>{{ t('research.tl.ui.ctxLocalResynth') }}</span>
         </button>
         <button
           type="button"
@@ -4357,7 +4361,7 @@ onBeforeUnmount(() => {
           :disabled="!canMergePrevPhone"
           @click="phoneContextMenu = null; mergeSelectedPhone('prev')"
         >
-          <span>与前一音素合并</span>
+          <span>{{ t('research.tl.ui.ctxMergePrev') }}</span>
         </button>
         <button
           type="button"
@@ -4365,7 +4369,7 @@ onBeforeUnmount(() => {
           :disabled="!canMergeNextPhone"
           @click="phoneContextMenu = null; mergeSelectedPhone('next')"
         >
-          <span>与后一音素合并</span>
+          <span>{{ t('research.tl.ui.ctxMergeNext') }}</span>
         </button>
         <button
           type="button"
@@ -4374,20 +4378,20 @@ onBeforeUnmount(() => {
           @click="deleteSelectedPhones()"
         >
           <IconSvg name="trash" :size="12" />
-          <span>{{ store.selectedPhonemeIds.value.length > 1 ? `删除已选 ${store.selectedPhonemeIds.value.length} 个音素` : '删除此音素 (Delete)' }}</span>
+          <span>{{ store.selectedPhonemeIds.value.length > 1 ? t('research.tl.ui.ctxDelMany', { count: store.selectedPhonemeIds.value.length }) : t('research.tl.ui.ctxDelOne') }}</span>
         </button>
       </div>
 
       <dialog ref="editDialog" class="rt-edit-dialog" @close="editing = null" aria-labelledby="rt-edit-title">
         <form v-if="editing" class="rt-edit-form" novalidate @submit.prevent="applyAnnotationEdit">
-          <strong id="rt-edit-title">{{ editing.gap ? '编辑无声段' : editing.phoneId ? '编辑音素' : '编辑音节' }}</strong>
-          <label v-if="!editing.gap">{{ editing.phoneId ? 'IPA 符号' : '文字' }}
+          <strong id="rt-edit-title">{{ editing.gap ? t('research.tl.ui.dlgEditGap') : editing.phoneId ? t('research.tl.ui.dlgEditPhone') : t('research.tl.ui.dlgEditSyl') }}</strong>
+          <label v-if="!editing.gap">{{ editing.phoneId ? t('research.tl.ui.dlgIpaLbl') : t('research.tl.ui.dlgTextLbl') }}
             <input v-model="editing.text" class="inp ipa notranslate" translate="no" autofocus />
           </label>
-          <label v-if="!editing.gap && !editing.phoneId">调值
-            <input v-model="editing.tone" class="inp mono" inputmode="numeric" placeholder="如 55 或 214（留空恢复默认）" />
+          <label v-if="!editing.gap && !editing.phoneId">{{ t('research.tl.ui.dlgToneLbl') }}
+            <input v-model="editing.tone" class="inp mono" inputmode="numeric" :placeholder="t('research.tl.ui.dlgTonePh')" />
           </label>
-          <label>{{ editing.gap ? '无声段时长 (ms)' : editing.phoneId ? '音素时长 (ms)' : '音节时长 (ms)' }}
+          <label>{{ editing.gap ? t('research.tl.ui.dlgGapDur') : editing.phoneId ? t('research.tl.ui.dlgPhoneDur') : t('research.tl.ui.dlgSylDur') }}
             <input
               v-model.number="editing.durationMs"
               type="number"
@@ -4399,12 +4403,12 @@ onBeforeUnmount(() => {
             />
           </label>
           <p v-if="editing.gap" class="muted rt-gap-hint">
-            调整无声段时前后音节时长保持不变，设为 0 可消除停顿。
+            {{ t('research.tl.ui.dlgGapHint') }}
           </p>
           <p v-if="editError" class="rt-edit-error" role="alert">{{ editError }}</p>
           <div class="rt-edit-actions">
-            <button type="button" class="btn" @click="editDialog?.close()">取消</button>
-            <button type="submit" class="btn primary">保存</button>
+            <button type="button" class="btn" @click="editDialog?.close()">{{ t('common.cancel') }}</button>
+            <button type="submit" class="btn primary">{{ t('common.save') }}</button>
           </div>
         </form>
       </dialog>
@@ -4417,7 +4421,7 @@ onBeforeUnmount(() => {
         role="menu"
       >
         <div class="poly-menu-hdr">
-          <span>多音字「{{ readingMenuSyl.text }}」读音切换</span>
+          <span>{{ t('research.tl.ui.polyMenuHead', { text: readingMenuSyl.text }) }}</span>
         </div>
         <button
           v-for="cand in readingMenuSyl.reading_candidates"

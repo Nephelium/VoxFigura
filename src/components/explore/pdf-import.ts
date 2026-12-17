@@ -1,4 +1,5 @@
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { t } from '@/i18n';
 import { publicAssetUrl } from '@/utils/asset-url';
 import {
   sanitizeExploreHtml,
@@ -169,7 +170,7 @@ export async function importPdfBytes(
     const pagesToExtract = Math.min(totalPages, MAX_PDF_EXTRACT_PAGES);
     const warnings: string[] = [];
     if (totalPages > MAX_PDF_EXTRACT_PAGES) {
-      warnings.push(`该 PDF 共 ${totalPages} 页，已安全提取前 ${MAX_PDF_EXTRACT_PAGES} 页供阅览与试听。`);
+      warnings.push(t('explore.importer.pdfTruncated', { total: totalPages, max: MAX_PDF_EXTRACT_PAGES }));
     }
 
     const pageBlocks: ExplorePdfPageBlock[] = [];
@@ -178,7 +179,7 @@ export async function importPdfBytes(
 
     for (let pageNum = 1; pageNum <= pagesToExtract; pageNum++) {
       opts?.signal?.throwIfAborted();
-      opts?.onProgress?.(`正在解析第 ${pageNum} / ${pagesToExtract} 页…`, pageNum / pagesToExtract);
+      opts?.onProgress?.(t('explore.importer.pdfProgress', { page: pageNum, total: pagesToExtract }), pageNum / pagesToExtract);
 
       const page = await doc.getPage(pageNum);
       try {
@@ -217,7 +218,7 @@ export async function importPdfBytes(
 
         const rawPageHtml = paragraphs.length
           ? paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('')
-          : '<p class="muted">（此页无可提取文字层）</p>';
+          : `<p class="muted">${escapeHtml(t('explore.importer.pdfNoTextLayer'))}</p>`;
         const annotatedPageHtml = sanitizeExploreHtml(rawPageHtml, { annotate: true });
         const ipaCount = (annotatedPageHtml.match(/class="ex-ipa-mark"/gu) ?? []).length;
 
@@ -234,21 +235,21 @@ export async function importPdfBytes(
 
     const avgCharsPerPage = pagesToExtract > 0 ? totalChars / pagesToExtract : 0;
     if (avgCharsPerPage < 20) {
-      warnings.push('检测到可提取字符极少，该 PDF 可能是扫描图片版；暂不支持内置 OCR，建议使用外部 OCR 转成文本后复制或导入。');
+      warnings.push(t('explore.importer.pdfScannedWarn'));
     } else if (totalChars > 0 && suspectGarbleChars / totalChars > 0.05) {
-      warnings.push('检测到旧版非 Unicode 音标字体或生僻映射字符，个别音标如有缺损，可用鼠标选中该符号后在悬浮栏手动编辑再转换试听。');
+      warnings.push(t('explore.importer.pdfLegacyFontWarn'));
     }
 
     const combinedHtml = pageBlocks
-      .map((p) => `<section class="ex-pdf-page" data-pdf-page="${p.pageNumber}"><h3>第 ${p.pageNumber} 页</h3>${p.html}</section>`)
+      .map((p) => `<section class="ex-pdf-page" data-pdf-page="${p.pageNumber}"><h3>${escapeHtml(t('explore.importer.pdfPageHeading', { page: p.pageNumber }))}</h3>${p.html}</section>`)
       .join('');
 
     return {
       id: `file-pdf:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
-      title: fileName.replace(/\.pdf$/iu, '') || 'PDF 文献',
-      subtitle: `共 ${totalPages} 页 · 客户端文本重排（支持页码跳转与划词转按钮）`,
+      title: fileName.replace(/\.pdf$/iu, '') || t('explore.importer.pdfDefaultTitle'),
+      subtitle: t('explore.importer.pdfSubtitle', { total: totalPages }),
       source: 'file',
-      sourceLabel: 'PDF 文档',
+      sourceLabel: t('explore.importer.pdfSourceLabel'),
       format: 'pdf',
       html: combinedHtml,
       plainText: pageBlocks.map((p) => p.plainText).filter(Boolean).join('\n\n'),

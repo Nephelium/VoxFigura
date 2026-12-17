@@ -1,3 +1,5 @@
+import { t } from '@/i18n';
+
 export const MAX_IMAGE_ATTACHMENTS = 4;
 export const MAX_IMAGE_EDGE_PX = 1280;
 export const JPEG_QUALITY = 0.86;
@@ -22,7 +24,7 @@ function loadHtmlImage(file: File): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('无法解码所选图片，请确认文件未损坏'));
+      reject(new Error(t('ai.image.decodeFailed')));
     };
     img.src = objectUrl;
   });
@@ -38,16 +40,16 @@ function detectTransparency(ctx: CanvasRenderingContext2D, width: number, height
 
 export async function compressImageFile(file: File): Promise<AttachedImage> {
   if (!file.type || !file.type.startsWith('image/')) {
-    throw new Error('仅支持图片文件（PNG / JPEG / WebP / GIF）');
+    throw new Error(t('ai.image.typesOnly'));
   }
   if (file.size > MAX_RAW_FILE_BYTES) {
-    throw new Error('单张原图不能超过 25 MB');
+    throw new Error(t('ai.image.sizeLimit'));
   }
   const img = await loadHtmlImage(file);
   const srcW = img.naturalWidth || img.width;
   const srcH = img.naturalHeight || img.height;
   if (!srcW || !srcH) {
-    throw new Error('无法读取图片有效尺寸');
+    throw new Error(t('ai.image.invalidDimensions'));
   }
 
   const scale = Math.min(1, MAX_IMAGE_EDGE_PX / Math.max(srcW, srcH));
@@ -59,7 +61,7 @@ export async function compressImageFile(file: File): Promise<AttachedImage> {
   canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    throw new Error('当前浏览器不支持 Canvas 图像压缩');
+    throw new Error(t('ai.image.canvasUnsupported'));
   }
   ctx.drawImage(img, 0, 0, width, height);
 
@@ -70,7 +72,7 @@ export async function compressImageFile(file: File): Promise<AttachedImage> {
 
   return {
     id: crypto.randomUUID(),
-    name: file.name || '剪贴板图片',
+    name: file.name || t('ai.image.clipboardName'),
     dataUrl,
     width,
     height,

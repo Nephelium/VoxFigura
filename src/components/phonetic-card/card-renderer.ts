@@ -6,6 +6,7 @@ import {
   type TractParamName,
 } from '@/stores/workbench';
 import { parseColorRgb } from './card/card-themes';
+import { currentLocale } from '@/i18n';
 
 type CardImage = HTMLImageElement | HTMLCanvasElement;
 
@@ -140,7 +141,9 @@ function serializeSvgToImage(
     clone.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
     clone.setAttribute('width', String(width));
     clone.setAttribute('height', String(height));
-    clone.style.fontFamily = '"Segoe UI", "PingFang SC", system-ui, sans-serif';
+    clone.style.fontFamily = currentLocale.value === 'ja'
+      ? '"Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", "Noto Sans JP", "Segoe UI", system-ui, sans-serif'
+      : '"Segoe UI", "PingFang SC", system-ui, sans-serif';
 
     const rootStyle = getComputedStyle(document.documentElement);
     const hostPanelColors = [
@@ -253,7 +256,7 @@ export async function createOffscreenVtlRenderer(
       view: opts.view ?? 'sagittal',
       pose: null,
       theme: null,
-      locale: 'zh-CN',
+      locale: currentLocale.value,
       options: {
         oralFocus: false,
         head: showHead,

@@ -128,6 +128,8 @@ import {
   isCurveEngaged,
   isMixerPresetDisabled,
   isMixerPresetExperimental,
+  localizeMixerGroup,
+  localizeMixerSynth,
   mixerAnchors,
   mixerDeviceLabel,
   mixerRequest,
@@ -139,6 +141,7 @@ import {
   type MixerGroup,
   type MixerPreset,
 } from './voice-mixer';
+import { t } from '@/i18n';
 import {
   M33_NEUTRAL_SOURCE14_PA,
   areSource14Equal,
@@ -203,10 +206,13 @@ const synth = persistedSynth;
 const device = persistedDevice;
 const isM33Mode = computed(() => meta.value?.engine_mode === 'm33' || meta.value?.source_dim === 14);
 const synthOptions = computed(() =>
-  (meta.value?.synthesizers ?? []).map((item) => ({
-    value: item.id,
-    label: isM33Mode.value ? item.label : (voiceRenderLabels[item.id as VoiceRenderMode] ?? item.label),
-  })),
+  (meta.value?.synthesizers ?? []).map((item) => {
+    const loc = localizeMixerSynth(item);
+    return {
+      value: loc.id,
+      label: loc.label,
+    };
+  }),
 );
 
 const advancedOpen = ref(false);
@@ -261,32 +267,32 @@ const cmpOutDualRef = ref<InstanceType<typeof MixerAudioPlayer> | null>(null);
 const abActiveSlot = persistedAbActiveSlot;
 const dualActiveSlot = persistedDualActiveSlot;
 
-const interpolationOptions = [
-  { value: 'smoothstep', label: '平滑过渡 (Smoothstep)' },
-  { value: 'linear', label: '线性折线 (Linear)' },
-];
-const alignOptions = [
-  { value: 'dtw', label: '自动构音特征 DTW 对齐（免标注）' },
-  { value: 'transcript', label: '按原文对齐（Vox2Align-Lite v2）' },
-  { value: 'textgrid', label: 'TextGrid 边界锚点对齐（MFA / Praat）' },
-];
-const presetShapes = [
-  { id: 'ramp_up', label: '渐强 0→100%' },
-  { id: 'ramp_down', label: '渐弱 100→0%' },
-  { id: 'arch', label: '中段凸起' },
-  { id: 'tail', label: '句尾过渡' },
-  { id: 'const100', label: '全段 100%' },
-  { id: 'zero', label: '归零' },
-];
-const dualShapes = [
-  { id: 'ramp_up', label: '渐进变身 A→B' },
-  { id: 'ramp_down', label: '渐进回退 B→A' },
-  { id: 'const100', label: '全局 100%' },
-  { id: 'arch', label: '中段替换' },
-  { id: 'zero', label: '清零本轨' },
-];
+const interpolationOptions = computed(() => [
+  { value: 'smoothstep', label: t('research.mixer.interp.smoothstep') },
+  { value: 'linear', label: t('research.mixer.interp.linear') },
+]);
+const alignOptions = computed(() => [
+  { value: 'dtw', label: t('research.mixer.alignMode.dtw') },
+  { value: 'transcript', label: t('research.mixer.alignMode.transcript') },
+  { value: 'textgrid', label: t('research.mixer.alignMode.textgrid') },
+]);
+const presetShapes = computed(() => [
+  { id: 'ramp_up', label: t('research.mixer.shape.rampUp') },
+  { id: 'ramp_down', label: t('research.mixer.shape.rampDown') },
+  { id: 'arch', label: t('research.mixer.shape.arch') },
+  { id: 'tail', label: t('research.mixer.shape.tail') },
+  { id: 'const100', label: t('research.mixer.shape.const100') },
+  { id: 'zero', label: t('research.mixer.shape.zero') },
+]);
+const dualShapes = computed(() => [
+  { id: 'ramp_up', label: t('research.mixer.shape.dualRampUp') },
+  { id: 'ramp_down', label: t('research.mixer.shape.dualRampDown') },
+  { id: 'const100', label: t('research.mixer.shape.dualConst100') },
+  { id: 'arch', label: t('research.mixer.shape.dualArch') },
+  { id: 'zero', label: t('research.mixer.shape.dualZero') },
+]);
 
-const activeShapes = computed(() => (mode.value === 'preset' ? presetShapes : dualShapes));
+const activeShapes = computed(() => (mode.value === 'preset' ? presetShapes.value : dualShapes.value));
 const allPresets = computed(() => (meta.value?.presets ?? []).map(normalizeMixerPreset));
 const availablePresets = computed(() =>
   allPresets.value.filter((item) => !isMixerPresetDisabled(item) && !isMixerPresetExperimental(item)),
@@ -325,23 +331,23 @@ const canLoadClipSteady = computed(() =>
   Boolean(audio.value.preset?.analysis?.steady_source14_pa?.length === 14),
 );
 const f0Recommendation = computed(() => preset.value?.f0_target_hz
-  ? `目标约 ${preset.value.f0_target_hz} Hz`
+  ? t('research.mixer.f0.targetApprox', { hz: preset.value.f0_target_hz })
   : formatSemitoneShift(preset.value?.f0_shift_semitones ?? 0),
 );
 const f0ShiftPlaceholder = computed(() =>
   preset.value?.f0_target_hz
-    ? `默认 ~${preset.value.f0_target_hz} Hz`
-    : `默认 ${formatSemitoneShift(preset.value?.f0_shift_semitones ?? 0)}`,
+    ? t('research.mixer.f0.defaultHz', { hz: preset.value.f0_target_hz })
+    : t('research.mixer.f0.defaultShift', { shift: formatSemitoneShift(preset.value?.f0_shift_semitones ?? 0) }),
 );
 const f0ControlHint = computed(() => {
-  if (mode.value === 'dual') return '开启后随着声门或音色曲线把 A 的音域移向 B。';
+  if (mode.value === 'dual') return t('research.mixer.f0.hintDual');
   if (preset.value?.f0_target_hz) {
     if (preset.value.f0_target_hz < 100) {
-      return `高权重带声段会自动压低至约 ${preset.value.f0_target_hz} Hz（男女声通用），幅度随曲线变化；手填半音偏移可覆盖自动值。`;
+      return t('research.mixer.f0.hintLow', { hz: preset.value.f0_target_hz });
     }
-    return `高权重带声段会自动抬升至至少 ${preset.value.f0_target_hz} Hz，若原声本就偏高（如女声 200–360 Hz）会自动按说话人音域继续上移；手填半音偏移可覆盖自动值。`;
+    return t('research.mixer.f0.hintHigh', { hz: preset.value.f0_target_hz });
   }
-  return '开启后基频随调制权重变化，可手填半音偏移。';
+  return t('research.mixer.f0.hintGeneral');
 });
 const hoveredPreset = shallowRef<MixerPreset | null>(null);
 const hoverAnchorRect = shallowRef<HoverAnchorRect | null>(null);
@@ -349,9 +355,10 @@ const customPresetCount = computed(() => customPresets.value.length);
 const dualGroups = computed<MixerGroup[]>(() => {
   const raw = meta.value?.groups ?? [];
   const normalized = raw.map((g) => {
-    if (g.id === 'glottis' && !isM33Mode.value) return { ...g, label: '声门发声态 (8维)' };
-    if (g.id === 'timing') return { ...TIMING_PROSODY_GROUP, ...g, is_timing: true, requires_alignment: true };
-    return g;
+    const loc = localizeMixerGroup(g);
+    if (loc.id === 'glottis' && !isM33Mode.value) return { ...loc, label: t('research.mixer.group.glottis8d') };
+    if (loc.id === 'timing') return { ...TIMING_PROSODY_GROUP, ...loc, is_timing: true, requires_alignment: true };
+    return loc;
   });
   if (normalized.length > 0 && !normalized.some((g) => g.id === 'timing')) {
     const f0Idx = normalized.findIndex((g) => g.id === 'f0_pr');
@@ -410,12 +417,12 @@ const matchedAnchorCount = computed(() => {
 
 const needsAlignedGrids = computed(() => align.value === 'textgrid' || align.value === 'transcript');
 const dualBStatusBadge = computed(() => {
-  if (!audio.value.b?.analysis) return { text: '待载入', tone: 'muted' as const };
+  if (!audio.value.b?.analysis) return { text: t('research.mixer.dualB.pendingLoad'), tone: 'muted' as const };
   if (needsAlignedGrids.value || timingEnabled.value) {
-    if (matchedAnchorCount.value > 0) return { text: `已对齐 · ${matchedAnchorCount.value} 锚点`, tone: 'good' as const };
-    return { text: align.value === 'transcript' ? '待原文对齐' : '待标注对齐', tone: 'warn' as const };
+    if (matchedAnchorCount.value > 0) return { text: t('research.mixer.dualB.alignedCount', { count: matchedAnchorCount.value }), tone: 'good' as const };
+    return { text: align.value === 'transcript' ? t('research.mixer.dualB.waitTranscript') : t('research.mixer.dualB.waitGrid'), tone: 'warn' as const };
   }
-  return audio.value.a?.analysis ? { text: 'DTW 就绪', tone: 'good' as const } : { text: '待对齐', tone: 'warn' as const };
+  return audio.value.a?.analysis ? { text: t('research.mixer.dualB.dtwReady'), tone: 'good' as const } : { text: t('research.mixer.dualB.waitAlign'), tone: 'warn' as const };
 });
 
 const activeAlignTiers = computed(() => extractIntervalTiers(mode.value === 'preset' ? presetGrid.value : grids.value.a?.grid));
@@ -471,45 +478,51 @@ const canRender = computed(() =>
 
 const statusBanner = computed(() => {
   if (error.value) return { kind: 'err' as const, text: error.value };
-  if (working.value === 'render') return { kind: 'warn' as const, text: '正在执行时变声道调制与合成…' };
+  if (working.value === 'render') return { kind: 'warn' as const, text: t('research.mixer.status.rendering') };
   if (output.value) {
     const res = output.value.result;
     const parts = [res.label, mixerDeviceLabel(res.device_effective)];
     if (typeof res.synth_ms === 'number') parts.push(`${res.synth_ms.toFixed(0)} ms`);
     if (typeof res.out_dur_sec === 'number' && Math.abs(res.out_dur_sec - baseDuration.value) > 0.015) {
-      parts.push(`输出 ${res.out_dur_sec.toFixed(2)} s`);
+      parts.push(t('research.mixer.status.outDur', { sec: res.out_dur_sec.toFixed(2) }));
     }
-    if (res.align_mode === 'dtw') parts.push('DTW 对齐');
-    if (res.align_mode === 'textgrid') parts.push('边界锚点对齐');
-    if (res.align_mode === 'linear') parts.push('线性时间对齐');
-    if (res.f0_target_hz) parts.push(`F0 目标约 ${res.f0_target_hz} Hz`);
-    else parts.push(res.f0_shift_st ? `F0 联动 ${formatSemitoneShift(res.f0_shift_st)}` : 'F0 保持原样');
-    return { kind: 'ok' as const, text: `合成完成：${parts.join(' · ')}` };
+    if (res.align_mode === 'dtw') parts.push(t('research.mixer.status.alignDtw'));
+    if (res.align_mode === 'textgrid') parts.push(t('research.mixer.status.alignTg'));
+    if (res.align_mode === 'linear') parts.push(t('research.mixer.status.alignLinear'));
+    if (res.f0_target_hz) parts.push(t('research.mixer.status.f0Target', { hz: res.f0_target_hz }));
+    else parts.push(res.f0_shift_st ? t('research.mixer.status.f0Coupled', { shift: formatSemitoneShift(res.f0_shift_st) }) : t('research.mixer.status.f0Unchanged'));
+    return { kind: 'ok' as const, text: t('research.mixer.status.done', { detail: parts.join(' · ') }) };
   }
   if (statusNote.value) return { kind: 'ok' as const, text: statusNote.value };
   if (mode.value === 'preset') {
-    if (!audio.value.preset?.analysis) return { kind: 'warn' as const, text: '载入或录制原声后即可拖动曲线并实时合成。' };
+    if (!audio.value.preset?.analysis) return { kind: 'warn' as const, text: t('research.mixer.status.needAudio') };
     const a = audio.value.preset.analysis;
+    const inv = typeof a.invert_ms === 'number' ? t('research.mixer.in.invMs', { ms: a.invert_ms.toFixed(0) }) : '';
     return {
       kind: 'ok' as const,
-      text: `已就绪：${audio.value.preset.name} · ${a.dur_sec.toFixed(2)} s (${a.n_frames} 帧)${typeof a.invert_ms === 'number' ? ` · 反演 ${a.invert_ms.toFixed(0)} ms` : ''}`,
+      text: t('research.mixer.status.readyPreset', {
+        name: audio.value.preset.name,
+        dur: a.dur_sec.toFixed(2),
+        frames: a.n_frames,
+        inv,
+      }),
     };
   }
   if (!audio.value.a?.analysis || !audio.value.b?.analysis) {
-    return { kind: 'warn' as const, text: '请先加载说话人 A 与说话人 B 两段语音，再为目标器官组绘制混合曲线。' };
+    return { kind: 'warn' as const, text: t('research.mixer.status.needDual') };
   }
   if (!activeEnabled.value.length) {
-    return { kind: 'warn' as const, text: '请至少启用一条非零权重的器官或音色混合轨。' };
+    return { kind: 'warn' as const, text: t('research.mixer.status.needTrack') };
   }
   if (timingEnabled.value && (!grids.value.a || !grids.value.b || matchedAnchorCount.value <= 0)) {
-    return { kind: 'warn' as const, text: '时长与韵律轨需说话人 A 与 B 完成匹配的文字或音节标注对齐，请点击「裁剪与标注」完成标注。' };
+    return { kind: 'warn' as const, text: t('research.mixer.status.needTimingAlign') };
   }
   if (needsAlignedGrids.value && (!grids.value.a || !grids.value.b || matchedAnchorCount.value <= 0)) {
-    return { kind: 'warn' as const, text: '当前选择了边界锚点对齐，请先在「裁剪与标注」弹窗中完成 A、B 标注匹配。' };
+    return { kind: 'warn' as const, text: t('research.mixer.status.needAnchorAlign') };
   }
   return {
     kind: 'ok' as const,
-    text: `双人语音已就绪 · 已启用 ${activeEnabled.value.length} 条器官/韵律曲线`,
+    text: t('research.mixer.status.readyDual', { count: activeEnabled.value.length }),
   };
 });
 
@@ -519,7 +532,7 @@ async function loadMetadata() {
   try {
     const next = await mixerRequest<MixerMeta>(undefined, controller.signal);
     if (next.model_source !== 'project_bundle' && next.model_source !== 'm33_bundle') {
-      throw new Error('请重启工作台引擎以加载项目内的模型包。');
+      throw new Error(t('research.mixer.err.restartEngine'));
     }
     meta.value = next;
     device.value = 'cpu';
@@ -538,7 +551,7 @@ async function loadMetadata() {
       syncAdvancedFromPreset(presetId.value);
     }
   } catch (cause) {
-    if (!controller.signal.aborted) metaError.value = cause instanceof Error ? cause.message : '本地引擎未连接';
+    if (!controller.signal.aborted) metaError.value = cause instanceof Error ? cause.message : t('research.mixer.err.engineDisconnected');
   } finally {
     metaBusy.value = false;
   }
@@ -590,7 +603,7 @@ function loadClipSteadyIntoAdvanced() {
   liveSource14.value = cloneSource14(steady);
   advancedSaveError.value = '';
   clearOutput('preset');
-  statusNote.value = '已将当前录音中间 40% 稳态 14 维声门参数载入高级声门参数弹窗，可微调单个参数做对比实验';
+  statusNote.value = t('research.mixer.note.loadedSteady');
 }
 
 function editCustomPreset(item: MixerPreset) {
@@ -615,14 +628,14 @@ function buildAdvancedOptionalFields(): { ok: true; fields: Record<string, unkno
     if (advF0Mode.value === 'target_hz') {
       const hz = Number(advF0TargetHz.value);
       if (!advF0TargetHz.value.trim() || !Number.isFinite(hz) || hz < 20 || hz > 1200) {
-        return { ok: false, message: '目标基频须在 20 至 1200 Hz 之间' };
+        return { ok: false, message: t('research.mixer.err.f0TargetRange') };
       }
       fields.f0_target_hz = Number(hz.toFixed(1));
       fields.f0_shift_semitones = 0;
     } else {
       const st = advF0Shift.value.trim() === '' ? 0 : Number(advF0Shift.value);
       if (!Number.isFinite(st) || st < -24 || st > 24) {
-        return { ok: false, message: '基频半音偏移须在 -24 至 +24 st 之间' };
+        return { ok: false, message: t('research.mixer.err.f0ShiftRange') };
       }
       fields.f0_shift_semitones = Number(st.toFixed(2));
       fields.f0_target_hz = null;
@@ -656,10 +669,10 @@ async function saveNewCustomPreset(payload: { label: string }) {
     meta.value = { ...meta.value, presets: [...meta.value.presets, result.preset] };
     presetId.value = result.preset.id;
     syncAdvancedFromPreset(result.preset.id);
-    statusNote.value = `已保存自定义预设：${result.preset.label}`;
+    statusNote.value = t('research.mixer.note.savedCustom', { label: result.preset.label });
   } catch (cause) {
     if (!controller.signal.aborted) {
-      const msg = cause instanceof Error ? cause.message : '保存自定义预设失败';
+      const msg = cause instanceof Error ? cause.message : t('research.mixer.err.saveCustom');
       advancedSaveError.value = msg;
       error.value = msg;
     }
@@ -693,10 +706,10 @@ async function updateExistingCustomPreset(payload: { presetId: string; label: st
       presets: meta.value.presets.map((item) => (item.id === result.preset.id ? result.preset : item)),
     };
     syncAdvancedFromPreset(result.preset.id);
-    statusNote.value = `已更新自定义预设：${result.preset.label}`;
+    statusNote.value = t('research.mixer.note.updatedCustom', { label: result.preset.label });
   } catch (cause) {
     if (!controller.signal.aborted) {
-      const msg = cause instanceof Error ? cause.message : '更新自定义预设失败';
+      const msg = cause instanceof Error ? cause.message : t('research.mixer.err.updateCustom');
       advancedSaveError.value = msg;
       error.value = msg;
     }
@@ -770,7 +783,7 @@ function swapSpeakers() {
     handoffSource.value = { ...handoffSource.value, dual: 'output' };
   }
   clearOutput('dual');
-  statusNote.value = '已互换说话人 A 与说话人 B';
+  statusNote.value = t('research.mixer.note.swapped');
 }
 
 function openPrepModal(target: PrepSlotId) {
@@ -789,6 +802,7 @@ async function handlePrepSave(slots: Partial<Record<PrepSlotId, PrepSaveSlotResu
     else if (slotId === 'a') dualTranscript.value = res.transcript;
     else dualTranscriptB.value = res.transcript;
 
+    const slotLabel = slotId === 'preset' ? t('research.mixer.slotOrig') : t('research.mixer.slotSpk', { id: slotId.toUpperCase() });
     const inputRef = slotId === 'preset' ? presetInputRef.value : slotId === 'a' ? dualAInputRef.value : dualBInputRef.value;
     if (res.audioChanged && res.file && inputRef) {
       const ok = await inputRef.loadExternalBlob(res.file, res.name);
@@ -796,18 +810,18 @@ async function handlePrepSave(slots: Partial<Record<PrepSlotId, PrepSaveSlotResu
         hadAnalyzeFailure = true;
         return;
       }
-      notes.push(`${slotId === 'preset' ? '原声' : `说话人 ${slotId.toUpperCase()}`}已应用裁剪`);
+      notes.push(t('research.mixer.note.trimmedSlot', { slot: slotLabel }));
     }
     if (slotId === 'preset') {
       presetGrid.value = res.grid;
     } else {
       grids.value = {
         ...grids.value,
-        [slotId]: res.grid ? { name: `标注精修 · ${slotId.toUpperCase()}`, grid: res.grid } : undefined,
+        [slotId]: res.grid ? { name: t('research.mixer.gridRefinedName', { id: slotId.toUpperCase() }), grid: res.grid } : undefined,
       };
     }
     if (res.grid) {
-      notes.push(`${slotId === 'preset' ? '原声' : `说话人 ${slotId.toUpperCase()}`}标注 ${countAnnotatedSegments(res.grid)} 段`);
+      notes.push(t('research.mixer.note.annotatedSlot', { slot: slotLabel, count: countAnnotatedSegments(res.grid) }));
     }
   };
 
@@ -818,13 +832,13 @@ async function handlePrepSave(slots: Partial<Record<PrepSlotId, PrepSaveSlotResu
     await applySlot('b', slots.b);
     if (grids.value.a && grids.value.b && matchedAnchorCount.value > 0) {
       if (align.value === 'dtw') align.value = 'textgrid';
-      notes.push(`已匹配 ${matchedAnchorCount.value} 个对齐锚点`);
+      notes.push(t('research.mixer.note.matchedAnchors', { count: matchedAnchorCount.value }));
     }
   }
   if (hadAnalyzeFailure) {
-    error.value = '裁剪后的音频重新反演失败，请检查本地引擎状态后重试。';
+    error.value = t('research.mixer.err.reanalyzeAfterTrim');
   } else if (notes.length) {
-    statusNote.value = `裁剪与标注已保存：${notes.join(' · ')}`;
+    statusNote.value = t('research.mixer.note.prepSaved', { detail: notes.join(' · ') });
   }
 }
 
@@ -836,8 +850,8 @@ function applySegmentSculpt(iv: { xmin: number; xmax: number; text: string }, ev
   });
   editor?.setKnots(next, false);
   statusNote.value = event.shiftKey
-    ? `已叠加标注段「${iv.text}」局部塑形`
-    : `已按标注段「${iv.text}」塑形当前曲线（Shift+单击可叠加多段）`;
+    ? t('research.mixer.note.sculptAdd', { text: iv.text })
+    : t('research.mixer.note.sculptSet', { text: iv.text });
 }
 
 async function setGridFile(id: 'a' | 'b', event: Event) {
@@ -851,7 +865,7 @@ async function setGridFile(id: 'a' | 'b', event: Event) {
     const grid = await readTextGridFile(file);
     grids.value = { ...grids.value, [id]: { name: file.name, grid } };
   } catch (cause) {
-    gridError.value = cause instanceof Error ? cause.message : 'TextGrid 读取失败';
+    gridError.value = cause instanceof Error ? cause.message : t('research.mixer.prep.errReadTg');
   } finally {
     gridBusy.value = false;
   }
@@ -863,15 +877,15 @@ function applyPastedTextGrid(id: 'a' | 'b') {
   gridError.value = '';
   try {
     const grid = parseTextGridContent(raw);
-    grids.value = { ...grids.value, [id]: { name: `粘贴的 TextGrid ${id.toUpperCase()}`, grid } };
+    grids.value = { ...grids.value, [id]: { name: t('research.mixer.gridPastedName', { id: id.toUpperCase() }), grid } };
   } catch (cause) {
-    gridError.value = cause instanceof Error ? cause.message : 'TextGrid 文本解析失败';
+    gridError.value = cause instanceof Error ? cause.message : t('research.mixer.err.parseTg');
   }
 }
 
 function onAlignedSingle(grid: TextGridDocument) {
   presetGrid.value = grid;
-  statusNote.value = '已完成 Vox2Align-Lite v2 原文对齐，音素边界已标注在曲线画布顶部';
+  statusNote.value = t('research.mixer.note.alignedSingle');
 }
 
 function onAlignedDual(payload: { a: TextGridDocument; b: TextGridDocument }) {
@@ -882,7 +896,7 @@ function onAlignedDual(payload: { a: TextGridDocument; b: TextGridDocument }) {
   dualTranscriptB.value = dualTranscript.value;
   align.value = 'transcript';
   gridError.value = '';
-  statusNote.value = '已完成双轨原文对齐，可直接按精确音素边界合成';
+  statusNote.value = t('research.mixer.note.alignedDual');
 }
 
 function clearOutput(target = mode.value) {
@@ -904,7 +918,7 @@ function validateShiftInput() {
   const n = Number(raw);
   const limit = isM33Mode.value ? 24 : 12;
   if (!Number.isFinite(n) || n < -limit || n > limit) {
-    shiftError.value = `半音偏移须在 -${limit} 至 +${limit} st 之间`;
+    shiftError.value = t('research.mixer.err.shiftLimit', { limit });
   } else {
     shiftError.value = '';
   }
@@ -1127,7 +1141,7 @@ function applyKnotFields() {
     percent < 0 ||
     percent > 100
   ) {
-    nodeError.value = `参数越界：时间须在 0–${baseDuration.value.toFixed(2)} s 内，权重须在 0–100% 内。`;
+    nodeError.value = t('research.mixer.err.knotBounds', { dur: baseDuration.value.toFixed(2) });
     return;
   }
   nodeError.value = '';
@@ -1149,7 +1163,7 @@ function addManualKnot() {
   const typedV = Number(nodeWeight.value);
   if (Number.isFinite(typedT) && Number.isFinite(typedV)) {
     if (typedT < 0 || typedT > dur + 0.005 || typedV < 0 || typedV > 100) {
-      nodeError.value = `参数越界：时间须在 0–${dur.toFixed(2)} s 内，权重须在 0–100% 内。`;
+      nodeError.value = t('research.mixer.err.knotBounds', { dur: dur.toFixed(2) });
       return;
     }
     const ratio = typedT / dur;
@@ -1161,7 +1175,7 @@ function addManualKnot() {
   }
   nodeError.value = '';
   if (!editor?.addKnotAt(tNorm, vNorm)) {
-    nodeError.value = '曲线最多支持 50 个控制点。';
+    nodeError.value = t('research.mixer.err.maxKnots');
   }
 }
 
@@ -1181,9 +1195,9 @@ async function extractPreset() {
     meta.value = { ...meta.value, presets: [...meta.value.presets, result.preset] };
     presetId.value = result.preset.id;
     newLabel.value = '';
-    statusNote.value = `已保存自定义发声态预设：${result.preset.label}`;
+    statusNote.value = t('research.mixer.note.savedExtracted', { label: result.preset.label });
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '保存预设失败';
+    if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : t('research.mixer.err.savePreset');
   } finally {
     working.value = null;
   }
@@ -1198,9 +1212,9 @@ async function removeCustomPreset(id: string) {
     const nextPresets = meta.value.presets.filter((item) => item.id !== id);
     meta.value = { ...meta.value, presets: nextPresets };
     if (presetId.value === id) presetId.value = getFirstAvailablePresetId(nextPresets.map(normalizeMixerPreset));
-    statusNote.value = '已删除自定义发声态预设';
+    statusNote.value = t('research.mixer.note.deletedPreset');
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '删除预设失败';
+    if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : t('research.mixer.err.deletePreset');
   } finally {
     deletingPresetId.value = '';
   }
@@ -1232,7 +1246,7 @@ async function render() {
       if (advF0Mode.value === 'target_hz' && advF0TargetHz.value.trim() !== '') {
         const hz = Number(advF0TargetHz.value);
         if (!Number.isFinite(hz) || hz < 20 || hz > 1200) {
-          error.value = '高级面板目标基频须在 20 至 1200 Hz 之间';
+          error.value = t('research.mixer.err.advF0Target');
           working.value = null;
           return;
         }
@@ -1240,7 +1254,7 @@ async function render() {
       } else if (advF0Mode.value === 'semitones' && advF0Shift.value.trim() !== '') {
         const st = Number(advF0Shift.value);
         if (!Number.isFinite(st) || st < -24 || st > 24) {
-          error.value = '高级面板半音偏移须在 -24 至 +24 st 之间';
+          error.value = t('research.mixer.err.advF0Shift');
           working.value = null;
           return;
         }
@@ -1340,7 +1354,7 @@ async function render() {
       [target]: { url: URL.createObjectURL(blob), blob, baselineBlob, baselineUrl, result },
     };
   } catch (cause) {
-    if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '生成音频失败';
+    if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : t('research.mixer.err.renderFailed');
   } finally {
     working.value = null;
   }
@@ -1424,7 +1438,7 @@ async function applyOnboardingDemoTextGrid(
     } else {
       grids.value = {
         ...grids.value,
-        [target]: { name: `预置标注 · ${target.toUpperCase()}`, grid },
+        [target]: { name: t('research.mixer.gridPresetName', { id: target.toUpperCase() }), grid },
       };
       if (grids.value.a && grids.value.b) {
         align.value = 'transcript';
@@ -1447,8 +1461,8 @@ async function loadDemoSample(target: 'preset' | 'a' | 'b') {
     if (!res.ok) {
       store.pushToast(
         res.reason === 'missing'
-          ? `未找到内置示例音频（public/${slot.relativeUrl}），可直接拖入或上传本地 WAV/FLAC`
-          : '载入示例音频失败，可直接拖入或上传本地 WAV/FLAC',
+          ? t('research.mixer.toast.demoMissing', { url: slot.relativeUrl })
+          : t('research.mixer.toast.demoFailed'),
         'info',
         3200,
       );
@@ -1464,8 +1478,8 @@ async function loadDemoSample(target: 'preset' | 'a' | 'b') {
     }
     const annotated = await applyOnboardingDemoTextGrid(target, slot, controller.signal);
     statusNote.value = annotated
-      ? `已载入示例音频与预置标注：${slot.label}`
-      : `已载入示例音频：${slot.label}`;
+      ? t('research.mixer.note.demoLoadedGrid', { label: slot.label })
+      : t('research.mixer.note.demoLoaded', { label: slot.label });
   } finally {
     demoBusy.value = false;
   }
@@ -1564,7 +1578,7 @@ const handoffBlob = computed<Blob | null>(() => {
   }
 });
 const handoffSourceName = computed(() => {
-  if (!effectiveHandoffSource.value) return '发声调音台音频.wav';
+  if (!effectiveHandoffSource.value) return t('research.mixer.handoff.defaultFile');
   return buildMixerHandoffFileName({
     source: effectiveHandoffSource.value,
     mode: mode.value,
@@ -1589,25 +1603,25 @@ const handoffSourceOptions = computed<HandoffSourceOption[]>(() => {
     return [
       {
         id: 'raw',
-        label: '原始录音',
+        label: t('research.mixer.handoff.raw'),
         available: hasRaw,
-        title: hasRaw ? '发送未调制的原始录音' : '请先载入或录制原声',
+        title: hasRaw ? t('research.mixer.handoff.rawTitle') : t('research.mixer.handoff.rawNeed'),
       },
       {
         id: 'baseline',
-        label: '声道重建合成',
+        label: t('research.mixer.handoff.recon'),
         available: hasBaseline,
         title: hasBaseline
           ? renderBaseline.value
-            ? '发送原声经声道重建合成的 0% 未调音基线'
-            : '发送来自声道重建工作区的原声重建合成'
-          : '生成音频后可发送 0% 声道重建合成',
+            ? t('research.mixer.handoff.reconTitle0')
+            : t('research.mixer.handoff.reconTitleTransfer')
+          : t('research.mixer.handoff.reconNeed'),
       },
       {
         id: 'output',
-        label: '调音成品',
+        label: t('research.mixer.handoff.output'),
         available: hasOutput,
-        title: hasOutput ? '发送改变发声类型后的时变调制成品' : '点击上方「生成时变调制音频」后可发送调音成品',
+        title: hasOutput ? t('research.mixer.handoff.outputTitle') : t('research.mixer.handoff.outputNeed'),
       },
     ];
   }
@@ -1618,27 +1632,27 @@ const handoffSourceOptions = computed<HandoffSourceOption[]>(() => {
   return [
     {
       id: 'raw',
-      label: '说话人 A',
+      label: t('research.mixer.prep.speakerA'),
       available: hasA,
-      title: hasA ? '发送说话人 A 原始录音' : '请先载入说话人 A 原声',
+      title: hasA ? t('research.mixer.handoff.spkATitle') : t('research.mixer.handoff.spkANeed'),
     },
     {
       id: 'sourceB',
-      label: '说话人 B',
+      label: t('research.mixer.prep.speakerB'),
       available: hasB,
-      title: hasB ? '发送说话人 B 原始录音' : '请先载入说话人 B 原声',
+      title: hasB ? t('research.mixer.handoff.spkBTitle') : t('research.mixer.handoff.spkBNeed'),
     },
     {
       id: 'baseline',
-      label: 'A 重建合成',
+      label: t('research.mixer.handoff.aRecon'),
       available: hasBaseline,
-      title: hasBaseline ? '发送说话人 A 的 0% 声道重建合成基线' : '生成混合音频后可发送说话人 A 的重建合成',
+      title: hasBaseline ? t('research.mixer.handoff.aReconTitle') : t('research.mixer.handoff.aReconNeed'),
     },
     {
       id: 'output',
-      label: '混合成品',
+      label: t('research.mixer.handoff.dualOut'),
       available: hasOutput,
-      title: hasOutput ? '发送双人器官时变混合成品 (A → B)' : '点击上方「生成双人时变混合音频」后可发送混合成品',
+      title: hasOutput ? t('research.mixer.handoff.dualOutTitle') : t('research.mixer.handoff.dualOutNeed'),
     },
   ];
 });
@@ -1655,33 +1669,35 @@ const handoffFallbackWarn = computed(() =>
 
 const handoffStatusText = computed(() => {
   const src = effectiveHandoffSource.value;
-  if (!src) return '载入或生成音频后可发送至其他工作区或双人混合 A / B';
+  if (!src) return t('research.mixer.handoff.emptyStatus');
   if (mode.value === 'preset') {
     if (src === 'output') {
-      return `当前发送：调音成品 · ${parsePresetTitle(preset.value?.label ?? '发声态调制').zh}`;
+      return t('research.mixer.handoff.curPresetOut', {
+        name: parsePresetTitle(preset.value?.label ?? t('research.mixer.handoff.presetDefault')).zh,
+      });
     }
     if (src === 'baseline') {
       return renderBaseline.value
-        ? '当前发送：声道重建合成（0% 未调音基线）'
-        : '当前发送：声道重建合成（来自声道重建工作区）';
+        ? t('research.mixer.handoff.curRecon0')
+        : t('research.mixer.handoff.curReconWs');
     }
     return handoffFallbackWarn.value
-      ? '当前发送：原始录音（点击上方「生成」后将发送调音成品）'
-      : '当前发送：原始录音（未调制原声）';
+      ? t('research.mixer.handoff.curRawFallback')
+      : t('research.mixer.handoff.curRaw');
   }
-  if (src === 'output') return '当前发送：双人混合成品 (A → B)';
-  if (src === 'baseline') return '当前发送：说话人 A 声道重建合成（0% 未调音基线）';
-  if (src === 'sourceB') return '当前发送：说话人 B 原声';
+  if (src === 'output') return t('research.mixer.handoff.curDualOut');
+  if (src === 'baseline') return t('research.mixer.handoff.curDualRecon');
+  if (src === 'sourceB') return t('research.mixer.handoff.curSpkB');
   return handoffFallbackWarn.value
-    ? '当前发送：说话人 A 原声（点击上方「生成」后将发送混合成品）'
-    : '当前发送：说话人 A 原声';
+    ? t('research.mixer.handoff.curSpkAFallback')
+    : t('research.mixer.handoff.curSpkA');
 });
 
 const handoffMenuTitle = computed(() => {
   const opt = handoffSourceOptions.value.find((item) => item.id === effectiveHandoffSource.value);
   return opt
-    ? `将「${opt.label}」发送到其他工作区或双人混合说话人 A / B`
-    : '将当前调音台音频发送到其他工作区或双人混合说话人 A / B';
+    ? t('research.mixer.handoff.menuTitleOpt', { label: opt.label })
+    : t('research.mixer.handoff.menuTitleDefault');
 });
 
 const mixerSendItems = computed<SendAudioMenuItem[]>(() => {
@@ -1689,65 +1705,65 @@ const mixerSendItems = computed<SendAudioMenuItem[]>(() => {
   return [
     {
       id: 'mixerA',
-      label: '发送到双人混合 · 说话人 A',
+      label: t('research.mixer.send.mixerA'),
       icon: 'sliders',
       badge: 'A',
       disabled,
-      title: '将当前音频直接载入双人器官混合的说话人 A 槽位',
+      title: t('research.mixer.send.mixerATitle'),
     },
     {
       id: 'mixerB',
-      label: '发送到双人混合 · 说话人 B',
+      label: t('research.mixer.send.mixerB'),
       icon: 'sliders',
       badge: 'B',
       disabled,
-      title: '将当前音频直接载入双人器官混合的说话人 B 槽位',
+      title: t('research.mixer.send.mixerBTitle'),
     },
     {
       id: 'm27Align',
-      label: '发送到声道重建',
+      label: t('research.mixer.send.recon'),
       icon: 'reconstruct',
       dividerBefore: true,
       disabled,
-      title: '将当前音频送入声道重建页进行三视图解剖与边界精修',
+      title: t('research.mixer.send.reconTitle'),
     },
     {
       id: 'annotation',
-      label: '发送到标注页',
+      label: t('research.mixer.send.main'),
       icon: 'timeline',
       disabled,
-      title: '将当前音频及对齐边界送入语音标注页',
+      title: t('research.mixer.send.mainTitle'),
     },
     {
       id: 'arranger',
-      label: '发送到编曲工作台',
+      label: t('research.mixer.send.arranger'),
       icon: 'piano',
       disabled,
-      title: '将当前音频送入编曲工作台修改音高旋律',
+      title: t('research.mixer.send.arrangerTitle'),
     },
     {
       id: 'studio',
-      label: '发送到剪辑',
+      label: t('research.mixer.send.studio'),
       icon: 'stage',
       disabled,
-      title: '将当前音频发送到剪辑',
+      title: t('research.mixer.send.studioTitle'),
     },
     {
       id: 'continuumA',
-      label: '发送到连续统端点 A',
+      label: t('research.mixer.send.contA'),
       icon: 'sliders',
       badge: 'A',
       dividerBefore: true,
       disabled,
-      title: '送入语音连续统实验室端点 A',
+      title: t('research.mixer.send.contATitle'),
     },
     {
       id: 'continuumB',
-      label: '发送到连续统端点 B',
+      label: t('research.mixer.send.contB'),
       icon: 'sliders',
       badge: 'B',
       disabled,
-      title: '送入语音连续统实验室端点 B',
+      title: t('research.mixer.send.contBTitle'),
     },
   ];
 });
@@ -1803,7 +1819,7 @@ async function consumeIncomingMixerAudio() {
   if (!pair) return;
 
   const { slot, data: incoming } = pair;
-  const label = incoming.label || incoming.file.name || '来自工作区.wav';
+  const label = incoming.label || incoming.file.name || t('research.mixer.incoming.defaultFile');
 
   if (slot === 'preset') {
     if (mode.value !== 'preset') {
@@ -1815,7 +1831,7 @@ async function consumeIncomingMixerAudio() {
     if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, preset: incoming.rawSourceFile };
     if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, preset: incoming.reconstructedFile };
     if (incoming.textGrid) presetGrid.value = incoming.textGrid;
-    statusNote.value = `已载入发声型调制：${label}`;
+    statusNote.value = t('research.mixer.incoming.preset', { label });
     return;
   }
 
@@ -1829,18 +1845,18 @@ async function consumeIncomingMixerAudio() {
     if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, a: incoming.rawSourceFile };
     if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, a: incoming.reconstructedFile };
     if (incoming.textGrid) {
-      grids.value = { ...grids.value, a: { name: '来自工作区 · A', grid: incoming.textGrid } };
+      grids.value = { ...grids.value, a: { name: t('research.mixer.incoming.gridA'), grid: incoming.textGrid } };
     }
-    statusNote.value = `已载入双人器官混合 · 说话人 A：${label}`;
+    statusNote.value = t('research.mixer.incoming.dualA', { label });
   } else {
     if (incoming.alignmentText) dualTranscriptB.value = incoming.alignmentText;
     await dualBInputRef.value?.loadExternalBlob(incoming.file, label);
     if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, b: incoming.rawSourceFile };
     if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, b: incoming.reconstructedFile };
     if (incoming.textGrid) {
-      grids.value = { ...grids.value, b: { name: '来自工作区 · B', grid: incoming.textGrid } };
+      grids.value = { ...grids.value, b: { name: t('research.mixer.incoming.gridB'), grid: incoming.textGrid } };
     }
-    statusNote.value = `已载入双人器官混合 · 说话人 B：${label}`;
+    statusNote.value = t('research.mixer.incoming.dualB', { label });
   }
 }
 
@@ -1878,12 +1894,12 @@ async function handleMixerTourAction(e: Event): Promise<void> {
     if (!res.ok) {
       if (res.reason === 'missing') {
         store.pushToast(
-          `尚未放置试用音频（public/${slot.relativeUrl}），可直接点击下方上传音频或现场录音`,
+          t('research.mixer.tour.missingSingle', { url: slot.relativeUrl }),
           'info',
           3600,
         );
       } else {
-        store.pushToast('载入案例音频失败，可直接上传 WAV/FLAC 或现场录音', 'warning', 2800);
+        store.pushToast(t('research.mixer.tour.failedSingle'), 'warning', 2800);
       }
       detail?.done?.(false);
       return;
@@ -1891,7 +1907,7 @@ async function handleMixerTourAction(e: Event): Promise<void> {
     await presetInputRef.value?.loadExternalBlob(res.file, slot.label);
     if (slot.transcript.trim()) presetTranscript.value = slot.transcript;
     await applyOnboardingDemoTextGrid('preset', slot, signal);
-    store.pushToast(`已载入「${slot.label}」与预置标注到发声调音台`, 'success', 2600);
+    store.pushToast(t('research.mixer.tour.loadedSingle', { label: slot.label }), 'success', 2600);
     detail?.done?.(true);
     return;
   }
@@ -1905,7 +1921,7 @@ async function handleMixerTourAction(e: Event): Promise<void> {
   if (signal.aborted) return;
   if (!resA.ok && !resB.ok) {
     store.pushToast(
-      `尚未放置双人对比音频（public/${slotA.relativeUrl} 与 ${slotB.filename}），可点击上传音频或现场录音体验`,
+      t('research.mixer.tour.missingDual', { url: slotA.relativeUrl, fileB: slotB.filename }),
       'info',
       3800,
     );
@@ -1922,7 +1938,7 @@ async function handleMixerTourAction(e: Event): Promise<void> {
     if (slotB.transcript.trim()) dualTranscriptB.value = slotB.transcript;
     await applyOnboardingDemoTextGrid('b', slotB, signal);
   }
-  store.pushToast('已载入双人案例音频与「春江潮水连海平，海上明月共潮生」预置标注', 'success', 2800);
+  store.pushToast(t('research.mixer.tour.loadedDual', { poem: '春江潮水连海平，海上明月共潮生' }), 'success', 2800);
   detail?.done?.(true);
 }
 
@@ -1978,11 +1994,11 @@ onBeforeUnmount(() => {
     <div v-if="metaError" class="panel mx-offline-banner" role="status">
       <div class="mx-offline-text">
         <span class="dot-err" aria-hidden="true" />
-        <span>发声调音台暂未连接本地引擎：{{ metaError }}</span>
+        <span>{{ t('research.mixer.ui.offlineBanner', { err: metaError }) }}</span>
       </div>
       <button type="button" class="btn sm" :disabled="metaBusy" @click="loadMetadata">
         <IconSvg name="refresh" :size="12" />
-        <span>重新连接</span>
+        <span>{{ t('research.mixer.ui.reconnect') }}</span>
       </button>
     </div>
 
@@ -1991,8 +2007,8 @@ onBeforeUnmount(() => {
       <!-- LEFT CONTROL RAIL -->
       <aside class="mx-rail">
         <!-- Compact Mode + Device + Model Control Card -->
-        <section class="panel mx-card mx-ctrl-card" data-tour="mixer-mode" aria-label="发声调音台模式与推理配置">
-          <div class="seg control-seg sm mx-modes" role="tablist" aria-label="调音模式">
+        <section class="panel mx-card mx-ctrl-card" data-tour="mixer-mode" :aria-label="t('research.mixer.ui.ctrlAria')">
+          <div class="seg control-seg sm mx-modes" role="tablist" :aria-label="t('research.mixer.ui.modesAria')">
             <button
               type="button"
               role="tab"
@@ -2001,7 +2017,7 @@ onBeforeUnmount(() => {
               :disabled="!!working || busyInput"
               @click="mode = 'preset'"
             >
-              发声态调制
+              {{ t('research.mixer.ui.modePreset') }}
             </button>
             <button
               type="button"
@@ -2011,15 +2027,15 @@ onBeforeUnmount(() => {
               :disabled="!!working || busyInput"
               @click="mode = 'dual'"
             >
-              双人器官混合
+              {{ t('research.mixer.ui.modeDual') }}
             </button>
           </div>
 
           <div class="mx-engine-grid">
             <CustomSelect
               :model-value="synth"
-              aria-label="合成模型"
-              placeholder="合成模型"
+              :aria-label="t('research.mixer.ui.synthAria')"
+              :placeholder="t('research.mixer.ui.synthAria')"
               size="sm"
               :disabled="!!working || !meta"
               :options="synthOptions"
@@ -2031,8 +2047,8 @@ onBeforeUnmount(() => {
         <template v-if="mode === 'preset'">
           <section class="panel mx-card" data-tour="mixer-input">
             <header class="p-head">
-              <span>1 · 加载或录制原声</span>
-              <span class="tree-tag">免对齐</span>
+              <span>{{ t('research.mixer.ui.step1') }}</span>
+              <span class="tree-tag">{{ t('research.mixer.ui.noAlignTag') }}</span>
             </header>
             <div class="p-body mx-stack">
               <MixerAudioInput
@@ -2055,8 +2071,8 @@ onBeforeUnmount(() => {
 
               <details class="adv-box mx-align-details">
                 <summary>
-                  <span>自动识别文本与原文对齐（可选）</span>
-                  <span v-if="presetGrid" class="tree-tag">已对齐 {{ sculptableIntervals.length }} 段</span>
+                  <span>{{ t('research.mixer.ui.optAlignSummary') }}</span>
+                  <span v-if="presetGrid" class="tree-tag">{{ t('research.mixer.ui.alignedSegs', { count: sculptableIntervals.length }) }}</span>
                 </summary>
                 <div class="mx-align-details-body">
                   <MixerAlignPanel
@@ -2075,20 +2091,20 @@ onBeforeUnmount(() => {
 
           <section class="panel mx-card mx-grow" data-tour="mixer-presets">
             <header class="p-head">
-              <span>2 · 目标发声态与声门调节</span>
+              <span>{{ t('research.mixer.ui.step2') }}</span>
               <span class="muted mono mx-head-meta">
-                {{ isM33Mode ? 'M33 · 14 维 · 悬停看曲线' : '悬停查看 VoQS 曲线' }}
+                {{ isM33Mode ? t('research.mixer.ui.step2MetaM33') : t('research.mixer.ui.step2MetaLegacy') }}
               </span>
             </header>
             <div class="p-body mx-preset-body">
               <template v-if="meta">
                 <!-- Section A: Built-in VoQS Reference Phonations -->
                 <div class="mx-sec-bar">
-                  <span class="mx-sec-title">标准 VoQS 发声态</span>
-                  <span class="muted mono mx-sec-count">{{ builtinAvailablePresets.length + experimentalPresets.length }} 项</span>
+                  <span class="mx-sec-title">{{ t('research.mixer.ui.stdVoqsTitle') }}</span>
+                  <span class="muted mono mx-sec-count">{{ t('research.mixer.ui.itemCount', { count: builtinAvailablePresets.length + experimentalPresets.length }) }}</span>
                 </div>
 
-                <div class="mx-preset-grid" role="radiogroup" aria-label="标准 VoQS 发声态">
+                <div class="mx-preset-grid" role="radiogroup" :aria-label="t('research.mixer.ui.stdVoqsTitle')">
                   <div
                     v-for="item in builtinAvailablePresets"
                     :key="item.id"
@@ -2125,19 +2141,21 @@ onBeforeUnmount(() => {
                           }"
                           :title="
                             item.larynx_hy_delta_cm
-                              ? '随调制曲线同步施加喉位高度偏移'
+                              ? t('research.mixer.ui.titleLhOffset')
                               : item.default_f0_coupling
-                                ? '切换到该预设时自动开启基频联动'
-                                : '可选 F0 联动参考偏移'
+                                ? t('research.mixer.ui.titleAutoF0')
+                                : t('research.mixer.ui.titleOptF0')
                           "
                         >
                           {{
                             item.larynx_hy_delta_cm
                               ? `LH ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${(item.source14_phys_pa?.[13] ?? item.larynx_hy_delta_cm).toFixed(2)}`
                               : item.f0_target_hz
-                                ? `约 ${item.f0_target_hz} Hz`
+                                ? t('research.mixer.ui.approxHz', { hz: item.f0_target_hz })
                                 : item.default_f0_coupling
-                                  ? `${formatSemitoneShift(item.f0_shift_semitones)} ${item.f0_shift_semitones < 0 ? '降调' : '升调'}`
+                                  ? item.f0_shift_semitones < 0
+                                    ? t('research.mixer.ui.shiftDown', { shift: formatSemitoneShift(item.f0_shift_semitones) })
+                                    : t('research.mixer.ui.shiftUp', { shift: formatSemitoneShift(item.f0_shift_semitones) })
                                   : formatSemitoneShift(item.f0_shift_semitones)
                           }}
                         </span>
@@ -2153,11 +2171,16 @@ onBeforeUnmount(() => {
                 >
                   <summary>
                     <span>
-                      实验调校中（{{ experimentalPresets.length }} 项灰度试听{{ disabledPresets.length ? ` · ${disabledPresets.length} 项锁定` : '' }}）
+                      {{
+                        t('research.mixer.ui.expSummary', {
+                          exp: experimentalPresets.length,
+                          locked: disabledPresets.length ? t('research.mixer.ui.expLocked', { count: disabledPresets.length }) : '',
+                        })
+                      }}
                     </span>
-                    <span v-if="isExperimentalSelected" class="tree-tag">当前已选</span>
+                    <span v-if="isExperimentalSelected" class="tree-tag">{{ t('research.mixer.ui.selectedNow') }}</span>
                   </summary>
-                  <div v-if="experimentalPresets.length" class="mx-exp-grid" role="radiogroup" aria-label="实验调校中发声态预设">
+                  <div v-if="experimentalPresets.length" class="mx-exp-grid" role="radiogroup" :aria-label="t('research.mixer.ui.expAria')">
                     <div
                       v-for="item in experimentalPresets"
                       :key="item.id"
@@ -2193,17 +2216,17 @@ onBeforeUnmount(() => {
                           }"
                           :title="
                             item.default_f0_coupling
-                              ? '切换到该预设时自动开启基频联动'
+                              ? t('research.mixer.ui.titleAutoF0')
                               : item.larynx_hy_delta_cm
-                                ? '随调制曲线同步施加喉位高度偏移'
-                                : '可选 F0 联动参考偏移'
+                                ? t('research.mixer.ui.titleLhOffset')
+                                : t('research.mixer.ui.titleOptF0')
                           "
                         >
                           {{
                             item.larynx_hy_delta_cm
                               ? `LH ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${(item.source14_phys_pa?.[13] ?? item.larynx_hy_delta_cm).toFixed(2)}`
                               : item.f0_target_hz
-                                ? `约 ${item.f0_target_hz} Hz`
+                                ? t('research.mixer.ui.approxHz', { hz: item.f0_target_hz })
                                 : formatSemitoneShift(item.f0_shift_semitones)
                           }}
                         </span>
@@ -2231,9 +2254,9 @@ onBeforeUnmount(() => {
                 <!-- Section B: Separated User Custom Presets -->
                 <div class="mx-custom-section">
                   <div class="mx-sec-bar">
-                    <span class="mx-sec-title">我的自定义预设</span>
+                    <span class="mx-sec-title">{{ t('research.mixer.ui.customTitle') }}</span>
                     <span class="muted mono mx-sec-count">
-                      {{ customPresetCount ? `${customPresetCount} 项 · 可改名/改参数` : '暂无' }}
+                      {{ customPresetCount ? t('research.mixer.ui.customCount', { count: customPresetCount }) : t('research.mixer.ui.noneYet') }}
                     </span>
                   </div>
 
@@ -2241,7 +2264,7 @@ onBeforeUnmount(() => {
                     v-if="customPresets.length"
                     class="mx-preset-grid"
                     role="radiogroup"
-                    aria-label="我的自定义发声预设"
+                    :aria-label="t('research.mixer.ui.customAria')"
                   >
                     <div
                       v-for="item in customPresets"
@@ -2270,13 +2293,13 @@ onBeforeUnmount(() => {
                             {{
                               item.default_f0_coupling
                                 ? item.f0_target_hz
-                                  ? `预设 · 约 ${item.f0_target_hz} Hz`
-                                  : `预设 · ${formatSemitoneShift(item.f0_shift_semitones)}`
+                                  ? t('research.mixer.ui.presetHzTag', { hz: item.f0_target_hz })
+                                  : t('research.mixer.ui.presetShiftTag', { shift: formatSemitoneShift(item.f0_shift_semitones) })
                                 : item.is_voiceless_target
-                                  ? '预设 · 含清音段'
+                                  ? t('research.mixer.ui.presetVoicelessTag')
                                   : isM33Mode
-                                    ? '自定义 14 维'
-                                    : '自定义 9 维'
+                                    ? t('research.mixer.ui.custom14d')
+                                    : t('research.mixer.ui.custom9d')
                             }}
                           </span>
                         </div>
@@ -2285,8 +2308,8 @@ onBeforeUnmount(() => {
                             v-if="isM33Mode"
                             type="button"
                             class="mx-preset-act"
-                            title="打开高级声门参数弹窗，修改该预设名称与声门参数"
-                            aria-label="编辑自定义预设"
+                            :title="t('research.mixer.ui.editCustomTitle')"
+                            :aria-label="t('research.mixer.ui.editCustomAria')"
                             :disabled="!!working"
                             @click.stop="editCustomPreset(item)"
                           >
@@ -2295,8 +2318,8 @@ onBeforeUnmount(() => {
                           <button
                             type="button"
                             class="mx-preset-del"
-                            title="删除自定义发声态预设"
-                            aria-label="删除自定义预设"
+                            :title="t('research.mixer.ui.delCustomTitle')"
+                            :aria-label="t('research.mixer.ui.delCustomAria')"
                             :disabled="!!working || deletingPresetId === item.id"
                             @click.stop="removeCustomPreset(item.id)"
                           >
@@ -2307,7 +2330,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                   <p v-else class="mx-custom-empty">
-                    可在下方「高级声门参数调节」弹窗中自定义组合并命名保存，或直接复刻当前录音。
+                    {{ t('research.mixer.ui.customEmpty') }}
                   </p>
                 </div>
 
@@ -2337,10 +2360,10 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <div v-else class="mx-stack">
-                <p class="muted">连接本地引擎后即可载入内置及自定义发声态预设。</p>
+                <p class="muted">{{ t('research.mixer.ui.connectPresetsHint') }}</p>
                 <button type="button" class="btn sm" :disabled="metaBusy" @click="loadMetadata">
                   <IconSvg name="refresh" :size="12" />
-                  <span>{{ metaBusy ? '正在载入预设…' : '重新载入预设' }}</span>
+                  <span>{{ metaBusy ? t('research.mixer.ui.loadingPresets') : t('research.mixer.ui.reloadPresets') }}</span>
                 </button>
               </div>
 
@@ -2351,14 +2374,14 @@ onBeforeUnmount(() => {
                     for="mx-custom-preset"
                     :title="
                       isM33Mode
-                        ? '录一段自己的特殊发声（如气声、紧声或方言嗓音），提取其中间 40% 稳态帧的 M33 14 维声门参数存成预设；之后换其他录音时点击该预设即可套用'
-                        : '录一段自己的特殊发声（如气声、紧声或方言嗓音），提取其中间 40% 稳态帧的声门参数存成预设；之后换其他录音时点击该预设即可套用'
+                        ? t('research.mixer.ui.extractTitleM33')
+                        : t('research.mixer.ui.extractTitleLegacy')
                     "
                   >
-                    <span>复刻当前录音为新预设</span>
+                    <span>{{ t('research.mixer.ui.extractLabel') }}</span>
                     <IconSvg name="info" :size="12" />
                   </label>
-                  <span class="mx-extract-hint mono">取中间 40% 稳态帧</span>
+                  <span class="mx-extract-hint mono">{{ t('research.mixer.ui.extractHint') }}</span>
                 </div>
                 <div class="mx-extract-row">
                   <input
@@ -2366,11 +2389,11 @@ onBeforeUnmount(() => {
                     v-model="newLabel"
                     class="inp"
                     maxlength="40"
-                    placeholder="起个名称，如「我的气声」套用到别的录音"
+                    :placeholder="t('research.mixer.ui.extractPh')"
                     :title="
                       isM33Mode
-                        ? '提取当前录音有效语音段中间 40% 稳态帧的 M33 14 维声门参数中位数，保存为可复用的个人发声预设'
-                        : '提取当前录音有效语音段中间 40% 稳态帧的声门参数中位数，保存为可复用的个人发声预设'
+                        ? t('research.mixer.ui.extractInpTitleM33')
+                        : t('research.mixer.ui.extractInpTitleLegacy')
                     "
                     :disabled="!!working"
                   />
@@ -2379,7 +2402,7 @@ onBeforeUnmount(() => {
                     class="btn sm"
                     :disabled="!audio.preset?.analysis || !newLabel.trim() || !meta || !!working || busyInput"
                   >
-                    {{ working === 'preset' ? '保存中…' : '存为预设' }}
+                    {{ working === 'preset' ? t('research.mixer.adv.saving') : t('research.mixer.adv.saveNewBtn') }}
                   </button>
                 </div>
               </form>
@@ -2391,9 +2414,9 @@ onBeforeUnmount(() => {
         <template v-else>
           <section class="panel mx-card mx-grow" data-tour="mixer-dual-groups">
             <header class="p-head">
-              <span>器官 / 维度混合轨</span>
+              <span>{{ t('research.mixer.ui.dualGroupsTitle') }}</span>
               <span class="mx-head-meta">
-                <i class="mx-dot-legend" aria-hidden="true" />已启用 {{ activeEnabled.length }}/{{ dualGroups.length || 9 }}
+                <i class="mx-dot-legend" aria-hidden="true" />{{ t('research.mixer.ui.enabledRatio', { active: activeEnabled.length, total: dualGroups.length || 9 }) }}
               </span>
             </header>
             <div class="p-body mx-group-list">
@@ -2420,13 +2443,13 @@ onBeforeUnmount(() => {
                       class="mx-req-chip"
                       :class="{ ready: matchedAnchorCount > 0 }"
                     >
-                      {{ matchedAnchorCount > 0 ? `已对齐 ${matchedAnchorCount} 锚点` : '需双轨标注' }}
+                      {{ matchedAnchorCount > 0 ? t('research.mixer.ui.anchorsCount', { count: matchedAnchorCount }) : t('research.mixer.ui.needDualLabels') }}
                     </span>
                     <span
                       v-else-if="!group.is_speaker && deltaGroups.includes(group.id)"
                       class="mx-delta-chip"
                     >
-                      相对偏移
+                      {{ t('research.mixer.ui.deltaChip') }}
                     </span>
                   </div>
                   <div class="mx-group-right">
@@ -2445,8 +2468,8 @@ onBeforeUnmount(() => {
                       class="mx-track-switch"
                       :class="{ on: isGroupEngaged(group.id) }"
                       :aria-checked="isGroupEngaged(group.id)"
-                      :title="isGroupEngaged(group.id) ? '已启用混合曲线（点击停用）' : '点击启用该混合轨'"
-                      :aria-label="`${isGroupEngaged(group.id) ? '停用' : '启用'}${group.label}`"
+                      :title="isGroupEngaged(group.id) ? t('research.mixer.ui.trackOnTitle') : t('research.mixer.ui.trackOffTitle')"
+                      :aria-label="isGroupEngaged(group.id) ? t('research.mixer.ui.disableGroupAria', { label: group.label }) : t('research.mixer.ui.enableGroupAria', { label: group.label })"
                       :disabled="!!working || (group.id === 'speaker' && synth === 'physical')"
                       @click.stop="toggleGroupEnabled(group.id)"
                     >
@@ -2457,7 +2480,7 @@ onBeforeUnmount(() => {
                 <p class="mx-group-desc">
                   {{
                     group.id === 'speaker' && synth === 'physical'
-                      ? '需切换合成模型为 Tract2Vox-Lite 才可进行句内音色过渡。'
+                      ? t('research.mixer.ui.speakerNeedNeural')
                       : group.coupling_note || group.desc
                   }}
                 </p>
@@ -2467,9 +2490,9 @@ onBeforeUnmount(() => {
 
           <section class="panel mx-card">
             <header class="p-head">
-              <span>时间对齐方式</span>
+              <span>{{ t('research.mixer.ui.alignMethod') }}</span>
               <span class="tree-tag">
-                {{ align === 'dtw' ? '免标注 DTW' : align === 'transcript' ? 'Vox2Align-Lite v2' : 'TextGrid 锚点' }}
+                {{ align === 'dtw' ? t('research.mixer.ui.alignBadgeDtw') : align === 'transcript' ? 'Vox2Align-Lite v2' : t('research.mixer.ui.alignBadgeTg') }}
               </span>
             </header>
             <div class="p-body mx-stack">
@@ -2480,19 +2503,19 @@ onBeforeUnmount(() => {
                 @click="openPrepModal(audio.a ? 'a' : 'b')"
               >
                 <IconSvg name="scissors" :size="12" />
-                <span>打开可视化裁剪与双轨标注对齐弹窗</span>
+                <span>{{ t('research.mixer.ui.openPrepDual') }}</span>
               </button>
 
               <CustomSelect
                 v-model="align"
-                aria-label="时间对齐方式"
+                :aria-label="t('research.mixer.ui.alignMethod')"
                 size="sm"
                 :options="alignOptions"
                 :disabled="!!working || gridBusy || alignBusy"
               />
 
               <p v-if="align === 'dtw'" class="mx-help">
-                DTW 在 20 维声道构音 + 声门下压上计算单调弯曲路径，将说话人 B 的轨迹平滑重采样到 A 的时间网格。
+                {{ t('research.mixer.ui.dtwHelp') }}
               </p>
 
               <template v-else-if="align === 'transcript'">
@@ -2510,8 +2533,8 @@ onBeforeUnmount(() => {
                 <div v-if="grids.a && grids.b" class="mx-anchor-summary" :class="{ failed: matchedAnchorCount < 0 }">
                   {{
                     matchedAnchorCount > 0
-                      ? `已匹配 ${matchedAnchorCount} 个音素/音节共享边界锚点`
-                      : '两段对齐结果的区间标签尚未完全匹配，请确认 A 与 B 朗读同一句原文'
+                      ? t('research.mixer.ui.anchorSummaryOk', { count: matchedAnchorCount })
+                      : t('research.mixer.ui.anchorSummaryFail')
                   }}
                 </div>
               </template>
@@ -2519,7 +2542,7 @@ onBeforeUnmount(() => {
               <div v-else class="mx-tg-box">
                 <div v-for="id in (['a', 'b'] as const)" :key="id" class="mx-tg-row">
                   <span class="mx-tg-name" :title="grids[id]?.name">
-                    {{ grids[id]?.name ?? `说话人 ${id.toUpperCase()} 的 TextGrid` }}
+                    {{ grids[id]?.name ?? t('research.mixer.ui.tgSpeakerSlot', { id: id.toUpperCase() }) }}
                   </span>
                   <input
                     :ref="(el) => { gridInputs[id] = el as HTMLInputElement | undefined; }"
@@ -2535,12 +2558,12 @@ onBeforeUnmount(() => {
                     @click="gridInputs[id]?.click()"
                   >
                     <IconSvg name="upload" :size="11" />
-                    <span>导入</span>
+                    <span>{{ t('common.import') }}</span>
                   </button>
                 </div>
 
                 <button type="button" class="mx-link-btn-inline" @click="gridPasteOpen = !gridPasteOpen">
-                  {{ gridPasteOpen ? '收起文本粘贴区' : '或直接粘贴 Praat TextGrid 文本' }}
+                  {{ gridPasteOpen ? t('research.mixer.ui.tgHidePaste') : t('research.mixer.ui.tgShowPaste') }}
                 </button>
 
                 <div v-if="gridPasteOpen" class="mx-tg-paste">
@@ -2549,19 +2572,19 @@ onBeforeUnmount(() => {
                       v-model="gridPasteText[id]"
                       class="inp mono"
                       rows="2"
-                      :placeholder="`粘贴说话人 ${id.toUpperCase()} 的 TextGrid 文本…`"
+                      :placeholder="t('research.mixer.ui.tgPastePh', { id: id.toUpperCase() })"
                     />
                     <button type="button" class="btn xs" :disabled="!gridPasteText[id].trim()" @click="applyPastedTextGrid(id)">
-                      解析 {{ id.toUpperCase() }}
+                      {{ t('research.mixer.ui.tgParseBtn', { id: id.toUpperCase() }) }}
                     </button>
                   </div>
                 </div>
 
                 <p v-if="gridError" class="mx-err-text" role="status">{{ gridError }}</p>
                 <p v-else-if="grids.a && grids.b && matchedAnchorCount > 0" class="mx-ok-text">
-                  已匹配 {{ matchedAnchorCount }} 个共享边界锚点。
+                  {{ t('research.mixer.ui.tgMatchedSentence', { count: matchedAnchorCount }) }}
                 </p>
-                <p v-else class="mx-help">两份 TextGrid 须包含标签序列一致的区间层，且时间范围与各自音频匹配。</p>
+                <p v-else class="mx-help">{{ t('research.mixer.ui.tgHelp') }}</p>
               </div>
             </div>
           </section>
@@ -2575,22 +2598,22 @@ onBeforeUnmount(() => {
         :max="480"
         :default-value="384"
         storage-key="research-mixer-rail"
-        title="拖拽调整左栏宽度（双击恢复默认）"
+        :title="t('research.mixer.ui.railSplitTitle')"
       />
 
       <!-- RIGHT MAIN STAGE -->
       <main class="mx-stage" data-tour="mixer-stage">
         <!-- MODE 2 TOP DOCK: Side-by-Side Speaker A & Speaker B aligned flush at top of stage -->
-        <section v-show="mode === 'dual'" class="mx-dual-dock" data-tour="mixer-dual-input" aria-label="双人音频输入">
+        <section v-show="mode === 'dual'" class="mx-dual-dock" data-tour="mixer-dual-input" :aria-label="t('research.mixer.ui.dualDockAria')">
           <article class="panel mx-speaker-card">
             <header class="p-head">
-              <span>说话人 A（基准时间轴 · 0%）</span>
-              <span class="tree-tag">基准 0%</span>
+              <span>{{ t('research.mixer.ui.spkAHead') }}</span>
+              <span class="tree-tag">{{ t('research.mixer.ui.base0Tag') }}</span>
             </header>
             <div class="p-body">
               <MixerAudioInput
                 ref="dualAInputRef"
-                label="说话人 A"
+                :label="t('research.mixer.prep.speakerA')"
                 compact
                 :audio="audio.a"
                 :device="device"
@@ -2612,8 +2635,8 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="btn icon-only mx-swap-btn"
-            title="互换说话人 A 与说话人 B"
-            aria-label="互换说话人 A 与说话人 B"
+            :title="t('research.mixer.ui.swapTitle')"
+            :aria-label="t('research.mixer.ui.swapTitle')"
             :disabled="!!working || busyInput || (!audio.a && !audio.b)"
             @click="swapSpeakers"
           >
@@ -2622,13 +2645,13 @@ onBeforeUnmount(() => {
 
           <article class="panel mx-speaker-card">
             <header class="p-head">
-              <span>说话人 B（目标移植源 · 100%）</span>
+              <span>{{ t('research.mixer.ui.spkBHead') }}</span>
               <span class="mx-head-pill" :class="`tone-${dualBStatusBadge.tone}`">{{ dualBStatusBadge.text }}</span>
             </header>
             <div class="p-body">
               <MixerAudioInput
                 ref="dualBInputRef"
-                label="说话人 B"
+                :label="t('research.mixer.prep.speakerB')"
                 compact
                 :audio="audio.b"
                 :device="device"
@@ -2654,8 +2677,8 @@ onBeforeUnmount(() => {
               <span>
                 {{
                   mode === 'preset'
-                    ? '3 · 拖动时变调制曲线 w(t)'
-                    : `当前编辑轨：${activeGroup?.label ?? '混合权重曲线'}`
+                    ? t('research.mixer.ui.step3Preset')
+                    : t('research.mixer.ui.step3Dual', { label: activeGroup?.label ?? t('research.mixer.ui.blendCurveFallback') })
                 }}
               </span>
               <span
@@ -2665,22 +2688,22 @@ onBeforeUnmount(() => {
                 @mouseleave="clearPresetHover"
               >
                 <IconSvg name="info" :size="11" />
-                <span>当前：{{ parsePresetTitle(preset.label).zh }}{{ isAdvancedDirty ? '（已微调）' : '' }}</span>
+                <span>{{ t('research.mixer.ui.currentPresetTag', { name: parsePresetTitle(preset.label).zh, dirty: isAdvancedDirty ? t('research.mixer.ui.dirtyParen') : '' }) }}</span>
               </span>
               <span v-else-if="mode === 'dual'" class="tree-tag">
-                已启用 {{ activeEnabled.length }} 条曲线
+                {{ t('research.mixer.ui.enabledTracksTag', { count: activeEnabled.length }) }}
               </span>
             </div>
 
             <div class="mx-curve-head-tools">
-              <div class="seg control-seg xs" role="group" aria-label="背景图切换">
+              <div class="seg control-seg xs" role="group" :aria-label="t('research.mixer.ui.bgToggleAria')">
                 <button
                   type="button"
                   :class="{ active: bgMode === 'waveform' }"
                   :aria-pressed="bgMode === 'waveform'"
                   @click="bgMode = 'waveform'"
                 >
-                  波形图
+                  {{ t('research.mixer.prep.waveform') }}
                 </button>
                 <button
                   type="button"
@@ -2688,12 +2711,12 @@ onBeforeUnmount(() => {
                   :aria-pressed="bgMode === 'spectrogram'"
                   @click="bgMode = 'spectrogram'"
                 >
-                  语谱图
+                  {{ t('research.mixer.prep.spectrogram') }}
                 </button>
               </div>
               <CustomSelect
                 v-model="setup.interpolation"
-                aria-label="曲线插值方式"
+                :aria-label="t('research.mixer.ui.interpAria')"
                 size="xs"
                 :options="interpolationOptions"
                 :disabled="!!working"
@@ -2705,7 +2728,7 @@ onBeforeUnmount(() => {
           <div class="p-body mx-curve-body" :inert="!!working">
             <div class="mx-toolbar-row" data-tour="mixer-toolbar">
               <div class="mx-shapes-wrap">
-                <span class="mx-toolbar-label">快捷曲线</span>
+                <span class="mx-toolbar-label">{{ t('research.mixer.ui.quickShapes') }}</span>
                 <button
                   v-for="shape in activeShapes"
                   :key="shape.id"
@@ -2719,8 +2742,8 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn xs icon-only"
-                  title="撤销曲线修改 (Ctrl+Z)"
-                  aria-label="撤销曲线修改"
+                  :title="t('research.mixer.ui.undoCurveTitle')"
+                  :aria-label="t('research.mixer.ui.undoCurveAria')"
                   :disabled="!canUndoCurve"
                   @click="editor?.undo()"
                 >
@@ -2729,8 +2752,8 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn xs icon-only"
-                  title="重做曲线修改 (Ctrl+Y)"
-                  aria-label="重做曲线修改"
+                  :title="t('research.mixer.ui.redoCurveTitle')"
+                  :aria-label="t('research.mixer.ui.redoCurveAria')"
                   :disabled="!canRedoCurve"
                   @click="editor?.redo()"
                 >
@@ -2741,34 +2764,34 @@ onBeforeUnmount(() => {
               <label
                 v-if="mode === 'dual' && activeGroup && !activeGroup.is_speaker && !activeGroup.is_timing"
                 class="mx-delta-toggle"
-                :title="activeGroup.recommended_delta ? '推荐开启：保留说话人 A 的解剖基准，仅移植 B 的动态位移' : '保留 A 的中位基准，仅移植 B 的相对动态变化'"
+                :title="activeGroup.recommended_delta ? t('research.mixer.ui.deltaRecTitle') : t('research.mixer.ui.deltaOptTitle')"
               >
                 <input
                   type="checkbox"
                   :checked="deltaGroups.includes(drawing)"
                   @change="toggleDeltaGroup(drawing, ($event.target as HTMLInputElement).checked)"
                 />
-                <span>本组用相对偏移移植</span>
-                <span v-if="activeGroup.recommended_delta" class="mx-rec-pill">推荐</span>
+                <span>{{ t('research.mixer.ui.deltaLabel') }}</span>
+                <span v-if="activeGroup.recommended_delta" class="mx-rec-pill">{{ t('research.mixer.ui.recPill') }}</span>
               </label>
 
               <span v-else class="mx-toolbar-sub">
                 {{
                   mode === 'preset'
-                    ? '0% 保留原发声 · 100% 目标预设（单击加点 · 拖拽调节 · 双击/右键删点）'
-                    : `${activeGroup?.desc ?? ''}（0% = A，100% = B）`
+                    ? t('research.mixer.ui.presetCurveSub')
+                    : t('research.mixer.ui.dualCurveSub', { desc: activeGroup?.desc ?? '' })
                 }}
               </span>
             </div>
 
             <p v-if="mode === 'dual' && activeGroup && !activeGroup.is_speaker && !activeGroup.is_timing" class="mx-track-desc-line">
-              {{ activeGroup.desc }}（0% = 完全保留说话人 A，100% = 完全切换为说话人 B）
+              {{ t('research.mixer.ui.dualTrackDesc', { desc: activeGroup.desc }) }}
             </p>
 
             <!-- Mode 2: Timing Alignment Callout when timing track selected without matched annotations -->
             <div v-if="mode === 'dual' && drawing === 'timing' && matchedAnchorCount <= 0" class="mx-timing-callout">
               <span>
-                「时长与韵律」需说话人 A 与 B 均具备一致的文字或音节标注序列，才能逐段平滑迁移音长与停顿节奏。
+                {{ t('research.mixer.ui.timingCallout') }}
               </span>
               <button
                 type="button"
@@ -2777,15 +2800,15 @@ onBeforeUnmount(() => {
                 @click="openPrepModal(audio.a ? 'a' : 'b')"
               >
                 <IconSvg name="scissors" :size="11" />
-                <span>打开裁剪与标注对齐</span>
+                <span>{{ t('research.mixer.ui.openPrepBtn') }}</span>
               </button>
             </div>
 
             <!-- Annotation-Guided Curve Sculpting Strip (works for all presets & organ/timing tracks) -->
             <div v-if="sculptableIntervals.length" class="mx-align-sculpt-bar">
               <div class="mx-sculpt-head">
-                <span class="mx-toolbar-label">参考标注塑形</span>
-                <div v-if="activeAlignTiers.length > 1" class="mx-sculpt-tiers" role="group" aria-label="标注层切换">
+                <span class="mx-toolbar-label">{{ t('research.mixer.ui.sculptLabel') }}</span>
+                <div v-if="activeAlignTiers.length > 1" class="mx-sculpt-tiers" role="group" :aria-label="t('research.mixer.ui.tierSwitchAria')">
                   <button
                     v-for="(tier, idx) in activeAlignTiers"
                     :key="`${tier.name}-${idx}`"
@@ -2797,7 +2820,7 @@ onBeforeUnmount(() => {
                     {{ tier.name }}
                   </button>
                 </div>
-                <span class="muted mx-sculpt-hint">单击音节/音素快速局部塑形 · Shift+单击叠加 · 拖拽节点自动吸附边界（Alt 取消）</span>
+                <span class="muted mx-sculpt-hint">{{ t('research.mixer.ui.sculptHint') }}</span>
               </div>
               <div class="mx-sculpt-chips">
                 <button
@@ -2805,7 +2828,7 @@ onBeforeUnmount(() => {
                   :key="`${iv.xmin}-${idx}`"
                   type="button"
                   class="mx-sculpt-chip"
-                  :title="`${iv.text}（${iv.xmin.toFixed(2)}–${iv.xmax.toFixed(2)} s）· 单击局部拉高该段权重，Shift+单击叠加`"
+                  :title="t('research.mixer.ui.sculptChipTitle', { text: iv.text, start: iv.xmin.toFixed(2), end: iv.xmax.toFixed(2) })"
                   @click="applySegmentSculpt(iv, $event)"
                 >
                   <span>{{ iv.text }}</span>
@@ -2819,38 +2842,38 @@ onBeforeUnmount(() => {
               <div class="mx-canvas-host">
                 <canvas
                   ref="canvas"
-                  aria-label="时变曲线编辑器。单击添加节点，拖拽或方向键微调，双击删除中间节点。"
+                  :aria-label="t('research.mixer.ui.canvasAria')"
                 />
                 <div v-if="!base?.analysis" class="mx-canvas-empty" aria-hidden="true">
-                  <span>载入或录制音频后自动显示{{ bgMode === 'spectrogram' ? '语谱图' : '波形底图' }}与保护区 · 当前可先预绘调制曲线</span>
+                  <span>{{ t('research.mixer.ui.canvasEmpty', { bg: bgMode === 'spectrogram' ? t('research.mixer.ui.bgSpecWord') : t('research.mixer.ui.bgWaveWord') }) }}</span>
                 </div>
                 <div v-else-if="spectrogramBusy && bgMode === 'spectrogram'" class="mx-canvas-badge">
-                  正在计算 STFT 语谱图…
+                  {{ t('research.mixer.ui.computingSpec') }}
                 </div>
               </div>
 
               <div class="mx-plot-footer">
                 <div class="mx-legend-row">
                   <div class="mx-legend-items">
-                    <span class="mx-lg smooth">平滑后目标曲线</span>
-                    <span class="mx-lg effective">{{ appliedCurve ? '门控后实际生效曲线' : '门控后生效预览' }}</span>
+                    <span class="mx-lg smooth">{{ t('research.mixer.ui.lgSmooth') }}</span>
+                    <span class="mx-lg effective">{{ appliedCurve ? t('research.mixer.ui.lgEffective') : t('research.mixer.ui.lgPreview') }}</span>
                     <span
                       v-if="base?.analysis && setup.gate && (activeCurve === 'preset' || activeCurve === 'glottis')"
                       class="mx-lg gate"
                     >
-                      {{ mode === 'dual' ? 'A 的静音/清音保护区' : '静音/清辅音保护区' }}
+                      {{ mode === 'dual' ? t('research.mixer.ui.lgGateDual') : t('research.mixer.ui.lgGatePreset') }}
                     </span>
-                    <span v-if="activeAlignIntervals.length" class="mx-lg align">对齐音素边界</span>
-                    <span v-if="ghostCurves.length" class="mx-lg ghost">其余已启用轨道 ({{ ghostCurves.length }})</span>
+                    <span v-if="activeAlignIntervals.length" class="mx-lg align">{{ t('research.mixer.ui.lgAlign') }}</span>
+                    <span v-if="ghostCurves.length" class="mx-lg ghost">{{ t('research.mixer.ui.lgGhost', { count: ghostCurves.length }) }}</span>
                   </div>
-                  <span class="mx-kbd-hint">聚焦画布后可用方向键微调（Shift 5×）· Ctrl+Z 撤销</span>
+                  <span class="mx-kbd-hint">{{ t('research.mixer.ui.kbdHint') }}</span>
                 </div>
 
-                <div class="mx-curve-controls" role="group" aria-label="曲线节点编辑">
+                <div class="mx-curve-controls" role="group" :aria-label="t('research.mixer.ui.knotEditAria')">
                   <div class="mx-knot-bar">
-                    <strong class="mx-knot-tag mono" :title="`选中点 #${selected + 1}`">#{{ selected + 1 }}</strong>
+                    <strong class="mx-knot-tag mono" :title="t('research.mixer.ui.knotSelectedTitle', { n: selected + 1 })">#{{ selected + 1 }}</strong>
                     <label class="mx-knot-field">
-                      <span>时间 (s)</span>
+                      <span>{{ t('research.mixer.ui.knotTime') }}</span>
                       <input
                         v-model="nodeTime"
                         type="text"
@@ -2862,7 +2885,7 @@ onBeforeUnmount(() => {
                       />
                     </label>
                     <label class="mx-knot-field">
-                      <span>权重 (%)</span>
+                      <span>{{ t('research.mixer.ui.knotWeight') }}</span>
                       <input
                         v-model="nodeWeight"
                         type="text"
@@ -2874,7 +2897,7 @@ onBeforeUnmount(() => {
                     </label>
                     <button type="button" class="btn xs" @click="addManualKnot">
                       <IconSvg name="plus" :size="11" />
-                      <span>打点</span>
+                      <span>{{ t('research.mixer.ui.addKnot') }}</span>
                     </button>
                     <button
                       type="button"
@@ -2883,11 +2906,11 @@ onBeforeUnmount(() => {
                       @click="editor?.deleteSelectedKnot()"
                     >
                       <IconSvg name="trash" :size="11" />
-                      <span>删点</span>
+                      <span>{{ t('research.mixer.ui.delKnot') }}</span>
                     </button>
                   </div>
 
-                  <div class="mx-knot-pills" role="group" aria-label="全部控制点">
+                  <div class="mx-knot-pills" role="group" :aria-label="t('research.mixer.ui.allKnotsAria')">
                     <button
                       v-for="(node, idx) in nodes"
                       :key="idx"
@@ -2902,20 +2925,20 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div class="mx-acoustic-row" data-tour="mixer-acoustic" role="group" aria-label="声学调制参数">
+                <div class="mx-acoustic-row" data-tour="mixer-acoustic" role="group" :aria-label="t('research.mixer.ui.acousticAria')">
                   <label
                     class="mx-acoustic-toggle"
                     :title="mode === 'preset'
-                      ? '保护静音与清辅音。耳语或清化使用语音活动门控。'
-                      : '保护说话人 A 的静音与清辅音。'"
+                      ? t('research.mixer.ui.gateTitlePreset')
+                      : t('research.mixer.ui.gateTitleDual')"
                   >
                     <input v-model="setup.gate" type="checkbox" />
-                    <span>软门控</span>
+                    <span>{{ t('research.mixer.ui.softGate') }}</span>
                   </label>
-                  <div class="mx-smooth-slider" title="对权重曲线做高斯平滑，减轻相位突变（双击重置 25 ms）">
+                  <div class="mx-smooth-slider" :title="t('research.mixer.ui.smoothTitle')">
                     <CompactSlider
                       v-model="setup.smoothMs"
-                      label="平滑"
+                      :label="t('research.mixer.ui.smoothLabel')"
                       :min="0"
                       :max="80"
                       :step="5"
@@ -2928,11 +2951,11 @@ onBeforeUnmount(() => {
                   <div
                     v-if="mode === 'preset' && isCreakyMixerPreset(preset)"
                     class="mx-smooth-slider"
-                    title="调节脉冲/粗糙抖动的不规则度：0% 为规则周期脉冲，100% 为强不规则基频与振幅抖动（双击重置本预设默认值）"
+                    :title="t('research.mixer.ui.creakTitle')"
                   >
                     <CompactSlider
                       v-model="settings.preset.creakIrregularity"
-                      label="脉冲不规则"
+                      :label="t('research.mixer.ui.creakLabel')"
                       :min="0"
                       :max="100"
                       :step="5"
@@ -2945,7 +2968,7 @@ onBeforeUnmount(() => {
                   <div class="mx-f0-control" :title="f0ControlHint">
                     <label class="mx-acoustic-toggle">
                       <input v-model="setup.f0" type="checkbox" />
-                      <span>F0 联动</span>
+                      <span>{{ t('research.mixer.ui.f0Coupling') }}</span>
                     </label>
                     <template v-if="mode === 'preset'">
                       <input
@@ -2953,7 +2976,7 @@ onBeforeUnmount(() => {
                         type="text"
                         inputmode="decimal"
                         class="inp mono mx-f0-inp"
-                        aria-label="半音偏移"
+                        :aria-label="t('research.mixer.ui.shiftAria')"
                         :aria-invalid="!!shiftError"
                         :disabled="!setup.f0"
                         :placeholder="f0ShiftPlaceholder"
@@ -2983,17 +3006,17 @@ onBeforeUnmount(() => {
                 :disabled="!!working || !activeEnabled.length"
                 @click="clearAllDualTracks"
               >
-                清零全部轨道
+                {{ t('research.mixer.ui.clearAllTracks') }}
               </button>
               <button type="button" class="btn primary" :disabled="!canRender" @click="render">
                 <IconSvg name="sparkles" :size="13" />
                 <span>
                   {{
                     working === 'render'
-                      ? '正在合成…'
+                      ? t('research.mixer.ui.synthesizing')
                       : mode === 'preset'
-                        ? '生成时变调制音频'
-                        : '生成双人时变混合音频'
+                        ? t('research.mixer.ui.genPreset')
+                        : t('research.mixer.ui.genDual')
                   }}
                 </span>
               </button>
@@ -3005,7 +3028,7 @@ onBeforeUnmount(() => {
         <section class="panel mx-compare-panel" data-tour="mixer-compare">
           <header class="p-head">
             <div class="mx-curve-title-group">
-              <span>{{ mode === 'preset' ? '4 · 试听对比与导出' : '三轨试听对比与导出' }}</span>
+              <span>{{ mode === 'preset' ? t('research.mixer.ui.step4Preset') : t('research.mixer.ui.step4Dual') }}</span>
               <span v-if="output" class="metric-chip mono">
                 {{ output.result.label }} · {{ mixerDeviceLabel(output.result.device_effective) }}
                 <template v-if="typeof output.result.synth_ms === 'number'">
@@ -3021,11 +3044,11 @@ onBeforeUnmount(() => {
                 class="btn xs"
                 :class="{ active: compareExpanded }"
                 :aria-expanded="compareExpanded"
-                title="展开或收起选区语谱图叠印、功率谱与 12 项发声声学参数对比"
+                :title="t('research.mixer.ui.cmpToggleTitle')"
                 @click="toggleCompareExpanded"
               >
                 <IconSvg name="waveform" :size="11" />
-                <span>{{ compareExpanded ? '收起频谱对比' : '频谱与声学对比' }}</span>
+                <span>{{ compareExpanded ? t('research.mixer.ui.cmpHide') : t('research.mixer.ui.cmpShow') }}</span>
               </button>
 
               <button
@@ -3033,22 +3056,22 @@ onBeforeUnmount(() => {
                 type="button"
                 class="btn xs"
                 :disabled="!audio.preset?.url || !output?.url"
-                title="在当前播放时刻无缝轮切试听原声、声道重建合成与发声调音结果（快捷键 B，空格播停）"
+                :title="t('research.mixer.ui.abTitlePreset')"
                 @click="toggleComparePresetAB"
               >
                 <IconSvg name="shuffle" :size="11" />
-                <span>{{ output?.baselineUrl ? '轮切 原声 / 重建 / 调音 (B)' : 'A/B 切换试听 (B)' }}</span>
+                <span>{{ output?.baselineUrl ? t('research.mixer.ui.abBtn3') : t('research.mixer.ui.abBtn2') }}</span>
               </button>
               <button
                 v-else
                 type="button"
                 class="btn xs"
                 :disabled="!output?.url || (!audio.a?.url && !audio.b?.url)"
-                title="在当前播放时刻快速轮切说话人 A、B 与混合结果（快捷键 B，空格播停）"
+                :title="t('research.mixer.ui.abTitleDual')"
                 @click="cycleCompareDual"
               >
                 <IconSvg name="shuffle" :size="11" />
-                <span>轮切 A / B / 混合 (B)</span>
+                <span>{{ t('research.mixer.ui.abBtnDual') }}</span>
               </button>
 
               <a
@@ -3058,7 +3081,7 @@ onBeforeUnmount(() => {
                 :download="outputDownloadName"
               >
                 <IconSvg name="download" :size="11" />
-                <span>下载 WAV</span>
+                <span>{{ t('research.mixer.ui.downloadWav') }}</span>
               </a>
             </div>
           </header>
@@ -3067,14 +3090,14 @@ onBeforeUnmount(() => {
             <!-- Mode 1: Original / Reconstructed Baseline / Modulated Result -->
             <div v-if="mode === 'preset'" class="mx-compare-grid" :class="output?.baselineUrl ? 'cols-3' : 'cols-2'">
               <div class="mx-cmp-slot" :class="{ highlight: abActiveSlot === 'orig' && cmpOrigRef?.isPlaying() }">
-                <div class="mx-cmp-label">原声参考 (原始录音)</div>
+                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotOrigHead') }}</div>
                 <MixerAudioPlayer
                   ref="cmpOrigRef"
                   :src="audio.preset?.url ?? null"
-                  label="原声参考"
+                  :label="t('research.mixer.ui.slotOrigLbl')"
                   :duration-hint="audio.preset?.analysis?.dur_sec ?? audio.preset?.duration ?? 0"
                   :peaks="audio.preset?.analysis?.waveform_peaks ?? []"
-                  placeholder="载入原声后可在此对照试听"
+                  :placeholder="t('research.mixer.ui.slotOrigPh')"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('orig', $event)"
                 />
@@ -3085,28 +3108,28 @@ onBeforeUnmount(() => {
                 class="mx-cmp-slot"
                 :class="{ highlight: abActiveSlot === 'recon' && cmpReconPresetRef?.isPlaying() }"
               >
-                <div class="mx-cmp-label">声道重建合成 (0% 未调音基线)</div>
+                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotReconHead') }}</div>
                 <MixerAudioPlayer
                   ref="cmpReconPresetRef"
                   :src="output.baselineUrl"
-                  label="声道重建合成"
+                  :label="t('research.mixer.handoff.recon')"
                   :duration-hint="audio.preset?.analysis?.dur_sec ?? audio.preset?.duration ?? 0"
                   :download-name="output?.baselineUrl ? baselineDownloadName : ''"
-                  placeholder="声道重建基线音频"
+                  :placeholder="t('research.mixer.ui.slotReconPh')"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('recon', $event)"
                 />
               </div>
 
               <div class="mx-cmp-slot" :class="{ highlight: abActiveSlot === 'out' && cmpOutPresetRef?.isPlaying() }">
-                <div class="mx-cmp-label">发声调音结果 (After)</div>
+                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotOutHead') }}</div>
                 <MixerAudioPlayer
                   ref="cmpOutPresetRef"
                   :src="output?.url ?? null"
-                  label="发声调音结果"
+                  :label="t('research.mixer.ui.slotOutLbl')"
                   :duration-hint="audio.preset?.analysis?.dur_sec ?? audio.preset?.duration ?? 0"
                   :download-name="output ? outputDownloadName : ''"
-                  placeholder="点击「生成时变调制音频」后试听与导出"
+                  :placeholder="t('research.mixer.ui.slotOutPh')"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('out', $event)"
                 />
@@ -3116,41 +3139,41 @@ onBeforeUnmount(() => {
             <!-- Mode 2: 3-Track A / B / Result -->
             <div v-else class="mx-compare-grid cols-3">
               <div class="mx-cmp-slot" :class="{ highlight: dualActiveSlot === 'a' && cmpARef?.isPlaying() }">
-                <div class="mx-cmp-label">说话人 A 原声</div>
+                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotSpkA') }}</div>
                 <MixerAudioPlayer
                   ref="cmpARef"
                   :src="audio.a?.url ?? null"
-                  label="说话人 A 原声"
+                  :label="t('research.mixer.ui.slotSpkA')"
                   :duration-hint="audio.a?.analysis?.dur_sec ?? audio.a?.duration ?? 0"
                   :peaks="audio.a?.analysis?.waveform_peaks ?? []"
-                  placeholder="尚未载入说话人 A"
+                  :placeholder="t('research.mixer.ui.slotSpkAPh')"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('a', $event)"
                 />
               </div>
 
               <div class="mx-cmp-slot" :class="{ highlight: dualActiveSlot === 'b' && cmpBRef?.isPlaying() }">
-                <div class="mx-cmp-label">说话人 B 原声</div>
+                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotSpkB') }}</div>
                 <MixerAudioPlayer
                   ref="cmpBRef"
                   :src="audio.b?.url ?? null"
-                  label="说话人 B 原声"
+                  :label="t('research.mixer.ui.slotSpkB')"
                   :duration-hint="audio.b?.analysis?.dur_sec ?? audio.b?.duration ?? 0"
                   :peaks="audio.b?.analysis?.waveform_peaks ?? []"
-                  placeholder="尚未载入说话人 B"
+                  :placeholder="t('research.mixer.ui.slotSpkBPh')"
                   @playing="handlePlayerPlaying('b', $event)"
                 />
               </div>
 
               <div class="mx-cmp-slot" :class="{ highlight: dualActiveSlot === 'out' && cmpOutDualRef?.isPlaying() }">
-                <div class="mx-cmp-label">时变混合结果 (A → B)</div>
+                <div class="mx-cmp-label">{{ t('research.mixer.ui.slotDualOutHead') }}</div>
                 <MixerAudioPlayer
                   ref="cmpOutDualRef"
                   :src="output?.url ?? null"
-                  label="时变混合结果"
+                  :label="t('research.mixer.ui.slotDualOutLbl')"
                   :duration-hint="output?.result.out_dur_sec ?? audio.a?.analysis?.dur_sec ?? audio.a?.duration ?? 0"
                   :download-name="output ? outputDownloadName : ''"
-                  placeholder="点击「生成双人时变混合音频」后试听"
+                  :placeholder="t('research.mixer.ui.slotDualOutPh')"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('dualOut', $event)"
                 />
@@ -3170,11 +3193,11 @@ onBeforeUnmount(() => {
                   <IconSvg name="waveform" :size="14" />
                 </span>
                 <span class="mx-compare-copy">
-                  <strong>选区语谱图叠印与 12 项发声声学参数对比</strong>
-                  <span class="mx-compare-sub">窄/宽带语谱图 · 谱差 ΔdB · H1−H2* / CPP / HNR / 谱倾斜 · 支持 CSV 导出</span>
+                  <strong>{{ t('research.mixer.ui.drawerTitle') }}</strong>
+                  <span class="mx-compare-sub">{{ t('research.mixer.ui.drawerSub') }}</span>
                 </span>
                 <span class="mx-compare-cta">
-                  <span>{{ compareExpanded ? '收起频谱图' : '展开查看频谱图' }}</span>
+                  <span>{{ compareExpanded ? t('research.mixer.ui.drawerCollapse') : t('research.mixer.ui.drawerExpand') }}</span>
                   <IconSvg :name="compareExpanded ? 'chevron-up' : 'chevron-down'" :size="13" />
                 </span>
               </button>
@@ -3183,9 +3206,9 @@ onBeforeUnmount(() => {
                 :raw-blob="rawOrigins[baseSlot] ?? base.file"
                 :reconstructed-blob="comparisonBaseline"
                 :after-blob="output?.blob ?? null"
-                :raw-label="mode === 'preset' ? '原声 (原始录音)' : '原声 (说话人 A 原始录音)'"
-                :reconstructed-label="renderBaseline ? `声道重建合成 (${voiceRenderLabels[synth]} · 0% 基线)` : '声道重建合成 (来自声道重建工作区)'"
-                :after-label="mode === 'preset' ? `发声调音后 (${parsePresetTitle(preset?.label ?? '调制结果').zh})` : '发声调音后 (A → B 混合)'"
+                :raw-label="mode === 'preset' ? t('research.mixer.cmp.rawDefault') : t('research.mixer.ui.cmpRawDual')"
+                :reconstructed-label="renderBaseline ? t('research.mixer.ui.cmpReconBaseline', { synth: localizeMixerSynth({ id: synth, label: voiceRenderLabels[synth] ?? synth }).label }) : t('research.mixer.ui.cmpReconWs')"
+                :after-label="mode === 'preset' ? t('research.mixer.ui.cmpAfterPreset', { name: parsePresetTitle(preset?.label ?? t('research.mixer.ui.cmpAfterPresetFallback')).zh }) : t('research.mixer.ui.cmpAfterDual')"
                 :applied-curve="appliedCurve ?? []"
                 :voiced-gate="base.analysis?.voiced_gate ?? []"
                 :align-intervals="activeAlignIntervals"
@@ -3204,7 +3227,7 @@ onBeforeUnmount(() => {
                 <div
                   class="seg control-seg sm mx-handoff-seg"
                   role="radiogroup"
-                  aria-label="选择要发送的音频"
+                  :aria-label="t('research.mixer.ui.handoffAria')"
                 >
                   <button
                     v-for="opt in handoffSourceOptions"

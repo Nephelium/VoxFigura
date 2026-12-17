@@ -3,6 +3,7 @@ import type { DialectLexiconEntry, SavedDialect } from '@/data/dialect-user-libr
 import { sanitizeSavedEntryProsody } from '@/data/lexicon-prosody';
 import { validatedDialectPitchRange } from '@/data/pronunciation-dictionaries';
 import { poseOverridesForSet, saveCustomIpaPose } from './research-utils';
+import { t } from '@/i18n';
 
 function poseLibrary(id?: string) {
   const set = ipaPoseSets.value.find(row => row.id === id && row.id !== RECORDED_IPA_SET_ID);
@@ -13,10 +14,10 @@ function restorePoseLibrary(id: string | undefined, library: ReturnType<typeof p
   const existing = ipaPoseSets.value.find(item => item.id === id);
   if (!library) return existing?.id ?? RECORDED_IPA_SET_ID;
   if (!library.poses || typeof library.name !== 'string' || !Object.values(library.poses).every(row =>
-    Array.isArray(row) && row.length === 19 && row.every(Number.isFinite))) throw new Error('字典的构型库格式无效');
+    Array.isArray(row) && row.length === 19 && row.every(Number.isFinite))) throw new Error(t('research.dict.io.errPoseBank'));
   const overrides = library.overrides ?? [];
   if (!Array.isArray(overrides) || !overrides.every(row => row && typeof row.symbol === 'string'
-    && typeof row.id === 'string' && row.params && Object.values(row.params).every(Number.isFinite))) throw new Error('构型修订格式无效');
+    && typeof row.id === 'string' && row.params && Object.values(row.params).every(Number.isFinite))) throw new Error(t('research.dict.io.errPoseRev'));
   const signature = (rows: typeof overrides) => JSON.stringify(rows.map(({ savedAt, ...pose }) => pose).sort((a, b) => a.id.localeCompare(b.id)));
   if (existing && JSON.stringify(existing.poses) === JSON.stringify(library.poses)
     && signature(poseOverridesForSet(existing.id)) === signature(overrides)) return existing.id;
@@ -24,7 +25,7 @@ function restorePoseLibrary(id: string | undefined, library: ReturnType<typeof p
   for (let i = 2; ipaPoseSets.value.some(item => item.name === name); i++) name = `${library.name} · ${i}`;
   const previous = selectedIpaPoseSetId.value;
   const next = createIpaPoseSet(name, library.poses);
-  if (!next) throw new Error('无法导入构型套装');
+  if (!next) throw new Error(t('research.dict.io.errImportPoseSet'));
   try {
     for (const override of overrides) saveCustomIpaPose(override);
   } finally { selectIpaPoseSet(previous); }
@@ -59,7 +60,7 @@ export function parseDialectDictionary(raw: unknown): Omit<SavedDialect, 'id'> {
     || !Array.isArray(data.tones) || !data.tones.length || !data.tones.every(t => t && typeof t.name === 'string'
       && typeof t.chao === 'string' && Array.isArray(t.pts) && t.pts.length === 3 && t.pts.every(Number.isFinite))
     || !Array.isArray(data.sandhi) || !data.sandhi.every(r => r && ['pair', 'lexical', 'word_pattern'].includes(r.type)
-      && typeof r.trig === 'string' && typeof r.out === 'string')) throw new Error('无效的 VoxFigura 方言字典');
+      && typeof r.trig === 'string' && typeof r.out === 'string')) throw new Error(t('research.dict.io.errInvalidDialect'));
   let lexicon: DialectLexiconEntry[];
   if (Array.isArray(data.lexicon) && data.lexicon.every(isDialectRow)) {
     lexicon = data.lexicon.map(normalizeDialectRow);
@@ -67,7 +68,7 @@ export function parseDialectDictionary(raw: unknown): Omit<SavedDialect, 'id'> {
     .every(value => Array.isArray(value) && value.length === 2 && value.every(cell => typeof cell === 'string'))) {
     lexicon = Object.entries(data.phrases as Record<string, [string, string]>).map(([text, [ipa, note]]) => ({ text, ipa, note }));
   } else {
-    throw new Error('字典词条格式无效');
+    throw new Error(t('research.dict.io.errInvalidEntries'));
   }
   const callAliases = Array.isArray(data.callAliases) && data.callAliases.every(item => typeof item === 'string')
     ? data.callAliases.map(item => item.trim()).filter(Boolean)

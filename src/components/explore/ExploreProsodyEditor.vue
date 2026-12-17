@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { SAMPLE_RATE_HZ, msToSamples, type Clip, type PhonationAnchor, type SegmentAnchor } from '@vocalcut/core';
+import { t } from '@/i18n';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { stopPhaseBoundaries } from '@/components/research/annotation-edit';
 import { buildF0CurvePaths, type F0CurvePoint } from '@/components/research/f0-curve-paths';
@@ -572,13 +573,13 @@ onBeforeUnmount(() => {
   <div class="ep-editor" data-prosody-editor>
     <div class="ep-toolbar">
       <div class="ep-toolbar-group">
-        <span class="ep-label">音素与基频时间轴</span>
-        <span class="muted ep-meta">{{ totalDurationMs }} ms · {{ flatPhones.length }} 音素</span>
+        <span class="ep-label">{{ t('explore.prosody.title') }}</span>
+        <span class="muted ep-meta">{{ t('explore.prosody.metaSummary', { ms: totalDurationMs, count: flatPhones.length }) }}</span>
         <template v-if="selectedPhone">
           <span class="ep-vsep" aria-hidden="true" />
           <span class="ep-selected-tag">
             <strong class="ipa">[{{ selectedPhone.segment.ipa }}]</strong>
-            <span class="muted">（≥{{ Math.round(selectedPhone.minMs) }}ms）</span>
+            <span class="muted">{{ t('explore.prosody.minMsHint', { ms: Math.round(selectedPhone.minMs) }) }}</span>
           </span>
           <label class="ep-ms-edit">
             <input
@@ -586,50 +587,50 @@ onBeforeUnmount(() => {
               class="inp ep-ms-inp"
               type="number"
               step="1"
-              :aria-label="`${selectedPhone.segment.ipa} 时长 (ms)`"
+              :aria-label="t('explore.prosody.phoneDurAria', { ipa: selectedPhone.segment.ipa })"
               @keydown.enter.prevent="commitDurationInput"
             >
             <span class="muted">ms</span>
-            <button type="button" class="btn xs primary" :disabled="disabled" @click="commitDurationInput">应用</button>
+            <button type="button" class="btn xs primary" :disabled="disabled" @click="commitDurationInput">{{ t('explore.prosody.applyBtn') }}</button>
           </label>
         </template>
       </div>
 
       <div class="ep-toolbar-group">
-        <button type="button" class="btn xs" :disabled="!clip || disabled" title="整体降 1 半音" @click="shiftTranspose(-1)">
+        <button type="button" class="btn xs" :disabled="!clip || disabled" :title="t('explore.prosody.transposeDownTitle')" @click="shiftTranspose(-1)">
           -1 st
         </button>
-        <button type="button" class="btn xs" :disabled="!clip || disabled" title="整体升 1 半音" @click="shiftTranspose(1)">
+        <button type="button" class="btn xs" :disabled="!clip || disabled" :title="t('explore.prosody.transposeUpTitle')" @click="shiftTranspose(1)">
           +1 st
         </button>
-        <button type="button" class="btn xs" :disabled="!clip || disabled" title="整体放慢（1.25× 时长）" @click="applySpeedFactor(1.25)">
-          放慢
+        <button type="button" class="btn xs" :disabled="!clip || disabled" :title="t('explore.prosody.slowerTitle')" @click="applySpeedFactor(1.25)">
+          {{ t('explore.prosody.slowerBtn') }}
         </button>
-        <button type="button" class="btn xs" :disabled="!clip || disabled" title="整体加快（0.8× 时长）" @click="applySpeedFactor(0.8)">
-          加快
+        <button type="button" class="btn xs" :disabled="!clip || disabled" :title="t('explore.prosody.fasterTitle')" @click="applySpeedFactor(0.8)">
+          {{ t('explore.prosody.fasterBtn') }}
         </button>
-        <button type="button" class="btn xs" :disabled="hZoom <= ZOOM_MIN" title="水平缩小（最低 20%，也可用 Ctrl+滚轮 或 - 键）" @click="stepZoomButton(-1)">
+        <button type="button" class="btn xs" :disabled="hZoom <= ZOOM_MIN" :title="t('explore.prosody.zoomOutTitle')" @click="stepZoomButton(-1)">
           -
         </button>
-        <span class="mono ep-zoom-val" title="双击重置为 100%" @dblclick="setZoomAnchored(1)">{{ Math.round(hZoom * 100) }}%</span>
-        <button type="button" class="btn xs" :disabled="hZoom >= ZOOM_MAX" title="水平放大（最高 500%，也可用 Ctrl+滚轮 或 + 键）" @click="stepZoomButton(1)">
+        <span class="mono ep-zoom-val" :title="t('explore.prosody.zoomValTitle')" @dblclick="setZoomAnchored(1)">{{ Math.round(hZoom * 100) }}%</span>
+        <button type="button" class="btn xs" :disabled="hZoom >= ZOOM_MAX" :title="t('explore.prosody.zoomInTitle')" @click="stepZoomButton(1)">
           +
         </button>
-        <button type="button" class="btn xs" :disabled="!clip || !canReset || disabled" title="恢复模型默认韵律预测" @click="emit('reset')">
+        <button type="button" class="btn xs" :disabled="!clip || !canReset || disabled" :title="t('explore.prosody.resetTitle')" @click="emit('reset')">
           <IconSvg name="refresh" :size="11" />
-          <span>重置</span>
+          <span>{{ t('explore.prosody.resetBtn') }}</span>
         </button>
         <details class="ep-help">
-          <summary class="btn xs">快捷键</summary>
+          <summary class="btn xs">{{ t('explore.prosody.shortcutsBtn') }}</summary>
           <dl>
-            <dt>Space / P</dt><dd>试听播放或停止</dd>
-            <dt>Ctrl + 滚轮 / + / -</dt><dd>横向缩放（20%–500%）</dd>
-            <dt>Alt + 滚轮 / 双击 F0 轨</dt><dd>纵向缩放 F0 量程 / 复位自适应</dd>
-            <dt>← / → / Home</dt><dd>切换选中音素 / 滚至选中音素</dd>
-            <dt>Ctrl + Z / Ctrl + Shift + Z</dt><dd>撤销 / 重做时长与 F0 修改</dd>
-            <dt>拖拽音素右边缘</dt><dd>微调单音素时长（含塞音刚性下限）</dd>
-            <dt>F0 轨直接拖动</dt><dd>手绘局部或整段基频曲线</dd>
-            <dt>Esc</dt><dd>停止试听播放</dd>
+            <dt>{{ t('explore.prosody.scPlayKey') }}</dt><dd>{{ t('explore.prosody.scPlayDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scHZoomKey') }}</dt><dd>{{ t('explore.prosody.scHZoomDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scVZoomKey') }}</dt><dd>{{ t('explore.prosody.scVZoomDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scNavKey') }}</dt><dd>{{ t('explore.prosody.scNavDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scUndoKey') }}</dt><dd>{{ t('explore.prosody.scUndoDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scEdgeKey') }}</dt><dd>{{ t('explore.prosody.scEdgeDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scDrawKey') }}</dt><dd>{{ t('explore.prosody.scDrawDesc') }}</dd>
+            <dt>{{ t('explore.prosody.scEscKey') }}</dt><dd>{{ t('explore.prosody.scEscDesc') }}</dd>
           </dl>
         </details>
       </div>
@@ -640,11 +641,11 @@ onBeforeUnmount(() => {
       <div class="ep-headers">
         <div class="ep-hdr-corner mono">48kHz · s</div>
         <div class="ep-hdr-row ep-hdr-phones">
-          <span class="ep-hdr-title">音素</span>
+          <span class="ep-hdr-title">{{ t('explore.prosody.hdrPhones') }}</span>
         </div>
         <div class="ep-hdr-row ep-hdr-f0">
-          <span class="ep-hdr-title">F0 基频</span>
-          <span class="ep-draw-pill">手绘</span>
+          <span class="ep-hdr-title">{{ t('explore.prosody.hdrF0') }}</span>
+          <span class="ep-draw-pill">{{ t('explore.prosody.hdrDraw') }}</span>
         </div>
       </div>
 
@@ -666,7 +667,7 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- 2. Phoneme Tier -->
-          <div class="ep-lane-phones" role="list" aria-label="音素时间轴">
+          <div class="ep-lane-phones" role="list" :aria-label="t('explore.prosody.phonesAria')">
             <div
               v-for="item in flatPhones"
               :key="`${item.syllableId}:${item.segmentIndex}`"
@@ -683,7 +684,7 @@ onBeforeUnmount(() => {
                 left: `${smpToX(item.segment.start_smp)}px`,
                 width: `${spanWidthPx(item.segment.start_smp, item.segment.end_smp)}px`,
               }"
-              :title="`音素 [${item.segment.ipa}] · ${item.durationMs} ms · 点击选中，拖拽右边界调整时长`"
+              :title="t('explore.prosody.phoneBlockTitle', { ipa: item.segment.ipa, ms: item.durationMs })"
               @click="selectPhone(item.flatIndex)"
             >
               <span v-if="spanWidthPx(item.segment.start_smp, item.segment.end_smp) >= 16" class="ipa ep-phone-sym">{{ item.segment.ipa }}</span>
@@ -694,11 +695,11 @@ onBeforeUnmount(() => {
                 v-if="item.segment.stop_timing"
                 class="ep-stop-release"
                 :style="stopPhaseStyle(item.segment)"
-                :title="`持阻 ${item.segment.stop_timing.closure_ms.toFixed(1)} ms · 除阻 ${item.segment.stop_timing.release_ms.toFixed(1)} ms`"
+                :title="t('explore.prosody.stopPhaseTitle', { closure: item.segment.stop_timing.closure_ms.toFixed(1), release: item.segment.stop_timing.release_ms.toFixed(1) })"
               />
               <div
                 class="ep-edge-handle"
-                title="拖拽右边界重定时长（受塞音 10ms+1ms / 非塞音 15ms 下限保护）"
+                :title="t('explore.prosody.edgeHandleTitle')"
                 @pointerdown="startEdgeDrag(item, $event)"
                 @click.stop
               />
@@ -710,13 +711,13 @@ onBeforeUnmount(() => {
             ref="f0LaneRef"
             class="ep-lane-f0"
             role="img"
-            aria-label="F0 基频手绘曲线轨（按住鼠标直接在曲线区域手绘重写基频，Alt+滚轮缩放纵轴，双击复位）"
+            :aria-label="t('explore.prosody.f0LaneAria')"
             @pointerdown="onF0PointerDown"
             @wheel="onF0LaneWheel"
             @dblclick="resetF0VerticalRange"
           >
             <div v-if="hoverDrawHz !== null" class="ep-draw-badge mono" :style="{ left: `${laneScrollLeft + 52}px` }">
-              手绘 {{ hoverDrawHz }} Hz
+              {{ t('explore.prosody.drawBadge', { hz: hoverDrawHz }) }}
             </div>
             <svg class="ep-f0-svg" :width="timelineWidthPx" :height="f0LaneHeight" :viewBox="`0 0 ${timelineWidthPx} ${f0LaneHeight}`">
               <g v-for="reg in voqsRegions" :key="reg.key">

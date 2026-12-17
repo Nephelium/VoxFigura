@@ -88,6 +88,7 @@ import {
 } from './card/real-module-assets';
 import { prefetchExploreCaseClips } from './card/explore-case-media';
 import type { RasterCardImage, SubPaneDirection } from './card/blocks/acoustic-blocks';
+import { currentLocale, t } from '@/i18n';
 
 const wb = useWorkbenchStore();
 const onboarding = useOnboardingStore();
@@ -97,13 +98,13 @@ const hasRealExperimentData = computed(() =>
 );
 const isDemoPreviewOnly = computed(() => !hasRealExperimentData.value);
 const { signature } = cardOptions;
-const cardTitle = `${cardOptions.titlePrefix ?? ''}发音卡排版与导出工坊`;
+const cardTitle = computed(() => t('card.studio.title', { prefix: cardOptions.titlePrefix ?? '' }));
 
-const EXPERIMENT_SHORTCUTS: ReadonlyArray<{ id: 'main' | 'ipa' | 'm27'; label: string; desc: string }> = [
-  { id: 'main', label: '前往语音合成', desc: '输入词句或音标生成真实 48 kHz 音频与韵律轨' },
-  { id: 'ipa', label: '前往国际音标表', desc: '点选音标加载官方实录、语谱图与声道构型' },
-  { id: 'm27', label: '前往声道动态重建', desc: '导入或录制语音反演 50 Hz 动态声道轨迹' },
-];
+const EXPERIMENT_SHORTCUTS = computed<ReadonlyArray<{ id: 'main' | 'ipa' | 'm27'; label: string; desc: string }>>(() => [
+  { id: 'main', label: t('card.demo.shortcut.main.label'), desc: t('card.demo.shortcut.main.desc') },
+  { id: 'ipa', label: t('card.demo.shortcut.ipa.label'), desc: t('card.demo.shortcut.ipa.desc') },
+  { id: 'm27', label: t('card.demo.shortcut.m27.label'), desc: t('card.demo.shortcut.m27.desc') },
+]);
 
 function dismissDemoNotice(): void {
   session.cardDemoNoticeOpen.value = false;
@@ -143,14 +144,14 @@ type RatioPreset = 'auto' | '1080x1080' | '1920x1080' | '1440x1080' | '1080x1440
 const ratioPreset = ref<RatioPreset>('auto');
 const pendingAspectReflow = ref(false);
 
-const ratioChips: ReadonlyArray<{ id: RatioPreset; label: string }> = [
-  { id: 'auto', label: '自动默认' },
-  { id: '1080x1080', label: '1:1 方卡' },
-  { id: '1920x1080', label: '16:9 横卡' },
-  { id: '1440x1080', label: '4:3 横卡' },
-  { id: '1080x1440', label: '3:4 竖卡' },
-  { id: '1080x1920', label: '9:16 竖卡' },
-];
+const ratioChips = computed<ReadonlyArray<{ id: RatioPreset; label: string }>>(() => [
+  { id: 'auto', label: t('card.ratio.auto') },
+  { id: '1080x1080', label: t('card.ratio.square') },
+  { id: '1920x1080', label: t('card.ratio.wide169') },
+  { id: '1440x1080', label: t('card.ratio.wide43') },
+  { id: '1080x1440', label: t('card.ratio.tall34') },
+  { id: '1080x1920', label: t('card.ratio.tall916') },
+]);
 
 function sanitizeDim(val: number, fallback: number, forceEven: boolean): number {
   const clamped = Math.min(3840, Math.max(360, Math.round(Number.isFinite(val) ? val : fallback)));
@@ -185,7 +186,7 @@ function handleAspectChange(prevAsp: number, nextAsp: number): void {
 }
 
 function applyAspectReflowNow(): void {
-  pushHistorySnapshot('适配新画幅重排');
+  pushHistorySnapshot('reflow-aspect');
   const mods = listTreeModules(layoutTree.value);
   if (mods.length > 0) {
     layoutTree.value = buildAutoLayoutTree(mods, currentAspect.value, 0);
@@ -194,7 +195,7 @@ function applyAspectReflowNow(): void {
 }
 
 function selectRatioPreset(preset: RatioPreset): void {
-  pushHistorySnapshot('切换画幅比例');
+  pushHistorySnapshot('select-ratio');
   const prevAsp = currentAspect.value;
   ratioPreset.value = preset;
   if (preset === 'auto') {
@@ -215,7 +216,7 @@ function selectRatioPreset(preset: RatioPreset): void {
 
 function updateCustomDim(axis: 'w' | 'h', rawVal: number): void {
   if (!Number.isFinite(rawVal)) return;
-  pushHistorySnapshot('调整自定义画幅');
+  pushHistorySnapshot('custom-dim');
   const prevAsp = currentAspect.value;
   session.exploreCardAutoRatio.value = false;
   ratioPreset.value = 'custom';
@@ -227,7 +228,7 @@ function updateCustomDim(axis: 'w' | 'h', rawVal: number): void {
 }
 
 function swapCardOrientation(): void {
-  pushHistorySnapshot('互换画幅宽高');
+  pushHistorySnapshot('swap-orientation');
   const prevAsp = currentAspect.value;
   session.exploreCardAutoRatio.value = false;
   ratioPreset.value = 'custom';
@@ -355,11 +356,11 @@ const activeLeafContext = computed(() => {
 
 const activeLeafId = computed(() => activeLeafContext.value?.leafId ?? null);
 
-const subPaneDirOptions: ReadonlyArray<{ id: SubPaneDirection; label: string }> = [
-  { id: 'auto', label: '自动适配' },
-  { id: 'row', label: '横向排列' },
-  { id: 'col', label: '纵向排列' },
-];
+const subPaneDirOptions = computed<ReadonlyArray<{ id: SubPaneDirection; label: string }>>(() => [
+  { id: 'auto', label: t('card.moduleOpts.dirAuto') },
+  { id: 'row', label: t('card.moduleOpts.dirRow') },
+  { id: 'col', label: t('card.moduleOpts.dirCol') },
+]);
 
 function selectGridCell(leafId: string, moduleId: CardModuleId | null): void {
   selectedLeafId.value = leafId;
@@ -367,14 +368,14 @@ function selectGridCell(leafId: string, moduleId: CardModuleId | null): void {
 }
 
 function onChangeRowCount(rows: number): void {
-  pushHistorySnapshot('调整总行数');
+  pushHistorySnapshot('row-count');
   userCustomizedModules.value = true;
   pendingAspectReflow.value = false;
   layoutTree.value = setGridRowCount(layoutTree.value, rows);
 }
 
 function onChangeRowCols(rowIndex: number, cols: number): void {
-  pushHistorySnapshot('调整行列数');
+  pushHistorySnapshot('row-cols');
   userCustomizedModules.value = true;
   pendingAspectReflow.value = false;
   layoutTree.value = setGridRowColCount(layoutTree.value, rowIndex, cols);
@@ -383,7 +384,7 @@ function onChangeRowCols(rowIndex: number, cols: number): void {
 function onSplitActiveLeaf(dir: 'row' | 'col'): void {
   const leafId = activeLeafId.value;
   if (!leafId) return;
-  pushHistorySnapshot(dir === 'row' ? '左右拆分槽位' : '上下拆分槽位');
+  pushHistorySnapshot(dir === 'row' ? 'split-row' : 'split-col');
   userCustomizedModules.value = true;
   const res = splitLeafInTree(layoutTree.value, leafId, dir);
   layoutTree.value = res.tree;
@@ -394,7 +395,7 @@ function onSplitActiveLeaf(dir: 'row' | 'col'): void {
 }
 
 function onRemoveLeafSlot(leafId: string): void {
-  pushHistorySnapshot('移除槽位');
+  pushHistorySnapshot('remove-slot');
   userCustomizedModules.value = true;
   layoutTree.value = removeLeafFromTree(layoutTree.value, leafId);
   if (selectedLeafId.value === leafId) {
@@ -406,13 +407,13 @@ function onRemoveLeafSlot(leafId: string): void {
 
 function onStripAllEmptySlots(): void {
   if (!hasEmptySlots.value) return;
-  pushHistorySnapshot('清除全部留白空槽');
+  pushHistorySnapshot('strip-empty');
   userCustomizedModules.value = true;
   layoutTree.value = stripEmptyLeaves(layoutTree.value);
 }
 
 function toggleModule(id: CardModuleId): void {
-  pushHistorySnapshot('增删模块');
+  pushHistorySnapshot('toggle-module');
   userCustomizedModules.value = true;
   pendingAspectReflow.value = false;
   if (selectedModuleIds.value.includes(id)) {
@@ -431,7 +432,7 @@ function toggleModule(id: CardModuleId): void {
 }
 
 function applyModulePreset(ids: CardModuleId[], source?: CardPlaybackSourceId): void {
-  pushHistorySnapshot(ids.length ? '应用推荐组合' : '清空画布');
+  pushHistorySnapshot(ids.length ? 'apply-preset' : 'clear-board');
   if (source) playbackSource.value = source;
   userCustomizedModules.value = true;
   pendingAspectReflow.value = false;
@@ -443,7 +444,7 @@ function applyModulePreset(ids: CardModuleId[], source?: CardPlaybackSourceId): 
 }
 
 function autoReflowModules(): void {
-  pushHistorySnapshot('智能重排');
+  pushHistorySnapshot('auto-reflow');
   pendingAspectReflow.value = false;
   layoutVariant.value = (layoutVariant.value + 1) % 3;
   layoutTree.value = buildAutoLayoutTree(selectedModuleIds.value, currentAspect.value, layoutVariant.value);
@@ -453,12 +454,12 @@ function autoReflowModules(): void {
 }
 
 function equalizeGridRatios(): void {
-  pushHistorySnapshot('均分长宽');
+  pushHistorySnapshot('equalize');
   layoutTree.value = equalizeLayoutTreeRatios(layoutTree.value);
 }
 
 function matchCurrentWorkspaceModules(): void {
-  pushHistorySnapshot('载入当前工作台推荐模块');
+  pushHistorySnapshot('match-workspace');
   const ws = wb.activeWorkspace.value;
   const ctx = ws === 'explore' ? 'explore' : ws === 'home' ? 'main' : ws === 'research' ? wb.researchTab.value : wb.studioTab.value;
   userCustomizedModules.value = false;
@@ -505,15 +506,20 @@ const design = reactive<CardDesignOptions>({
   offsetB: { x: 0, y: 0 },
 });
 
-const fontOptions: SelectOption<CardFontId>[] = CARD_FONT_OPTIONS.map((f) => ({
-  value: f.value,
-  label: f.label,
-}));
+const fontOptions = computed<SelectOption<CardFontId>[]>(() =>
+  CARD_FONT_OPTIONS.map((f) => ({
+    value: f.value,
+    label: f.label,
+  })),
+);
 
-const tractViewOptions: SelectOption<'sagittal' | 'model'>[] = [
-  { value: 'sagittal', label: '2D 矢状面剖面' },
-  { value: 'model', label: '3D 空间声道网格' },
-];
+const cardColorOptions = computed(() => CARD_COLOR_OPTIONS.map((o) => ({ value: o.value, label: o.label })));
+const cardSkinOptions = computed(() => CARD_SKIN_OPTIONS.map((o) => ({ value: o.value, label: o.label })));
+
+const tractViewOptions = computed<SelectOption<'sagittal' | 'model'>[]>(() => [
+  { value: 'sagittal', label: t('card.moduleOpts.tractView2d') },
+  { value: 'model', label: t('card.moduleOpts.tractView3d') },
+]);
 
 const colorPreviewSwatches = computed(() => {
   const th = resolveCardTheme(design.colorPreset, design.skinChoice);
@@ -526,42 +532,43 @@ function computeSuggestedTitle(): string {
     if (session.exploreMode.value === 'compare') {
       const a = session.exploreWordLabel.value.trim();
       const b = session.exploreCompareLabelB.value.trim();
-      return [a, b].filter(Boolean).join(' vs ') || '双音构型对比';
+      return [a, b].filter(Boolean).join(' vs ') || t('card.suggestedTitle.compare');
     }
-    return session.exploreWordLabel.value.trim() || '单音构型解析';
+    return session.exploreWordLabel.value.trim() || t('card.suggestedTitle.single');
   }
   if (src === 'synthesis') {
     const syn = panelSnapshots.synthesis.value;
     const clip = syn?.clip ?? wb.project.value.clips[wb.activeClipId.value];
-    return clip?.source?.lyrics?.trim() || syn?.lyrics?.trim() || '语音合成与韵律标注';
+    return clip?.source?.lyrics?.trim() || syn?.lyrics?.trim() || t('card.suggestedTitle.synthesis');
   }
   if (src === 'ipa') {
     const ipa = cachedIpaAsset.value ?? panelSnapshots.ipa.value;
-    return ipa ? `[${ipa.symbol}] ${ipa.nameZh}` : '国际音标物理构型';
+    const ipaName = ipa ? (currentLocale.value === 'zh-CN' ? ipa.nameZh : (ipa.nameEn || ipa.nameZh)) : '';
+    return ipa ? `[${ipa.symbol}] ${ipaName}` : t('card.suggestedTitle.ipa');
   }
   if (src === 'reconstruct') {
-    return m27Session.sourceName.value?.trim() || '声道动态重建轨迹';
+    return m27Session.sourceName.value?.trim() || t('card.suggestedTitle.reconstruct');
   }
   if (src === 'continuum') {
     const cont = panelSnapshots.continuum.value ?? cachedContinuumAsset.value;
-    return cont ? `${cont.labelA} → ${cont.labelB} 连续统` : '声道连续统过渡';
+    return cont ? t('card.suggestedTitle.continuumPair', { a: cont.labelA, b: cont.labelB }) : t('card.suggestedTitle.continuum');
   }
   if (src === 'mixer') {
-    return panelSnapshots.mixer.value?.presetLabel || '发声态时变调制';
+    return panelSnapshots.mixer.value?.presetLabel || t('card.suggestedTitle.mixer');
   }
   if (src === 'arranger') {
-    return panelSnapshots.arranger.value?.partName || '简谱与钢琴卷帘';
+    return panelSnapshots.arranger.value?.partName || t('card.suggestedTitle.arranger');
   }
-  return activeSourceMeta.value?.label || 'VoxFigura 发音卡';
+  return activeSourceMeta.value?.label || t('card.suggestedTitle.default');
 }
 
 function onToggleShowHeader(checked: boolean): void {
-  pushHistorySnapshot(checked ? '开启顶部标题栏' : '关闭顶部标题栏');
+  pushHistorySnapshot(checked ? 'header-on' : 'header-off');
   design.showHeader = checked;
 }
 
 function fillSuggestedTitle(): void {
-  pushHistorySnapshot('填入当前词条标题');
+  pushHistorySnapshot('fill-title');
   design.showHeader = true;
   titleOverride.value = computeSuggestedTitle();
 }
@@ -573,10 +580,10 @@ const enabledSynthTrackCount = computed(() =>
 
 function toggleSynthTrack(key: keyof CardDesignOptions['synthTracks'], next: boolean): void {
   if (!next && enabledSynthTrackCount.value <= 1 && design.synthTracks[key]) {
-    wb.pushToast('语音合成时间轴至少保留 1 条轨道', 'info');
+    wb.pushToast(t('card.moduleOpts.synthMinOneToast'), 'info');
     return;
   }
-  pushHistorySnapshot('调整合成展示轨道');
+  pushHistorySnapshot('synth-track');
   design.synthTracks[key] = next;
 }
 
@@ -608,9 +615,9 @@ function saveUserCardPreset(): void {
     };
     localStorage.setItem(SAVED_STYLE_KEY, JSON.stringify(payload));
     hasSavedUserPreset.value = true;
-    wb.pushToast('已保存当前排版与风格为常用预设', 'success');
+    wb.pushToast(t('card.preset.savedToast'), 'success');
   } catch {
-    wb.pushToast('无法保存预设到本地存储', 'warning');
+    wb.pushToast(t('card.preset.saveFailedToast'), 'warning');
   }
 }
 
@@ -620,7 +627,7 @@ function loadUserCardPreset(): void {
     const raw = localStorage.getItem(SAVED_STYLE_KEY);
     if (!raw) return;
     const saved = JSON.parse(raw) as Record<string, unknown>;
-    pushHistorySnapshot('载入我的常用预设');
+    pushHistorySnapshot('load-preset');
     if (typeof saved.width === 'number' && typeof saved.height === 'number') {
       session.exploreCardWidth.value = sanitizeDim(saved.width, 1080, false);
       session.exploreCardHeight.value = sanitizeDim(saved.height, 1080, false);
@@ -649,9 +656,9 @@ function loadUserCardPreset(): void {
         layoutTree.value = buildAutoLayoutTree(validIds, currentAspect.value, 0);
       }
     }
-    wb.pushToast('已载入常用预设', 'success');
+    wb.pushToast(t('card.preset.loadedToast'), 'success');
   } catch {
-    wb.pushToast('常用预设读取失败', 'warning');
+    wb.pushToast(t('card.preset.loadFailedToast'), 'warning');
   }
 }
 
@@ -789,7 +796,7 @@ watch(maxAllowedDuration_s, (limit) => {
 
 const availableSources = computed(() => listAvailablePlaybackSources(wb));
 const playbackSourceOptions = computed<SelectOption<CardPlaybackSourceId>[]>(() => [
-  { value: 'auto', label: '自动匹配所选模块' },
+  { value: 'auto', label: t('card.player.sourceAuto') },
   ...availableSources.value.map((s) => ({
     value: s.id,
     label: s.label,
@@ -837,10 +844,10 @@ const scrubberFillPct = computed(() => {
 });
 
 const playBtnLabel = computed(() => {
-  if (isPlayingPreview.value) return '暂停预览';
-  if (session.exploreCardFormat.value === 'GIF') return '动态预览（无声）';
-  if (session.exploreCardFormat.value === 'MP4' && !includeAudioInMp4.value) return '静音动态预览';
-  return '声画同步预览';
+  if (isPlayingPreview.value) return t('card.player.pause');
+  if (session.exploreCardFormat.value === 'GIF') return t('card.player.gifPreview');
+  if (session.exploreCardFormat.value === 'MP4' && !includeAudioInMp4.value) return t('card.player.mutedPreview');
+  return t('card.player.syncPreview');
 });
 
 let previewRafId = 0;
@@ -854,15 +861,15 @@ let previewPlayToken = 0;
 const cachedIpaAsset = shallowRef<ResolvedIpaRichAsset | null>(null);
 const cachedContinuumAsset = shallowRef<ResolvedContinuumAsset | null>(null);
 const continuumCellCount = computed(() => panelSnapshots.continuum.value?.cells.length ?? cachedContinuumAsset.value?.cells.length ?? 5);
-const continuumLayoutOptions = [
-  { id: 'auto', label: '自动' },
-  { id: 'rows', label: '按行数' },
-  { id: 'columns', label: '按列数' },
-] as const;
+const continuumLayoutOptions = computed(() => [
+  { id: 'auto', label: t('card.moduleOpts.continuumAuto') },
+  { id: 'rows', label: t('card.moduleOpts.continuumRows') },
+  { id: 'columns', label: t('card.moduleOpts.continuumCols') },
+] as const);
 const continuumLayoutCount = computed(() => Math.min(continuumCellCount.value, design.continuumGridLayout?.count ?? 1));
 
-function setContinuumLayout(axis: typeof continuumLayoutOptions[number]['id']): void {
-  pushHistorySnapshot('调整连续统内部排列');
+function setContinuumLayout(axis: 'auto' | 'rows' | 'columns'): void {
+  pushHistorySnapshot('continuum-layout');
   if (axis === 'auto') {
     design.continuumGridLayout = null;
   } else if (design.continuumGridLayout?.axis !== axis) {
@@ -932,9 +939,9 @@ async function ensureRealModuleAssets(speaker: string): Promise<{
         paramsB: session.exploreComparePoseB.value,
         extrasA: wb.currentTractExtras.value,
         extrasB: session.exploreCompareExtrasB.value,
-        labelA: session.exploreWordLabel.value || '构型 A',
+        labelA: session.exploreWordLabel.value || t('card.poseFallbackA'),
         ipaA: session.exploreIpaLabel.value || 'i',
-        labelB: session.exploreCompareLabelB.value || '构型 B',
+        labelB: session.exploreCompareLabelB.value || t('card.poseFallbackB'),
         ipaB: session.exploreCompareIpaB.value || 'u',
         f0Hz: wb.currentGlottisParams.value.f0_hz,
         themeSig,
@@ -978,7 +985,7 @@ function saveEncodedPreviewDirectly(): void {
   const [w, h] = cardDims.value;
   const ext = blob.type === 'video/webm' ? 'webm' : fmt.toLowerCase();
   triggerDownload(blob, `${cardOptions.filePrefix ?? ''}phonetic_card_${w}x${h}.${ext}`);
-  wb.pushToast(`已保存 ${ext.toUpperCase()} ${cardOptions.titlePrefix ?? ''}发音卡 (${w}×${h})`, 'success');
+  wb.pushToast(t('card.export.savedToast', { ext: ext.toUpperCase(), prefix: cardOptions.titlePrefix ?? '', w, h }), 'success');
 }
 
 function stopRealtimePreview(): void {
@@ -1066,7 +1073,7 @@ async function toggleRealtimePreview(): Promise<void> {
   let audioDriven = false;
   let activeClip: AudioBuffer | null = null;
   if (wantSound) {
-    progressText.value = '正在准备同步预览音轨…';
+    progressText.value = t('card.export.preparingPreviewAudio');
     try {
       const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
       const { ipaAsset, continuumAsset } = await ensureRealModuleAssets(speaker);
@@ -1092,11 +1099,11 @@ async function toggleRealtimePreview(): Promise<void> {
         startPreviewAudioNode(previewAudioCtx, fullClip, previewStartOffset_s, loopPreview.value, token);
         audioDriven = true;
       } else {
-        feedbackText.value = '当前源暂无可播放音轨（请确认本地语音引擎已启动），仅预览画面动态';
+        feedbackText.value = t('card.export.noPreviewAudio');
       }
     } catch {
       audioDriven = false;
-      feedbackText.value = '预览音轨准备失败，已切换为仅画面动态预览';
+      feedbackText.value = t('card.export.previewAudioFailed');
     } finally {
       if (token === previewPlayToken) {
         progressText.value = '';
@@ -1393,7 +1400,7 @@ async function renderCardFrameToCanvas(
       ? 'VTL 2.4 3D'
       : stateA
         ? 'VTL 2.4'
-        : '解析几何';
+        : t('card.geometry.analytical');
 
   // Preserve WYSIWYG whitespace on export: keep layoutTree intact and hide empty dashed guides
   return composeCardToCanvas({
@@ -1490,13 +1497,15 @@ async function runCanvasPaint(): Promise<void> {
     );
     if (seq === renderSeq && !unmounted) {
       renderedGeometry.value = geom;
-      if (!isPlayingPreview.value && feedbackText.value.startsWith('预览渲染异常')) {
+      if (!isPlayingPreview.value && feedbackText.value.startsWith(t('card.export.previewRenderErrSimple'))) {
         feedbackText.value = '';
       }
     }
   } catch (err) {
     if (seq === renderSeq && !unmounted) {
-      feedbackText.value = err instanceof Error ? `预览渲染异常：${err.message}` : '预览渲染异常';
+      feedbackText.value = err instanceof Error
+        ? t('card.export.previewRenderErr', { msg: err.message })
+        : t('card.export.previewRenderErrSimple');
     }
   } finally {
     paintInFlight = false;
@@ -1546,11 +1555,11 @@ const dropPreviewRectStyle = computed<Record<string, string> | null>(() => {
 const dropZoneLabel = computed(() => {
   const target = hoverDropTarget.value;
   if (!target) return '';
-  if (target.zone === 'swap') return target.moduleId ? '松手互换模块槽位' : '松手填入留白空槽';
-  if (target.zone === 'left') return '吸附至左侧分栏';
-  if (target.zone === 'right') return '吸附至右侧分栏';
-  if (target.zone === 'top') return '插入至上方分行';
-  return '插入至下方分行';
+  if (target.zone === 'swap') return target.moduleId ? t('card.stage.dropSwap') : t('card.stage.dropFill');
+  if (target.zone === 'left') return t('card.stage.dropLeft');
+  if (target.zone === 'right') return t('card.stage.dropRight');
+  if (target.zone === 'top') return t('card.stage.dropTop');
+  return t('card.stage.dropBottom');
 });
 
 function onSlotBodyPointerDown(mb: CardModuleBox, ev: PointerEvent): void {
@@ -1599,7 +1608,7 @@ function onSlotBodyPointerDown(mb: CardModuleBox, ev: PointerEvent): void {
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
     if (dragStarted && draggingModuleId.value && hoverDropTarget.value) {
-      pushHistorySnapshot('拖拽重排模块');
+      pushHistorySnapshot('drag-dock');
       userCustomizedModules.value = true;
       layoutTree.value = dockModuleOntoLeaf(
         layoutTree.value,
@@ -1665,7 +1674,7 @@ function onStageDrop(ev: DragEvent): void {
   draggingModuleId.value = null;
   hoverDropTarget.value = null;
   if (!srcId) return;
-  pushHistorySnapshot('拖入模块');
+  pushHistorySnapshot('drop-module');
   userCustomizedModules.value = true;
   if (target) {
     layoutTree.value = dockModuleOntoLeaf(layoutTree.value, srcId, target.leafId, target.zone);
@@ -1686,7 +1695,7 @@ function startGutterDrag(gutter: CardGutter, ev: PointerEvent): void {
   const startTree = layoutTree.value;
   if (!startTree) return;
 
-  pushHistorySnapshot('拖拽调整分栏尺寸');
+  pushHistorySnapshot('resize-gutter');
   userCustomizedModules.value = true;
   activeGutterId.value = gutter.id;
   const startX = ev.clientX;
@@ -1730,14 +1739,14 @@ watch(
 );
 
 function resetFineLayer(): void {
-  pushHistorySnapshot('复位画布构图偏移');
+  pushHistorySnapshot('reset-fine');
   design.tractZoom = 1;
   design.offsetA = { x: 0, y: 0 };
   design.offsetB = { x: 0, y: 0 };
 }
 
 function resetTractFraming(): void {
-  pushHistorySnapshot('复位声道构图');
+  pushHistorySnapshot('reset-tract');
   design.tractZoom = 1;
   design.offsetA = { x: 0, y: 0 };
   design.offsetB = { x: 0, y: 0 };
@@ -1756,7 +1765,7 @@ function startFinePan(ev: PointerEvent): void {
   const canvas = previewCanvas.value;
   if (!canvas) return;
   ev.preventDefault();
-  pushHistoryDebounced('微移构图位置');
+  pushHistoryDebounced('fine-pan');
   const rect = canvas.getBoundingClientRect();
   const sx = ev.clientX;
   const sy = ev.clientY;
@@ -1796,7 +1805,7 @@ function startFinePan(ev: PointerEvent): void {
 // 8. Full-Resolution Export, Clipboard Copy, Cancellation & Sample Reuse
 function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('浏览器无法生成 PNG 帧。'))), 'image/png'),
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(t('card.export.pngFrameFailed')))), 'image/png'),
   );
 }
 
@@ -1811,10 +1820,10 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
   exportProgress01.value = 0;
 
   if (fmt === 'PNG') {
-    progressText.value = '正在渲染当前帧高清静态发音卡…';
+    progressText.value = t('card.export.renderingStatic');
     exportProgress01.value = 0.5;
     await renderCardFrameToCanvas(outCanvas, w, h, previewTime_s.value, previewTime_s.value > 0.001, true);
-    if (signal.aborted) throw new DOMException('已取消导出', 'AbortError');
+    if (signal.aborted) throw new DOMException(t('card.export.aborted'), 'AbortError');
     exportProgress01.value = 1;
     return await canvasToPngBlob(outCanvas);
   }
@@ -1831,7 +1840,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
     outCanvas.getContext('2d', { willReadFrequently: true });
     let audioBuf: AudioBuffer | null = null;
     if (fmt === 'MP4' && includeAudioInMp4.value) {
-      progressText.value = '正在准备模块同步发声音轨…';
+      progressText.value = t('card.export.preparingAudio');
       const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
       const { ipaAsset, continuumAsset } = await ensureRealModuleAssets(speaker);
       audioBuf = await resolvePlaybackAudioBuffer({
@@ -1843,7 +1852,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
         continuumAsset,
         signal,
       });
-      if (signal.aborted) throw new DOMException('已取消导出', 'AbortError');
+      if (signal.aborted) throw new DOMException(t('card.export.aborted'), 'AbortError');
     }
 
     const { encodeBrowserCardGif, encodeBrowserCardMp4 } = await import('./card/browser-card-encoder');
@@ -1854,14 +1863,14 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
         fps,
         durationSec: dur,
         totalFrames,
-        renderFrame: async (frameIdx, t) => {
+        renderFrame: async (frameIdx, tSec) => {
           if (frameIdx === 0) {
             exportTrailTrackerA.reset();
             exportTrailTrackerB.reset();
           }
-          await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
+          await renderCardFrameToCanvas(outCanvas, w, h, tSec, true, true);
           const ctx = outCanvas.getContext('2d', { willReadFrequently: true });
-          if (!ctx) throw new Error('浏览器画布上下文初始化失败。');
+          if (!ctx) throw new Error(t('card.export.canvasInitFailed'));
           return ctx.getImageData(0, 0, w, h).data;
         },
         onProgress: (ratio, text) => {
@@ -1880,12 +1889,12 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
       durationSec: dur,
       totalFrames,
       audioBuffer: audioBuf,
-      renderFrame: async (frameIdx, t) => {
+      renderFrame: async (frameIdx, tSec) => {
         if (frameIdx === 0) {
           exportTrailTrackerA.reset();
           exportTrailTrackerB.reset();
         }
-        await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
+        await renderCardFrameToCanvas(outCanvas, w, h, tSec, true, true);
       },
       onProgress: (ratio, text) => {
         exportProgress01.value = ratio;
@@ -1896,14 +1905,14 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
     return mp4Res.blob;
   }
 
-  progressText.value = '正在初始化动态卡片编码会话…';
+  progressText.value = t('card.export.initSession');
   const initResp = await fetch(publicAssetUrl(`/api/explore/card-job?format=${fmtLower}&fps=${fps}`), {
     method: 'POST',
     signal,
   });
   if (!initResp.ok) {
     const err = (await initResp.json().catch(() => ({}))) as { hint?: string };
-    throw new Error(err.hint || '动态编码需要本地服务运行并可用 FFmpeg，请确认服务已启动后重试。');
+    throw new Error(err.hint || t('card.export.needLocalFfmpeg'));
   }
   const { id } = (await initResp.json()) as { id: string };
   const jobBase = publicAssetUrl(`/api/explore/card-job/${encodeURIComponent(id)}`);
@@ -1911,7 +1920,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
   try {
     let wavBlob: Blob | undefined;
     if (fmt === 'MP4' && includeAudioInMp4.value) {
-      progressText.value = '正在准备模块同步发声音轨…';
+      progressText.value = t('card.export.preparingAudio');
       const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
       const { ipaAsset, continuumAsset } = await ensureRealModuleAssets(speaker);
       const audioBuf = await resolvePlaybackAudioBuffer({
@@ -1923,7 +1932,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
         continuumAsset,
         signal,
       });
-      if (signal.aborted) throw new DOMException('已取消导出', 'AbortError');
+      if (signal.aborted) throw new DOMException(t('card.export.aborted'), 'AbortError');
       if (audioBuf) {
         wavBlob = encodeAudioBufferToWavBlob(audioBuf);
       }
@@ -1934,11 +1943,11 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
       const batchBlobs: Blob[] = [];
       const end = Math.min(totalFrames, start + batchSize);
       for (let i = start; i < end; i++) {
-        if (signal.aborted) throw new DOMException('已取消导出', 'AbortError');
-        progressText.value = `正在渲染动态画面帧 ${i + 1} / ${totalFrames}…`;
+        if (signal.aborted) throw new DOMException(t('card.export.aborted'), 'AbortError');
+        progressText.value = t('card.export.renderingFrame', { cur: i + 1, total: totalFrames });
         exportProgress01.value = ((i + 1) / totalFrames) * 0.85;
-        const t = (i / totalFrames) * dur;
-        await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
+        const tSec = (i / totalFrames) * dur;
+        await renderCardFrameToCanvas(outCanvas, w, h, tSec, true, true);
         batchBlobs.push(await canvasToPngBlob(outCanvas));
       }
       const batchResp = await fetch(`${jobBase}/frames`, {
@@ -1948,11 +1957,11 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
       });
       if (!batchResp.ok) {
         const err = (await batchResp.json().catch(() => ({}))) as { hint?: string };
-        throw new Error(err.hint || '上传动态帧批次失败。');
+        throw new Error(err.hint || t('card.export.uploadBatchFailed'));
       }
     }
 
-    progressText.value = `正在封装 ${fmt} 成片…`;
+    progressText.value = t('card.export.muxing', { fmt });
     exportProgress01.value = 0.92;
     const finishResp = await fetch(`${jobBase}/finish?sound=${wavBlob ? '1' : '0'}`, {
       method: 'POST',
@@ -1962,7 +1971,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
     const expectedMime = fmt === 'MP4' ? 'video/mp4' : 'image/gif';
     if (!finishResp.ok || !finishResp.headers.get('content-type')?.startsWith(expectedMime)) {
       const err = (await finishResp.json().catch(() => ({}))) as { hint?: string };
-      throw new Error(err.hint || `${fmt} 编码未完成，请确认本机已安装 FFmpeg。`);
+      throw new Error(err.hint || t('card.export.encodeIncomplete', { fmt }));
     }
     exportProgress01.value = 1;
     return await finishResp.blob();
@@ -1975,7 +1984,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
 async function runExportDownload(): Promise<void> {
   if (exporting.value) return;
   if (selectedModuleIds.value.length === 0) {
-    feedbackText.value = '请至少从左侧添加 1 个模块后再导出。';
+    feedbackText.value = t('card.export.needOneModule');
     return;
   }
   const fmt = session.exploreCardFormat.value;
@@ -1996,12 +2005,12 @@ async function runExportDownload(): Promise<void> {
     const blob = await generateCardMediaBlob(fmt, controller.signal);
     const ext = blob.type === 'video/webm' ? 'webm' : fmt.toLowerCase();
     triggerDownload(blob, `${cardOptions.filePrefix ?? ''}phonetic_card_${w}x${h}.${ext}`);
-    wb.pushToast(`已导出 ${ext.toUpperCase()} ${cardOptions.titlePrefix ?? ''}发音卡 (${w}×${h})`, 'success');
+    wb.pushToast(t('card.export.exportedToast', { ext: ext.toUpperCase(), prefix: cardOptions.titlePrefix ?? '', w, h }), 'success');
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      feedbackText.value = '已取消本次导出。';
+      feedbackText.value = t('card.export.canceledExport');
     } else {
-      feedbackText.value = err instanceof Error ? err.message : '导出失败，请重试。';
+      feedbackText.value = err instanceof Error ? err.message : t('card.export.failedRetry');
     }
   } finally {
     activeExportAbort = null;
@@ -2014,11 +2023,11 @@ async function runExportDownload(): Promise<void> {
 async function copyPngToClipboard(): Promise<void> {
   if (exporting.value) return;
   if (selectedModuleIds.value.length === 0) {
-    feedbackText.value = '请至少从左侧添加 1 个模块后再复制。';
+    feedbackText.value = t('card.export.needOneModuleCopy');
     return;
   }
   if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    feedbackText.value = '当前浏览器环境不支持直接复制图片，请点击导出 PNG。';
+    feedbackText.value = t('card.export.clipboardUnsupported');
     return;
   }
   stopRealtimePreview();
@@ -2030,10 +2039,12 @@ async function copyPngToClipboard(): Promise<void> {
   try {
     const blob = await generateCardMediaBlob('PNG', controller.signal);
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    wb.pushToast(`已复制高清 PNG (${cardDims.value[0]}×${cardDims.value[1]}) 到剪贴板`, 'success');
+    wb.pushToast(t('card.export.copiedToast', { w: cardDims.value[0], h: cardDims.value[1] }), 'success');
   } catch (err) {
     if (!(err instanceof DOMException && err.name === 'AbortError')) {
-      feedbackText.value = err instanceof Error ? `复制失败：${err.message}` : '复制图片失败，请尝试导出 PNG。';
+      feedbackText.value = err instanceof Error
+        ? t('card.export.copyFailed', { msg: err.message })
+        : t('card.export.copyFailedSimple');
     }
   } finally {
     activeExportAbort = null;
@@ -2046,7 +2057,7 @@ async function copyPngToClipboard(): Promise<void> {
 async function buildEncodedSamplePreview(): Promise<void> {
   if (exporting.value || !isAnimatedFormat.value) return;
   if (selectedModuleIds.value.length === 0) {
-    feedbackText.value = '请至少选择 1 个模块。';
+    feedbackText.value = t('card.export.needOneModuleSample');
     return;
   }
   stopRealtimePreview();
@@ -2066,9 +2077,9 @@ async function buildEncodedSamplePreview(): Promise<void> {
     encodedPreviewSizeKb.value = Math.max(1, Math.round(blob.size / 1024));
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      feedbackText.value = '已取消样片编码。';
+      feedbackText.value = t('card.export.canceledSample');
     } else {
-      feedbackText.value = err instanceof Error ? err.message : '生成样片预览失败。';
+      feedbackText.value = err instanceof Error ? err.message : t('card.export.sampleFailed');
     }
   } finally {
     activeExportAbort = null;
@@ -2129,7 +2140,7 @@ function onCardTourAction(ev: Event): void {
     }
     if (activeLeafContext.value) {
       onSplitActiveLeaf('col');
-      wb.pushToast('已对选中槽位执行上下拆格，随时可按 Ctrl+Z 撤销还原。', 'info');
+      wb.pushToast(t('card.export.tourSplitToast'), 'info');
     }
     void nextTick(() => {
       window.dispatchEvent(new Event('resize'));
@@ -2143,7 +2154,7 @@ function onCardTourAction(ev: Event): void {
     const nextState = !design.showHeader;
     onToggleShowHeader(nextState);
     wb.pushToast(
-      nextState ? '已开启顶部标题栏，留空时自动显示当前内容文字。' : '已收起顶部标题栏。',
+      nextState ? t('card.export.tourHeaderOnToast') : t('card.export.tourHeaderOffToast'),
       'info',
     );
     void nextTick(() => {
@@ -2272,6 +2283,7 @@ watch(
     panelSnapshots.dialect,
     m27Session.rows,
     m27Session.spectrogramCache,
+    currentLocale,
   ],
   () => {
     revokeEncodedPreview();
@@ -2321,14 +2333,14 @@ onBeforeUnmount(() => {
           <div class="head-left">
             <strong>{{ cardTitle }}</strong>
             <span class="mono muted dim-pill">{{ cardDims[0] }} × {{ cardDims[1] }} px</span>
-            <span class="muted head-tip">直接拖拽模块换位或吸附分栏 · 拖动间隙微调长宽 · 导出保留留白空槽</span>
+            <span class="muted head-tip">{{ t('card.studio.headTip') }}</span>
           </div>
           <div class="head-actions">
             <button
               type="button"
               class="btn sm icon-only"
-              title="撤销上次排版或样式改动 (Ctrl+Z)"
-              aria-label="撤销"
+              :title="t('card.studio.undoTitle')"
+              :aria-label="t('card.studio.undoLabel')"
               :disabled="!undoStack.length || exporting"
               @click="undoStudio"
             >
@@ -2337,20 +2349,20 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn sm icon-only"
-              title="重做 (Ctrl+Shift+Z)"
-              aria-label="重做"
+              :title="t('card.studio.redoTitle')"
+              :aria-label="t('card.studio.redoLabel')"
               :disabled="!redoStack.length || exporting"
               @click="redoStudio"
             >
               <IconSvg name="redo" :size="13" />
             </button>
             <button type="button" class="btn sm" :disabled="exporting" @click="matchCurrentWorkspaceModules">
-              载入当前工作台推荐模块
+              {{ t('card.studio.loadWorkspaceBtn') }}
             </button>
             <span data-tour="card-guide-btn">
               <ModuleGuideButton module-id="card" size="sm" />
             </span>
-            <button type="button" class="btn sm icon-only" aria-label="关闭" :disabled="exporting" @click="closeModal">
+            <button type="button" class="btn sm icon-only" :aria-label="t('common.close')" :disabled="exporting" @click="closeModal">
               <IconSvg name="close" :size="14" />
             </button>
           </div>
@@ -2376,7 +2388,7 @@ onBeforeUnmount(() => {
             :min="240"
             :max="420"
             :default-value="294"
-            title="拖拽调整左侧模块库宽度（双击复位）"
+            :title="t('card.studio.resizeGalleryTitle')"
           />
 
           <!-- CENTER: Interactive Split-Tree Canvas & Adaptive Timeline Player -->
@@ -2385,11 +2397,11 @@ onBeforeUnmount(() => {
               <div class="demo-banner-main">
                 <IconSvg name="info" :size="14" />
                 <span>
-                  演示预览态：尚未检测到真实实验数据，画布与播放仅为内置示例，各模块参数并非同一真实音频测定值，请先实验再导出正式发音卡。
+                  {{ t('card.demo.banner') }}
                 </span>
               </div>
               <button type="button" class="btn xs" @click="reopenDemoNotice">
-                前往实验
+                {{ t('card.demo.goBtn') }}
               </button>
             </div>
 
@@ -2397,50 +2409,50 @@ onBeforeUnmount(() => {
               <div class="toolbar-left">
                 <button type="button" class="btn xs" :disabled="!selectedModuleIds.length" @click="autoReflowModules">
                   <IconSvg name="grid" :size="12" />
-                  <span>智能重排</span>
+                  <span>{{ t('card.stage.autoReflow') }}</span>
                 </button>
                 <button type="button" class="btn xs" :disabled="!hasAnySlots" @click="equalizeGridRatios">
-                  <span>均分长宽</span>
+                  <span>{{ t('card.stage.equalize') }}</span>
                 </button>
                 <button
                   v-if="hasEmptySlots"
                   type="button"
                   class="btn xs"
-                  title="移除所有虚线留白槽位并自动展开其余模块"
+                  :title="t('card.stage.stripEmptyTitle')"
                   @click="onStripAllEmptySlots"
                 >
-                  <span>收拢空槽</span>
+                  <span>{{ t('card.stage.stripEmpty') }}</span>
                 </button>
               </div>
 
               <div v-if="hasTractModule" class="toolbar-right">
-                <span class="muted toolbar-mode-label">画布操作</span>
-                <div class="seg mode-seg" role="radiogroup" aria-label="画布鼠标操作模式">
+                <span class="muted toolbar-mode-label">{{ t('card.stage.canvasOp') }}</span>
+                <div class="seg mode-seg" role="radiogroup" :aria-label="t('card.stage.canvasOpAria')">
                   <button
                     type="button"
                     :class="{ active: fineLayer === 'none' }"
-                    title="直接拖拽任意模块互换或吸附分栏"
+                    :title="t('card.stage.modeDragTitle')"
                     @click="fineLayer = 'none'"
                   >
-                    排版拖拽
+                    {{ t('card.stage.modeDrag') }}
                   </button>
                   <button
                     v-if="hasTractModule"
                     type="button"
                     :class="{ active: fineLayer === 'a' }"
-                    title="拖拽平移声道剖面在格内的构图位置"
+                    :title="t('card.stage.modePanATitle')"
                     @click="fineLayer = 'a'"
                   >
-                    {{ session.exploreMode.value === 'compare' ? '微移声道 A' : '微移声道' }}
+                    {{ session.exploreMode.value === 'compare' ? t('card.stage.modePanA') : t('card.stage.modePan') }}
                   </button>
                   <button
                     v-if="hasTractModule && session.exploreMode.value === 'compare'"
                     type="button"
                     :class="{ active: fineLayer === 'b' }"
-                    title="拖拽平移声道 B 在格内的构图位置"
+                    :title="t('card.stage.modePanBTitle')"
                     @click="fineLayer = 'b'"
                   >
-                    微移声道 B
+                    {{ t('card.stage.modePanB') }}
                   </button>
                 </div>
                 <button
@@ -2449,7 +2461,7 @@ onBeforeUnmount(() => {
                   class="btn xs"
                   @click="resetFineLayer"
                 >
-                  复位
+                  {{ t('card.stage.reset') }}
                 </button>
               </div>
             </div>
@@ -2465,12 +2477,12 @@ onBeforeUnmount(() => {
               <!-- Real Encoded Sample Preview Mode -->
               <div v-if="encodedPreviewUrl" class="encoded-sample-wrap">
                 <div class="encoded-banner">
-                  <span>实机编码成片预览 · {{ encodedPreviewSizeKb }} KB</span>
+                  <span>{{ t('card.stage.encodedBanner', { kb: encodedPreviewSizeKb }) }}</span>
                   <button type="button" class="btn xs primary" @click="saveEncodedPreviewDirectly">
                     <IconSvg name="download" :size="12" />
-                    <span>直接保存样片</span>
+                    <span>{{ t('card.stage.saveEncodedDirect') }}</span>
                   </button>
-                  <button type="button" class="btn xs" @click="revokeEncodedPreview">返回交互画布</button>
+                  <button type="button" class="btn xs" @click="revokeEncodedPreview">{{ t('card.stage.backToCanvas') }}</button>
                 </div>
                 <video
                   v-if="encodedPreviewMime === 'video/mp4' || encodedPreviewMime === 'video/webm'"
@@ -2480,7 +2492,7 @@ onBeforeUnmount(() => {
                   loop
                   class="encoded-media"
                 />
-                <img v-else :src="encodedPreviewUrl" alt="GIF 动态预览" class="encoded-media" />
+                <img v-else :src="encodedPreviewUrl" :alt="t('card.stage.gifAlt')" class="encoded-media" />
               </div>
 
               <!-- Live Interactive Canvas + Non-Obstructing Split-Tree Overlay -->
@@ -2513,10 +2525,10 @@ onBeforeUnmount(() => {
                     :style="pctStyle(mb)"
                     :title="
                       mb.moduleId === 'tract-profile'
-                        ? '按住拖动换位/吸附分栏 · 滚轮缩放声道 · 双击复位构图'
+                        ? t('card.stage.slotTitleTract')
                         : mb.moduleId
-                          ? '点击选中 · 按住拖动可互换槽位或吸附分栏'
-                          : '点击选中留白空槽，可在右侧填入模块或保留留白'
+                          ? t('card.stage.slotTitleModule')
+                          : t('card.stage.slotTitleEmpty')
                     "
                     @pointerdown="onSlotBodyPointerDown(mb, $event)"
                     @wheel="onSlotWheel(mb, $event)"
@@ -2528,8 +2540,8 @@ onBeforeUnmount(() => {
                         v-if="mb.moduleId"
                         type="button"
                         class="btn xs icon-only slot-action-chip"
-                        title="从卡片移除该模块"
-                        aria-label="移除模块"
+                        :title="t('card.stage.removeModuleTitle')"
+                        :aria-label="t('card.stage.removeModuleAria')"
                         @pointerdown.stop
                         @click.stop="toggleModule(mb.moduleId)"
                       >
@@ -2539,8 +2551,8 @@ onBeforeUnmount(() => {
                         v-else
                         type="button"
                         class="btn xs icon-only slot-action-chip"
-                        title="删除此留白空槽"
-                        aria-label="删除空槽"
+                        :title="t('card.stage.deleteSlotTitle')"
+                        :aria-label="t('card.stage.deleteSlotAria')"
                         @pointerdown.stop
                         @click.stop="onRemoveLeafSlot(mb.leafId)"
                       >
@@ -2556,7 +2568,7 @@ onBeforeUnmount(() => {
                     class="card-gutter"
                     :class="[g.dir === 'row' ? 'is-col-resize' : 'is-row-resize', { active: activeGutterId === g.id }]"
                     :style="pctStyle(g)"
-                    :title="g.dir === 'row' ? '左右拖拽微调相邻分栏宽度（双击均分）' : '上下拖拽微调相邻分栏高度（双击均分）'"
+                    :title="g.dir === 'row' ? t('card.stage.gutterColTitle') : t('card.stage.gutterRowTitle')"
                     @pointerdown="startGutterDrag(g, $event)"
                     @dblclick.stop="equalizeGridRatios"
                   >
@@ -2573,7 +2585,7 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div v-if="previewBusy" class="stage-busy-mask" role="status">正在渲染卡面…</div>
+                <div v-if="previewBusy" class="stage-busy-mask" role="status">{{ t('card.stage.rendering') }}</div>
               </div>
             </div>
 
@@ -2599,7 +2611,7 @@ onBeforeUnmount(() => {
                   step="0.02"
                   :value="Math.min(previewTime_s, safeDuration_s)"
                   :style="{ '--fill': scrubberFillPct }"
-                  aria-label="预览时间进度"
+                  :aria-label="t('card.player.scrubberAria')"
                   @input="stopRealtimePreview(); previewTime_s = Number(($event.target as HTMLInputElement).value)"
                 />
                 <span class="mono muted dyn-clock">
@@ -2608,7 +2620,7 @@ onBeforeUnmount(() => {
 
                 <label v-if="isAnimatedFormat" class="dyn-chk">
                   <input v-model="loopPreview" type="checkbox" />
-                  <span>循环</span>
+                  <span>{{ t('card.player.loop') }}</span>
                 </label>
 
                 <button
@@ -2616,17 +2628,17 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn xs"
                   :disabled="exporting || selectedModuleIds.length === 0"
-                  title="调用本地编码器生成真实 MP4/GIF 样片查看画质与体积，满意后可直接保存"
+                  :title="t('card.player.samplePreviewTitle')"
                   @click="buildEncodedSamplePreview"
                 >
                   <IconSvg name="eye" :size="12" />
-                  <span>实机样片预览</span>
+                  <span>{{ t('card.player.samplePreviewBtn') }}</span>
                 </button>
               </div>
 
               <div class="dyn-source-row">
                 <label class="dyn-inline-field dyn-source-select">
-                  <span>动态源</span>
+                  <span>{{ t('card.player.sourceLabel') }}</span>
                   <CustomSelect
                     size="xs"
                     style="flex: 1"
@@ -2637,12 +2649,12 @@ onBeforeUnmount(() => {
                 </label>
 
                 <span v-if="!isAnimatedFormat" class="muted static-frame-hint">
-                  静态卡模式：拖动进度条可挑选要定格导出的瞬间帧
+                  {{ t('card.player.staticHint') }}
                 </span>
 
                 <template v-else>
                   <label v-if="activeSourceMeta?.fixedTimeline" class="dyn-inline-field">
-                    <span>起点(s)</span>
+                    <span>{{ t('card.player.rangeStart') }}</span>
                     <input
                       :value="safeRangeStart_s"
                       type="number"
@@ -2655,7 +2667,7 @@ onBeforeUnmount(() => {
                   </label>
 
                   <label class="dyn-inline-field">
-                    <span>时长(s)</span>
+                    <span>{{ t('card.player.duration') }}</span>
                     <input
                       :value="safeDuration_s"
                       type="number"
@@ -2684,7 +2696,7 @@ onBeforeUnmount(() => {
                       class="btn xs dur-chip"
                       @click="syncDurationToSource"
                     >
-                      整段({{ activeSourceMeta.naturalDuration_s }}s)
+                      {{ t('card.player.fullClip', { sec: activeSourceMeta.naturalDuration_s }) }}
                     </button>
                   </div>
                 </template>
@@ -2699,13 +2711,13 @@ onBeforeUnmount(() => {
             :min="292"
             :max="480"
             :default-value="346"
-            title="拖拽调整右侧属性栏宽度（双击复位）"
+            :title="t('card.studio.resizeInspectorTitle')"
           />
 
           <!-- RIGHT: 3-Tab Structured Inspector + Fixed Export Footer -->
           <aside class="inspector-pane" data-tour="card-inspector-panel" :style="{ width: `${inspectorWidth}px` }">
             <div class="inspector-tabs-bar">
-              <div class="seg inspector-seg" role="tablist" aria-label="属性检查器分区">
+              <div class="seg inspector-seg" role="tablist" :aria-label="t('card.inspector.aria')">
                 <button
                   type="button"
                   role="tab"
@@ -2714,7 +2726,7 @@ onBeforeUnmount(() => {
                   @click="inspectorTab = 'layout'"
                 >
                   <IconSvg name="layout" :size="12" />
-                  <span>画幅与排版</span>
+                  <span>{{ t('card.inspector.tabLayout') }}</span>
                 </button>
                 <button
                   type="button"
@@ -2724,7 +2736,7 @@ onBeforeUnmount(() => {
                   @click="inspectorTab = 'style'"
                 >
                   <IconSvg name="palette" :size="12" />
-                  <span>样式与标题</span>
+                  <span>{{ t('card.inspector.tabStyle') }}</span>
                 </button>
                 <button
                   type="button"
@@ -2734,7 +2746,7 @@ onBeforeUnmount(() => {
                   @click="inspectorTab = 'module'"
                 >
                   <IconSvg name="sliders" :size="12" />
-                  <span>模块细节</span>
+                  <span>{{ t('card.inspector.tabModule') }}</span>
                 </button>
               </div>
             </div>
@@ -2752,7 +2764,7 @@ onBeforeUnmount(() => {
               <!-- TAB 1: Aspect Ratio & Nested Split-Tree Designer -->
               <template v-if="inspectorTab === 'layout'">
                 <fieldset data-tour="card-layout-section">
-                  <legend>画幅比例与长宽</legend>
+                  <legend>{{ t('card.ratio.legend') }}</legend>
                   <div class="ratio-grid">
                     <button
                       v-for="rc in ratioChips"
@@ -2767,7 +2779,7 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="dim-inputs-row">
                     <label class="dim-box">
-                      <span>宽</span>
+                      <span>{{ t('card.ratio.width') }}</span>
                       <input
                         :value="cardDims[0]"
                         type="number"
@@ -2781,14 +2793,14 @@ onBeforeUnmount(() => {
                     <button
                       type="button"
                       class="btn xs icon-only"
-                      title="互换横竖宽高"
-                      aria-label="互换横竖宽高"
+                      :title="t('card.ratio.swapTitle')"
+                      :aria-label="t('card.ratio.swapTitle')"
                       @click="swapCardOrientation"
                     >
                       <IconSvg name="refresh" :size="12" />
                     </button>
                     <label class="dim-box">
-                      <span>高</span>
+                      <span>{{ t('card.ratio.height') }}</span>
                       <input
                         :value="cardDims[1]"
                         type="number"
@@ -2801,26 +2813,26 @@ onBeforeUnmount(() => {
                     </label>
                   </div>
                   <div v-if="pendingAspectReflow" class="aspect-reflow-banner">
-                    <span>画幅方向已变更，已保留你的自定义排版。</span>
-                    <button type="button" class="btn xs primary" @click="applyAspectReflowNow">一键适配重排</button>
+                    <span>{{ t('card.ratio.reflowNotice') }}</span>
+                    <button type="button" class="btn xs primary" @click="applyAspectReflowNow">{{ t('card.ratio.reflowAction') }}</button>
                   </div>
                   <small class="muted hint-line">
-                    默认 1:1 方卡（1080×1080），也可按需切换 16:9 横卡或其他比例；支持 360–3840 px 自定义。
+                    {{ t('card.ratio.hint') }}
                   </small>
                 </fieldset>
 
                 <fieldset class="grid-designer" data-tour="card-tree-designer">
                   <legend class="legend-with-badge">
-                    <span>分栏结构与小图占比</span>
+                    <span>{{ t('card.grid.legend') }}</span>
                     <span class="structure-tag" :class="{ nested: isNestedTree }">
-                      {{ isNestedTree ? '嵌套分栏' : '规整网格' }}
+                      {{ isNestedTree ? t('card.grid.tagNested') : t('card.grid.tagGrid') }}
                     </span>
                   </legend>
 
                   <!-- Quick Row Count / Equalize -->
                   <div class="grid-top-bar">
-                    <span class="muted">规整行数</span>
-                    <div class="seg grid-count-seg" role="radiogroup" aria-label="快捷设为规整行数">
+                    <span class="muted">{{ t('card.grid.rowCountLabel') }}</span>
+                    <div class="seg grid-count-seg" role="radiogroup" :aria-label="t('card.grid.rowCountAria')">
                       <button
                         v-for="rCount in [1, 2, 3, 4, 5]"
                         :key="rCount"
@@ -2828,11 +2840,11 @@ onBeforeUnmount(() => {
                         :class="{ active: !isNestedTree && rowGrid.length === rCount }"
                         @click="onChangeRowCount(rCount)"
                       >
-                        {{ rCount }}行
+                        {{ t('card.grid.rowCountUnit', { count: rCount }) }}
                       </button>
                     </div>
-                    <button type="button" class="btn xs" title="恢复所有分栏均分占比" @click="equalizeGridRatios">
-                      均分
+                    <button type="button" class="btn xs" :title="t('card.grid.equalizeTitle')" @click="equalizeGridRatios">
+                      {{ t('card.grid.equalizeBtn') }}
                     </button>
                   </div>
 
@@ -2840,12 +2852,12 @@ onBeforeUnmount(() => {
                   <div v-if="!isNestedTree && rowGrid.length > 0" class="grid-rows-compact">
                     <div v-for="(row, rIdx) in rowGrid" :key="row.rowId" class="grid-row-line">
                       <span class="grid-row-title">
-                        第 {{ rIdx + 1 }} 行
+                        {{ t('card.grid.rowLabel', { index: rIdx + 1 }) }}
                         <small v-if="rowGrid.length >= 2" class="mono muted">
                           · {{ Math.round(row.rowRatio * 100) }}%
                         </small>
                       </span>
-                      <div class="grid-col-pills" role="radiogroup" :aria-label="`第 ${rIdx + 1} 行列数`">
+                      <div class="grid-col-pills" role="radiogroup" :aria-label="t('card.grid.rowColsAria', { index: rIdx + 1 })">
                         <button
                           v-for="cCount in (row.cells.length > 4 ? [1, 2, 3, 4, row.cells.length] : [1, 2, 3, 4])"
                           :key="cCount"
@@ -2854,39 +2866,39 @@ onBeforeUnmount(() => {
                           :class="{ active: row.cells.length === cCount }"
                           @click="onChangeRowCols(rIdx, cCount)"
                         >
-                          {{ cCount }}列
+                          {{ t('card.grid.colCountUnit', { count: cCount }) }}
                         </button>
                       </div>
                     </div>
                   </div>
                   <small v-else-if="isNestedTree" class="muted hint-line">
-                    当前为嵌套分栏，可直接在画布内拖拽分栏边线调节宽高占比，点上方「均分」将各分栏等比均分，或点「1行」～「5行」恢复规整网格。
+                    {{ t('card.grid.nestedHint') }}
                   </small>
                 </fieldset>
 
                 <fieldset>
-                  <legend>我的常用方案</legend>
+                  <legend>{{ t('card.preset.legend') }}</legend>
                   <div class="two-cols">
-                    <button type="button" class="btn sm" @click="saveUserCardPreset">保存当前方案</button>
+                    <button type="button" class="btn sm" @click="saveUserCardPreset">{{ t('card.preset.save') }}</button>
                     <button type="button" class="btn sm" :disabled="!hasSavedUserPreset" @click="loadUserCardPreset">
-                      载入常用方案
+                      {{ t('card.preset.load') }}
                     </button>
                   </div>
-                  <small class="muted hint-line">保存画幅、配色、字体与当前模块组合，刷新后可一键复用。</small>
+                  <small class="muted hint-line">{{ t('card.preset.hint') }}</small>
                 </fieldset>
               </template>
 
               <!-- TAB 2: Palette, Skin, Typography, Title & Signature -->
               <template v-else-if="inspectorTab === 'style'">
                 <fieldset>
-                  <legend>配色、风格与字体</legend>
+                  <legend>{{ t('card.style.legend') }}</legend>
                   <label>
-                    <span>卡片配色</span>
+                    <span>{{ t('card.style.colorLabel') }}</span>
                     <CustomSelect
                       size="sm"
                       :model-value="design.colorPreset"
-                      :options="CARD_COLOR_OPTIONS"
-                      @update:model-value="(v) => { pushHistorySnapshot('切换卡片配色'); design.colorPreset = v as CardColorPresetId; }"
+                      :options="cardColorOptions"
+                      @update:model-value="(v) => { pushHistorySnapshot('color'); design.colorPreset = v as CardColorPresetId; }"
                     />
                   </label>
                   <div class="swatch-preview-strip" aria-hidden="true">
@@ -2896,28 +2908,28 @@ onBeforeUnmount(() => {
                       class="swatch-dot"
                       :style="{ background: col }"
                     />
-                    <small class="muted">色板实时联动 2D/3D 声道与语谱图底色</small>
+                    <small class="muted">{{ t('card.style.swatchHint') }}</small>
                   </div>
                   <label>
-                    <span>卡片设计风格（可独立覆盖）</span>
+                    <span>{{ t('card.style.skinLabel') }}</span>
                     <CustomSelect
                       size="sm"
                       :model-value="design.skinChoice"
-                      :options="CARD_SKIN_OPTIONS"
-                      @update:model-value="(v) => { pushHistorySnapshot('切换卡片风格'); design.skinChoice = v as CardSkinChoice; }"
+                      :options="cardSkinOptions"
+                      @update:model-value="(v) => { pushHistorySnapshot('skin'); design.skinChoice = v as CardSkinChoice; }"
                     />
                   </label>
                   <label>
-                    <span>正文字体</span>
+                    <span>{{ t('card.style.fontLabel') }}</span>
                     <CustomSelect
                       size="sm"
                       :model-value="design.font"
                       :options="fontOptions"
-                      @update:model-value="(v) => { pushHistorySnapshot('切换正文字体'); design.font = v as CardFontId; }"
+                      @update:model-value="(v) => { pushHistorySnapshot('font'); design.font = v as CardFontId; }"
                     />
                   </label>
                   <CompactSlider
-                    label="模块内文字比例"
+                    :label="t('card.style.textScale')"
                     :model-value="Math.round(design.textScale * 100)"
                     :min="68"
                     :max="148"
@@ -2925,19 +2937,19 @@ onBeforeUnmount(() => {
                     :decimals="0"
                     unit="%"
                     :default-value="100"
-                    @update:model-value="(v) => { pushHistoryDebounced('调整文字比例'); design.textScale = Number((v / 100).toFixed(2)); }"
+                    @update:model-value="(v) => { pushHistoryDebounced('text-scale'); design.textScale = Number((v / 100).toFixed(2)); }"
                   />
                 </fieldset>
 
                 <fieldset>
-                  <legend>顶部标题栏</legend>
+                  <legend>{{ t('card.style.headerLegend') }}</legend>
                   <label class="inline-chk">
                     <input
                       :checked="design.showHeader"
                       type="checkbox"
                       @change="onToggleShowHeader(($event.target as HTMLInputElement).checked)"
                     />
-                    <span>显示顶部标题栏（留空自动显示当前内容文字）</span>
+                    <span>{{ t('card.style.showHeader') }}</span>
                   </label>
                   <template v-if="design.showHeader">
                     <div class="title-input-row">
@@ -2945,19 +2957,19 @@ onBeforeUnmount(() => {
                         v-model="titleOverride"
                         class="inp"
                         maxlength="84"
-                        placeholder="留空自动显示合成/输入文字，或输入自定义标题"
+                        :placeholder="t('card.style.titlePlaceholder')"
                       />
                       <button
                         type="button"
                         class="btn xs"
-                        title="填入当前工作台词条"
+                        :title="t('card.style.fillTitleTip')"
                         @click="fillSuggestedTitle"
                       >
-                        带入词条
+                        {{ t('card.style.fillTitleBtn') }}
                       </button>
                     </div>
                     <CompactSlider
-                      label="标题字号比例"
+                      :label="t('card.style.titleScale')"
                       :model-value="Math.round(design.titleScale * 100)"
                       :min="72"
                       :max="150"
@@ -2965,40 +2977,40 @@ onBeforeUnmount(() => {
                       :decimals="0"
                       unit="%"
                       :default-value="100"
-                      @update:model-value="(v) => { pushHistoryDebounced('调整标题字号'); design.titleScale = Number((v / 100).toFixed(2)); }"
+                      @update:model-value="(v) => { pushHistoryDebounced('title-scale'); design.titleScale = Number((v / 100).toFixed(2)); }"
                     />
                   </template>
                 </fieldset>
 
                 <fieldset>
-                  <legend>{{ signature ? signature.heading : '导出注脚' }}</legend>
+                  <legend>{{ signature ? signature.heading : t('card.signature.fallbackHeading') }}</legend>
                   <label v-if="signature" class="inline-chk">
                     <input v-model="signature.enabled.value" type="checkbox" />
-                    <span>启用作者署名（自动记住平台与昵称）</span>
+                    <span>{{ t('card.signature.enable') }}</span>
                   </label>
                   <template v-if="signature?.enabled.value">
                     <label>
-                      <span>署名平台</span>
+                      <span>{{ t('card.signature.platformLabel') }}</span>
                       <CustomSelect
                         size="sm"
-                        aria-label="署名平台"
+                        :aria-label="t('card.signature.platformLabel')"
                         :model-value="signature.platformPreset.value"
                         :options="signature.platformOptions"
                         @update:model-value="(v) => { if (signature) signature.platformPreset.value = String(v); }"
                       />
                     </label>
                     <label v-if="signature.platformPreset.value === signature.customPlatformValue">
-                      <span>自定义平台名称</span>
+                      <span>{{ t('card.signature.customPlatformLabel') }}</span>
                       <input
                         v-model="signature.customPlatform.value"
                         type="text"
                         class="inp"
                         maxlength="24"
-                        placeholder="输入平台名，如 即刻、贴吧（留空仅显示 @）"
+                        :placeholder="t('card.signature.customPlatformPlaceholder')"
                       />
                     </label>
                     <label>
-                      <span>作者昵称（印制格式：{{ signature.prefix.value }}昵称）</span>
+                      <span>{{ t('card.signature.nicknameLabel', { prefix: signature.prefix.value }) }}</span>
                       <div class="card-nick-group">
                         <span class="nick-prefix mono" :title="signature.prefix.value">{{ signature.prefix.value }}</span>
                         <input
@@ -3006,14 +3018,14 @@ onBeforeUnmount(() => {
                           type="text"
                           class="inp"
                           maxlength="48"
-                          placeholder="填写一次自动保存，留空不显示"
+                          :placeholder="t('card.signature.nicknamePlaceholder')"
                         />
                       </div>
                     </label>
                   </template>
                   <label class="inline-chk">
                     <input v-model="design.showTechFootnote" type="checkbox" />
-                    <span>保留左下角引擎参数注脚</span>
+                    <span>{{ t('card.signature.showTechFootnote') }}</span>
                   </label>
                 </fieldset>
               </template>
@@ -3021,22 +3033,22 @@ onBeforeUnmount(() => {
               <!-- TAB 3: Selected Module Specific Options -->
               <template v-else>
                 <div v-if="!hasAnyModuleOptions" class="module-empty-tip muted">
-                  当前画布上已选的模块均为自动排版展示，无须额外细项配置。添加声道剖面、语音合成、元音图、连续统或截面/声门模块后，可在此精细调节。
+                  {{ t('card.moduleOpts.empty') }}
                 </div>
 
                 <fieldset v-if="hasTractModule" :class="{ 'focused-sec': selectedModuleId === 'tract-profile' }">
-                  <legend>声道剖面细节</legend>
+                  <legend>{{ t('card.moduleOpts.tractLegend') }}</legend>
                   <label>
-                    <span>几何视图</span>
+                    <span>{{ t('card.moduleOpts.tractView') }}</span>
                     <CustomSelect
                       size="sm"
                       :model-value="design.tractView"
                       :options="tractViewOptions"
-                      @update:model-value="(v) => { pushHistorySnapshot('切换声道视图'); design.tractView = v as 'sagittal' | 'model'; }"
+                      @update:model-value="(v) => { pushHistorySnapshot('tract-view'); design.tractView = v as 'sagittal' | 'model'; }"
                     />
                   </label>
                   <CompactSlider
-                    label="声道构图缩放"
+                    :label="t('card.moduleOpts.tractZoom')"
                     :model-value="Math.round(design.tractZoom * 100)"
                     :min="50"
                     :max="320"
@@ -3044,26 +3056,26 @@ onBeforeUnmount(() => {
                     :decimals="0"
                     unit="%"
                     :default-value="100"
-                    @update:model-value="(v) => { pushHistoryDebounced('调整声道缩放'); design.tractZoom = Number((v / 100).toFixed(2)); }"
+                    @update:model-value="(v) => { pushHistoryDebounced('tract-zoom'); design.tractZoom = Number((v / 100).toFixed(2)); }"
                   />
                   <label class="inline-chk">
                     <input v-model="design.showFullHead" type="checkbox" />
-                    <span>显示完整头部外廓（取消则聚焦口腔与声带）</span>
+                    <span>{{ t('card.moduleOpts.showFullHead') }}</span>
                   </label>
                   <label class="inline-chk">
                     <input v-model="design.showOrientationCompass" type="checkbox" />
-                    <span>显示解剖方位标（上/下/后—前）</span>
+                    <span>{{ t('card.moduleOpts.showCompass') }}</span>
                   </label>
                   <div class="two-cols">
                     <button type="button" class="btn xs" @click="fineLayer = fineLayer === 'a' ? 'none' : 'a'">
-                      {{ fineLayer === 'a' ? '结束微移声道' : '在画布微移声道' }}
+                      {{ fineLayer === 'a' ? t('card.moduleOpts.endPan') : t('card.moduleOpts.startPan') }}
                     </button>
-                    <button type="button" class="btn xs" @click="resetTractFraming">复位缩放与偏移</button>
+                    <button type="button" class="btn xs" @click="resetTractFraming">{{ t('card.moduleOpts.resetFraming') }}</button>
                   </div>
                 </fieldset>
 
                 <fieldset v-if="hasSynthModule" :class="{ 'focused-sec': selectedModuleId === 'synth-timeline' }">
-                  <legend>语音合成轨道勾选</legend>
+                  <legend>{{ t('card.moduleOpts.synthLegend') }}</legend>
                   <div class="two-cols">
                     <label class="inline-chk">
                       <input
@@ -3071,7 +3083,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('syllables', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>词条音节行</span>
+                      <span>{{ t('card.moduleOpts.trackSyllables') }}</span>
                     </label>
                     <label class="inline-chk">
                       <input
@@ -3079,7 +3091,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('phones', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>IPA 音素行</span>
+                      <span>{{ t('card.moduleOpts.trackPhones') }}</span>
                     </label>
                     <label class="inline-chk">
                       <input
@@ -3087,7 +3099,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('phonation', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>发声态 VoQS</span>
+                      <span>{{ t('card.moduleOpts.trackPhonation') }}</span>
                     </label>
                     <label class="inline-chk">
                       <input
@@ -3095,7 +3107,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('f0', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>基频曲线 F0</span>
+                      <span>{{ t('card.moduleOpts.trackF0') }}</span>
                     </label>
                     <label class="inline-chk">
                       <input
@@ -3103,7 +3115,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('pressure', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>声门下压 Pa</span>
+                      <span>{{ t('card.moduleOpts.trackPressure') }}</span>
                     </label>
                     <label class="inline-chk">
                       <input
@@ -3111,7 +3123,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('waveform', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>合成语音波形</span>
+                      <span>{{ t('card.moduleOpts.trackWaveform') }}</span>
                     </label>
                   </div>
                 </fieldset>
@@ -3127,11 +3139,11 @@ onBeforeUnmount(() => {
                       selectedModuleId === 'vowel-space',
                   }"
                 >
-                  <legend>子模块内部排列与选项</legend>
+                  <legend>{{ t('card.moduleOpts.subLayoutLegend') }}</legend>
 
                   <div v-if="hasContinuumModule" class="sub-dir-field">
-                    <span>声道连续统内部排列 · {{ continuumCellCount }} 格</span>
-                    <div class="seg sub-dir-seg" role="group" aria-label="声道连续统内部排列">
+                    <span>{{ t('card.moduleOpts.continuumLayout', { count: continuumCellCount }) }}</span>
+                    <div class="seg sub-dir-seg" role="group" :aria-label="t('card.moduleOpts.continuumLayoutAria')">
                       <button
                         v-for="opt in continuumLayoutOptions"
                         :key="opt.id"
@@ -3142,7 +3154,7 @@ onBeforeUnmount(() => {
                       >{{ opt.label }}</button>
                     </div>
                     <label v-if="design.continuumGridLayout" class="continuum-dimension">
-                      <span>{{ design.continuumGridLayout.axis === 'rows' ? '行数' : '列数' }}</span>
+                      <span>{{ design.continuumGridLayout.axis === 'rows' ? t('card.moduleOpts.rowsLabel') : t('card.moduleOpts.colsLabel') }}</span>
                       <input
                         type="number"
                         class="inp mono"
@@ -3157,8 +3169,8 @@ onBeforeUnmount(() => {
                   </div>
 
                   <div v-if="hasCrossLipModule" class="sub-dir-field">
-                    <span>截面与唇形小窗内部排列</span>
-                    <div class="seg sub-dir-seg" role="radiogroup" aria-label="截面与唇形小窗内部排列">
+                    <span>{{ t('card.moduleOpts.crossLipLayout') }}</span>
+                    <div class="seg sub-dir-seg" role="radiogroup" :aria-label="t('card.moduleOpts.crossLipLayout')">
                       <button
                         v-for="opt in subPaneDirOptions"
                         :key="opt.id"
@@ -3175,8 +3187,8 @@ onBeforeUnmount(() => {
                     v-if="hasGlottisModule || (hasReconModule && design.showReconGlottis)"
                     class="sub-dir-field"
                   >
-                    <span>声门与声带小窗内部排列</span>
-                    <div class="seg sub-dir-seg" role="radiogroup" aria-label="声门与声带小窗内部排列">
+                    <span>{{ t('card.moduleOpts.glottisLayout') }}</span>
+                    <div class="seg sub-dir-seg" role="radiogroup" :aria-label="t('card.moduleOpts.glottisLayout')">
                       <button
                         v-for="opt in subPaneDirOptions"
                         :key="opt.id"
@@ -3191,11 +3203,11 @@ onBeforeUnmount(() => {
 
                   <label v-if="hasReconModule" class="inline-chk">
                     <input v-model="design.showReconGlottis" type="checkbox" />
-                    <span>声道动态重建包含声门与声带模型</span>
+                    <span>{{ t('card.moduleOpts.showReconGlottis') }}</span>
                   </label>
                   <label v-if="hasVowelModule" class="inline-chk">
                     <input v-model="design.showVowelReferenceCloud" type="checkbox" />
-                    <span>声学元音图叠加全元音半透明底层参考点</span>
+                    <span>{{ t('card.moduleOpts.showVowelCloud') }}</span>
                   </label>
                 </fieldset>
               </template>
@@ -3203,7 +3215,7 @@ onBeforeUnmount(() => {
 
             <!-- Unified Export Footer -->
             <footer class="export-footer" data-tour="card-export-footer">
-              <div class="seg fmt-seg" role="radiogroup" aria-label="导出格式">
+              <div class="seg fmt-seg" role="radiogroup" :aria-label="t('card.export.formatAria')">
                 <button
                   v-for="fmt in (['PNG', 'MP4', 'GIF'] as const)"
                   :key="fmt"
@@ -3211,14 +3223,14 @@ onBeforeUnmount(() => {
                   :class="{ active: session.exploreCardFormat.value === fmt }"
                   @click="session.exploreCardFormat.value = fmt"
                 >
-                  {{ fmt === 'PNG' ? 'PNG 静态卡' : fmt === 'MP4' ? 'MP4 视频' : 'GIF 动图' }}
+                  {{ fmt === 'PNG' ? t('card.export.fmtPng') : fmt === 'MP4' ? t('card.export.fmtMp4') : t('card.export.fmtGif') }}
                 </button>
               </div>
 
               <div v-if="session.exploreCardFormat.value === 'MP4'" class="fmt-extra-row">
                 <label class="inline-chk">
                   <input v-model="includeAudioInMp4" type="checkbox" />
-                  <span>同步导出发声音频</span>
+                  <span>{{ t('card.export.includeAudio') }}</span>
                 </label>
                 <div class="fps-pills mono">
                   <button type="button" class="btn xs" :class="{ active: mp4Fps === 24 }" @click="mp4Fps = 24">24fps</button>
@@ -3227,7 +3239,7 @@ onBeforeUnmount(() => {
               </div>
 
               <div v-else-if="session.exploreCardFormat.value === 'GIF'" class="fmt-extra-row">
-                <span class="muted fmt-sub-lbl">循环动图帧率（无音轨）</span>
+                <span class="muted fmt-sub-lbl">{{ t('card.export.gifFpsLabel') }}</span>
                 <div class="fps-pills mono">
                   <button type="button" class="btn xs" :class="{ active: gifFps === 12 }" @click="gifFps = 12">12fps</button>
                   <button type="button" class="btn xs" :class="{ active: gifFps === 15 }" @click="gifFps = 15">15fps</button>
@@ -3241,11 +3253,11 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn export-copy-action"
                   :disabled="previewBusy || selectedModuleIds.length === 0"
-                  title="将当前高清 PNG 发音卡复制到系统剪贴板，可直接粘贴至文档或编辑器"
+                  :title="t('card.export.copyPngTitle')"
                   @click="copyPngToClipboard"
                 >
                   <IconSvg name="copy" :size="13" />
-                  <span>复制图片</span>
+                  <span>{{ t('card.export.copyPng') }}</span>
                 </button>
 
                 <button
@@ -3259,10 +3271,10 @@ onBeforeUnmount(() => {
                   <span>
                     {{
                       session.exploreCardFormat.value === 'PNG' && previewTime_s > 0.001
-                        ? `导出 PNG (${cardDims[0]}×${cardDims[1]} · ${previewTime_s.toFixed(2)}s)`
+                        ? t('card.export.submitPngFrame', { w: cardDims[0], h: cardDims[1], sec: previewTime_s.toFixed(2) })
                         : encodedPreviewBlob && encodedPreviewFormat === session.exploreCardFormat.value
-                          ? `保存已生成 ${session.exploreCardFormat.value} (${encodedPreviewSizeKb} KB)`
-                          : `导出 ${session.exploreCardFormat.value} (${cardDims[0]}×${cardDims[1]})`
+                          ? t('card.export.submitSaved', { fmt: session.exploreCardFormat.value, kb: encodedPreviewSizeKb })
+                          : t('card.export.submitFormat', { fmt: session.exploreCardFormat.value, w: cardDims[0], h: cardDims[1] })
                     }}
                   </span>
                 </button>
@@ -3274,7 +3286,7 @@ onBeforeUnmount(() => {
                   @click="cancelActiveExport"
                 >
                   <IconSvg name="stop" :size="13" />
-                  <span>取消导出 ({{ Math.round(exportProgress01 * 100) }}%)</span>
+                  <span>{{ t('card.export.cancel', { pct: Math.round(exportProgress01 * 100) }) }}</span>
                 </button>
               </div>
 
@@ -3306,12 +3318,12 @@ onBeforeUnmount(() => {
             <span class="demo-notice-badge">
               <IconSvg name="info" :size="15" />
             </span>
-            <strong id="cardDemoNoticeTitle">当前画面仅为演示预览</strong>
+            <strong id="cardDemoNoticeTitle">{{ t('card.demo.dialogTitle') }}</strong>
           </div>
           <button
             type="button"
             class="btn xs icon-only"
-            aria-label="关闭提醒并继续浏览"
+            :aria-label="t('card.demo.dialogCloseLabel')"
             @click="dismissDemoNotice"
           >
             <IconSvg name="close" :size="13" />
@@ -3320,10 +3332,10 @@ onBeforeUnmount(() => {
 
         <div class="p-body demo-notice-body">
           <p class="demo-notice-lead">
-            尚未检测到你在各工作区完成的真实实验数据。此时画布中各子模块展示的内容与试听音频均来自内置默认构型或示例样本，<strong>各模块参数并不对应同一段真实实验音频</strong>。
+            {{ t('card.demo.dialogLead') }}
           </p>
           <p class="muted demo-notice-sub">
-            建议先在下方任一实验工作区完成语音合成、音标实录查阅、声道重建或发声调制，再回到发音卡工坊排版并导出正式发音卡；你也可以关闭本提示，先自由浏览与试用各个子模块。
+            {{ t('card.demo.dialogSub') }}
           </p>
 
           <div class="demo-shortcut-grid">
@@ -3342,7 +3354,7 @@ onBeforeUnmount(() => {
 
         <footer class="demo-notice-foot">
           <button type="button" class="btn primary" @click="dismissDemoNotice">
-            知道了，继续浏览演示
+            {{ t('card.demo.dismissBtn') }}
           </button>
         </footer>
       </div>

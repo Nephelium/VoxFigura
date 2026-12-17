@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261216v111';
+  const ASSET_VER = '20261217v112';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -20,6 +20,31 @@
     const t = clamp((x - e0) / Math.max(1e-5, e1 - e0), 0, 1);
     return t * t * (3 - 2 * t);
   };
+
+  /* ---------------- Trilingual i18n & Asset Base Helpers ---------------- */
+  const getI18n = () => window.VoxFiguraI18n || null;
+  function t(key, params, fallback) {
+    const api = getI18n();
+    return api ? api.t(key, params, fallback) : (fallback !== undefined ? fallback : key);
+  }
+  function resolveAsset(url) {
+    if (!url) return url;
+    const api = getI18n();
+    if (api && typeof api.resolveAsset === 'function') return api.resolveAsset(url);
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#)/i.test(url)) return url;
+    const base = document.documentElement.getAttribute('data-asset-base') || '';
+    return base ? (base + url.replace(/^\.\//, '')) : url;
+  }
+  function i18nReady() {
+    const api = getI18n();
+    return api && api.ready ? api.ready.catch(() => {}) : Promise.resolve();
+  }
+  function canvasSansFont() {
+    const loc = getI18n()?.getLocale?.() || document.documentElement.lang || 'zh-CN';
+    if (loc === 'ja') return '"Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo","Noto Sans JP",sans-serif';
+    if (loc === 'en') return '"Inter","Segoe UI",system-ui,sans-serif';
+    return '"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif';
+  }
 
   /* ---------------- Lightweight GitHub Pages Visit Beacon ---------------- */
   if (typeof window !== 'undefined' && window.location?.hostname === 'nephelium.github.io') {
@@ -46,8 +71,10 @@
   /* ---------------- Cached JSON Loader ---------------- */
   const jsonCache = {};
   function withVer(url) {
-    if (!url || /^(?:https?:|data:|blob:)/i.test(url) || url.includes('?v=')) return url;
-    return `${url}${url.includes('?') ? '&' : '?'}v=${ASSET_VER}`;
+    if (!url) return url;
+    const resolved = resolveAsset(url);
+    if (/^(?:https?:|data:|blob:)/i.test(resolved) || resolved.includes('?v=')) return resolved;
+    return `${resolved}${resolved.includes('?') ? '&' : '?'}v=${ASSET_VER}`;
   }
   function loadJSON(url) {
     if (!jsonCache[url]) {
@@ -331,6 +358,7 @@
   let expAtlas = null;
   let currentStoryAct = 1;
   let act1Cardinal = 'all';
+  let act1Interacted = false;
   let dualActiveKey = 'suan';
   let dualFrac = 0.48;
   let dualOverlayOn = true;
@@ -364,7 +392,7 @@
     cancelAnimationFrame(pipaRaf);
     pipaAudio.pause();
     const btn = document.querySelector('#pipa-play-btn');
-    if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.textContent = '▶ 播放演唱'; }
+    if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.textContent = t('hero.act3.play', null, '▶ 播放演唱'); }
   }
   registerAudio('act3-pipa', stopPipaPlayback);
   pipaAudio.addEventListener('ended', stopPipaPlayback);
@@ -400,7 +428,17 @@
       const jaEl = document.querySelector('#dual-ja');
       const lipEl = document.querySelector('#dual-lip');
       if (jaEl && stA) jaEl.textContent = `${stA.ja.toFixed(1)}°`;
-      if (lipEl) lipEl.textContent = dualFrac < 0.24 ? '齿龈成阻 [s]' : dualFrac < 0.44 ? '圆唇前突 [w]' : dualFrac < 0.68 ? (dualActiveKey === 'suan' ? '前低展开 [a]' : '后缩圆唇 [ɒ]') : '舌尖抵龈 [n]';
+      if (lipEl) {
+        lipEl.textContent = dualFrac < 0.24
+          ? t('hero.act2.phaseS', null, '齿龈成阻 [s]')
+          : dualFrac < 0.44
+            ? t('hero.act2.phaseW', null, '圆唇前突 [w]')
+            : dualFrac < 0.68
+              ? (dualActiveKey === 'suan'
+                ? t('hero.act2.phaseA', null, '前低展开 [a]')
+                : t('hero.act2.phaseOh', null, '后缩圆唇 [ɒ]'))
+              : t('hero.act2.phaseN', null, '舌尖抵龈 [n]');
+      }
     } else if (act === 3 && pipaStage) {
       let pose = null;
       const tm = pipaStage.tract;
@@ -552,7 +590,7 @@
       const { text, dots } = pipaKeyText(k);
       const bk = isBlack(k);
       const sz = dots ? Math.round(baseSize * 0.86) : baseSize;
-      ctx.font = `700 ${sz}px ${pipaKeyMode === 'hz' ? 'VoxMono,monospace' : 'PingFang SC,sans-serif'}`;
+      ctx.font = `700 ${sz}px ${pipaKeyMode === 'hz' ? 'VoxMono,monospace' : canvasSansFont()}`;
       ctx.fillStyle = bk ? 'rgba(244, 234, 216, 0.94)' : '#1c1210';
       const x = bk ? blackW - 4 : keyW - 5;
       const y = gy(k) + rowH / 2 + (dots > 0 ? rowH * 0.08 : dots < 0 ? -rowH * 0.08 : 0);
@@ -676,12 +714,14 @@
     const phEl = document.querySelector('#pipa-phrase');
     if (pipaTrack === 'xiao' || pipaTrack === 'pipa') {
       const instNote = visibleFocus.find(n => n[0] <= pipaTime && pipaTime < n[1]);
-      if (chEl) chEl.textContent = pipaTrack === 'xiao' ? '箫' : '琶';
+      if (chEl) chEl.textContent = pipaTrack === 'xiao' ? t('hero.act3.xiaoBadge', null, '箫') : t('hero.act3.pipaBadge', null, '琶');
       if (ipaEl) ipaEl.textContent = instNote ? pipaKeyText(instNote[2]).text : '♪';
       if (phEl) {
         const ph = pipaStage.phrases.find(p => pipaTime >= p[0] - 0.3 && pipaTime <= p[1] + 0.4);
-        const tag = pipaTrack === 'xiao' ? '洞箫伴奏与间奏轨' : '琵琶弹挑与轮指轨';
-        phEl.textContent = ph ? `${tag} · ${ph[2]}` : `${tag} · 器乐间奏`;
+        const tag = pipaTrack === 'xiao'
+          ? t('hero.act3.xiaoTrackTag', null, '洞箫伴奏与间奏轨')
+          : t('hero.act3.pipaTrackTag', null, '琵琶弹挑与轮指轨');
+        phEl.textContent = ph ? `${tag} · ${ph[2]}` : `${tag} · ${t('hero.act3.instInterlude', null, '器乐间奏')}`;
       }
     } else {
       if (activeNote) {
@@ -694,11 +734,11 @@
         if (ipaEl) ipaEl.textContent = activeNote[5] || '';
       } else if (!visibleVocal.length) {
         if (chEl) chEl.textContent = '♪';
-        if (ipaEl) ipaEl.textContent = '间奏';
+        if (ipaEl) ipaEl.textContent = t('hero.act3.interludeShort', null, '间奏');
       }
       if (phEl) {
         const ph = pipaStage.phrases.find(p => pipaTime >= p[0] - 0.3 && pipaTime <= p[1] + 0.4);
-        phEl.textContent = ph ? ph[2] : '洞箫 · 琵琶器乐间奏';
+        phEl.textContent = ph ? ph[2] : t('hero.act3.interludeFull', null, '洞箫 · 琵琶器乐间奏');
       }
     }
 
@@ -798,7 +838,7 @@
     stopAllAudio('act3-pipa');
     pipaPlaying = true;
     const btn = document.querySelector('#pipa-play-btn');
-    if (btn) { btn.setAttribute('aria-pressed', 'true'); btn.textContent = '❚❚ 暂停演唱'; }
+    if (btn) { btn.setAttribute('aria-pressed', 'true'); btn.textContent = t('hero.act3.pause', null, '❚❚ 暂停演唱'); }
     const targetSrc = withVer(pipaStage.audio || 'media/examples/pipa-xing-full.mp3');
     const needLoad = !pipaAudio.src || !pipaAudio.src.includes(pipaStage.audio || 'pipa-xing-full.mp3');
     const seekAndPlay = () => {
@@ -947,21 +987,35 @@
   });
 
   // Act I Cardinal Legend Interactions
+  function refreshAct1Status() {
+    const hint = document.querySelector('#act1-hint');
+    const freq = document.querySelector('#act1-freq');
+    if (act1Cardinal === 'all') {
+      if (freq) freq.textContent = act1Interacted
+        ? t('hero.act1.freqAll', null, '三元音叠合')
+        : t('hero.act1.freqIdle', null, '点击听真人原声');
+      if (hint) hint.textContent = act1Interacted
+        ? t('hero.act1.hintAll', null, '钴蓝 [i] 前高、墨黑 [a] 低开、朱砂 [u] 后高圆唇，构成人类元音空间三角顶点。')
+        : t('hero.act1.hintIdle', null, '点击上方 [i] / [a] / [u] 试听真人发音，向下滑动查看动态声道与演唱演示。');
+    } else if (pipaStage?.poses?.[act1Cardinal]) {
+      const p = pipaStage.poses[act1Cardinal];
+      const vName = t('hero.act1.vowelName.' + act1Cardinal, null, p.name);
+      if (freq) freq.textContent = `F1 ${Math.round(p.f1)} · F2 ${Math.round(p.f2)} Hz`;
+      if (hint) hint.textContent = t('hero.act1.hintPlaying', { ipa: p.ipa, name: vName }, `正在试听真人原录 ${p.ipa}（${vName}元音），舌位已由 VocalTractLab / Vox2Tract 实算对齐。`);
+    }
+  }
+
   document.querySelectorAll('[data-cardinal]').forEach(btn => {
     btn.addEventListener('click', () => {
       act1Cardinal = btn.dataset.cardinal;
+      act1Interacted = true;
       document.querySelectorAll('[data-cardinal]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
       renderHeroHeadForAct(1);
-      const hint = document.querySelector('#act1-hint');
-      const freq = document.querySelector('#act1-freq');
+      refreshAct1Status();
       if (act1Cardinal === 'all') {
         stopAllAudio(null);
-        if (freq) freq.textContent = '三元音叠合';
-        if (hint) hint.textContent = '钴蓝 [i] 前高、墨黑 [a] 低开、朱砂 [u] 后高圆唇，构成人类元音空间三角顶点。';
       } else if (pipaStage?.poses?.[act1Cardinal]) {
         const p = pipaStage.poses[act1Cardinal];
-        if (freq) freq.textContent = `F1 ${Math.round(p.f1)} · F2 ${Math.round(p.f2)} Hz`;
-        if (hint) hint.textContent = `正在试听真人原录 ${p.ipa}（${p.name}元音），舌位已由 VocalTractLab / Vox2Tract 实算对齐。`;
         stopAllAudio('act1');
         act1Audio.src = withVer(p.audio);
         act1Audio.currentTime = 0;
@@ -971,13 +1025,23 @@
   });
 
   // Act II Dual-Overlay Interactions
+  function refreshDualStaticText() {
+    const lbl = document.querySelector('#dual-active-lbl');
+    if (lbl) lbl.textContent = dualActiveKey === 'suan'
+      ? t('example.act2.activeSuan', null, '算 [swan⁵¹]')
+      : t('example.act2.activeSwan', null, 'swan [swɒn]');
+    const ovBtn = document.querySelector('#dual-toggle-ov');
+    if (ovBtn) ovBtn.textContent = dualOverlayOn
+      ? t('hero.act2.overlayOn', null, '双轨叠影：开')
+      : t('hero.act2.overlayOff', null, '双轨叠影：关');
+  }
+
   function playDual(key) {
     if (!expAtlas?.[key]) return;
     dualActiveKey = key;
     document.querySelector('#dual-play-suan')?.setAttribute('aria-pressed', String(key === 'suan'));
     document.querySelector('#dual-play-swan')?.setAttribute('aria-pressed', String(key === 'swan'));
-    const lbl = document.querySelector('#dual-active-lbl');
-    if (lbl) lbl.textContent = key === 'suan' ? '算 [swan⁵¹]' : 'swan [swɒn]';
+    refreshDualStaticText();
     stopAllAudio('act2');
     stopDualAudio();
     const rec = expAtlas[key];
@@ -1001,7 +1065,9 @@
   document.querySelector('#dual-toggle-ov')?.addEventListener('click', (e) => {
     dualOverlayOn = !dualOverlayOn;
     e.currentTarget.setAttribute('aria-pressed', String(dualOverlayOn));
-    e.currentTarget.textContent = dualOverlayOn ? '双轨叠影：开' : '双轨叠影：关';
+    e.currentTarget.textContent = dualOverlayOn
+      ? t('hero.act2.overlayOn', null, '双轨叠影：开')
+      : t('hero.act2.overlayOff', null, '双轨叠影：关');
     if (currentStoryAct === 2 || window.innerWidth <= 1080) renderHeroHeadForAct(2);
   });
   document.querySelector('#dual-scrubber')?.addEventListener('input', (e) => {
@@ -1111,15 +1177,29 @@
     }
   })();
 
+  window.addEventListener('voxfigura:lang-change', () => {
+    refreshAct1Status();
+    refreshDualStaticText();
+    renderHeroHeadForAct(2);
+    const pBtn = document.querySelector('#pipa-play-btn');
+    if (pBtn) pBtn.textContent = pipaPlaying
+      ? t('hero.act3.pause', null, '❚❚ 暂停演唱')
+      : t('hero.act3.play', null, '▶ 播放演唱');
+    drawPipaStage();
+  });
+
   Promise.all([
+    i18nReady(),
     headReady,
     loadJSON('media/examples/pipa-stage.json'),
     loadJSON('media/examples/experiment-atlas.json'),
-  ]).then(([, pipa, exp]) => {
+  ]).then(([, , pipa, exp]) => {
     pipaStage = pipa;
     expAtlas = exp;
     pipaTime = pipa.defaultTime || 62.75;
     updateStoryScroll();
+    refreshAct1Status();
+    refreshDualStaticText();
     renderHeroHeadForAct(1);
     renderHeroHeadForAct(2);
     renderHeroHeadForAct(3);
@@ -1153,12 +1233,13 @@
     audio.preload = 'none';
     let zhClips = new Map();
     let curClip = null;
+    let activeArticleKey = 'coart';
     let zhRaf = 0;
 
     const stopZh = () => {
       cancelAnimationFrame(zhRaf);
       audio.pause();
-      if (playBtn) playBtn.textContent = '▶ 播放合成整句';
+      if (playBtn) playBtn.textContent = t('ch04.playPhrase', null, '▶ 播放合成整句');
       if (progFill) progFill.style.width = '0%';
       bodyEl.querySelectorAll('.ipa-pill-inline').forEach(b => b.classList.remove('is-playing'));
       if (curClip) paintZhAtFrac(curClip, 0.42);
@@ -1166,31 +1247,11 @@
     registerAudio('zhihu', stopZh);
     audio.addEventListener('ended', stopZh);
 
-    const ARTICLES = {
-      coart: {
-        title: '普通话连续语流中的严式协同发音与韵律停顿',
-        html: `<p>普通话多音节连读会让唇形与舌位提前协同：例如五字诗句「春江花月夜」 <button type="button" class="ipa-pill-inline" data-zh-clip="chunjiang">[tʂʰwən˥ tɕjɑŋ˥ xwa˥ ɥɛ˥˩ jɛ˥˩]</button> 中，卷舌送气与合口介音在喉腔与前腔之间平滑衔接。</p>
-        <p>即使输入无空格连续标调串「开心就好」 <button type="button" class="ipa-pill-inline" data-zh-clip="kaixin">[kʰaɪ˥ɕin˥tɕjəʊ˥˩xaʊ˨˩˦]</button>，引擎也会在五度调符后自动切分音节；插入 IPA 次要语调界 <code>|</code> 组成「春江 | 花月夜」 <button type="button" class="ipa-pill-inline" data-zh-clip="prosody_break">[tʂʰwən⁵⁵ tɕjaŋ⁵⁵ | xwa⁵⁵ y̯ɛ⁵¹ jɛ⁵¹]</button>，则会自然插入约 180 ms 停顿并重置短语语调。</p>`,
-        defaultClip: 'chunjiang',
-      },
-      voqs: {
-        title: '一句读懂 VoQS 发声态：假声、耳语、气声、嘎裂与喉位',
-        html: `<p>借助 VoxFigura 的 VoQS 作用域语法，同一句英语可以在常态声、假声与耳语之间连续过渡：试听 <button type="button" class="ipa-pill-inline" data-zh-clip="voqs_triad">[ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɻ W}]</button>，感受声门周期振动关闭后的宽带气擦切换。</p>
-        <p>在同一说话人音色下，还可横向对比声门开闭连续统 <button type="button" class="ipa-pill-inline" data-zh-clip="voqs_continuum">[ˈmoʊdəl ˈvɔɪs, {V̤ ˈbɹʷɛθi ˈvɔɪs V̤}, {C ˈkɹʷiːki ˈvɔɪs C}]</button>，或单独抬升与下沉喉高 LH 改变共鸣管长 <button type="button" class="ipa-pill-inline" data-zh-clip="voqs_larynx">[{L̝ ˈɹʷeɪzd ˈlæɹʷɪŋks L̝}, {L̞ ˈloʊə˞d ˈlæɹʷɪŋks L̞}]</button>。</p>`,
-        defaultClip: 'voqs_triad',
-      },
-      dialect: {
-        title: '从粤语无闻除阻入声到法语小舌擦音与英语《北风与太阳》',
-        html: `<p>跨方言与多语种短句同样直接由 32 维严式 IPA 特征驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无闻除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
-        <p>切换至法语日常句 <button type="button" class="ipa-pill-inline" data-zh-clip="fr_baguette">[ʒə vudʁɛ yn baɡɛt]</button>（浊小舌擦音 <code>[ʁ]</code> 与前圆唇 <code>[y]</code>），以及国际语音学会经典标准句《北风与太阳》开篇 <button type="button" class="ipa-pill-inline" data-zh-clip="en_northwind">[ðə ˈnɔ˞θ ˈwɪnd ənd ðə ˈsʌn]</button>，右侧声道全程同步演示舌位往复。</p>`,
-        defaultClip: 'yue_yatgo',
-      },
-      oldzh: {
-        title: '「隰有苌楚」的上古汉语拟音怎么读？',
-        html: `<p>在历史音韵学讨论中，面对《诗经·桧风·隰有苌楚》的郑张尚芳上古汉语拟音 <button type="button" class="ipa-pill-inline" data-zh-clip="xiyou_changchu">[ljɯb ɢʷɯʔ daŋ sŋ̊ʰraʔ]</button>，复辅音声母与喉塞韵尾往往只看符号难以凭空拼读。</p>
-        <p>该示例直接由工作台内置精调工程经 Core 2.2 M33 神经合成：依次呈现边音复辅音 <span class="ipa">[lj-]</span> 配双唇韵尾 <span class="ipa">[-b]</span>、浊小舌圆唇塞音 <span class="ipa">[ɢʷ]</span>、闭后不圆唇 <span class="ipa">[ɯ]</span> 配喉塞尾 <span class="ipa">[-ʔ]</span>，以及清化送气鼻音复辅音 <span class="ipa">[sŋ̊ʰr-]</span> 的完整声道协同动程。</p>`,
-        defaultClip: 'xiyou_changchu',
-      },
+    const ARTICLE_DEFAULTS = {
+      coart: 'chunjiang',
+      voqs: 'voqs_triad',
+      dialect: 'yue_yatgo',
+      oldzh: 'xiyou_changchu',
     };
 
     function paintZhAtFrac(clip, frac) {
@@ -1206,17 +1267,24 @@
       }
     }
 
+    function updateZhClipMeta(clip) {
+      if (!clip) return;
+      const clipTitle = t('explore.sample.clip.' + clip.id + '.title', null, clip.title);
+      const clipNote = t('explore.sample.clip.' + clip.id + '.note', null, clip.note)
+        .replace(/^(?:语音学解析|解析)?(?:语音学)?批注[：:]\s*/, '');
+      if (symEl) symEl.textContent = clip.ipa;
+      if (metaEl) metaEl.textContent = `${clipTitle} · ${clip.duration.toFixed(2)} s`;
+      if (noteEl) {
+        noteEl.innerHTML = `<strong>${t('ch04.notePrefix', null, '语音学解析批注：')}</strong>${clipNote}`;
+      }
+    }
+
     function selectZhClip(id, shouldPlay) {
       const clip = zhClips.get(id);
       if (!clip) return;
       stopZh();
       curClip = clip;
-      if (symEl) symEl.textContent = clip.ipa;
-      if (metaEl) metaEl.textContent = `${clip.title} · ${clip.duration.toFixed(2)} s`;
-      if (noteEl) {
-        const cleanNote = clip.note.replace(/^(?:语音学解析|解析)?(?:语音学)?批注[：:]\s*/, '');
-        noteEl.innerHTML = `<strong>语音学解析批注：</strong>${cleanNote}`;
-      }
+      updateZhClipMeta(clip);
       paintZhAtFrac(clip, 0.42);
       if (shouldPlay) playZhClip(clip);
     }
@@ -1227,7 +1295,7 @@
       cancelAnimationFrame(zhRaf);
       audio.src = withVer(clip.audio);
       audio.currentTime = 0;
-      if (playBtn) playBtn.textContent = '❚❚ 暂停整句';
+      if (playBtn) playBtn.textContent = t('ch04.pausePhrase', null, '❚❚ 暂停整句');
       bodyEl.querySelectorAll('.ipa-pill-inline').forEach(b => b.classList.toggle('is-playing', b.dataset.zhClip === clip.id));
       const tick = () => {
         if (audio.paused || curClip !== clip) return;
@@ -1240,15 +1308,23 @@
       audio.play().then(() => { zhRaf = requestAnimationFrame(tick); }).catch(stopZh);
     }
 
-    function loadArticle(key) {
-      const art = ARTICLES[key] || ARTICLES.coart;
-      document.querySelectorAll('[data-zh-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.zhTab === key)));
-      if (titleEl) titleEl.textContent = art.title;
-      bodyEl.innerHTML = art.html;
+    function renderArticleMarkup(key) {
+      activeArticleKey = ARTICLE_DEFAULTS[key] ? key : 'coart';
+      document.querySelectorAll('[data-zh-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.zhTab === activeArticleKey)));
+      if (titleEl) titleEl.textContent = t(`explore.sample.article.${activeArticleKey}.title`, null, titleEl.textContent);
+      const html = t(`explore.sample.article.${activeArticleKey}.html`, null, '');
+      if (html) bodyEl.innerHTML = html;
       bodyEl.querySelectorAll('[data-zh-clip]').forEach(btn => {
         btn.addEventListener('click', () => selectZhClip(btn.dataset.zhClip, true));
+        if (curClip && !audio.paused && btn.dataset.zhClip === curClip.id) {
+          btn.classList.add('is-playing');
+        }
       });
-      selectZhClip(art.defaultClip, false);
+    }
+
+    function loadArticle(key) {
+      renderArticleMarkup(key);
+      selectZhClip(ARTICLE_DEFAULTS[activeArticleKey], false);
     }
 
     document.querySelectorAll('[data-zh-tab]').forEach(b => b.addEventListener('click', () => loadArticle(b.dataset.zhTab)));
@@ -1258,7 +1334,18 @@
       else playZhClip(curClip);
     });
 
-    Promise.all([headReady, loadJSON('media/examples/zhihu-live.json')]).then(([, d]) => {
+    window.addEventListener('voxfigura:lang-change', () => {
+      if (!zhClips.size) return;
+      renderArticleMarkup(activeArticleKey);
+      if (curClip) updateZhClipMeta(curClip);
+      if (playBtn) {
+        playBtn.textContent = !audio.paused
+          ? t('ch04.pausePhrase', null, '❚❚ 暂停整句')
+          : t('ch04.playPhrase', null, '▶ 播放合成整句');
+      }
+    });
+
+    Promise.all([i18nReady(), headReady, loadJSON('media/examples/zhihu-live.json')]).then(([, , d]) => {
       zhClips = new Map((d.clips || []).map(c => [c.id, c]));
       loadArticle('coart');
     }).catch(() => {});
@@ -1292,7 +1379,7 @@
     const vsPairBtn = document.querySelector('#vs-pair-toggle');
     let vsData = null, vsById = new Map(), activeV = null, vsOverlay = true, dots = [], vsRaf = 0;
     const vsAudio = new Audio(); vsAudio.preload = 'none';
-    const stopVs = () => { cancelAnimationFrame(vsRaf); vsAudio.pause(); if (vsPlay) vsPlay.textContent = '▶ 试听真人元音'; };
+    const stopVs = () => { cancelAnimationFrame(vsRaf); vsAudio.pause(); if (vsPlay) vsPlay.textContent = t('ch05.vowels.play', null, '▶ 试听真人元音'); };
     registerAudio('vowels', stopVs);
     vsAudio.addEventListener('ended', () => { stopVs(); renderVsTract(null); });
 
@@ -1323,10 +1410,10 @@
         ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, h - padB); ctx.stroke();
         ctx.textAlign = 'center'; ctx.fillText(String(f2), x, padT - 10);
       }
-      ctx.font = '600 11px PingFang SC,sans-serif';
+      ctx.font = `600 11px ${canvasSansFont()}`;
       ctx.fillStyle = 'rgba(244, 234, 216, 0.72)';
-      ctx.textAlign = 'left'; ctx.fillText('← 前元音（高 F2 · 对数坐标）', padL, h - 10);
-      ctx.textAlign = 'right'; ctx.fillText('后元音（低 F2） →', w - padR, h - 10);
+      ctx.textAlign = 'left'; ctx.fillText(t('ch05.vowels.axisFront', null, '← 前元音（高 F2 · 对数坐标）'), padL, h - 10);
+      ctx.textAlign = 'right'; ctx.fillText(t('ch05.vowels.axisBack', null, '后元音（低 F2） →'), w - padR, h - 10);
 
       const hull = ['v_i', 'v_e', 'v_ɛ', 'v_æ', 'v_a', 'v_ac', 'v_ɑ', 'v_ɒ', 'v_ɔ', 'v_o', 'v_u', 'v_ɯ', 'v_ɨ'].map(id => vsById.get(id)).filter(Boolean);
       if (hull.length >= 3) {
@@ -1376,23 +1463,34 @@
       paintFiguraHead(vsSvg, st, { viewBox: STAGE_HEAD_VB, headFill: '#f4ead8', tongues });
     }
 
+    function updateVsText(v) {
+      if (!v) return;
+      const vName = t('specimen.vowel.' + v.id + '.name', null, v.name);
+      const vNote = t('specimen.vowel.' + v.id + '.note', null, v.note);
+      document.querySelector('#vs-f1').textContent = `${v.f1.toFixed(1)} Hz`;
+      document.querySelector('#vs-f2').textContent = `${v.f2.toFixed(1)} Hz`;
+      document.querySelector('#vs-f3').textContent = `${v.f3.toFixed(1)} Hz`;
+      document.querySelector('#vs-class').textContent = `${v.ipa} · ${vName}`;
+      document.querySelector('#vs-summary').textContent = t('ch05.vowels.summaryFmt', { ipa: v.ipa, name: vName, note: vNote }, `${v.ipa} ${vName}元音：${vNote}`);
+      const partner = v.pair ? vsById.get(v.pair) : null;
+      if (vsPairBtn) {
+        vsPairBtn.hidden = !partner;
+        if (partner) {
+          vsPairBtn.textContent = vsOverlay
+            ? t('ch05.vowels.pairOn', { ipa: partner.ipa }, `已叠合 ${partner.ipa}`)
+            : t('ch05.vowels.pairOff', { ipa: partner.ipa }, `叠合 ${partner.ipa}`);
+        }
+      }
+      document.querySelector('#vs-cue').textContent = partner
+        ? t('ch05.vowels.cuePair', { ipa: partner.ipa, df2: Math.round(partner.f2 - v.f2), df3: Math.round(partner.f3 - v.f3) }, `对比 ${partner.ipa}：ΔF2 ${Math.round(partner.f2 - v.f2)} Hz · ΔF3 ${Math.round(partner.f3 - v.f3)} Hz`)
+        : t('ch05.vowels.cueSteady', null, 'Praat Burg 稳态核实测');
+    }
+
     function selectVs(id, play) {
       const v = vsById.get(id); if (!v) return;
       stopVs(); activeV = v;
       vsPills?.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.vsId === v.id)));
-      document.querySelector('#vs-f1').textContent = `${v.f1.toFixed(1)} Hz`;
-      document.querySelector('#vs-f2').textContent = `${v.f2.toFixed(1)} Hz`;
-      document.querySelector('#vs-f3').textContent = `${v.f3.toFixed(1)} Hz`;
-      document.querySelector('#vs-class').textContent = `${v.ipa} · ${v.name}`;
-      document.querySelector('#vs-summary').textContent = `${v.ipa} ${v.name}元音：${v.note}`;
-      const partner = v.pair ? vsById.get(v.pair) : null;
-      if (vsPairBtn) {
-        vsPairBtn.hidden = !partner;
-        if (partner) vsPairBtn.textContent = vsOverlay ? `已叠合 ${partner.ipa}` : `叠合 ${partner.ipa}`;
-      }
-      document.querySelector('#vs-cue').textContent = partner
-        ? `对比 ${partner.ipa}：ΔF2 ${Math.round(partner.f2 - v.f2)} Hz · ΔF3 ${Math.round(partner.f3 - v.f3)} Hz`
-        : 'Praat Burg 稳态核实测';
+      updateVsText(v);
       drawVsPlot(); renderVsTract(null);
       if (play) playVs();
     }
@@ -1401,7 +1499,7 @@
       if (!activeV) return;
       stopAllAudio('vowels'); stopVs();
       vsAudio.src = withVer(activeV.audio); vsAudio.currentTime = 0;
-      vsPlay.textContent = '❚❚ 暂停';
+      vsPlay.textContent = t('ch05.vowels.pause', null, '❚❚ 暂停');
       const tick = () => {
         if (vsAudio.paused || !activeV) return;
         renderVsTract(clamp(vsAudio.currentTime / (vsAudio.duration || activeV.duration || 1), 0, 1));
@@ -1413,7 +1511,7 @@
     let vsPromise = null;
     function ensureVowels() {
       if (!vsPromise && vsCanvas) {
-        vsPromise = Promise.all([headReady, loadJSON('media/examples/vowel-space.json')]).then(([, d]) => {
+        vsPromise = Promise.all([i18nReady(), headReady, loadJSON('media/examples/vowel-space.json')]).then(([, , d]) => {
           vsData = d; vsById = new Map(d.vowels.map(v => [v.id, v]));
           vsPills.innerHTML = d.vowels.map(v => `<button type="button" class="vp-pill" data-vs-id="${v.id}" aria-pressed="false">${v.ipa}</button>`).join('');
           vsPills.querySelectorAll('button').forEach(b => b.addEventListener('click', () => selectVs(b.dataset.vsId, true)));
@@ -1446,21 +1544,21 @@
 
     const STEP_FRACS = [0, 0.22, 0.56, 0.78, 1];
     const STEP_COLORS = ['#e5482b', '#cf5666', '#9b64b8', '#6882e4', '#60a5fa'];
-    const STEP_LABELS = [
-      '0% · 普通话「算」[swan⁵¹]',
-      '22% · 过渡格 1 · 舌体轻度后缩',
-      '56% · 过渡格 2 · 中点感知边界',
-      '78% · 过渡格 3 · 趋近圆唇后低',
-      '100% · 英语 swan [swɒn]',
-    ];
+    const stepFullLabel = (si) => t(`example.ch05.cont.step.${si}.full`, null, contBtns[si]?.dataset?.label || '');
 
     let contManifest = null, contAudio = null, contIdx = null, contActiveStep = 2, contRaf = 0;
 
     function phaseLabelFor(timeFrac, morphW) {
-      if (timeFrac < 0.22) return '起音 [s]';
-      if (timeFrac < 0.40) return '合口 [w]';
-      if (timeFrac < 0.70) return morphW < 0.35 ? '元音核 [a]' : morphW > 0.65 ? '元音核 [ɒ]' : '元音过渡 [a→ɒ]';
-      return '鼻尾 [n]';
+      if (timeFrac < 0.22) return t('ch05.cont.phaseS', null, '起音 [s]');
+      if (timeFrac < 0.40) return t('ch05.cont.phaseW', null, '合口 [w]');
+      if (timeFrac < 0.70) {
+        return morphW < 0.35
+          ? t('ch05.cont.phaseA', null, '元音核 [a]')
+          : morphW > 0.65
+            ? t('ch05.cont.phaseOh', null, '元音核 [ɒ]')
+            : t('ch05.cont.phaseTrans', null, '元音过渡 [a→ɒ]');
+      }
+      return t('ch05.cont.phaseN', null, '鼻尾 [n]');
     }
 
     function renderContTract(stepIdx, timeFrac = 0.48) {
@@ -1484,7 +1582,7 @@
         });
       }
       if (contBigPct) contBigPct.textContent = `${Math.round(w * 100)}%`;
-      if (contBigSub) contBigSub.textContent = STEP_LABELS[si];
+      if (contBigSub) contBigSub.textContent = stepFullLabel(si);
       if (contPhasePill) contPhasePill.textContent = phaseLabelFor(timeFrac, w);
     }
 
@@ -1496,7 +1594,7 @@
         b.classList.remove('is-playing');
         b.setAttribute('aria-pressed', String(i === contActiveStep));
       });
-      if (contSeqBtn) { contSeqBtn.setAttribute('aria-pressed', 'false'); contSeqBtn.textContent = '▶ 顺序连播五格'; }
+      if (contSeqBtn) { contSeqBtn.setAttribute('aria-pressed', 'false'); contSeqBtn.textContent = t('ch05.cont.playSeq', null, '▶ 顺序连播五格'); }
       if (contProgFill) contProgFill.style.width = '0%';
       renderContTract(contActiveStep, 0.48);
     };
@@ -1517,16 +1615,16 @@
 
       if (isSeq) {
         contSeqBtn.setAttribute('aria-pressed', 'true');
-        contSeqBtn.textContent = '❚❚ 停止连播';
-        contState.textContent = '正在顺序连播五格连续统，左侧声道全程随播放实时构音…';
+        contSeqBtn.textContent = t('ch05.cont.stopSeq', null, '❚❚ 停止连播');
+        contState.textContent = t('ch05.cont.playingSeq', null, '正在顺序连播五格连续统，左侧声道全程随播放实时构音…');
       } else {
         contSeqBtn.setAttribute('aria-pressed', 'false');
-        contSeqBtn.textContent = '▶ 顺序连播五格';
+        contSeqBtn.textContent = t('ch05.cont.playSeq', null, '▶ 顺序连播五格');
         contBtns.forEach((b, i) => {
           b.setAttribute('aria-pressed', String(i === idx));
           b.classList.toggle('is-playing', i === idx);
         });
-        contState.textContent = `正在试听 ${contBtns[idx].dataset.label} · 实时构音动画同步中`;
+        contState.textContent = t('ch05.cont.playingStep', { label: stepFullLabel(idx) }, `正在试听 ${stepFullLabel(idx)} · 实时构音动画同步中`);
         renderContTract(idx, 0.02);
       }
 
@@ -1569,7 +1667,7 @@
     let contPromise = null;
     function ensureContinuum() {
       if (!contPromise && contBtns.length) {
-        contPromise = Promise.all([headReady, loadJSON('media/tour/swan-steps/index.json')]).then(([, m]) => {
+        contPromise = Promise.all([i18nReady(), headReady, loadJSON('media/tour/swan-steps/index.json')]).then(([, , m]) => {
           contManifest = m;
           contBtns.forEach((b, i) => {
             b.disabled = false;
@@ -1582,7 +1680,7 @@
           }
           renderContTract(2, 0.48);
           contBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i === 2)));
-          contState.textContent = '两端点取自真人「算」与 swan 声道重构；点击任意格或连播五格，观察左侧声道全程构音动画。';
+          contState.textContent = t('example.ch05.cont.ready', null, '两端点取自真人「算」与 swan 声道重构；点击任意格或连播五格，观察左侧声道全程构音动画。');
         });
       }
       return contPromise;
@@ -1604,11 +1702,13 @@
     const specPlay = document.querySelector('#insp-play');
     const specSearch = document.querySelector('#spec-search');
     const specCountHint = document.querySelector('#spec-count-hint');
-    let specBaseUrl = 'app/ipa-references/';
+    let specBaseUrl = resolveAsset('app/ipa-references/');
     let specItems = [], curSpec = null, curAnim = null, specCat = 'plosives', specRaf = 0, specReqToken = 0;
     const animCache = new Map();
     const specAudio = new Audio(); specAudio.preload = 'none';
-    const stopSpec = () => { cancelAnimationFrame(specRaf); specAudio.pause(); if (specPlay) specPlay.textContent = '▶ 试听真人原音'; };
+    const stopSpec = () => { cancelAnimationFrame(specRaf); specAudio.pause(); if (specPlay) specPlay.textContent = t('ch05.spec.play', null, '▶ 试听真人原音'); };
+    const specName = (it) => t('specimen.ipa.' + it.id + '.name', null, it.name);
+    const specNote = (it) => t('specimen.ipa.' + it.id + '.note', null, it.note);
     registerAudio('specimens', stopSpec);
     specAudio.addEventListener('ended', () => { stopSpec(); paintCurSpec(null); });
 
@@ -1636,18 +1736,23 @@
       paintFiguraHead(specSvg, st, { viewBox: STAGE_HEAD_VB, headFill: '#f4ead8', tongues });
     }
 
+    function updateSpecInspectorText(it) {
+      if (!it) return;
+      document.querySelector('#insp-symbol').textContent = it.ipa;
+      document.querySelector('#insp-title').textContent = specName(it);
+      document.querySelector('#insp-seq').textContent = it.seq;
+      const srcLabel = it.hasAnim
+        ? t('ch05.spec.srcAnim', { dur: it.dur.toFixed(2) }, `真人实录 · Vox2Tract-Lite 50 Hz 动态反演 · ${it.dur.toFixed(2)} s`)
+        : t('ch05.spec.srcNonPulm', { dur: it.dur.toFixed(2) }, `非肺部气流 · 真人实录（同部位示意构音位） · ${it.dur.toFixed(2)} s`);
+      document.querySelector('#insp-source').textContent = srcLabel;
+      document.querySelector('#insp-note').textContent = specNote(it);
+    }
+
     async function selectSpec(it, play) {
       curSpec = it; stopSpec();
       const tok = ++specReqToken;
-      specGrid?.querySelectorAll('.spec-card').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.specId === it.id)));
-      document.querySelector('#insp-symbol').textContent = it.ipa;
-      document.querySelector('#insp-title').textContent = it.name;
-      document.querySelector('#insp-seq').textContent = it.seq;
-      const srcLabel = it.hasAnim
-        ? `真人实录 · Vox2Tract-Lite 50 Hz 动态反演 · ${it.dur.toFixed(2)} s`
-        : `非肺部气流 · 真人实录（同部位示意构音位） · ${it.dur.toFixed(2)} s`;
-      document.querySelector('#insp-source').textContent = srcLabel;
-      document.querySelector('#insp-note').textContent = it.note;
+      specGrid?.querySelectorAll('.spec-card').forEach(tc => tc.setAttribute('aria-pressed', String(tc.dataset.specId === it.id)));
+      updateSpecInspectorText(it);
 
       const animId = it.hasAnim ? it.id : it.poseRef;
       const animPromise = loadSpecAnim(animId).then(anim => {
@@ -1660,7 +1765,7 @@
         stopAllAudio('specimens');
         specAudio.src = `${specBaseUrl}audio/${it.id}.mp3`;
         specAudio.currentTime = 0;
-        if (specPlay) specPlay.textContent = '❚❚ 暂停';
+        if (specPlay) specPlay.textContent = t('ch05.spec.pause', null, '❚❚ 暂停');
         const tick = () => {
           if (specAudio.paused || !curSpec || tok !== specReqToken) return;
           if (curSpec.hasAnim) {
@@ -1674,39 +1779,50 @@
       }
     }
 
-    function renderSpecGrid(cat, query = '') {
+    function renderSpecGrid(cat, query = '', keepCurrent = false) {
       specCat = cat;
       const q = query.trim().toLowerCase();
       document.querySelectorAll('[data-spec-cat]').forEach(b => b.setAttribute('aria-selected', String(!q && b.dataset.specCat === cat)));
       const list = q
-        ? specItems.filter(x => x.ipa.toLowerCase().includes(q) || x.name.toLowerCase().includes(q) || x.seq.toLowerCase().includes(q))
+        ? specItems.filter(x =>
+          x.ipa.toLowerCase().includes(q) ||
+          specName(x).toLowerCase().includes(q) ||
+          x.name.toLowerCase().includes(q) ||
+          x.seq.toLowerCase().includes(q))
         : specItems.filter(x => x.cat === cat);
       if (specCountHint) {
         specCountHint.textContent = q
-          ? `全库匹配 ${list.length} / ${specItems.length} 项 · 点击即播真人原音`
-          : `当前分类 ${list.length} 项（全库共 ${specItems.length} 项） · 221 条同步 50 Hz 动态声道重构`;
+          ? t('ch05.spec.countSearch', { matched: list.length, total: specItems.length }, `全库匹配 ${list.length} / ${specItems.length} 项 · 点击即播真人原音`)
+          : t('ch05.spec.countCat', { count: list.length, total: specItems.length }, `当前分类 ${list.length} 项（全库共 ${specItems.length} 项） · 221 条同步 50 Hz 动态声道重构`);
       }
       if (!list.length) {
-        specGrid.innerHTML = `<div style="grid-column:1/-1;padding:24px;color:rgba(244,234,216,0.58);font-size:13px">未找到匹配「${query.replace(/[<>&]/g, '')}」的国际音标，可尝试输入音标符号或构音名称。</div>`;
+        const safeQ = query.replace(/[<>&]/g, '');
+        specGrid.innerHTML = `<div style="grid-column:1/-1;padding:24px;color:rgba(244,234,216,0.58);font-size:13px">${t('ch05.spec.emptySearch', { query: safeQ }, `未找到匹配「${safeQ}」的国际音标，可尝试输入音标符号或构音名称。`)}</div>`;
         return;
       }
+      const tagAnim = t('ch05.spec.tagAnim', null, '50 Hz 声道');
+      const tagAudio = t('ch05.spec.tagAudio', null, '真人实录');
       specGrid.innerHTML = list.map(it => `
-        <button type="button" class="spec-card" data-spec-id="${it.id}" aria-pressed="false">
+        <button type="button" class="spec-card" data-spec-id="${it.id}" aria-pressed="${keepCurrent && curSpec && curSpec.id === it.id ? 'true' : 'false'}">
           <span class="spec-card-sym">${it.ipa}</span>
-          <span class="spec-card-name">${it.name}</span>
-          <span class="spec-card-tag">${it.hasAnim ? '50 Hz 声道' : '真人实录'} · ${it.seq}</span>
+          <span class="spec-card-name">${specName(it)}</span>
+          <span class="spec-card-tag">${it.hasAnim ? tagAnim : tagAudio} · ${it.seq}</span>
         </button>`).join('');
       specGrid.querySelectorAll('.spec-card').forEach((tile, i) => {
         tile.addEventListener('click', () => selectSpec(list[i], true));
       });
-      selectSpec(list[0], false);
+      if (keepCurrent && curSpec && list.some(x => x.id === curSpec.id)) {
+        updateSpecInspectorText(curSpec);
+      } else {
+        selectSpec(list[0], false);
+      }
     }
 
     let specPromise = null;
     function ensureSpecimens() {
       if (!specPromise && specGrid) {
-        specPromise = Promise.all([headReady, loadJSON('media/examples/ipa-atlas.json')]).then(([, d]) => {
-          specBaseUrl = d.baseUrl || 'app/ipa-references/';
+        specPromise = Promise.all([i18nReady(), headReady, loadJSON('media/examples/ipa-atlas.json')]).then(([, , d]) => {
+          specBaseUrl = resolveAsset(d.baseUrl || 'app/ipa-references/');
           specItems = d.items || [];
           renderSpecGrid(specCat, specSearch?.value || '');
         });
@@ -1719,6 +1835,36 @@
     }));
     specSearch?.addEventListener('input', () => ensureSpecimens().then(() => renderSpecGrid(specCat, specSearch.value)));
     specPlay?.addEventListener('click', () => { if (!specAudio.paused) stopSpec(); else if (curSpec) selectSpec(curSpec, true); });
+
+    window.addEventListener('voxfigura:lang-change', () => {
+      if (activeV) {
+        updateVsText(activeV);
+        if (vsPlay) vsPlay.textContent = !vsAudio.paused ? t('ch05.vowels.pause', null, '❚❚ 暂停') : t('ch05.vowels.play', null, '▶ 试听真人元音');
+        drawVsPlot();
+      }
+      if (contManifest) {
+        if (contBigSub) contBigSub.textContent = stepFullLabel(contActiveStep);
+        if (contPhasePill) contPhasePill.textContent = phaseLabelFor(0.48, STEP_FRACS[contActiveStep]);
+        if (contSeqBtn) {
+          contSeqBtn.textContent = (contAudio && contIdx === -1 && !contAudio.paused)
+            ? t('ch05.cont.stopSeq', null, '❚❚ 停止连播')
+            : t('ch05.cont.playSeq', null, '▶ 顺序连播五格');
+        }
+        if (contState) {
+          if (contAudio && !contAudio.paused) {
+            contState.textContent = contIdx === -1
+              ? t('ch05.cont.playingSeq', null, '正在顺序连播五格连续统，左侧声道全程随播放实时构音…')
+              : t('ch05.cont.playingStep', { label: stepFullLabel(contIdx) }, `正在试听 ${stepFullLabel(contIdx)} · 实时构音动画同步中`);
+          } else {
+            contState.textContent = t('example.ch05.cont.ready', null, '两端点取自真人「算」与 swan 声道重构；点击任意格或连播五格，观察左侧声道全程构音动画。');
+          }
+        }
+      }
+      if (specItems.length) {
+        renderSpecGrid(specCat, specSearch?.value || '', true);
+        if (specPlay) specPlay.textContent = !specAudio.paused ? t('ch05.spec.pause', null, '❚❚ 暂停') : t('ch05.spec.play', null, '▶ 试听真人原音');
+      }
+    });
 
     const labSec = document.querySelector('#lab');
     if (labSec && 'IntersectionObserver' in window) {
@@ -1798,7 +1944,7 @@
 
     function syncGlottisSliders() {
       if (glCa) { glCa.value = String(clamp(Math.round(glState.ca * 1000), 0, 250)); glCaV.textContent = `${glState.ca.toFixed(3)} cm²`; }
-      if (glF0) { glF0.value = String(clamp(Math.round(glState.f0 || 40), 40, 480)); glF0V.textContent = glState.f0 > 0 ? `${Math.round(glState.f0)} Hz` : '无周期'; }
+      if (glF0) { glF0.value = String(clamp(Math.round(glState.f0 || 40), 40, 480)); glF0V.textContent = glState.f0 > 0 ? `${Math.round(glState.f0)} Hz` : t('ch06.aperiodic', null, '无周期'); }
       if (glPr) { glPr.value = String(clamp(Math.round(glState.pr_pa), 0, 1600)); glPrV.textContent = `${Math.round(glState.pr_pa)} Pa`; }
     }
 
@@ -1807,7 +1953,10 @@
       const p = GLOTTIS_PRESETS[key];
       Object.assign(glState, p);
       glState.phase = 0;
-      if (glTag) glTag.textContent = `${p.tag} · ${isVoicePlaying ? '实频同步' : '待机'}`;
+      if (glTag) {
+        const statusTxt = isVoicePlaying ? t('ch06.statusSync', null, '实频同步') : t('ch06.statusIdle', null, '待机');
+        glTag.textContent = `${p.tag} · ${statusTxt}`;
+      }
       syncGlottisSliders();
       drawRealisticGlottisCanvas(glCanvas, glState, 0, isVoicePlaying);
     }
@@ -1905,12 +2054,23 @@
       const frameSweep = Math.min(Math.PI * 2, (Math.PI * 2 * f0Actual) / 60);
 
       /* ---------- TOP HALF: Superior Anatomical Laryngoscopy ---------- */
+      const uiFont = canvasSansFont();
+      const memLabel = t('ch06.canvas.membranous', null, '膜部 60%');
+      const cartLabel = t('ch06.canvas.cartilaginous', null, '软骨部 40%');
+      ctx.font = `600 9.5px ${uiFont}`;
+      const maxBrkBoxW = Math.max(
+        ctx.measureText(memLabel).width,
+        ctx.measureText(cartLabel).width
+      ) + 10;
+      const rightReserve = Math.ceil(maxBrkBoxW + 18);
+
       const supH = Math.round(h * 0.55);
       const topSafe = 25;
       const availSupH = Math.max(58, supH - 14 - topSafe);
-      const cxSup = w * 0.43;
+      const availSupW = Math.max(80, w - rightReserve - 16);
+      const cxSup = Math.max(availSupW * 0.48 + 8, Math.min(w * 0.43, w - rightReserve - availSupW * 0.42));
       const cySup = topSafe + availSupH * 0.50;
-      const S = Math.max(8, Math.min(Math.max(20, w - 92) / 2.32, availSupH / 1.90));
+      const S = Math.max(8, Math.min(availSupW / 2.24, availSupH / 1.90));
       const X = nx => cxSup + nx * S;
       const Y = ny => cySup + ny * S;
 
@@ -2285,46 +2445,48 @@
       }
 
       const spineNx = Math.max(0.52, nxVP + wBand + 0.06);
-      const bx = Math.min(w - 76, X(spineNx));
+      const maxTickX = w - maxBrkBoxW - 6;
+      const bx = Math.min(maxTickX - 8, X(spineNx));
       const yA = Y(nyAnt), yV = Y(nyVP), yP = Y(nyPost);
       const xTickTop = X(nxAnt + wBand * 0.42);
       const xTickMid = X(nxVP + wBand * 1.02);
       const xTickBot = X(nxPost + wBand * 0.88);
-      const tickX = Math.min(w - 68, Math.max(bx + 6, X(0.98)));
+      const tickX = Math.min(maxTickX, Math.max(bx + 6, X(0.98)));
 
       const drawBracket = (xStart, y0, xEnd, y1, label) => {
         const ym = 0.5 * (y0 + y1);
         ctx.save();
+        ctx.font = `600 9.5px ${uiFont}`;
+        const tw = ctx.measureText(label).width + 9, th = 15.5;
+        const boxX = Math.min(tickX, w - tw - 4);
         for (const [col, lw] of [[panelBg, 3.6], ['#27332f', 1.3]]) {
           ctx.strokeStyle = col; ctx.lineWidth = lw;
           ctx.beginPath();
           ctx.moveTo(xStart, y0); ctx.lineTo(bx, y0); ctx.lineTo(bx, y1); ctx.lineTo(xEnd, y1);
-          ctx.moveTo(bx, ym); ctx.lineTo(tickX, ym);
+          ctx.moveTo(bx, ym); ctx.lineTo(boxX, ym);
           ctx.stroke();
         }
-        ctx.font = '600 9.5px PingFang SC, Segoe UI, sans-serif';
-        const tw = ctx.measureText(label).width + 9, th = 15.5;
         ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#27332f'; ctx.lineWidth = 1.1;
-        ctx.beginPath(); ctx.roundRect(tickX, ym - th * 0.5, tw, th, 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath(); ctx.roundRect(boxX, ym - th * 0.5, tw, th, 2); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#1f2926'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-        ctx.fillText(label, tickX + 4.5, ym + 0.5);
+        ctx.fillText(label, boxX + 4.5, ym + 0.5);
         ctx.restore();
       };
-      drawBracket(xTickTop, yA, xTickMid, yV - 1.5, '膜部 60%');
-      drawBracket(xTickMid, yV + 1.5, xTickBot, yP, '软骨部 40%');
+      drawBracket(xTickTop, yA, xTickMid, yV - 1.5, memLabel);
+      drawBracket(xTickMid, yV + 1.5, xTickBot, yP, cartLabel);
 
       ctx.save();
       ctx.font = '600 9px VoxMono, Consolas, monospace';
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
       ctx.fillStyle = '#6d28d9';
-      ctx.fillText(`CA ${st.ca.toFixed(3)}`, tickX, Math.min(supH - 16, yP + 13));
+      ctx.fillText(`CA ${st.ca.toFixed(3)}`, Math.min(tickX, w - 58), Math.min(supH - 16, yP + 13));
       ctx.fillStyle = '#8a4b12';
       ctx.fillText(`F0 ${f0Actual > 0 ? Math.round(f0Actual) + 'Hz' : '0Hz'} · L×${lenFactor.toFixed(2)}`, 8, topSafe + 6);
       ctx.fillStyle = '#8c453a';
       ctx.fillText(`FL ${Math.round(st.fl)} · SHIM ${Math.round(st.shim)}`, 8, topSafe + 18);
 
-      const gpLbl = '声门 Glottis';
-      ctx.font = '600 9px PingFang SC, Segoe UI, sans-serif';
+      const gpLbl = t('ch06.canvas.glottis', null, '声门 Glottis');
+      ctx.font = `600 9px ${uiFont}`;
       const gpW = ctx.measureText(gpLbl).width + 10, gpH = 15, gpX = 8, gpY = supH - 22;
       ctx.beginPath(); ctx.setLineDash([2.5, 2.5]);
       ctx.moveTo(gpX + gpW, gpY); ctx.lineTo(X(0), Y(nyVP + 0.06));
@@ -2340,26 +2502,28 @@
 
       // Top-right play-gated status badge
       ctx.save();
-      ctx.font = '600 9.5px VoxMono, PingFang SC, sans-serif';
+      ctx.font = `600 9.5px VoxMono, ${uiFont}`;
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
       const badgeText = !playing
-        ? '待机静息 · 播放后随实录语音驱动'
+        ? t('ch06.canvas.badgeIdle', null, '待机静息 · 播放后随实录语音驱动')
         : activeVib
-          ? `实频 ${Math.round(f0Actual)} Hz · 实录语音驱动`
-          : (st.pr_pa > 90 ? '清音气擦 · 无周期振动' : '静音停顿 · 声带静息');
-      const bw = ctx.measureText(badgeText).width + 12;
+          ? t('ch06.canvas.badgeLive', { f0: Math.round(f0Actual) }, `实频 ${Math.round(f0Actual)} Hz · 实录语音驱动`)
+          : (st.pr_pa > 90
+            ? t('ch06.canvas.badgeFric', null, '清音气擦 · 无周期振动')
+            : t('ch06.canvas.badgeSilent', null, '静音停顿 · 声带静息'));
+      const bw = Math.min(w - 14, ctx.measureText(badgeText).width + 12);
       ctx.fillStyle = activeVib ? 'rgba(29, 78, 216, 0.11)' : 'rgba(100, 116, 139, 0.11)';
       ctx.strokeStyle = activeVib ? 'rgba(29, 78, 216, 0.44)' : 'rgba(100, 116, 139, 0.34)';
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.roundRect(w - bw - 7, 4, bw, 17, 4); ctx.fill(); ctx.stroke();
       ctx.fillStyle = activeVib ? '#1d4ed8' : '#475569';
-      ctx.fillText(badgeText, w - 13, 12.5);
+      ctx.fillText(badgeText, w - 13, 12.5, bw - 10);
       ctx.restore();
 
       ctx.fillStyle = captionCol;
-      ctx.font = '10px PingFang SC, sans-serif';
+      ctx.font = `10px ${uiFont}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('俯视喉镜解剖 · 前联合↑ · 膜部 60% + 软骨部 40% (CA)↓', w * 0.5, supH - 4);
+      ctx.fillText(t('ch06.canvas.supCaption', null, '俯视喉镜解剖 · 前联合↑ · 膜部 60% + 软骨部 40% (CA)↓'), w * 0.5, supH - 4, w - 16);
 
       const divY = supH + 4;
       ctx.strokeStyle = dividerCol; ctx.lineWidth = 1;
@@ -2677,11 +2841,11 @@
       }
 
       ctx.save();
-      ctx.font = '600 9.5px PingFang SC, Segoe UI, sans-serif';
+      ctx.font = `600 9.5px ${uiFont}`;
       ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-      ctx.fillStyle = captionCol; ctx.fillText('室带 / 喉室', 8, yVentPocket - 2);
-      ctx.fillStyle = '#b91c4b'; ctx.fillText('Cover 黏膜层', 8, yUp + 2);
-      ctx.fillStyle = '#7f303b'; ctx.fillText('Body 声带肌', 8, yUp + dyFold * 0.78);
+      ctx.fillStyle = captionCol; ctx.fillText(t('ch06.canvas.ventricle', null, '室带 / 喉室'), 8, yVentPocket - 2);
+      ctx.fillStyle = '#b91c4b'; ctx.fillText(t('ch06.canvas.cover', null, 'Cover 黏膜层'), 8, yUp + 2);
+      ctx.fillStyle = '#7f303b'; ctx.fillText(t('ch06.canvas.body', null, 'Body 声带肌'), 8, yUp + dyFold * 0.78);
       ctx.font = '600 9px VoxMono, Consolas, monospace';
       ctx.fillStyle = `rgb(${rgbPrText[0]}, ${rgbPrText[1]}, ${rgbPrText[2]})`;
       ctx.fillText(`PR ${Math.round(st.pr_pa)} Pa`, 8, yTrachBot - 11);
@@ -2699,9 +2863,9 @@
       ctx.restore();
 
       ctx.fillStyle = captionCol;
-      ctx.font = '10px PingFang SC, sans-serif';
+      ctx.font = `10px ${uiFont}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('冠状面喉室 · Cover–Body 黏膜波与声门下气压', cx, h - 7);
+      ctx.fillText(t('ch06.canvas.corCaption', null, '冠状面喉室 · Cover–Body 黏膜波与声门下气压'), cx, h - 7, w - 16);
     }
 
     // Only redraw resting frame on resize; ZERO background idle vibration rAF!
@@ -2715,11 +2879,16 @@
     let samples = [], curSample = null, vRaf = 0, lastVTs = 0;
     const vAudio = new Audio(); vAudio.preload = 'none';
 
+    const voiceSymbol = (s) => t(`example.voice.${s.id}.symbol`, null, s.symbol);
+    const voiceChip = (s) => t(`example.voice.${s.id}.chip`, null, s.label.replace(/\s*\[[^\]]+\]/, '').replace(/^[^·]+·\s*/, ''));
+    const voiceLabel = (s) => t(`example.voice.${s.id}.label`, null, s.label);
+    const voiceDesc = (s) => t(`example.voice.${s.id}.desc`, null, s.desc);
+
     const stopVoice = () => {
       isVoicePlaying = false;
       cancelAnimationFrame(vRaf);
       vAudio.pause();
-      if (playBtn) playBtn.textContent = '▶ 播放实录';
+      if (playBtn) playBtn.textContent = t('ch06.play', null, '▶ 播放实录');
       if (playhead) playhead.hidden = true;
       if (curSample) applyGlottisPreset(curSample.id);
     };
@@ -2741,8 +2910,8 @@
       isVoicePlaying = true;
       lastVTs = 0;
       const preset = GLOTTIS_PRESETS[resolveGlottisKey(curSample.id)];
-      if (glTag && preset) glTag.textContent = `${preset.tag} · 实频同步`;
-      playBtn.textContent = '❚❚ 暂停';
+      if (glTag && preset) glTag.textContent = `${preset.tag} · ${t('ch06.statusSync', null, '实频同步')}`;
+      playBtn.textContent = t('ch06.pause', null, '❚❚ 暂停');
       playhead.hidden = false;
 
       const tick = ts => {
@@ -2777,12 +2946,36 @@
       curSample = s;
       document.querySelectorAll('.voice-chip').forEach(c => c.setAttribute('aria-pressed', String(c.dataset.voiceId === s.id)));
       imgEl.src = withVer(s.spectrum);
-      labelEl.textContent = s.label;
-      descEl.textContent = s.desc;
+      labelEl.textContent = voiceLabel(s);
+      descEl.textContent = voiceDesc(s);
       timeEl.textContent = `0.00 / ${s.duration.toFixed(2)} s`;
       applyGlottisPreset(s.id);
       if (play) playVoiceAt(0);
     }
+
+    function refreshVoiceChipsAndStage() {
+      document.querySelectorAll('.voice-chip').forEach((btn) => {
+        const s = samples.find(x => x.id === btn.dataset.voiceId);
+        if (!s) return;
+        btn.innerHTML = `<span class="ipa">${voiceSymbol(s)}</span> ${voiceChip(s)}`;
+      });
+      if (curSample) {
+        labelEl.textContent = voiceLabel(curSample);
+        descEl.textContent = voiceDesc(curSample);
+        const preset = GLOTTIS_PRESETS[resolveGlottisKey(curSample.id)];
+        if (glTag && preset) {
+          const statusTxt = isVoicePlaying ? t('ch06.statusSync', null, '实频同步') : t('ch06.statusIdle', null, '待机');
+          glTag.textContent = `${preset.tag} · ${statusTxt}`;
+        }
+      }
+      if (playBtn) {
+        playBtn.textContent = isVoicePlaying ? t('ch06.pause', null, '❚❚ 暂停') : t('ch06.play', null, '▶ 播放实录');
+      }
+      syncGlottisSliders();
+      drawRealisticGlottisCanvas(glCanvas, glState, isVoicePlaying ? glState.phase : 0, isVoicePlaying);
+    }
+
+    window.addEventListener('voxfigura:lang-change', refreshVoiceChipsAndStage);
 
     playBtn?.addEventListener('click', () => { if (isVoicePlaying && !vAudio.paused) stopVoice(); else playVoiceAt(null); });
     paper?.addEventListener('click', e => {
@@ -2791,9 +2984,9 @@
     });
 
     if (voqsRow && mixerRow) {
-      loadJSON('media/examples/voice-lab.json').then(d => {
+      Promise.all([i18nReady(), loadJSON('media/examples/voice-lab.json')]).then(([, d]) => {
         samples = d.samples;
-        const mk = s => `<button type="button" class="voice-chip" data-voice-id="${s.id}" aria-pressed="false"><span class="ipa">${s.symbol}</span> ${s.label.replace(/\s*\[[^\]]+\]/, '').replace(/^[^·]+·\s*/, '')}</button>`;
+        const mk = s => `<button type="button" class="voice-chip" data-voice-id="${s.id}" aria-pressed="false"><span class="ipa">${voiceSymbol(s)}</span> ${voiceChip(s)}</button>`;
         voqsRow.insertAdjacentHTML('beforeend', samples.filter(s => s.group === 'voqs').map(mk).join(''));
         mixerRow.insertAdjacentHTML('beforeend', samples.filter(s => s.group === 'mixer').map(mk).join(''));
         document.querySelectorAll('.voice-chip').forEach(b => b.addEventListener('click', () => {
@@ -2809,30 +3002,32 @@
    * 5. CHAPTER 07: INTERACTIVE M33 9-MODEL SIGNAL-FLOW TOPOLOGY (#engine)
    * ========================================================================== */
   (() => {
-    const MODELS = {
-      prosody: { tag: '01 · 多语与 IPA 韵律模型', name: 'Text2Prosody-Lite v3', params: '6.37 M', size: '12.31 MiB', bench: '3.55 ms CPU', desc: '支持 8 语种与 LANG_IPA 长短音对比，Core 2.2 零泄漏与韩语 AP 精调（val_score 2.7540 · 日语 18.63 ms / r=0.8526 · 中文 22.30 ms / r=0.7865 · 韩语 AP r=0.5643）。' },
-      ipa2tract: { tag: '02 · 声道协同构音规划器', name: 'IPA2Tract-Lite v4', params: '11.11 M', size: '21.35 MiB', bench: 'MAE33 0.06918', desc: '32 维严式 IPA 特征 + 3 阶临界阻尼 qTA 协同过渡，Core 2.2 级联几何精调（val MAE33 0.06918 · 闭塞区间 0.1913 cm² · 中古疑母 [ŋa] 0.0294 cm² · ORT 19.60 ms），保留 >330 Hz 常态浊声声源守卫。' },
-      tract2vox: { tag: '03 · 24 kHz 混合时域声码器', name: 'Tract2Vox-Lite V5', params: '22.75 M', size: '43.57 MiB', bench: '109.97 ms E2E', desc: 'V5-Hybrid-TD-FIR（GlottisNSF24kV5 + Conformer-320 + 复数谐波 Vocos + 因果最小相位 FIR 噪源滤波），Core 2.2 跨域闭塞精调（JVS Mel24 0.5088 / WavLM-L24 0.9086 · 5 曲 PESQ 1.819 · RTF 0.0367），支持 600–3200 Hz 宽域高音与 <80 Hz 极低嘎裂音色保持。' },
-      area: { tag: '04 · 声管截面积代理', name: 'Tract2Area-Proxy v2', params: '1.51 M', size: '2.91 MiB', bench: 'R² 0.99805', desc: '6 区声管最小截面积代理模型，收窄点 MAE 仅 0.00975 cm²，单次前向耗时 1.69 ms。' },
-      spk: { tag: '05 · 跨发声态说话人编码器', name: 'Vox2Spk-Lite v3.1', params: '4.60 M', size: '8.79 MiB', bench: 'EER 3.03%', desc: '从任意干声提取 512 维说话人音色嵌入与中位基频自适应参数（EER 3.03% · 跨发声态分离 +0.5468 · DPDFNet 跨视角 EER 0.00%）。' },
-      vox2tract: { tag: '06 · 33 维真实语音声道重建', name: 'Vox2Tract-Lite XL', params: '12.04 M', size: '23.17 MiB', bench: '27.32 ms CPU', desc: 'M33 Student XL Core 2.2 精调，从实录音频反演 33 维声道/声源轨迹与 65 段声道截面积（全辅音部位 0.9315 · 塞音 0.9820 · 软腭 0.9391 · dev R² 0.7307 · EMA PCC 0.5112 · EGG AUC 0.7711）。' },
-      align: { tag: '07 · 252 音标集严式对齐', name: 'Vox2Align-Lite v2', params: '19.29 M', size: '37.10 MiB', bench: 'TIMIT 7.99 ms', desc: 'v3_robust 252 音标集严式 IPA 多语种强制对齐，Core 2.2 变体路由精调（引导 82.07% / 自动标音 81.91% · TIMIT MAE 7.99 ms · 中文 8.76 ms · -36 dB 误报 0.00365）。' },
-      dpdf: { tag: '08 · 第三方开源降噪前置 (Apache-2.0)', name: 'DPDFNet2（非自研）', params: '2.58 M', size: '10.01 MiB', bench: '1.33 ms/帧', desc: '集成第三方开源项目 ceva-ip/DPDFNet，负责 48 kHz 宽带实录语音降噪，提升后续真实语音声道重建与音色提取鲁棒性。' },
-      swiftf0: { tag: '09 · 第三方开源基频追踪 (MIT)', name: 'SwiftF0 v0.3.0（非自研）', params: '0.03 M', size: '0.13 MiB', bench: '29.9K 参数', desc: '集成第三方开源项目 lars76/swift-f0，极轻量实现桌面端与纯浏览器端实时基频追踪与方言采录拟合。' },
+    const MODEL_META = {
+      prosody:   { params: '6.37 M',  size: '12.31 MiB' },
+      ipa2tract: { params: '11.11 M', size: '21.35 MiB' },
+      tract2vox: { params: '22.75 M', size: '43.57 MiB' },
+      area:      { params: '1.51 M',  size: '2.91 MiB' },
+      spk:       { params: '4.59 M',  size: '8.79 MiB' },
+      vox2tract: { params: '12.04 M', size: '23.17 MiB' },
+      align:     { params: '19.29 M', size: '37.10 MiB' },
+      dpdf:      { params: '2.58 M',  size: '10.01 MiB' },
+      swiftf0:   { params: '0.03 M',  size: '0.13 MiB' },
     };
 
     const nodes = [...document.querySelectorAll('.m33-node')];
     const edges = [...document.querySelectorAll('.m33-edge')];
+    let selectedModelId = 'tract2vox';
 
     function selectModel(id) {
-      const m = MODELS[id]; if (!m) return;
+      const m = MODEL_META[id]; if (!m) return;
+      selectedModelId = id;
       nodes.forEach(n => n.classList.toggle('is-selected', n.dataset.m33Id === id));
-      document.querySelector('#m33-tag').textContent = m.tag;
-      document.querySelector('#m33-name').textContent = m.name;
+      document.querySelector('#m33-tag').textContent = t(`ch07.model.${id}.tag`);
+      document.querySelector('#m33-name').textContent = t(`ch07.model.${id}.name`);
       document.querySelector('#m33-params').textContent = m.params;
       document.querySelector('#m33-size').textContent = m.size;
-      document.querySelector('#m33-bench').textContent = m.bench;
-      document.querySelector('#m33-desc').textContent = m.desc;
+      document.querySelector('#m33-bench').textContent = t(`ch07.model.${id}.bench`);
+      document.querySelector('#m33-desc').textContent = t(`ch07.model.${id}.desc`);
     }
 
     function applyFilter(cat) {
@@ -2847,8 +3042,9 @@
 
     nodes.forEach(n => n.addEventListener('click', () => selectModel(n.dataset.m33Id)));
     document.querySelectorAll('[data-m33-filter]').forEach(b => b.addEventListener('click', () => applyFilter(b.dataset.m33Filter)));
+    window.addEventListener('voxfigura:lang-change', () => selectModel(selectedModelId));
     applyFilter('syn');
-    selectModel('tract2vox');
+    i18nReady().then(() => selectModel(selectedModelId));
   })();
 
   /* ==========================================================================

@@ -1,4 +1,23 @@
+import { currentLocale, ensureNamespace, t } from '@/i18n';
 import type { GuideModuleDoc } from '@/data/guide-types';
+
+function gp(key: string, fallback: string): string {
+  const loc = currentLocale.value;
+  if (loc === 'zh-CN') return fallback;
+  void ensureNamespace('prose', loc);
+  return t(key, undefined, fallback);
+}
+
+function bindF(obj: object, prop: string, key: string): void {
+  const rec = obj as Record<string, unknown>;
+  const fb = rec[prop];
+  if (typeof fb !== 'string') return;
+  Object.defineProperty(obj, prop, {
+    enumerable: true,
+    configurable: true,
+    get: () => gp(key, fb),
+  });
+}
 
 export const EXPLORE_GUIDE_MODULE: GuideModuleDoc = {
   id: 'explore',
@@ -119,3 +138,47 @@ export const EXPLORE_GUIDE_MODULE: GuideModuleDoc = {
     ['Esc', '停止试听播放、关闭悬浮选择栏或右键菜单'],
   ],
 };
+
+function initExploreGuideLocalization(): void {
+  const m = EXPLORE_GUIDE_MODULE;
+  bindF(m, 'navTitle', 'gd.exp.navTitle');
+  bindF(m, 'title', 'gd.exp.navTitle');
+  bindF(m, 'tagline', 'gd.exp.tagline');
+  bindF(m, 'categoryLabel', 'gd.exp.cat');
+  bindF(m, 'summary', 'gd.exp.summary');
+  bindF(m, 'blueprintCaption', 'gd.exp.bpCap');
+  m.hotspots.forEach((h, i) => {
+    bindF(h, 'label', `gd.exp.h${i}.lbl`);
+    bindF(h, 'area', `gd.exp.h${i}.area`);
+    bindF(h, 'what', `gd.exp.h${i}.what`);
+    bindF(h, 'example', `gd.exp.h${i}.ex`);
+  });
+  m.goals.forEach((g, i) => {
+    bindF(g, 'goal', `gd.exp.g${i}.goal`);
+    if (g.badge) bindF(g, 'badge', `gd.exp.g${i}.badge`);
+    if (g.example && i < 2) bindF(g, 'example', `gd.exp.g${i}.ex`);
+    g.steps.forEach((s, j) => bindF(s, 'action', `gd.exp.g${i}.s${j}`));
+    if (g.tryAction) bindF(g.tryAction, 'label', 'gd.exp.try');
+  });
+  m.tips.forEach((tip, i) => {
+    bindF(tip, 'title', `gd.exp.t${i}.t`);
+    bindF(tip, 'detail', `gd.exp.t${i}.d`);
+  });
+  const origSc = [...m.shortcuts];
+  const scKeyMap: Record<number, string> = { 1: 'gd.exp.s1k', 2: 'gd.exp.s2k' };
+  Object.defineProperty(m, 'shortcuts', {
+    enumerable: true,
+    configurable: true,
+    get: () =>
+      origSc.map(([k, desc], i) => [
+        scKeyMap[i] ? gp(scKeyMap[i], k) : k,
+        gp(`gd.exp.s${i}d`, desc),
+      ] as [string, string]),
+  });
+}
+
+initExploreGuideLocalization();
+
+export function getLocalizedExploreGuideModule(): GuideModuleDoc {
+  return EXPLORE_GUIDE_MODULE;
+}

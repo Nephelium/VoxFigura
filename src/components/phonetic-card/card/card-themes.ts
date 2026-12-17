@@ -1,5 +1,6 @@
 import { BUILTIN_SKINS, normalizeSkinId, type BuiltinSkinId } from '@/styles/skin-registry';
 import type { SelectOption } from '@/components/common/CustomSelect.vue';
+import { t } from '@/i18n';
 
 export type CardColorPresetId =
   | 'mono-auto'
@@ -42,20 +43,34 @@ export interface CardResolvedTheme {
   headerRuleStyle: 'bar' | 'editorial-line' | 'block';
 }
 
-export const CARD_COLOR_OPTIONS: SelectOption<CardColorPresetId>[] = [
-  { value: 'site', label: '跟随当前网站彩色色板' },
-  { value: 'mono-auto', label: '极简黑白（随网站明暗）' },
-  { value: 'mono-light', label: '极简白底黑墨（浅色黑白）' },
-  { value: 'mono-dark', label: '极简黑底银墨（深色黑白）' },
-  { value: 'paper', label: '校样宣纸（学术暖白）' },
-  { value: 'blueprint', label: '精密蓝晒（深海仪器）' },
+const CARD_COLOR_KEYS: ReadonlyArray<{ value: CardColorPresetId; labelKey: string }> = [
+  { value: 'site', labelKey: 'card.color.site' },
+  { value: 'mono-auto', labelKey: 'card.color.mono-auto' },
+  { value: 'mono-light', labelKey: 'card.color.mono-light' },
+  { value: 'mono-dark', labelKey: 'card.color.mono-dark' },
+  { value: 'paper', labelKey: 'card.color.paper' },
+  { value: 'blueprint', labelKey: 'card.color.blueprint' },
 ];
 
+export const CARD_COLOR_OPTIONS: SelectOption<CardColorPresetId>[] = CARD_COLOR_KEYS.map((item) => ({
+  value: item.value,
+  get label() {
+    return t(item.labelKey);
+  },
+}));
+
 export const CARD_SKIN_OPTIONS: SelectOption<CardSkinChoice>[] = [
-  { value: 'follow-site', label: '跟随当前网站设计风格' },
+  {
+    value: 'follow-site',
+    get label() {
+      return t('card.skin.follow-site');
+    },
+  },
   ...BUILTIN_SKINS.map((s) => ({
     value: s.id as BuiltinSkinId,
-    label: `独立 · ${s.shortName}`,
+    get label() {
+      return t('card.skin.independent', { name: t(`card.skin.${s.id}`, undefined, s.shortName) });
+    },
   })),
 ];
 

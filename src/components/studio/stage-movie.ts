@@ -5,6 +5,7 @@ import { prepareScene, drawScene, MOVIE_WIDTH, MOVIE_HEIGHT, visualLimit } from 
 import { clearExportStageAnatomyCache, prefetchStageExportPoses } from './stage-tract-renderer';
 import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
 import type { StageExportRange } from './stage-mp4';
+import { t } from '@/i18n';
 
 export function movieFormat() {
   if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return '';
@@ -14,13 +15,13 @@ export function movieFormat() {
 export async function recordStageMovie(project: VcProject, clipId: string, clips: NleClip[], sound: StageAudioPart[],
   signal: AbortSignal, progress: (fraction: number) => void, range?: StageExportRange) {
   const format = movieFormat(), issue = visualLimit(project,clips);
-  if (issue || !format) throw new Error(issue || '当前浏览器不支持 WebM 录制');
+  if (issue || !format) throw new Error(issue || t('studio.movie.errNoWebm'));
   const fullEnd = Math.max(0,...clips.map(c => c.endSmp));
-  if (!fullEnd) throw new Error('时间线没有片段');
+  if (!fullEnd) throw new Error(t('studio.movie.errEmptyTimeline'));
   const rangeStart = Math.max(0, Math.min(fullEnd, Math.round(range?.startSmp ?? 0)));
   const rangeEnd = Math.max(rangeStart, Math.min(fullEnd, Math.round(range?.endSmp ?? fullEnd)));
   const spanSmp = rangeEnd - rangeStart;
-  if (spanSmp <= 0) throw new Error('所选导出区间时长无效');
+  if (spanSmp <= 0) throw new Error(t('studio.movie.errInvalidRange'));
   const context = studioAudioContext();
   await context.resume();
   const canvas = document.createElement('canvas'); canvas.width = MOVIE_WIDTH; canvas.height = MOVIE_HEIGHT;
@@ -76,8 +77,8 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
         if (recorder.state !== 'inactive') recorder.stop();
         reject(error);
       }
-      const abort = () => fail(new Error('导出已取消'));
-      const hidden = () => { if (document.hidden) fail(new Error('页面已离开前台。请在前台重新导出，以保持音画同步。')); };
+      const abort = () => fail(new Error(t('studio.movie.errCancelled')));
+      const hidden = () => { if (document.hidden) fail(new Error(t('studio.movie.errTabHidden'))); };
       cleanupListeners = () => {
         signal.removeEventListener('abort', abort);
         document.removeEventListener('visibilitychange', hidden);
@@ -89,10 +90,10 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
         cleanupListeners?.();
         if (!failed) {
           const blob = new Blob(chunks,{type: recorder.mimeType});
-          if (blob.size) resolve(blob); else reject(new Error('编码器返回空文件'));
+          if (blob.size) resolve(blob); else reject(new Error(t('studio.movie.errEmptyBlob')));
         }
       };
-      recorder.onerror = () => fail(new Error('浏览器编码器发生错误'));
+      recorder.onerror = () => fail(new Error(t('studio.movie.errEncoder')));
       recorder.start(500);
       silence.start();
       const origin = context.currentTime;
@@ -124,7 +125,7 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
           }
           progress(elapsed / durationSec);
           timer = window.setTimeout(() => void tick(), Math.max(1,1000/30-(context.currentTime-now)*1000));
-        } catch(e) { fail(e instanceof Error ? e : new Error('帧渲染失败')); }
+        } catch(e) { fail(e instanceof Error ? e : new Error(t('studio.movie.errFrameRender'))); }
       }
       void tick();
     });

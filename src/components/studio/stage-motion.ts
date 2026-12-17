@@ -10,6 +10,8 @@
  * Re-implemented cleanly for VoxFigura Canvas 2D studio timeline & keyframe engine.
  */
 
+import { t } from '@/i18n';
+
 export type EasingName =
   | 'linear'
   | 'snappy'
@@ -23,14 +25,14 @@ export type EasingName =
 export type EasingFn = (t: number) => number;
 
 export const EASING_OPTIONS: ReadonlyArray<{ value: EasingName; label: string }> = [
-  { value: 'linear', label: '线性 (Linear)' },
-  { value: 'snappy', label: '干脆急停 (Snappy)' },
-  { value: 'out', label: '舒缓落位 (Ease Out)' },
-  { value: 'smooth', label: '平滑进出 (Smooth)' },
-  { value: 'swift', label: '疾速起势 (Swift)' },
-  { value: 'exit', label: '加速退场 (Exit)' },
-  { value: 'anticip', label: '蓄力回拉 (Anticipate)' },
-  { value: 'overshoot', label: '过冲回弹 (Overshoot)' },
+  { value: 'linear', get label() { return t('studio.easing.linear'); } },
+  { value: 'snappy', get label() { return t('studio.easing.snappy'); } },
+  { value: 'out', get label() { return t('studio.easing.out'); } },
+  { value: 'smooth', get label() { return t('studio.easing.smooth'); } },
+  { value: 'swift', get label() { return t('studio.easing.swift'); } },
+  { value: 'exit', get label() { return t('studio.easing.exit'); } },
+  { value: 'anticip', get label() { return t('studio.easing.anticip'); } },
+  { value: 'overshoot', get label() { return t('studio.easing.overshoot'); } },
 ];
 
 export function clamp01(v: number): number {

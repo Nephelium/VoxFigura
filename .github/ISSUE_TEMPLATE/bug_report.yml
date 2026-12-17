@@ -1,0 +1,116 @@
+name: Bug Report
+description: Report a bug, crash, synthesis artifact, or UI regression in VoxFigura.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **VoxFigura**! Please fill in the fields below so we can reproduce and fix it reliably.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform / Deployment
+      description: Which VoxFigura build were you using?
+      options:
+        - Live Web App (phonetictoolbox.com / GitHub Pages)
+        - Windows x64 Single-File Portable EXE
+        - Android Offline Client (APK)
+        - Local Source Build (Dev / Linux / macOS / Self-hosted)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App Version & Browser / OS
+      description: e.g., VoxFigura v1.1.2, Windows 11 x64, Chrome 134 / Edge WebView2
+      placeholder: "v1.1.2 · Windows 11 · Chrome / WebView2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: locale
+    attributes:
+      label: Active Interface Language
+      options:
+        - English (en)
+        - 简体中文 (zh-CN)
+        - 日本語 (ja)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Affected Module
+      options:
+        - Pronunciation Explorer
+        - Speech Synthesis & Acoustic Quad-View
+        - IPA Chart Plus
+        - Vocal Tract Reconstruction (Offline / Live 3D Head)
+        - Voice Quality Mixer (M33 14D)
+        - Vocal Tract Continuum
+        - Pronunciation Dictionaries & Dialect Studio
+        - Vocal Arranger (Jianpu / Piano Roll)
+        - Video Editor (Stage / Export)
+        - Phonetic Card Studio
+        - Appearance / Skins / Settings / AI Assistant
+        - Local Python Engine / Node Proxy / Packaging
+        - Website / Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps to reproduce the issue.
+      placeholder: |
+        1. Open module '...'
+        2. Enter text / IPA '...' or load audio '...'
+        3. Click '...'
+        4. Observe '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What did you expect to happen, and what actually happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: phonetic_context
+    attributes:
+      label: IPA / VoQS / Parameter Context (Optional)
+      description: Exact IPA string, VoQS markup, F0 (Hz), subglottal pressure (Pa), or Jianpu score snippet if applicable.
+      render: text
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / Engine Logs or Screenshots (Optional)
+      description: Paste DevTools console errors or Python/Node logs (please redact any API keys or private paths).
+      render: text
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-Submission Checklist
+      options:
+        - label: I have checked existing issues to avoid duplicates.
+          required: true
+        - label: I have removed any personal API keys or sensitive file paths from logs.
+          required: true

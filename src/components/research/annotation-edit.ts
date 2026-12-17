@@ -1,4 +1,5 @@
 import { SAMPLE_RATE_HZ, msToSamples, type Clip, type F0PinSegment, type PhonationAnchor, type RetimeResult, type SegmentAnchor, type Syllable, type VcProject } from '@vocalcut/core';
+import { t } from '@/i18n';
 
 const BRACKETED_IPA_RE = /^([\[［])(.*)([\]］])$/u;
 const LEADING_PROSODY_RE = /^([ˈˌꜛꜜ]+)/u;
@@ -91,7 +92,7 @@ export function insertAnnotationSegment(
       phonation_anchors: { ...controls.phonation_anchors },
       f0_pins: [...(controls.f0_pins ?? [])],
       mappings: [],
-      warnings: [`未找到音节 ${syllableId}`],
+      warnings: [t('research.annot.errSylNotFound', { id: syllableId })],
     };
   }
   const at = segment.start_smp;
@@ -920,8 +921,8 @@ export function copyAnnotationSelection(
     });
     const { phonationAnchors, f0Pins } = extractRelativeControls(origin, end, controls);
     const summary = relSyls.length === 1
-      ? `1 个音节「${relSyls[0].text}」`
-      : `${relSyls.length} 个音节`;
+      ? t('research.annot.sumOneSyl', { text: relSyls[0].text })
+      : t('research.annot.sumManySyl', { count: relSyls.length });
     return { kind: 'syllables', syllables: relSyls, totalDurationSmp, phonationAnchors, f0Pins, summary };
   }
 
@@ -938,8 +939,8 @@ export function copyAnnotationSelection(
     const { phonationAnchors, f0Pins } = extractRelativeControls(origin, end, controls);
     const ipaText = relSegs.map((s) => s.ipa).join(' ');
     const summary = relSegs.length === 1
-      ? `1 个音素 [${ipaText}]`
-      : `${relSegs.length} 个音素 [${ipaText}]`;
+      ? t('research.annot.sumOnePhone', { ipa: ipaText })
+      : t('research.annot.sumManyPhone', { count: relSegs.length, ipa: ipaText });
     return { kind: 'phones', segments: relSegs, totalDurationSmp, phonationAnchors, f0Pins, summary };
   }
 
@@ -1334,7 +1335,7 @@ export function spliceAnnotationPcm(
 ): Float32Array {
   const length = end - start;
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > original.length
-    || length <= 0 || replacement.length < length) throw new RangeError('无法对齐音素与录音采样边界');
+    || length <= 0 || replacement.length < length) throw new RangeError(t('research.annot.errSampleAlign'));
   const next = destination ?? new Float32Array(original);
   const fade = Math.min(Math.round(rate * 0.004), Math.floor(length / 3));
   for (let i = 0; i < length; i++) {

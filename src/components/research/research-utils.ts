@@ -21,9 +21,10 @@ import {
   type TractPoseExtras,
 } from '@/data/ptb-ipa-presets';
 import type { SelectOption } from '@/components/common/CustomSelect.vue';
+import { t } from '@/i18n';
 
 export const SPEAKER_OPTIONS: ReadonlyArray<SelectOption<string>> = [
-  { value: 'JD2', label: 'JD2 · 成年男声 3D', badge: 'VTL 2.4' },
+  { value: 'JD2', get label() { return t('research.speaker.jd2'); }, badge: 'VTL 2.4' },
 ];
 
 /** Shared in-memory registry for dragging corpus files from ResearchMainView into ResearchTimeline. */
@@ -41,6 +42,8 @@ export interface QuickIpaItem {
   symbol: string;
   display?: string;
   nameZh: string;
+  nameEn?: string;
+  nameJa?: string;
   category: 'vowel' | 'consonant' | 'diacritic' | 'tone' | 'prosody';
   entryId?: string;
 }
@@ -76,52 +79,52 @@ export function toggleIpaFavorite(item: QuickIpaItem): void {
 
 export const QUICK_IPA_ITEMS: readonly QuickIpaItem[] = [
   // Vowels (poses resolved exclusively from real PhoneticToolbox calibrated factory presets)
-  { symbol: 'i', nameZh: '前高不圆唇元音', category: 'vowel' },
-  { symbol: 'y', nameZh: '前高圆唇元音', category: 'vowel' },
-  { symbol: 'e', nameZh: '前半高不圆唇元音', category: 'vowel' },
-  { symbol: 'ɛ', nameZh: '前半低不圆唇元音', category: 'vowel' },
-  { symbol: 'a', nameZh: '前低不圆唇元音', category: 'vowel' },
-  { symbol: 'ɑ', nameZh: '后低不圆唇元音', category: 'vowel' },
-  { symbol: 'ɒ', nameZh: '后低圆唇元音', category: 'vowel' },
-  { symbol: 'ɔ', nameZh: '后半低圆唇元音', category: 'vowel' },
-  { symbol: 'o', nameZh: '后半高圆唇元音', category: 'vowel' },
-  { symbol: 'u', nameZh: '后高圆唇元音', category: 'vowel' },
-  { symbol: 'ɯ', nameZh: '后高不圆唇元音', category: 'vowel' },
-  { symbol: 'ə', nameZh: '央中元音 (Schwa)', category: 'vowel' },
-  { symbol: 'ɤ', nameZh: '后半高不圆唇元音', category: 'vowel' },
-  { symbol: 'ɐ', nameZh: '次低央元音', category: 'vowel' },
-  { symbol: 'aʊ', nameZh: '复合双元音 /aʊ/', category: 'vowel' },
-  { symbol: 'eɪ', nameZh: '复合双元音 /eɪ/', category: 'vowel' },
+  { symbol: 'i', get nameZh() { return t('research.ipa.fallback.i'); }, category: 'vowel' },
+  { symbol: 'y', get nameZh() { return t('research.ipa.fallback.y'); }, category: 'vowel' },
+  { symbol: 'e', get nameZh() { return t('research.ipa.fallback.e'); }, category: 'vowel' },
+  { symbol: 'ɛ', get nameZh() { return t('research.ipa.fallback.eps'); }, category: 'vowel' },
+  { symbol: 'a', get nameZh() { return t('research.ipa.fallback.a'); }, category: 'vowel' },
+  { symbol: 'ɑ', get nameZh() { return t('research.ipa.fallback.alpha'); }, category: 'vowel' },
+  { symbol: 'ɒ', get nameZh() { return t('research.ipa.fallback.turnedAlpha'); }, category: 'vowel' },
+  { symbol: 'ɔ', get nameZh() { return t('research.ipa.fallback.openO'); }, category: 'vowel' },
+  { symbol: 'o', get nameZh() { return t('research.ipa.fallback.o'); }, category: 'vowel' },
+  { symbol: 'u', get nameZh() { return t('research.ipa.fallback.u'); }, category: 'vowel' },
+  { symbol: 'ɯ', get nameZh() { return t('research.ipa.fallback.turnedM'); }, category: 'vowel' },
+  { symbol: 'ə', get nameZh() { return t('research.ipa.fallback.schwa'); }, category: 'vowel' },
+  { symbol: 'ɤ', get nameZh() { return t('research.ipa.fallback.ramshorn'); }, category: 'vowel' },
+  { symbol: 'ɐ', get nameZh() { return t('research.ipa.fallback.turnedA'); }, category: 'vowel' },
+  { symbol: 'aʊ', get nameZh() { return t('research.ipa.fallback.au'); }, category: 'vowel' },
+  { symbol: 'eɪ', get nameZh() { return t('research.ipa.fallback.ei'); }, category: 'vowel' },
   // Consonants
-  { symbol: 'p', nameZh: '清双唇塞音', category: 'consonant' },
-  { symbol: 'b', nameZh: '浊双唇塞音', category: 'consonant' },
-  { symbol: 'm', nameZh: '双唇鼻音', category: 'consonant' },
-  { symbol: 'f', nameZh: '清唇齿擦音', category: 'consonant' },
-  { symbol: 't', nameZh: '清齿龈塞音', category: 'consonant' },
-  { symbol: 'd', nameZh: '浊齿龈塞音', category: 'consonant' },
-  { symbol: 'n', nameZh: '齿龈鼻音', category: 'consonant' },
-  { symbol: 'l', nameZh: '齿龈边近音', category: 'consonant' },
-  { symbol: 's', nameZh: '清齿龈擦音', category: 'consonant' },
-  { symbol: 'ʂ', nameZh: '清卷舌擦音', category: 'consonant' },
-  { symbol: 'ɕ', nameZh: '清龈腭擦音', category: 'consonant' },
-  { symbol: 'tɕ', nameZh: '清龈腭塞擦音', category: 'consonant' },
-  { symbol: 'k', nameZh: '清软腭塞音', category: 'consonant' },
-  { symbol: 'x', nameZh: '清软腭擦音', category: 'consonant' },
-  { symbol: 'ŋ', nameZh: '软腭鼻音', category: 'consonant' },
-  { symbol: 'w', nameZh: '唇软腭近音', category: 'consonant' },
+  { symbol: 'p', get nameZh() { return t('research.ipa.fallback.p'); }, category: 'consonant' },
+  { symbol: 'b', get nameZh() { return t('research.ipa.fallback.b'); }, category: 'consonant' },
+  { symbol: 'm', get nameZh() { return t('research.ipa.fallback.m'); }, category: 'consonant' },
+  { symbol: 'f', get nameZh() { return t('research.ipa.fallback.f'); }, category: 'consonant' },
+  { symbol: 't', get nameZh() { return t('research.ipa.fallback.t'); }, category: 'consonant' },
+  { symbol: 'd', get nameZh() { return t('research.ipa.fallback.d'); }, category: 'consonant' },
+  { symbol: 'n', get nameZh() { return t('research.ipa.fallback.n'); }, category: 'consonant' },
+  { symbol: 'l', get nameZh() { return t('research.ipa.fallback.l'); }, category: 'consonant' },
+  { symbol: 's', get nameZh() { return t('research.ipa.fallback.s'); }, category: 'consonant' },
+  { symbol: 'ʂ', get nameZh() { return t('research.ipa.fallback.sRet'); }, category: 'consonant' },
+  { symbol: 'ɕ', get nameZh() { return t('research.ipa.fallback.cCurl'); }, category: 'consonant' },
+  { symbol: 'tɕ', get nameZh() { return t('research.ipa.fallback.tc'); }, category: 'consonant' },
+  { symbol: 'k', get nameZh() { return t('research.ipa.fallback.k'); }, category: 'consonant' },
+  { symbol: 'x', get nameZh() { return t('research.ipa.fallback.x'); }, category: 'consonant' },
+  { symbol: 'ŋ', get nameZh() { return t('research.ipa.fallback.ng'); }, category: 'consonant' },
+  { symbol: 'w', get nameZh() { return t('research.ipa.fallback.w'); }, category: 'consonant' },
   // Diacritics & VoQS
-  { symbol: 'ã', nameZh: '鼻化元音 (VO 开启)', category: 'diacritic' },
-  { symbol: 't̚', nameZh: '无闻除阻齿龈塞音 (粤语入声)', category: 'diacritic' },
-  { symbol: 'p̚', nameZh: '无闻除阻双唇塞音 (入声)', category: 'diacritic' },
-  { symbol: 'k̚', nameZh: '无闻除阻软腭塞音 (入声)', category: 'diacritic' },
-  { symbol: 'a̤', nameZh: '气声发声态元音', category: 'diacritic' },
-  { symbol: 'a̰', nameZh: '嘎裂声发声态元音', category: 'diacritic' },
-  { symbol: 'ə˞', nameZh: '卷舌儿化央元音', category: 'diacritic' },
-  { symbol: 'Ṽ', nameZh: 'VoQS 持续鼻化音质', category: 'diacritic' },
-  { symbol: 'L̞', nameZh: 'VoQS 喉位偏低声', category: 'diacritic' },
-  { symbol: 'L̝', nameZh: 'VoQS 喉位偏高声', category: 'diacritic' },
-  { symbol: 'Vʷ', nameZh: 'VoQS 持续圆唇音质', category: 'diacritic' },
-  { symbol: 'Vˤ', nameZh: 'VoQS 咽化音质', category: 'diacritic' },
+  { symbol: 'ã', get nameZh() { return t('research.ipa.fallback.aNasal'); }, category: 'diacritic' },
+  { symbol: 't̚', get nameZh() { return t('research.ipa.fallback.tUnrel'); }, category: 'diacritic' },
+  { symbol: 'p̚', get nameZh() { return t('research.ipa.fallback.pUnrel'); }, category: 'diacritic' },
+  { symbol: 'k̚', get nameZh() { return t('research.ipa.fallback.kUnrel'); }, category: 'diacritic' },
+  { symbol: 'a̤', get nameZh() { return t('research.ipa.fallback.aBreathy'); }, category: 'diacritic' },
+  { symbol: 'a̰', get nameZh() { return t('research.ipa.fallback.aCreaky'); }, category: 'diacritic' },
+  { symbol: 'ə˞', get nameZh() { return t('research.ipa.fallback.rhoticSchwa'); }, category: 'diacritic' },
+  { symbol: 'Ṽ', get nameZh() { return t('research.ipa.fallback.voqsNasal'); }, category: 'diacritic' },
+  { symbol: 'L̞', get nameZh() { return t('research.ipa.fallback.voqsLowLarynx'); }, category: 'diacritic' },
+  { symbol: 'L̝', get nameZh() { return t('research.ipa.fallback.voqsHighLarynx'); }, category: 'diacritic' },
+  { symbol: 'Vʷ', get nameZh() { return t('research.ipa.fallback.voqsRound'); }, category: 'diacritic' },
+  { symbol: 'Vˤ', get nameZh() { return t('research.ipa.fallback.voqsPhar'); }, category: 'diacritic' },
 ];
 
 export interface CustomIpaPoseEntry {

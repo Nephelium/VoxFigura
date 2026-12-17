@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import { PHONATION_M27_ANCHORS, SAMPLE_RATE_HZ, type Clip } from '@vocalcut/core';
+import { t } from '@/i18n';
 import { publicAssetUrl } from '@/utils/asset-url';
 import {
   VTL_PARAM_META,
@@ -124,6 +125,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   let compareAuditionTimer: number | null = null;
   let lastLoopKey = '';
   let soundSequence = 0;
+  let waitingForAuditionPrepare = false;
   let disposed = false;
 
   const fixedControls = computed(() => ({
@@ -151,6 +153,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     sourceAudioRequest?.abort();
     sourceAudioRequest = null;
     phonation.value = null;
+    waitingForAuditionPrepare = false;
     voiceReadout.value = '';
     noteRequest?.abort();
     noteRequest = null;
@@ -262,8 +265,8 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   watch(
     () => browserModelStatusSummary.value.active,
     (busy) => {
-      if (busy && phonation.value === 'once' && voiceReadout.value === '正在准备试听…') {
-        voiceReadout.value = '模型下载准备中，完成后自动试听…';
+      if (busy && phonation.value === 'once' && waitingForAuditionPrepare) {
+        voiceReadout.value = t('explore.audio.modelDownloadingWait');
       }
     },
   );
@@ -275,7 +278,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     autoPlay = true,
     preRendered?: { buffer?: AudioBuffer; clip?: Clip },
   ): Promise<boolean> {
-    return await trackForegroundModelAction(`试听 [${sound.ipa}]`, () =>
+    return await trackForegroundModelAction(t('explore.audio.trackAuditionAction', { ipa: sound.ipa }), () =>
       runAuditionSource(sound, updatePose, side, autoPlay, preRendered),
     );
   }
@@ -313,7 +316,8 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     const { signal } = controller;
     const seq = soundSequence;
     phonation.value = 'once';
-    voiceReadout.value = '正在准备试听…';
+    waitingForAuditionPrepare = true;
+    voiceReadout.value = t('explore.audio.preparingAudition');
     const voiceRefF0 = wb.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
 
     try {
@@ -343,7 +347,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
 
       let buffer: AudioBuffer | undefined = preRendered?.buffer;
       if (!buffer) {
-        if (!canSynthesizeQuickIpa(sound.ipa)) throw new Error(`暂无 [${sound.ipa}] 的可用合成配置。`);
+        if (!canSynthesizeQuickIpa(sound.ipa)) throw new Error(t('explore.audio.noSynthConfig', { ipa: sound.ipa }));
         await posesReady;
         signal.throwIfAborted();
         const synthIpa = formatSourceIpaForSynthesis(sound.ipa);
@@ -369,9 +373,10 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           })) ?? undefined;
         signal.throwIfAborted();
       }
-      if (!buffer) throw new Error(`[${sound.ipa}] 未能生成试听音频。`);
+      if (!buffer) throw new Error(t('explore.audio.noAudioGenerated', { ipa: sound.ipa }));
 
       const clip = buffer;
+      waitingForAuditionPrepare = false;
 
       if (side === 'B') {
         contrastIpa.value = sound.ipa;
@@ -379,7 +384,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         contrastAudioScale.value = durationScale;
         contrastAudioCacheKey.value = expectedKey;
         session.exploreCompareIpaB.value = '[' + sound.ipa + ']';
-        session.exploreCompareLabelB.value = '音 B';
+        session.exploreCompareLabelB.value = t('explore.audio.sideBShort');
         if (previewPose) {
           poseB.value = { ...previewPose.params };
           extrasB.value = cloneTractExtras(previewPose.extras);
@@ -433,10 +438,12 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     } catch (error) {
       if (!signal.aborted) {
         phonation.value = null;
-        voiceReadout.value = error instanceof Error ? error.message : '发音试听失败，请重试。';
+        waitingForAuditionPrepare = false;
+        voiceReadout.value = error instanceof Error ? error.message : t('explore.audio.auditionFailed');
       }
       return false;
     } finally {
+      waitingForAuditionPrepare = false;
       if (sourceAudioRequest === controller) sourceAudioRequest = null;
     }
   }
@@ -589,10 +596,10 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     }
     voiceReadout.value =
       voicePreference.value === 'physical'
-        ? 'VTL 2.4 实时连续发声'
+        ? t('explore.audio.vtlLiveStream')
         : neuralStatus.value === 'warming'
-          ? 'VTL 2.4 实时连续发声 · Tract2Vox-Lite 预热中'
-          : 'VTL 2.4 实时连续发声';
+          ? t('explore.audio.vtlLiveStreamWarming')
+          : t('explore.audio.vtlLiveStream');
     return true;
   }
 
@@ -625,7 +632,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     const settings = fixedControls.value;
     const signature = controlSignature.value;
     lastLoopKey = signature;
-    if (!liveVoice && !vtlLiveStream?.isRunning) voiceReadout.value = '正在准备发声…';
+    if (!liveVoice && !vtlLiveStream?.isRunning) voiceReadout.value = t('explore.audio.preparingVoice');
     try {
       let buffer: AudioBuffer | null = null;
       let readout = '';
@@ -639,8 +646,12 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           );
           buffer = sound.buffer;
           readout = sound.cache
-            ? 'Tract2Vox-Lite 本页缓存'
-            : `Tract2Vox-Lite · ${sound.device.toUpperCase()} ${sound.modelMs} ms · 可播放 ${Math.round(performance.now() - started)} ms`;
+            ? t('explore.audio.tract2voxCache')
+            : t('explore.audio.tract2voxTiming', {
+                device: sound.device.toUpperCase(),
+                modelMs: sound.modelMs,
+                totalMs: Math.round(performance.now() - started),
+              });
         } catch {
           if (controller.signal.aborted) return false;
         }
@@ -662,20 +673,20 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         });
         readout =
           wb.engineStatus.value !== 'python-vtl' && wb.engineStatus.value !== 'wasm-vtl'
-            ? '预渲染稳态核循环'
+            ? t('explore.audio.prerenderedLoop')
             : settings.device === 'physical'
               ? voiceRenderLabels.physical
               : neuralStatus.value === 'warming'
-                ? 'VTL 物理替代 · Tract2Vox-Lite 预热中'
-                : 'VTL 物理替代';
+                ? t('explore.audio.vtlFallbackWarming')
+                : t('explore.audio.vtlFallback');
       }
       if (controller.signal.aborted || seq !== soundSequence) return false;
       if (!buffer) {
-        voiceReadout.value = liveVoice ? '保留上一次发声，当前构型未生成' : '当前构型没有可播放的音频';
+        voiceReadout.value = liveVoice ? t('explore.audio.keepPrevVoice') : t('explore.audio.noPlayableAudio');
         if (!liveVoice) phonation.value = null;
         return false;
       }
-      voiceReadout.value = (mode === 'loop' && liveVoice ? '平滑衔接 · ' : '') + readout;
+      voiceReadout.value = (mode === 'loop' && liveVoice ? t('explore.audio.smoothTransitionPrefix') : '') + readout;
       return await outputHeldAudio(buffer, mode);
     } finally {
       if (noteRequest === controller) {
@@ -686,7 +697,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   }
 
   async function auditionCreakyDemo(): Promise<boolean> {
-    return await trackForegroundModelAction('试听嘎裂 [a̰]', () => runAuditionCreakyDemo());
+    return await trackForegroundModelAction(t('explore.audio.trackCreakyAction'), () => runAuditionCreakyDemo());
   }
 
   async function runAuditionCreakyDemo(): Promise<boolean> {
@@ -695,7 +706,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     const controller = new AbortController();
     noteRequest = controller;
     phonation.value = 'once';
-    voiceReadout.value = '正在合成嘎裂 [a̰]…';
+    voiceReadout.value = t('explore.audio.synthCreakyProgress');
     const creakyGlottis: GlottisM27Params = {
       ...(voqsProfile('V̰')?.takes[0]?.glottis ?? PHONATION_M27_ANCHORS.creaky),
       f0_hz: 66,
@@ -728,7 +739,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
               cacheWaveform: false,
               signal: controller.signal,
             })) ?? null;
-          if (buffer) readout = 'Tract2Vox-Lite · 嘎裂 [a̰]';
+          if (buffer) readout = t('explore.audio.tract2voxCreaky');
         } catch {
           if (controller.signal.aborted) return false;
         }
@@ -744,12 +755,12 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           cacheWaveform: false,
           signal: controller.signal,
         });
-        readout = 'VTL 2.4 · 嘎裂 [a̰]';
+        readout = t('explore.audio.vtlCreaky');
       }
       if (!buffer || seq !== soundSequence || controller.signal.aborted) {
         if (seq === soundSequence) {
           phonation.value = null;
-          voiceReadout.value = '嘎裂示例需启动可用合成引擎。';
+          voiceReadout.value = t('explore.audio.creakyNeedsEngine');
         }
         return false;
       }
@@ -758,7 +769,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     } catch {
       if (!controller.signal.aborted && seq === soundSequence) {
         phonation.value = null;
-        voiceReadout.value = '嘎裂声合成失败，请检查合成引擎状态。';
+        voiceReadout.value = t('explore.audio.creakyFailed');
       }
       return false;
     } finally {
@@ -772,7 +783,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     const controller = new AbortController();
     noteRequest = controller;
     phonation.value = 'once';
-    voiceReadout.value = '正在准备示范音频…';
+    voiceReadout.value = t('explore.audio.preparingDemoAudio');
 
     try {
       const audio = (loopAudio ??= new AudioContext());
@@ -786,7 +797,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         const cached = prewarmBufferCache.get(cacheKey);
         if (cached) return cached;
         const resp = await fetch(publicAssetUrl(`/prewarm/${sampleId}.mp3`), { signal: controller.signal });
-        if (!resp.ok) throw new Error(`预置音频不可用 (${resp.status})`);
+        if (!resp.ok) throw new Error(t('explore.audio.prewarmUnavailable', { status: resp.status }));
         const ab = await resp.arrayBuffer();
         const decoded = await audio.decodeAudioData(ab);
         if (prewarmBufferCache.size >= 8) {
@@ -857,7 +868,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     } catch {
       if (!controller.signal.aborted && seq === soundSequence) {
         phonation.value = null;
-        voiceReadout.value = '内置示范音频加载失败，请重试。';
+        voiceReadout.value = t('explore.audio.prewarmLoadFailed');
       }
       return false;
     } finally {
@@ -891,7 +902,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     if (useBuiltinSwanPrewarm) {
       overlayListenSide.value = side;
       const sampleId = side === 'A' ? referenceSamples.value.a : referenceSamples.value.b;
-      const label = side === 'A' ? '内置示范 · 音 A（算 [swan⁵¹]）' : '内置示范 · 音 B（swan [swɒn]）';
+      const label = side === 'A' ? t('explore.sample.prewarmSideA') : t('explore.sample.prewarmSideB');
       return await playPrewarmSide(side, sampleId, label);
     }
     stopPhonation();
@@ -918,7 +929,9 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       const voiceId = wb.activeVoiceId.value;
       const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
       const voiceRefF0 = wb.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
-      const sideTag = showPhonationDemo.value ? (side === 'A' ? '常态浊声 [a]' : '气声 [a̤]') : `音 ${side}`;
+      const sideTag = showPhonationDemo.value
+        ? (side === 'A' ? t('explore.audio.sideModalTag') : t('explore.audio.sideBreathyTag'))
+        : t('explore.audio.sideTag', { side });
 
       let buffer: AudioBuffer | null = null;
       let readout = '';
@@ -984,7 +997,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     } catch {
       if (!controller.signal.aborted && seq === soundSequence) {
         phonation.value = null;
-        voiceReadout.value = '试听失败，请重试。';
+        voiceReadout.value = t('explore.audio.auditionRetry');
       }
       return false;
     } finally {

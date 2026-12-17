@@ -15,6 +15,7 @@ import { createArrangerClock, readArrangerScore, timelineOfScore, type ScoreMark
 import { gridBeat, gridSample, type BeatChange, type EventNote, type MeterChange } from './midi-score';
 import type { InstrumentRegion } from './arranger-audio';
 import type { ConsonantFloorConfig } from '@/data/consonant-timing';
+import { t } from '@/i18n';
 
 export interface NotationSyncOutput {
   rowScores: Map<string, string>;
@@ -490,7 +491,7 @@ export function planTonicTransposition(
     return {
       ok: false,
       reason: 'locked',
-      message: `轨道「${lockedPart.name}」已锁定，解锁后才可调整全曲主音`,
+      message: t('studio.sync.lockedTonic', { name: lockedPart.name }),
     };
   }
 
@@ -504,7 +505,7 @@ export function planTonicTransposition(
         return {
           ok: false,
           reason: 'out_of_range',
-          message: `轨道「${part.name}」移调至 1 = ${toTonic}（${signedDelta} 半音）后超出 MIDI ${MIN_MIDI}–${MAX_MIDI} 范围`,
+          message: t('studio.sync.midiRangeTonic', { name: part.name, tonic: toTonic, delta: signedDelta, min: MIN_MIDI, max: MAX_MIDI }),
         };
       }
       transposedEvents.push({ ...ev, midi: nextMidi });
@@ -514,7 +515,7 @@ export function planTonicTransposition(
       return {
         ok: false,
         reason: 'invalid_f0',
-        message: `轨道「${part.name}」移调至 1 = ${toTonic}（${signedDelta} 半音）后手绘基频变为无效值`,
+        message: t('studio.sync.f0InvalidTonic', { name: part.name, tonic: toTonic, delta: signedDelta }),
       };
     }
     updates.set(part.id, {

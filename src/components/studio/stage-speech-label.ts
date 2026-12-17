@@ -21,6 +21,7 @@ import {
   type ReadingRow,
 } from '@vocalcut/g2p';
 import { parseVoqsScopedText } from '@/data/voqs-parser';
+import { t } from '@/i18n';
 import {
   BUILTIN_FULL_CANTONESE_ID,
   BUILTIN_KOREAN_ID,
@@ -76,7 +77,7 @@ const LATIN_WORD_RE = /[A-Za-zÀ-ÖØ-öø-ÿ]{2,}/u;
 const BRACKET_IPA_SEGMENT_RE = /^[\[［].*[\]］]$/u;
 const BRACKET_IPA_ANY_RE = /[\[［][^\]］]+[\]］]/u;
 const EXPLICIT_IPA_CHAR_RE = /[əɛɪʊɔɑɒæʌɜɐɘɵɤɯɨʉʏøœɶɲŋɳʈɖɟɡɢʔɸβθðʃʒʂʐçʝɣχʁħʕɦɬɮɹɻɰɾɽʙʀɫʟʎʋⱱʰʱʷʲˠˤ˞̚ʼˈˌːˑ˥˦˧˨˩꜒꜓꜔꜕꜖]/u;
-const MANDARIN_STD_RE = /^(?:UntPhesoca(?:[宽严]|\s*[·•]\s*[宽严]式)?|Standard Chinese(?:\s*\(Beijing\))?(?:严)?|北京官话(?:\s*[·•]\s*[宽严]式)?|现代标准汉语|普通话标准)/iu;
+const MANDARIN_STD_RE = /^(?:UntPhesoca(?:[宽严]|\s*[·•]\s*(?:[宽严]式|Broad|Narrow|簡略|精密))?|Standard Chinese(?:\s*\(Beijing\))?(?:严)?|北京官话(?:\s*[·•]\s*[宽严]式)?|北京官話(?:\s*[·•]\s*(?:簡略|精密))?|Beijing Mandarin(?:\s*[·•]\s*(?:Broad|Narrow))?|现代标准汉语|普通话标准)/iu;
 const BUILTIN_ROUTED_GENERIC_IDS = new Set([
   'english',
   'japanese',
@@ -92,18 +93,18 @@ function stripParenNotes(name: string): string {
 function stripBannerSuffix(raw: string): string {
   return raw
     .trim()
-    .replace(/\s*[·•]\s*(?:朗读声形|拟古声韵|声道重建|声形同步)\s*$/u, '')
+    .replace(/\s*[·•]\s*(?:朗读声形|拟古声韵|声道重建|声形同步|Speech Figura|Vocal Tract Reconstruction|Sync|朗読声形|声道動的再構築|声形同期)\s*$/iu, '')
     .trim();
 }
 
 /** Normalize raw internal reading_standard IDs into human-facing labels. */
 export function formatMandarinStandardLabel(standard: string): string {
   const s = standard.trim();
-  if (!s) return '普通话';
-  if (s === 'UntPhesoca宽') return 'UntPhesoca · 宽式';
-  if (s === 'UntPhesoca严') return 'UntPhesoca · 严式';
-  if (s === 'Standard Chinese (Beijing)') return '北京官话 · 宽式';
-  if (s === 'Standard Chinese (Beijing)严') return '北京官话 · 严式';
+  if (!s) return t('studio.speech.mandarin');
+  if (s === 'UntPhesoca宽') return t('studio.speech.untBroad');
+  if (s === 'UntPhesoca严') return t('studio.speech.untNarrow');
+  if (s === 'Standard Chinese (Beijing)') return t('studio.speech.beijingBroad');
+  if (s === 'Standard Chinese (Beijing)严') return t('studio.speech.beijingNarrow');
   return stripParenNotes(s);
 }
 
@@ -118,15 +119,15 @@ export function isMandarinStandardLabel(label: string | undefined): boolean {
 function defaultMandarinSchemeLabel(override?: string): string {
   if (override && override.trim()) return formatMandarinStandardLabel(override);
   const raw = routedLanguageDictionaryName('zh');
-  return raw ? formatMandarinStandardLabel(raw) : '普通话';
+  return raw ? formatMandarinStandardLabel(raw) : t('studio.speech.mandarin');
 }
 
 function cleanDictionaryDisplayName(dictId: string | undefined): string | null {
   if (!dictId) return null;
-  if (dictId === 'english') return '英语';
-  if (dictId === 'japanese' || dictId === 'kana') return '日语';
-  if (dictId === BUILTIN_KOREAN_ID) return '韩语';
-  if (dictId === BUILTIN_FULL_CANTONESE_ID) return '粤语';
+  if (dictId === 'english') return t('studio.speech.english');
+  if (dictId === 'japanese' || dictId === 'kana') return t('studio.speech.japanese');
+  if (dictId === BUILTIN_KOREAN_ID) return t('studio.speech.korean');
+  if (dictId === BUILTIN_FULL_CANTONESE_ID) return t('studio.speech.cantonese');
   if (dictId.startsWith('mandarin:')) {
     return formatMandarinStandardLabel(dictId.slice('mandarin:'.length));
   }
@@ -158,40 +159,40 @@ function badgeForRoutedOrSystemTag(
       ? (cleanDictionaryDisplayName(dictionaryId) ?? mandarinLabel)
       : mandarinLabel;
     const isMandarin = !dictionaryId || dictionaryId.startsWith('mandarin:') || isMandarinStandardLabel(label);
-    return { key: `zh:${label}`, label, shortLabel: isMandarin ? '普通话' : label, isMandarin };
+    return { key: `zh:${label}`, label, shortLabel: isMandarin ? t('studio.speech.mandarin') : label, isMandarin };
   }
   if (tag === 'en') {
     const custom = dictionaryId && dictionaryId !== 'english' ? cleanDictionaryDisplayName(dictionaryId) : null;
-    const label = custom ?? '英语';
+    const label = custom ?? t('studio.speech.english');
     return { key: `en:${label}`, label, shortLabel: label, isMandarin: false };
   }
   if (tag === 'ja') {
     const custom = dictionaryId && dictionaryId !== 'japanese' && dictionaryId !== 'kana'
       ? cleanDictionaryDisplayName(dictionaryId) : null;
-    const label = custom ?? '日语';
+    const label = custom ?? t('studio.speech.japanese');
     return { key: `ja:${label}`, label, shortLabel: label, isMandarin: false };
   }
   if (tag === 'ko') {
     const custom = dictionaryId && dictionaryId !== BUILTIN_KOREAN_ID
       ? cleanDictionaryDisplayName(dictionaryId) : null;
-    const label = custom ?? '韩语';
+    const label = custom ?? t('studio.speech.korean');
     return { key: `ko:${label}`, label, shortLabel: label, isMandarin: false };
   }
   if (tag === 'yue') {
     const custom = dictionaryId && dictionaryId !== BUILTIN_FULL_CANTONESE_ID && dictionaryId !== 'yue'
       ? cleanDictionaryDisplayName(dictionaryId) : null;
-    const label = custom ?? '粤语';
+    const label = custom ?? t('studio.speech.cantonese');
     return { key: `yue:${label}`, label, shortLabel: label, isMandarin: false };
   }
   if (tag === 'ltc') {
     const targetId = dictionaryId || routedLanguageDictionaryId('ltc');
-    const label = cleanDictionaryDisplayName(targetId) ?? '古汉语拟音';
+    const label = cleanDictionaryDisplayName(targetId) ?? t('studio.speech.historical');
     return { key: `ltc:${label}`, label, shortLabel: label, isMandarin: false };
   }
-  if (tag === 'es') return { key: 'es', label: '西班牙语', shortLabel: '西班牙语', isMandarin: false };
-  if (tag === 'ar') return { key: 'ar', label: '阿拉伯语', shortLabel: '阿拉伯语', isMandarin: false };
-  if (tag === 'fa') return { key: 'fa', label: '波斯语', shortLabel: '波斯语', isMandarin: false };
-  if (tag === 'ipa') return { key: 'ipa', label: '国际音标', shortLabel: '国际音标', isMandarin: false, isIpaOnly: true };
+  if (tag === 'es') return { key: 'es', label: t('studio.speech.spanish'), shortLabel: t('studio.speech.spanish'), isMandarin: false };
+  if (tag === 'ar') return { key: 'ar', label: t('studio.speech.arabic'), shortLabel: t('studio.speech.arabic'), isMandarin: false };
+  if (tag === 'fa') return { key: 'fa', label: t('studio.speech.persian'), shortLabel: t('studio.speech.persian'), isMandarin: false };
+  if (tag === 'ipa') return { key: 'ipa', label: t('studio.speech.ipa'), shortLabel: t('studio.speech.ipa'), isMandarin: false, isIpaOnly: true };
   return null;
 }
 
@@ -209,7 +210,7 @@ function badgeForDirective(
     return {
       key: `dict:${directive.dictionaryId}`,
       label,
-      shortLabel: isMandarin ? '普通话' : label,
+      shortLabel: isMandarin ? t('studio.speech.mandarin') : label,
       isMandarin,
     };
   }
@@ -399,14 +400,14 @@ function composeAdaptiveLabels(
     if (!unique.some((x) => x.label === b.label)) unique.push(b);
   }
 
-  const modeSuffix = sourceKind === 'audio-reconstruct' ? '声道重建' : '朗读声形';
+  const modeSuffix = sourceKind === 'audio-reconstruct' ? t('studio.speech.modeReconstruct') : t('studio.speech.modeSpeech');
 
   if (unique.length === 0) {
     if (sourceKind === 'audio-reconstruct') {
       return {
-        shortTitle: '声道重建',
-        bannerSubtitle: '声道重建 · 声形同步',
-        schemeTag: '声道重建',
+        shortTitle: t('studio.speech.modeReconstruct'),
+        bannerSubtitle: t('studio.speech.reconstructBanner'),
+        schemeTag: t('studio.speech.modeReconstruct'),
         isMandarinStandardApplicable: false,
         detectedLabels: [],
       };
@@ -414,7 +415,7 @@ function composeAdaptiveLabels(
     return {
       shortTitle: '',
       bannerSubtitle: '',
-      schemeTag: '单字读音',
+      schemeTag: t('studio.speech.charReading'),
       isMandarinStandardApplicable: false,
       detectedLabels: [],
     };
@@ -424,9 +425,9 @@ function composeAdaptiveLabels(
     const only = unique[0];
     if (only.isIpaOnly) {
       return {
-        shortTitle: '国际音标',
-        bannerSubtitle: sourceKind === 'audio-reconstruct' ? '国际音标 · 声道重建' : '国际音标 · IPA',
-        schemeTag: '国际音标 · IPA',
+        shortTitle: t('studio.speech.ipa'),
+        bannerSubtitle: sourceKind === 'audio-reconstruct' ? t('studio.speech.ipaBannerReconstruct') : t('studio.speech.ipaBanner'),
+        schemeTag: t('studio.speech.ipaBanner'),
         isMandarinStandardApplicable: false,
         detectedLabels: [only.label],
       };
@@ -441,11 +442,11 @@ function composeAdaptiveLabels(
   }
 
   // Multi-language / multi-scheme mixed utterance: never force a Mandarin-only standard name
-  const displayParts = unique.map((b) => (b.isMandarin ? '普通话' : b.isIpaOnly ? 'IPA' : b.shortLabel));
+  const displayParts = unique.map((b) => (b.isMandarin ? t('studio.speech.mandarin') : b.isIpaOnly ? 'IPA' : b.shortLabel));
   const dedupedParts = [...new Set(displayParts)];
   const joined = dedupedParts.length <= 2
     ? dedupedParts.join(' / ')
-    : `${dedupedParts.slice(0, 2).join(' / ')} 等`;
+    : t('studio.speech.moreSuffix', { parts: dedupedParts.slice(0, 2).join(' / ') });
 
   return {
     shortTitle: joined,
@@ -467,10 +468,10 @@ function resolveNonMandarinTranscriptionBadge(
   if (clean && !isMandarinStandardLabel(clean)) {
     return { key: `trans:${raw}`, label: clean, shortLabel: clean, isMandarin: false };
   }
-  if (raw === 'yue') return { key: 'yue', label: '粤语', shortLabel: '粤语', isMandarin: false };
+  if (raw === 'yue') return { key: 'yue', label: t('studio.speech.cantonese'), shortLabel: t('studio.speech.cantonese'), isMandarin: false };
   if (raw.startsWith('dialect:')) {
     const managed = findManagedDictionary(raw);
-    const name = managed?.name ? stripParenNotes(managed.name) : '方言';
+    const name = managed?.name ? stripParenNotes(managed.name) : t('studio.speech.dialect');
     return { key: `trans:${raw}`, label: name, shortLabel: name, isMandarin: false };
   }
   return null;

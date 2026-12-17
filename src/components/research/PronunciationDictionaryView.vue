@@ -12,7 +12,8 @@ import {
   HISTORICAL_NOTATION_PRESETS,
 } from '@/data/historical-import';
 import { DIALECT_BYOD_NOTICE, DIALECT_BYOD_PRESETS } from '@/data/dialect-byod-import';
-import { ROUTED_LANGUAGE_LABELS } from '@/data/dictionary-registry';
+import { ROUTED_LANGUAGE_LABELS, localizedHistoricalSchemeName } from '@/data/dictionary-registry';
+import { t } from '@/i18n';
 import type { McpDictDialectMeta, McpDictLookupItem, McpDictReading } from '@/data/mcpdict-client';
 import { mandarinDictionaryOptions, sameDictionaryIpa, type DictionaryRow } from '@/data/pronunciation-dictionaries';
 import {
@@ -104,107 +105,107 @@ const batchMode = computed(() => changeScope.value === 'batch');
 const targetName = computed(() => source.value.builtin ? currentPersonal.value.name : source.value.name);
 const sourceLabel = computed(() => {
   if (source.value.kind === 'personal') {
-    if (isPinnedMcpDictBook(book.value)) return '音典固定';
-    if (book.value?.customOcRules) return '上古规则';
-    if (isStandaloneHistoricalBook(book.value)) return '外挂古音';
-    if (isStandaloneDialectBook(book.value)) return '外挂方言';
-    return '个人';
+    if (isPinnedMcpDictBook(book.value)) return t('research.dict.role.mcpPinned');
+    if (book.value?.customOcRules) return t('research.dict.role.ocRule');
+    if (isStandaloneHistoricalBook(book.value)) return t('research.dict.role.extHist');
+    if (isStandaloneDialectBook(book.value)) return t('research.dict.role.extDialect');
+    return t('research.dict.kind.personal');
   }
   return ({
-    dialect: '自建方言',
-    preset: '内置方言',
-    mcpdict: '多方言本地库',
-    mandarin: '普通话转写',
-    english: '英语',
-    kana: '假名',
-    japanese: '日语',
-    korean: '韩语',
-    cantonese: '粤语',
-    historical: '历史汉语',
-    sinitic: '方言词典',
+    dialect: t('research.dict.kind.dialect'),
+    preset: t('research.dict.kind.preset'),
+    mcpdict: t('research.dict.kind.mcpdict'),
+    mandarin: t('research.dict.kind.mandarin'),
+    english: t('research.dict.kind.english'),
+    kana: t('research.dict.kind.kana'),
+    japanese: t('research.dict.kind.japanese'),
+    korean: t('research.dict.kind.korean'),
+    cantonese: t('research.dict.kind.cantonese'),
+    historical: t('research.dict.kind.historical'),
+    sinitic: t('research.dict.kind.sinitic'),
   })[source.value.kind];
 });
 const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: string }>(() => {
   const k = source.value.kind;
   if (k === 'mcpdict') {
     return {
-      label: '多方言本地库 · 单字试听',
+      label: t('research.dict.prosody.mcp.label'),
       highlight: false,
-      title: '零内置本地挂载汉字音典（方言 + 上古/中古/近代拟音）；支持查字试听并固定为本地离线词典',
+      title: t('research.dict.prosody.mcp.title'),
     };
   }
   if (k === 'sinitic') {
     if (selectedSiniticMeta.value?.catalogOnly) {
       return {
-        label: '多方言对比 · 仅试听',
+        label: t('research.dict.prosody.siniticCatalog.label'),
         highlight: false,
-        title: `${selectedSiniticMeta.value.name}：支持在本页检索对比、试听与单条发送至合成，不参与自由整句自动转写`,
+        title: t('research.dict.prosody.siniticCatalog.title', { name: selectedSiniticMeta.value.name }),
       };
     }
     return {
-      label: '方言词典 · 规则调型',
+      label: t('research.dict.prosody.sinitic.label'),
       highlight: false,
-      title: '独立方言词典分片：严格按方言五度调型、词内连读与入声韵尾合成（未录字不回退普通话）',
+      title: t('research.dict.prosody.sinitic.title'),
     };
   }
   if (k === 'historical' || (k === 'personal' && book.value?.sourceMeta?.isHistorical)) {
     return {
-      label: '古汉语拟音 · 声调规则',
+      label: t('research.dict.prosody.historical.label'),
       highlight: false,
-      title: '未进入 Text2Prosody-Lite 训练集，按历史音韵地位 / 上古词表与对应五度调值及入声无闻除阻合成',
+      title: t('research.dict.prosody.historical.title'),
     };
   }
   if (k === 'personal' && book.value?.baseDictionaryId === 'external:mcpdict') {
     return {
-      label: '音典固定 · 规则调型',
+      label: t('research.dict.prosody.mcpPinned.label'),
       highlight: false,
-      title: '从本地汉字音典固定为离线词典（存储于 IndexedDB），按清洗后五度调值与入声无闻除阻合成',
+      title: t('research.dict.prosody.mcpPinned.title'),
     };
   }
   if (k === 'cantonese' || k === 'dialect' || k === 'preset') {
     return {
-      label: '词典调型 · 规则韵律',
+      label: t('research.dict.prosody.ruleDialect.label'),
       highlight: false,
-      title: '未进入 Text2Prosody-Lite 训练集，严格按词典 IPA 声调、调型与连读变调规则合成',
+      title: t('research.dict.prosody.ruleDialect.title'),
     };
   }
   if (k === 'kana') {
     return {
-      label: '假名规则韵律',
+      label: t('research.dict.prosody.kana.label'),
       highlight: false,
-      title: '纯假名规则分支不使用 Text2Prosody 东京重音预测',
+      title: t('research.dict.prosody.kana.title'),
     };
   }
   if (k === 'japanese') {
     return {
-      label: '神经韵律 + 词典',
+      label: t('research.dict.prosody.ja.label'),
       highlight: true,
-      title: '纯文本走 Text2Prosody-Lite 东京重音；局部改音标时保留韵律骨架并替换改后音素',
+      title: t('research.dict.prosody.ja.title'),
     };
   }
   if (k === 'korean') {
     return {
-      label: '神经韵律 + 首尔严式',
+      label: t('research.dict.prosody.ko.label'),
       highlight: true,
-      title: '采用与 VoxFigura Core 2.2 训练流形一致的首尔韩语严式 IPA（43 音素），纯文本走 Text2Prosody-Lite 韩语神经韵律',
+      title: t('research.dict.prosody.ko.title'),
     };
   }
   if (k === 'mandarin' || k === 'english') {
     return {
-      label: '神经韵律 + 词典',
+      label: t('research.dict.prosody.ja.label'),
       highlight: true,
-      title: '纯文本走 Text2Prosody-Lite 神经韵律；局部改写词条音标时保留原韵律并替换音素',
+      title: t('research.dict.prosody.neural.title'),
     };
   }
   return {
-    label: '按词条语种生效',
+    label: t('research.dict.prosody.personal.label'),
     highlight: false,
-    title: '普通话/英语/日语/韩语保留神经韵律仅替换改后音素；粤语/方言/已存试听曲线按规则合成',
+    title: t('research.dict.prosody.personal.title'),
   };
 });
 
 const searchModeOptions = computed<ReadonlyArray<SelectOption<'word' | 'ipa'>>>(() => [
-  { value: 'word', label: builtinEditing.value ? '字词' : '字词或备注' },
+  { value: 'word', label: builtinEditing.value ? t('research.dict.searchField.word') : t('research.dict.searchField.wordOrNote') },
   { value: 'ipa', label: 'IPA' },
 ]);
 
@@ -212,25 +213,25 @@ const variantOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
   (draft.value?.row?.variants ?? []).map(variant => ({ value: variant, label: variant })),
 );
 
-const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa'>> = [
-  { value: 'zh', label: '普通话' },
-  { value: 'ltc', label: '历史汉语（上古至近代）' },
-  { value: 'en', label: '英语' },
-  { value: 'ja', label: '日语' },
-  { value: 'ko', label: '韩语' },
-  { value: 'yue', label: '粤语' },
-  { value: 'ipa', label: '直接 IPA' },
-];
+const langOptions = computed<ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa'>>>(() => [
+  { value: 'zh', label: t('research.dict.lang.zhMandarin') },
+  { value: 'ltc', label: t('research.dict.lang.ltcLong') },
+  { value: 'en', label: t('research.dict.lang.en') },
+  { value: 'ja', label: t('research.dict.lang.ja') },
+  { value: 'ko', label: t('research.dict.lang.ko') },
+  { value: 'yue', label: t('research.dict.lang.yue') },
+  { value: 'ipa', label: t('research.dict.lang.ipa') },
+]);
 
 const standardOptions = computed<ReadonlyArray<SelectOption<string>>>(() => {
   const current = draft.value?.standard ?? '';
-  const items: SelectOption<string>[] = [{ value: '', label: '通用读音' }];
+  const items: SelectOption<string>[] = [{ value: '', label: t('research.dict.std.general') }];
   if (draft.value?.language === 'ltc') {
     if (current && !HISTORICAL_CHINESE_SCHEMES.some(item => item.dictId === current)) {
       items.push({ value: current, label: current });
     }
     for (const scheme of HISTORICAL_CHINESE_SCHEMES) {
-      items.push({ value: scheme.dictId, label: scheme.name });
+      items.push({ value: scheme.dictId, label: localizedHistoricalSchemeName(scheme.id, scheme.name) });
     }
     return items;
   }
@@ -243,20 +244,22 @@ const standardOptions = computed<ReadonlyArray<SelectOption<string>>>(() => {
   return items;
 });
 
-const importKindOptions: ReadonlyArray<SelectOption<'personal' | 'dialect'>> = [
-  { value: 'personal', label: '个人词典' },
-  { value: 'dialect', label: '方言词典' },
-];
+const importKindOptions = computed<ReadonlyArray<SelectOption<'personal' | 'dialect'>>>(() => [
+  { value: 'personal', label: t('research.dict.import.personal') },
+  { value: 'dialect', label: t('research.dict.import.dialect') },
+]);
 
 const importColumnLabels = computed(() =>
-  tableImport.value?.kind === 'dialect' ? ['字词', '国际音标', '备注', '调类'] : ['字词', '国际音标', '备注'],
+  tableImport.value?.kind === 'dialect'
+    ? [t('research.dict.col.word'), t('research.dict.col.ipa'), t('research.dict.col.note'), t('research.dict.col.tone')]
+    : [t('research.dict.col.word'), t('research.dict.col.ipa'), t('research.dict.col.note')],
 );
 
 function importColumnOptions(fieldIndex: number): SelectOption<number>[] {
   const headerRow = tableImport.value?.rows[0] ?? [];
-  const opts: SelectOption<number>[] = fieldIndex >= 2 ? [{ value: -1, label: '无' }] : [];
+  const opts: SelectOption<number>[] = fieldIndex >= 2 ? [{ value: -1, label: t('research.dict.col.none') }] : [];
   headerRow.forEach((cell, idx) => {
-    opts.push({ value: idx, label: `${idx + 1} · ${cell || '(空)'}` });
+    opts.push({ value: idx, label: `${idx + 1} · ${cell || t('research.dict.col.empty')}` });
   });
   return opts;
 }
@@ -269,9 +272,9 @@ const importPreviewRows = computed(() => {
 
 const editorHeading = computed(() => {
   if (!draft.value) return '';
-  if (draft.value.mode === 'add') return '新增词条';
-  if (draft.value.mode === 'copy') return `复制为新词条 · ${draft.value.row?.word ?? ''}`;
-  return draft.value.row?.word || '编辑词条';
+  if (draft.value.mode === 'add') return t('research.dict.draft.add');
+  if (draft.value.mode === 'copy') return t('research.dict.draft.copy', { word: draft.value.row?.word ?? '' });
+  return draft.value.row?.word || t('research.dict.draft.edit');
 });
 
 function activateRow(event: MouseEvent | KeyboardEvent, row: DictionaryRow) {
@@ -315,10 +318,10 @@ const activeDraftRow = computed<DictionaryRow | undefined>(() => {
             }
           : {}),
       }
-    : { id: 'draft', word: entry.word.trim() || '新词条', ipa };
+    : { id: 'draft', word: entry.word.trim() || t('research.dict.draft.newWord'), ipa };
   return {
     ...baseRow,
-    word: entry.word.trim() || entry.row?.word || '新词条',
+    word: entry.word.trim() || entry.row?.word || t('research.dict.draft.newWord'),
     ipa,
     tone: cleanTone || undefined,
     note: entry.note.trim() || undefined,
@@ -340,7 +343,7 @@ async function createDictionary() {
 }
 
 const cldfLangOptions = computed<ReadonlyArray<SelectOption<string>>>(() => [
-  { value: '', label: '全部语言条目' },
+  { value: '', label: t('research.dict.filter.allLangs') },
   ...(tableImport.value?.languages ?? []).map((lang) => ({ value: lang, label: lang })),
 ]);
 
@@ -420,7 +423,7 @@ function submitImportAndClose() {
 }
 
 const mcpFacetOptions = computed<ReadonlyArray<SelectOption<string>>>(() => [
-  { value: '', label: '全部分区 / 地区' },
+  { value: '', label: t('research.dict.filter.allPartitions') },
   ...(mcpCatalog.value?.facets ?? []).map((f) => ({
     value: f.name,
     label: `${f.name} (${f.count})`,
@@ -436,7 +439,7 @@ const mcpTotalCount = computed(() =>
 
 const mcpPreviewDisplayTitle = computed(() =>
   mcpSourceMode.value === 'remote'
-    ? (Array.from(mcpRemotePreviewChar.value.trim())[0] || '单字')
+    ? (Array.from(mcpRemotePreviewChar.value.trim())[0] || t('research.dict.mcp.singleCharFallback'))
     : mcpActiveChar.value,
 );
 
@@ -501,7 +504,7 @@ async function handleDialectTourAction(event: Event): Promise<void> {
   if (detail.actionId === 'dialect-open-mcpdict') {
     importOpen.value = false;
     selectDictionary(MCPDICT_HUB_ID);
-    finish({ label: '已切到汉字音典词库' });
+    finish({ label: t('research.dict.tour.switchedMcp') });
     return;
   }
   if (detail.actionId === 'dialect-tour-show-default') {
@@ -586,32 +589,32 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="layoutHost" class="pd-shell" :style="columnStyles" aria-label="发音词典管理">
+  <div ref="layoutHost" class="pd-shell" :style="columnStyles" :aria-label="t('research.dict.ui.shellAria')">
     <aside class="panel pd-library" data-tour="dialect-library" aria-labelledby="pd-library-title">
       <header class="p-head">
-        <h2 id="pd-library-title">词典库</h2>
+        <h2 id="pd-library-title">{{ t('research.dict.ui.libTitle') }}</h2>
         <div class="pd-actions" data-tour="dialect-import-export">
           <button type="button" class="btn xs" :aria-expanded="importOpen" @click="openImportModal">
-            <IconSvg name="upload" :size="12" /> 导入
+            <IconSvg name="upload" :size="12" /> {{ t('common.import') }}
           </button>
           <button type="button" class="btn xs" :disabled="!dialect && !book"
-            :title="dialect || book ? '导出当前词典为 JSON' : '复制内置词典后可导出'"
+            :title="dialect || book ? t('research.dict.ui.exportTitleOk') : t('research.dict.ui.exportTitleNeedCopy')"
             @click="exportDictionary(currentDialectDraft())">
-            <IconSvg name="download" :size="12" /> 导出
+            <IconSvg name="download" :size="12" /> {{ t('common.export') }}
           </button>
         </div>
       </header>
       <div class="pd-library-actions">
-        <button type="button" class="btn xs" @click="startCreate('personal')"><IconSvg name="plus" :size="11" />个人词典</button>
-        <button type="button" class="btn xs" @click="startCreate('dialect')"><IconSvg name="plus" :size="11" />方言词典</button>
-        <button type="button" class="btn xs" @click="openRuleModal(false)" title="依据 CC0《广韵》与《说文》声符自定义声韵规则生成约 2.1 万字上古词典"><IconSvg name="plus" :size="11" />上古规则</button>
+        <button type="button" class="btn xs" @click="startCreate('personal')"><IconSvg name="plus" :size="11" />{{ t('research.dict.ui.btnPersonal') }}</button>
+        <button type="button" class="btn xs" @click="startCreate('dialect')"><IconSvg name="plus" :size="11" />{{ t('research.dict.ui.btnDialect') }}</button>
+        <button type="button" class="btn xs" @click="openRuleModal(false)" :title="t('research.dict.ui.btnOcRuleTitle')"><IconSvg name="plus" :size="11" />{{ t('research.dict.ui.btnOcRule') }}</button>
       </div>
       <div class="pd-library-search">
-        <input v-model="libraryQuery" class="inp" type="search" placeholder="筛选词典 / 方案 / 标签…" aria-label="筛选左侧词典列表" />
+        <input v-model="libraryQuery" class="inp" type="search" :placeholder="t('research.dict.ui.libSearchPh')" :aria-label="t('research.dict.ui.libSearchAria')" />
       </div>
       <div ref="libraryBody" class="p-body pd-scroll">
         <section v-if="pinnedSidebarSources.length" class="pd-group">
-          <h3><IconSvg name="pin" :size="11" /> 常用 / 已固定</h3>
+          <h3><IconSvg name="pin" :size="11" /> {{ t('research.dict.ui.pinnedHead') }}</h3>
           <div v-for="item in pinnedSidebarSources" :key="'pinned:' + item.id" class="pd-source-wrap">
             <button type="button" class="pd-source" :class="{ selected: source.id === item.id }"
               :aria-pressed="source.id === item.id" @click="selectDictionary(item.id)">
@@ -620,7 +623,7 @@ onBeforeUnmount(() => {
               <small v-if="item.roleBadge" class="pd-badge-muted">{{ item.roleBadge }}</small>
             </button>
             <button v-if="item.kind !== 'mcpdict'" type="button" class="btn xs icon-only pd-pin-toggle"
-              title="从常用/已固定移除" aria-label="取消常用" @click.stop="togglePinSource(item.id)">
+              :title="t('research.dict.ui.unpinTitle')" :aria-label="t('research.dict.ui.unpinAria')" @click.stop="togglePinSource(item.id)">
               <IconSvg name="close" :size="10" />
             </button>
           </div>
@@ -636,45 +639,45 @@ onBeforeUnmount(() => {
           <form v-if="nameDialog && nameDialog.kind === group.kind" class="pd-create"
             @submit.prevent="createDictionary" @keydown.esc.stop.prevent="nameDialog = undefined">
             <IconSvg name="book" :size="13" />
-            <input ref="createNameInputs" v-model="nameDialog.value" class="inp" :aria-label="'新建' + group.title + '名称'"
-              placeholder="输入词典名称" maxlength="80" required />
-            <button type="submit" class="btn xs primary" aria-label="确认创建" title="确认创建">
+            <input ref="createNameInputs" v-model="nameDialog.value" class="inp" :aria-label="t('research.dict.ui.newNameAria', { group: group.title })"
+              :placeholder="t('research.dict.ui.newNamePh')" maxlength="80" required />
+            <button type="submit" class="btn xs primary" :aria-label="t('research.dict.ui.confirmCreate')" :title="t('research.dict.ui.confirmCreate')">
               <IconSvg name="check" :size="12" />
             </button>
-            <button type="button" class="btn xs" aria-label="取消创建" title="取消创建" @click="nameDialog = undefined">
+            <button type="button" class="btn xs" :aria-label="t('research.dict.ui.cancelCreate')" :title="t('research.dict.ui.cancelCreate')" @click="nameDialog = undefined">
               <IconSvg name="close" :size="12" />
             </button>
           </form>
           <template v-if="isGroupExpanded(group)">
             <p v-if="group.kind === 'personal' && !group.sources.length" class="muted pd-empty-inline">
-              暂无未固定的个人词典
+              {{ t('research.dict.ui.emptyPersonal') }}
             </p>
             <p v-else-if="group.kind === 'dialect' && !group.sources.length" class="muted pd-empty-inline">
-              暂无自建方言，点上方「+ 方言词典」新建
+              {{ t('research.dict.ui.emptyDialect') }}
             </p>
             <div v-for="item in group.sources" :key="item.id" class="pd-source-wrap">
               <button type="button" class="pd-source"
                 :data-tour="item.id === 'yue' ? 'dialect-example-entry' : (item.kind === 'mcpdict' ? 'dialect-mcpdict-entry' : undefined)"
-                :title="item.id === 'yue' ? '内置方言调型与连读变调示范案例，点「复制词典」可派生自建副本' : undefined"
+                :title="item.id === 'yue' ? t('research.dict.ui.yueDemoTitle') : undefined"
                 :class="{ selected: source.id === item.id }" :aria-pressed="source.id === item.id"
                 @click="selectDictionary(item.id)">
                 <IconSvg :name="item.kind === 'mcpdict' ? 'dialect' : 'book'" :size="13" />
                 <span>{{ item.name }}</span>
                 <small v-if="item.kind === 'mcpdict'" class="pd-badge-muted">
                   {{ !isStaticWeb && mcpStatus.mounted
-                    ? `${mcpStatus.dialectCount} 点·本地`
+                    ? t('research.dict.ui.mcpLocalBadge', { count: mcpStatus.dialectCount })
                     : mcpRemoteReady
-                      ? `${mcpRemoteTotal} 点·仓库`
-                      : (isStaticWeb ? '仓库按点' : '仓库 / APK') }}
+                      ? t('research.dict.ui.mcpRemoteBadge', { count: mcpRemoteTotal })
+                      : (isStaticWeb ? t('research.dict.ui.mcpWebBadge') : t('research.dict.ui.mcpDesktopBadge')) }}
                 </small>
-                <small v-else-if="item.id === currentPersonal.id" class="pd-current">在用</small>
+                <small v-else-if="item.id === currentPersonal.id" class="pd-current">{{ t('research.dict.ui.inUse') }}</small>
                 <small v-else-if="item.roleBadge" class="pd-badge-muted">{{ item.roleBadge }}</small>
-                <small v-else-if="item.kind === 'preset'" class="pd-badge-muted">内置</small>
+                <small v-else-if="item.kind === 'preset'" class="pd-badge-muted">{{ t('research.dict.ui.builtinTag') }}</small>
               </button>
               <button v-if="item.kind !== 'mcpdict'" type="button" class="btn xs icon-only pd-pin-toggle"
                 :class="{ active: isDictionaryPinned(item.id) }"
-                :title="isDictionaryPinned(item.id) ? '取消固定到常用' : '固定到常用'"
-                :aria-label="`固定 ${item.name}`"
+                :title="isDictionaryPinned(item.id) ? t('research.dict.ui.unpinFreq') : t('research.dict.ui.pinFreq')"
+                :aria-label="t('research.dict.ui.pinAria', { name: item.name })"
                 @click.stop="togglePinSource(item.id)">
                 <IconSvg name="pin" :size="10" />
               </button>
@@ -682,14 +685,14 @@ onBeforeUnmount(() => {
           </template>
         </section>
         <details v-if="supersededSources.length" class="pd-superseded-details">
-          <summary>已由音典替代的内置词典 ({{ supersededSources.length }})</summary>
+          <summary>{{ t('research.dict.ui.supersededSummary', { count: supersededSources.length }) }}</summary>
           <div class="pd-superseded-list">
             <button v-for="item in supersededSources" :key="'sup:' + item.id" type="button" class="pd-source"
               :class="{ selected: source.id === item.id }" :aria-pressed="source.id === item.id"
               @click="selectDictionary(item.id)">
               <IconSvg name="book" :size="12" />
               <span>{{ item.name }}</span>
-              <small class="pd-badge-muted">已替代</small>
+              <small class="pd-badge-muted">{{ t('research.dict.ui.supersededTag') }}</small>
             </button>
           </div>
         </details>
@@ -697,27 +700,27 @@ onBeforeUnmount(() => {
     </aside>
 
     <SplitPane class="pd-divider-library" direction="vertical" percentage :model-value="splitters[0].value" :min="splitters[0].min" :max="splitters[0].max"
-      :storage-key="splitters[0].storageKey" title="调整词典库与词条列表宽度" @update:model-value="setPosition(0, $event)" />
+      :storage-key="splitters[0].storageKey" :title="t('research.dict.ui.split0Title')" @update:model-value="setPosition(0, $event)" />
 
     <section class="panel pd-list" data-tour="dialect-list" aria-labelledby="pd-list-title">
       <template v-if="isMcpDictHub">
         <header class="p-head">
           <div class="pd-head-left">
-            <h2 id="pd-list-title">汉字音典 · 多方言与古音库</h2>
+            <h2 id="pd-list-title">{{ t('research.dict.ui.mcpTitle') }}</h2>
             <span v-if="(mcpSourceMode === 'remote' && mcpRemoteReady) || (!isStaticWeb && mcpStatus.mounted)" class="muted mono pd-count">
               {{ mcpDisplayItems.length }} / {{ mcpTotalCount.toLocaleString() }}
             </span>
           </div>
-          <span class="pd-badge-muted">零内置 · 仓库 / 本地</span>
+          <span class="pd-badge-muted">{{ t('research.dict.ui.mcpZeroBadge') }}</span>
         </header>
 
         <div class="pd-mcp-mode-bar">
-          <div class="seg" role="group" aria-label="汉字音典获取方式">
+          <div class="seg" role="group" :aria-label="t('research.dict.ui.mcpModeAria')">
             <button type="button" class="btn xs" :class="{ active: mcpSourceMode === 'remote' }" @click="setMcpSourceMode('remote')">
-              官方仓库按点下载
+              {{ t('research.dict.ui.mcpModeRemote') }}
             </button>
             <button type="button" class="btn xs" :class="{ active: mcpSourceMode === 'local' }" @click="setMcpSourceMode('local')">
-              本地 APK / DB 挂载
+              {{ t('research.dict.ui.mcpModeLocal') }}
             </button>
           </div>
           <button
@@ -725,27 +728,27 @@ onBeforeUnmount(() => {
             type="button"
             class="btn xs"
             :disabled="mcpRemoteLoading || mcpBusy"
-            title="从 osfans/MCPDict 仓库重新拉取 _詳情.json 目录"
+            :title="t('research.dict.ui.mcpRefreshTitle')"
             @click="refreshRemoteMcpIndex"
           >
-            {{ mcpRemoteLoading ? '正在同步…' : '刷新目录' }}
+            {{ mcpRemoteLoading ? t('research.dict.ui.mcpSyncing') : t('research.dict.ui.mcpRefreshDir') }}
           </button>
         </div>
 
         <div v-if="mcpSourceMode === 'local' && isStaticWeb" class="p-body pd-scroll pd-mcp-pad">
           <div class="pd-inline pd-tips" role="note">
-            <strong>纯网页端暂不支持直接挂载本地 APK / SQLite</strong>
-            <p>受限于浏览器沙盒，纯网页端无法读取 280 MB 级本地数据库。建议直接切换上方的「官方仓库按点下载」，浏览全部 3,400+ 方言/古音点并仅下载需要的单点字表（几十 KB），也可下载 APK 到桌面端离线挂载。</p>
+            <strong>{{ t('research.dict.ui.mcpWebLimitTitle') }}</strong>
+            <p>{{ t('research.dict.ui.mcpWebLimitBody') }}</p>
             <p>{{ MCPDICT_BYOD_NOTICE }}</p>
             <div class="pd-actions">
               <button type="button" class="btn xs primary" @click="setMcpSourceMode('remote')">
-                <IconSvg name="search" :size="12" /> 切回官方仓库按点下载
+                <IconSvg name="search" :size="12" /> {{ t('research.dict.ui.mcpSwitchRemote') }}
               </button>
               <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
-                <IconSvg name="external-link" :size="12" /> 前往官方发布页下载 APK
+                <IconSvg name="external-link" :size="12" /> {{ t('research.dict.ui.mcpOpenReleases') }}
               </a>
               <button type="button" class="btn xs" @click="openMcpSingleTableImport">
-                <IconSvg name="upload" :size="12" /> 导入单方言 TSV · XLSX
+                <IconSvg name="upload" :size="12" /> {{ t('research.dict.ui.mcpImportSingle') }}
               </button>
             </div>
           </div>
@@ -753,14 +756,14 @@ onBeforeUnmount(() => {
 
         <div v-else-if="mcpSourceMode === 'local' && !mcpStatus.mounted" class="p-body pd-scroll pd-mcp-pad">
           <div class="pd-inline pd-tips" role="note">
-            <strong>本地只读挂载《汉字音典》完整 APK / 数据库（离线全库查字）</strong>
+            <strong>{{ t('research.dict.ui.mcpMountTitle') }}</strong>
             <p>{{ MCPDICT_BYOD_NOTICE }}</p>
             <div class="pd-actions">
               <a class="btn xs primary pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
-                <IconSvg name="external-link" :size="12" /> 前往汉字音典官方发布页下载最新 APK
+                <IconSvg name="external-link" :size="12" /> {{ t('research.dict.ui.mcpOpenReleasesLatest') }}
               </a>
               <a class="btn xs pd-ext-link" :href="MCPDICT_REPO_URL" target="_blank" rel="noopener noreferrer">
-                <IconSvg name="book" :size="12" /> 官方仓库主页
+                <IconSvg name="book" :size="12" /> {{ t('research.dict.ui.mcpOpenRepo') }}
               </a>
             </div>
           </div>
@@ -771,21 +774,21 @@ onBeforeUnmount(() => {
             @dragleave.prevent="mcpDragOver = false"
             @drop.prevent="onMcpDrop"
           >
-            <p class="muted">若文件位于「下载」或「桌面」目录，可直接拖入此处自动匹配（仅本机只读检查，不联网不上传）；若存放在其他磁盘路径，请点击「选择本地 MCPDict.APK 或 mcpdict.db」或粘贴绝对路径。</p>
+            <p class="muted">{{ t('research.dict.ui.mcpDropHint') }}</p>
             <div class="pd-actions">
               <button type="button" class="btn xs primary" :disabled="mcpBusy || mcpScanningDownloads" @click="pickAndMountMcpDict">
-                <IconSvg name="folder-open" :size="12" /> 选择本地 MCPDict.APK 或 mcpdict.db
+                <IconSvg name="folder-open" :size="12" /> {{ t('research.dict.ui.mcpPickBtn') }}
               </button>
               <button type="button" class="btn xs" :disabled="mcpBusy || mcpScanningDownloads" @click="scanAndMountMcpDictDownloads()">
-                <IconSvg name="search" :size="12" /> {{ mcpScanningDownloads ? '正在扫描下载目录…' : '扫描本机下载目录自动导入' }}
+                <IconSvg name="search" :size="12" /> {{ mcpScanningDownloads ? t('research.dict.ui.mcpScanning') : t('research.dict.ui.mcpScanBtn') }}
               </button>
             </div>
             <div v-if="mcpDownloadCandidates.length" class="pd-inline pd-mcp-candidates">
-              <strong>在「{{ mcpLastDownloadsDir || '下载' }}」发现 {{ mcpDownloadCandidates.length }} 个有效文件：</strong>
+              <strong>{{ t('research.dict.ui.mcpFoundCandidates', { dir: mcpLastDownloadsDir || t('research.dict.ui.mcpDownloadsFallback'), count: mcpDownloadCandidates.length }) }}</strong>
               <div v-for="cand in mcpDownloadCandidates" :key="cand.path" class="pd-alias-head" :title="cand.path">
-                <span class="mono">{{ formatMcpCandidateSubpath(cand.path) }}（{{ cand.kind.toUpperCase() }} · {{ formatFileSizeMb(cand.sizeBytes) }}）</span>
+                <span class="mono">{{ formatMcpCandidateSubpath(cand.path) }} ({{ cand.kind.toUpperCase() }} · {{ formatFileSizeMb(cand.sizeBytes) }})</span>
                 <button type="button" class="btn xs primary" :disabled="mcpBusy || mcpScanningDownloads" @click="mountMcpDictCandidatePath(cand.path)">
-                  挂载此文件
+                  {{ t('research.dict.ui.mcpMountThis') }}
                 </button>
               </div>
             </div>
@@ -794,11 +797,11 @@ onBeforeUnmount(() => {
                 v-model="mcpPathInput"
                 class="inp"
                 type="text"
-                aria-label="MCPDict 本地绝对路径"
-                placeholder="或手动粘贴本机绝对路径，如 D:\Dict\MCPDict.APK"
+                :aria-label="t('research.dict.ui.mcpPathAria')"
+                :placeholder="t('research.dict.ui.mcpPathPh')"
               />
               <button type="submit" class="btn xs" :disabled="mcpBusy || mcpScanningDownloads || !mcpPathInput.trim()">
-                {{ mcpBusy ? '挂载中…' : '挂载' }}
+                {{ mcpBusy ? t('research.dict.ui.mcpMounting') : t('research.dict.ui.mcpMountBtn') }}
               </button>
             </form>
             <div v-if="mcpStatus.extraction.state === 'extracting'" class="pd-mcp-progress-wrap" role="status">
@@ -816,16 +819,16 @@ onBeforeUnmount(() => {
 
         <div v-else-if="mcpSourceMode === 'remote' && !mcpRemoteReady" class="p-body pd-scroll pd-mcp-pad">
           <div class="pd-inline pd-tips" role="note">
-            <strong>从《汉字音典》官方仓库直连按点拉取（零内置 · 不经我方服务器）</strong>
-            <p>正在直接向 <code>osfans/MCPDict</code> 仓库读取公开语言点目录 <code>_詳情.json</code>（约 490 KB，首次拉取后缓存在本机 IndexedDB）。选定具体语言点后，再直接从上游仓库按需拉取单张 <code>.tsv</code> 并按声调与音系规范清洗入库。</p>
-            <p v-if="mcpRemoteLoading" class="muted">正在加载官方仓库语言点目录…</p>
+            <strong>{{ t('research.dict.ui.mcpRemoteTitle') }}</strong>
+            <p>{{ t('research.dict.ui.mcpRemoteBody') }}</p>
+            <p v-if="mcpRemoteLoading" class="muted">{{ t('research.dict.ui.mcpRemoteLoading') }}</p>
             <p v-if="mcpError" class="pd-danger" role="alert">{{ mcpError }}</p>
             <div class="pd-actions">
               <button type="button" class="btn xs primary" :disabled="mcpRemoteLoading" @click="refreshRemoteMcpIndex">
-                {{ mcpRemoteLoading ? '正在加载…' : '重试拉取官方目录' }}
+                {{ mcpRemoteLoading ? t('common.loading') : t('research.dict.ui.mcpRetryRemote') }}
               </button>
               <a class="btn xs pd-ext-link" :href="MCPDICT_REPO_URL" target="_blank" rel="noopener noreferrer">
-                <IconSvg name="external-link" :size="12" /> 访问 osfans/MCPDict 仓库
+                <IconSvg name="external-link" :size="12" /> {{ t('research.dict.ui.mcpVisitRepo') }}
               </a>
             </div>
           </div>
@@ -833,24 +836,25 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <form v-if="mcpSourceMode === 'local'" class="pd-search pd-mcp-char-bar" @submit.prevent="() => runMcpCharLookup(false)">
+            <!-- i18n-ignore-next-line: object-language specimen -->
             <input
               v-model="mcpCharQuery"
               class="inp"
               type="search"
               maxlength="8"
-              placeholder="输入汉字查全库方言/古音（如 水、風、北）"
-              aria-label="输入汉字查询音典读音"
+              :placeholder="t('research.dict.ui.mcpCharPh', { ex: '水、風、北' })"
+              :aria-label="t('research.dict.ui.mcpCharAria')"
               @search="!mcpCharQuery && clearMcpCharLookup()"
             />
-            <button type="submit" class="btn xs primary" :disabled="mcpBusy">查字</button>
-            <button v-if="mcpActiveChar" type="button" class="btn xs" :disabled="mcpBusy" @click="clearMcpCharLookup">目录</button>
+            <button type="submit" class="btn xs primary" :disabled="mcpBusy">{{ t('research.dict.ui.mcpLookupBtn') }}</button>
+            <button v-if="mcpActiveChar" type="button" class="btn xs" :disabled="mcpBusy" @click="clearMcpCharLookup">{{ t('research.dict.ui.mcpCatalogBtn') }}</button>
           </form>
 
           <div class="pd-mcp-filters">
-            <div class="seg" role="group" aria-label="分区维度">
-              <button type="button" class="btn xs" :class="{ active: mcpGroupBy === 'province' }" @click="mcpGroupBy = 'province'">行政区</button>
-              <button type="button" class="btn xs" :class="{ active: mcpGroupBy === 'atlas' }" @click="mcpGroupBy = 'atlas'">地图集二分区</button>
-              <button type="button" class="btn xs" :class="{ active: mcpGroupBy === 'yindian' }" @click="mcpGroupBy = 'yindian'">音典分区</button>
+            <div class="seg" role="group" :aria-label="t('research.dict.ui.mcpGroupByAria')">
+              <button type="button" class="btn xs" :class="{ active: mcpGroupBy === 'province' }" @click="mcpGroupBy = 'province'">{{ t('research.dict.ui.mcpGroupProv') }}</button>
+              <button type="button" class="btn xs" :class="{ active: mcpGroupBy === 'atlas' }" @click="mcpGroupBy = 'atlas'">{{ t('research.dict.ui.mcpGroupAtlas') }}</button>
+              <button type="button" class="btn xs" :class="{ active: mcpGroupBy === 'yindian' }" @click="mcpGroupBy = 'yindian'">{{ t('research.dict.ui.mcpGroupYindian') }}</button>
             </div>
             <div class="pd-mcp-filter-row">
               <CustomSelect
@@ -858,8 +862,8 @@ onBeforeUnmount(() => {
                 :options="mcpFacetOptions"
                 size="xs"
                 searchable
-                search-placeholder="搜索分区/省份..."
-                aria-label="筛选方言分区"
+                :search-placeholder="t('research.dict.ui.mcpPartSearchPh')"
+                :aria-label="t('research.dict.ui.mcpPartAria')"
                 @update:model-value="refreshMcpQuery()"
               />
               <form class="pd-alias-form" @submit.prevent="refreshMcpQuery()">
@@ -867,15 +871,15 @@ onBeforeUnmount(() => {
                   v-model="mcpDialectQuery"
                   class="inp"
                   type="search"
-                  placeholder="筛选方言点或古音系…"
-                  aria-label="筛选方言点或古音系"
+                  :placeholder="t('research.dict.ui.mcpFilterPh')"
+                  :aria-label="t('research.dict.ui.mcpFilterAria')"
                   @search="!mcpDialectQuery && refreshMcpQuery()"
                 />
-                <button type="submit" class="btn xs">筛选</button>
+                <button type="submit" class="btn xs">{{ t('research.dict.ui.mcpFilterBtn') }}</button>
               </form>
             </div>
-            <div class="pd-mcp-hot-bar" role="group" aria-label="常用方言快选">
-              <span class="muted">常用方言快选</span>
+            <div class="pd-mcp-hot-bar" role="group" :aria-label="t('research.dict.ui.mcpHotAria')">
+              <span class="muted">{{ t('research.dict.ui.mcpHotLabel') }}</span>
               <button
                 v-for="kw in MCP_HOT_DIALECTS"
                 :key="kw"
@@ -886,27 +890,27 @@ onBeforeUnmount(() => {
               >{{ kw }}</button>
             </div>
             <div class="pd-mcp-toggles">
-              <label class="pd-checkbox"><input v-model="mcpIpaOnly" type="checkbox" @change="refreshMcpQuery()" /> 仅可合成 IPA</label>
-              <label class="pd-checkbox"><input v-model="mcpHistoryOnly" type="checkbox" @change="refreshMcpQuery()" /> 仅看上古/中古/近代</label>
-              <label class="pd-checkbox"><input v-model="mcpHideBuiltinDups" type="checkbox" @change="refreshMcpQuery()" /> 隐藏已内置重复</label>
-              <label class="pd-checkbox"><input v-model="mcpPinnedOnly" type="checkbox" /> 仅已固定</label>
+              <label class="pd-checkbox"><input v-model="mcpIpaOnly" type="checkbox" @change="refreshMcpQuery()" /> {{ t('research.dict.ui.mcpIpaOnly') }}</label>
+              <label class="pd-checkbox"><input v-model="mcpHistoryOnly" type="checkbox" @change="refreshMcpQuery()" /> {{ t('research.dict.ui.mcpHistOnly') }}</label>
+              <label class="pd-checkbox"><input v-model="mcpHideBuiltinDups" type="checkbox" @change="refreshMcpQuery()" /> {{ t('research.dict.ui.mcpHideDups') }}</label>
+              <label class="pd-checkbox"><input v-model="mcpPinnedOnly" type="checkbox" /> {{ t('research.dict.ui.mcpPinnedOnly') }}</label>
             </div>
           </div>
 
           <p class="pd-mcp-notice-strip">
             <template v-if="mcpSourceMode === 'remote'">
-              以下数据由浏览器直连 <code>osfans/MCPDict</code> 拉取单点字表，均为单字本调（不含连续变调），版权归原编者所有；需要一次查遍 3,500+ 点可切至「本地 APK / DB 挂载」。
+              {{ t('research.dict.ui.mcpNoticeRemote') }}
             </template>
             <template v-else>
-              以下读音均为单字本调（不含连续变调）；外部字表版权归原编者所有，仅限本机学习研究。
-              <span v-if="mcpLookupResult?.variants?.length && mcpActiveChar" class="mono"> · 已含简繁异体：{{ mcpLookupResult.variants.join('') }}</span>
+              {{ t('research.dict.ui.mcpNoticeLocal') }}
+              <span v-if="mcpLookupResult?.variants?.length && mcpActiveChar" class="mono">{{ t('research.dict.ui.mcpVariants', { chars: mcpLookupResult.variants.join('') }) }}</span>
             </template>
           </p>
 
           <p v-if="mcpError" class="pd-empty pd-danger" role="alert">{{ mcpError }}</p>
           <div class="p-body pd-scroll pd-rows" :aria-busy="mcpBusy">
-            <p v-if="mcpBusy && !mcpDisplayItems.length" class="pd-empty muted">正在检索汉字音典…</p>
-            <p v-else-if="!mcpDisplayItems.length" class="pd-empty muted">没有匹配的方言或历史音条目</p>
+            <p v-if="mcpBusy && !mcpDisplayItems.length" class="pd-empty muted">{{ t('research.dict.ui.mcpSearching') }}</p>
+            <p v-else-if="!mcpDisplayItems.length" class="pd-empty muted">{{ t('research.dict.ui.mcpNoMatch') }}</p>
             <div
               v-for="item in mcpDisplayItems"
               :key="item.langKey"
@@ -921,23 +925,23 @@ onBeforeUnmount(() => {
               <span class="pd-row-word">
                 <strong class="pd-mcp-title-line">
                   {{ item.name }}
-                  <small v-if="item.isHistorical" class="pd-badge-muted">历史音</small>
-                  <small v-if="item.isMicro" class="pd-badge-muted">微型词表</small>
-                  <small v-if="item.isToneless" class="pd-badge-muted" title="原字表无调值记录，合成与试听仅作平调参考">无调值</small>
-                  <small v-if="findPinnedMcpDictBook(item.langKey)" class="pd-prosody-flag">已固定</small>
-                  <small v-else-if="item.duplicateKind === 'upgrade'" class="pd-prosody-flag">可升级内置</small>
-                  <small v-else-if="item.duplicateKind === 'complementary'" class="pd-badge-muted">与内置互补</small>
-                  <small v-else-if="item.duplicateKind === 'exact'" class="pd-badge-muted">已内置</small>
-                  <small v-if="item.synthTier === 'lookup_only'" class="pd-badge-muted">仅查阅</small>
+                  <small v-if="item.isHistorical" class="pd-badge-muted">{{ t('research.dict.ui.badgeHist') }}</small>
+                  <small v-if="item.isMicro" class="pd-badge-muted">{{ t('research.dict.ui.badgeMicro') }}</small>
+                  <small v-if="item.isToneless" class="pd-badge-muted" :title="t('research.dict.ui.badgeTonelessTitle')">{{ t('research.dict.ui.badgeToneless') }}</small>
+                  <small v-if="findPinnedMcpDictBook(item.langKey)" class="pd-prosody-flag">{{ t('research.dict.role.pinned') }}</small>
+                  <small v-else-if="item.duplicateKind === 'upgrade'" class="pd-prosody-flag">{{ t('research.dict.ui.badgeUpgrade') }}</small>
+                  <small v-else-if="item.duplicateKind === 'complementary'" class="pd-badge-muted">{{ t('research.dict.ui.badgeComp') }}</small>
+                  <small v-else-if="item.duplicateKind === 'exact'" class="pd-badge-muted">{{ t('research.dict.ui.badgeExact') }}</small>
+                  <small v-if="item.synthTier === 'lookup_only'" class="pd-badge-muted">{{ t('research.dict.ui.badgeLookupOnly') }}</small>
                 </strong>
-                <small>{{ [item.location, item.partition, item.wordCount ? `${item.wordCount}字` : ''].filter(Boolean).join(' · ') }}</small>
+                <small>{{ [item.location, item.partition, item.wordCount ? t('research.dict.ui.wordCountUnit', { count: item.wordCount }) : ''].filter(Boolean).join(' · ') }}</small>
               </span>
               <span class="pd-row-pronunciation">
                 <template v-if="mcpReadingsForItem(item).length">
                   <span class="ipa notranslate" translate="no">{{ mcpReadingsForItem(item)[0].ipa }}</span>
-                  <small>{{ [mcpReadingsForItem(item)[0].toneName, mcpReadingsForItem(item)[0].variantTag, mcpReadingsForItem(item).length > 1 ? `+${mcpReadingsForItem(item).length - 1}读` : ''].filter(Boolean).join(' · ') }}</small>
+                  <small>{{ [mcpReadingsForItem(item)[0].toneName, mcpReadingsForItem(item)[0].variantTag, mcpReadingsForItem(item).length > 1 ? t('research.dict.ui.moreReadings', { count: mcpReadingsForItem(item).length - 1 }) : ''].filter(Boolean).join(' · ') }}</small>
                 </template>
-                <small v-else class="muted">{{ item.toneSummary || '点击右侧固定或输入汉字查询' }}</small>
+                <small v-else class="muted">{{ item.toneSummary || t('research.dict.ui.clickPinHint') }}</small>
               </span>
               <span class="pd-row-actions" @click.stop>
                 <button
@@ -946,7 +950,7 @@ onBeforeUnmount(() => {
                   class="btn xs pd-row-act"
                   :class="{ active: isRowAuditioning(mcpAuditionRowId(item, mcpReadingsForItem(item)[0]), 'syllable') }"
                   :disabled="item.synthTier === 'lookup_only'"
-                  :title="item.synthTier === 'lookup_only' ? (item.probeReason || '非 IPA 条目暂不支持试听') : (isRowAuditioning(mcpAuditionRowId(item, mcpReadingsForItem(item)[0]), 'syllable') ? '停止试听' : '试听该读音')"
+                  :title="item.synthTier === 'lookup_only' ? (item.probeReason || t('research.dict.ui.nonIpaNoAudition')) : (isRowAuditioning(mcpAuditionRowId(item, mcpReadingsForItem(item)[0]), 'syllable') ? t('research.dict.ui.stopAudition') : t('research.dict.ui.playReading'))"
                   @click="playMcpReadingAudition(item, mcpReadingsForItem(item)[0], 'syllable')"
                 >
                   <IconSvg :name="isRowAuditioning(mcpAuditionRowId(item, mcpReadingsForItem(item)[0]), 'syllable') ? 'stop' : 'play'" :size="10" />
@@ -955,30 +959,30 @@ onBeforeUnmount(() => {
                   v-if="findPinnedMcpDictBook(item.langKey)"
                   type="button"
                   class="btn xs active pd-row-act"
-                  title="取消固定该词典"
+                  :title="t('research.dict.ui.unpinThisTitle')"
                   @click="requestUnpinMcpDialect(findPinnedMcpDictBook(item.langKey)!.id)"
                 >
                   <IconSvg name="pin" :size="10" />
-                  <span>已固定</span>
+                  <span>{{ t('research.dict.role.pinned') }}</span>
                 </button>
                 <button
                   v-else
                   type="button"
                   class="btn xs pd-row-act"
                   :disabled="mcpPinningLangKey === item.langKey || item.synthTier === 'lookup_only'"
-                  :title="item.synthTier === 'lookup_only' ? (item.probeReason || '非 IPA 格式暂不开放固定') : (mcpSourceMode === 'remote' ? '从官方仓库下载清洗并固定到本机词典库' : '导出清洗并固定到本机词典库')"
+                  :title="item.synthTier === 'lookup_only' ? (item.probeReason || t('research.dict.ui.nonIpaNoPin')) : (mcpSourceMode === 'remote' ? t('research.dict.ui.pinRemoteTitle') : t('research.dict.ui.pinLocalTitle'))"
                   @click="handlePinMcpDialect(item)"
                 >
                   <IconSvg name="pin" :size="10" />
-                  <span>{{ mcpPinningLangKey === item.langKey ? (mcpSourceMode === 'remote' ? '下载中…' : '固定中…') : (mcpSourceMode === 'remote' ? '下载并固定' : '固定') }}</span>
+                  <span>{{ mcpPinningLangKey === item.langKey ? (mcpSourceMode === 'remote' ? t('research.dict.ui.downloadingShort') : t('research.dict.ui.pinningShort')) : (mcpSourceMode === 'remote' ? t('research.dict.ui.downloadPinBtn') : t('research.dict.ui.pinBtn')) }}</span>
                 </button>
               </span>
             </div>
           </div>
           <footer class="pd-pagination">
-            <span class="muted">已显示 {{ mcpDisplayItems.length }} / {{ mcpTotalCount }} 项</span>
+            <span class="muted">{{ t('research.dict.ui.shownRatio', { shown: mcpDisplayItems.length, total: mcpTotalCount }) }}</span>
             <button v-if="mcpDisplayItems.length < mcpTotalCount && !mcpPinnedOnly" class="btn xs" type="button" :disabled="mcpBusy" @click="loadMoreMcpItems">
-              加载更多 (+100)
+              {{ t('research.dict.ui.loadMore100') }}
             </button>
           </footer>
         </template>
@@ -987,34 +991,34 @@ onBeforeUnmount(() => {
       <template v-else>
       <header class="p-head">
         <div class="pd-head-left">
-          <h2 id="pd-list-title">词条</h2>
-          <span v-if="!loading && !catalogError" class="muted mono pd-count">{{ filteredKeys.length.toLocaleString() }} 条</span>
+          <h2 id="pd-list-title">{{ t('research.dict.ui.entriesTitle') }}</h2>
+          <span v-if="!loading && !catalogError" class="muted mono pd-count">{{ t('research.dict.ui.entriesCount', { count: filteredKeys.length.toLocaleString() }) }}</span>
         </div>
         <button v-if="dialect || book" type="button" class="btn xs" @click="addEntry(); editorTab = 'entry'">
-          <IconSvg name="plus" :size="11" /> 新增
+          <IconSvg name="plus" :size="11" /> {{ t('research.dict.ui.addBtn') }}
         </button>
       </header>
-      <div v-if="book?.baseDictionaryId && source.builtin" class="pd-library-actions" aria-label="副本词条视图">
-        <button type="button" class="btn xs" :class="{ active: !personalOnly }" :aria-pressed="!personalOnly" @click="personalOnly = false">继承词条</button>
-        <button type="button" class="btn xs" :class="{ active: personalOnly }" :aria-pressed="personalOnly" @click="personalOnly = true">个人词条</button>
+      <div v-if="book?.baseDictionaryId && source.builtin" class="pd-library-actions" :aria-label="t('research.dict.ui.copyViewAria')">
+        <button type="button" class="btn xs" :class="{ active: !personalOnly }" :aria-pressed="!personalOnly" @click="personalOnly = false">{{ t('research.dict.ui.inheritedEntries') }}</button>
+        <button type="button" class="btn xs" :class="{ active: personalOnly }" :aria-pressed="personalOnly" @click="personalOnly = true">{{ t('research.dict.ui.personalEntries') }}</button>
       </div>
       <form class="pd-search" @submit.prevent="applySearch">
         <CustomSelect
           v-model="searchMode"
           :options="searchModeOptions"
           size="xs"
-          aria-label="词条搜索字段"
+          :aria-label="t('research.dict.ui.searchFieldAria')"
           :min-menu-width="112"
         />
-        <input v-model="query" class="inp" type="search" placeholder="搜索词条" aria-label="搜索词条"
+        <input v-model="query" class="inp" type="search" :placeholder="t('research.dict.ui.searchEntryPh')" :aria-label="t('research.dict.ui.searchEntryPh')"
           @search="!query && applySearch()" />
-        <button class="btn xs" type="submit">搜索</button>
+        <button class="btn xs" type="submit">{{ t('research.dict.ui.searchBtn') }}</button>
       </form>
-      <div class="pd-list-heading" aria-hidden="true"><span>字词</span><span>读音 IPA</span><span class="pd-list-heading-actions">试听 / 合成</span></div>
+      <div class="pd-list-heading" aria-hidden="true"><span>{{ t('research.dict.col.word') }}</span><span>{{ t('research.dict.ui.colPronIpa') }}</span><span class="pd-list-heading-actions">{{ t('research.dict.ui.colAuditionSynth') }}</span></div>
       <div class="p-body pd-scroll pd-rows" :aria-busy="loading">
-        <p v-if="loading" class="pd-empty muted" role="status">正在载入本地词典…</p>
+        <p v-if="loading" class="pd-empty muted" role="status">{{ t('research.dict.ui.loadingLocal') }}</p>
         <p v-else-if="catalogError" class="pd-empty" role="alert">{{ catalogError }}</p>
-        <p v-else-if="!visibleRows.length" class="pd-empty muted">{{ filteredKeys.length ? '本页没有可显示的读音' : '没有匹配的词条' }}</p>
+        <p v-else-if="!visibleRows.length" class="pd-empty muted">{{ filteredKeys.length ? t('research.dict.ui.noDisplayOnPage') : t('research.dict.ui.noMatchingEntries') }}</p>
         <div
           v-for="row in visibleRows"
           :key="row.id"
@@ -1029,13 +1033,13 @@ onBeforeUnmount(() => {
         >
           <span class="pd-row-word">
             <strong>{{ row.word }}</strong>
-            <small v-if="row.entry?.syllableIndex !== undefined">第 {{ row.entry.syllableIndex + 1 }} 音节</small>
-            <small v-else-if="rowHasSavedProsody(row)" class="pd-prosody-flag" title="已保存基频趋势、时间比例等试听状态">已存韵律</small>
+            <small v-if="row.entry?.syllableIndex !== undefined">{{ t('research.dict.ui.sylOrdinal', { n: row.entry.syllableIndex + 1 }) }}</small>
+            <small v-else-if="rowHasSavedProsody(row)" class="pd-prosody-flag" :title="t('research.dict.ui.savedProsodyTitle')">{{ t('research.dict.ui.savedProsodyTag') }}</small>
           </span>
           <span class="pd-row-pronunciation">
             <span class="ipa notranslate" translate="no">{{ row.ipa }}</span>
             <small v-if="row.entry?.standard || row.tone || (row.variants?.length ?? 0) > 1">
-              {{ row.entry?.standard || row.tone || ((row.variants?.length ?? 0) + ' 种读音') }}
+              {{ row.entry?.standard || row.tone || t('research.dict.ui.variantsCount', { count: row.variants?.length ?? 0 }) }}
             </small>
           </span>
           <span class="pd-row-actions" @click.stop>
@@ -1043,29 +1047,29 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs pd-row-act"
               :class="{ active: isRowAuditioning(row.id, 'syllable') }"
-              :title="isRowAuditioning(row.id, 'syllable') ? '停止试听' : '单音节试听（逐字本调 + 字间停顿）'"
-              :aria-label="`单音节试听 ${row.word}`"
+              :title="isRowAuditioning(row.id, 'syllable') ? t('research.dict.ui.stopAudition') : t('research.dict.ui.sylAuditionTitle')"
+              :aria-label="t('research.dict.ui.sylAuditionAria', { word: row.word })"
               @click="playRowAudition(row, 'syllable', currentDialectDraft())"
             >
               <IconSvg :name="isRowAuditioning(row.id, 'syllable') ? 'stop' : 'play'" :size="10" />
-              <span>单音</span>
+              <span>{{ t('research.dict.ui.sylShort') }}</span>
             </button>
             <button
               type="button"
               class="btn xs pd-row-act"
               :class="{ active: isRowAuditioning(row.id, 'flow') }"
-              :title="isRowAuditioning(row.id, 'flow') ? '停止试听' : '语流试听（连读变调 + 自然语流节奏）'"
-              :aria-label="`语流试听 ${row.word}`"
+              :title="isRowAuditioning(row.id, 'flow') ? t('research.dict.ui.stopAudition') : t('research.dict.ui.flowAuditionTitle')"
+              :aria-label="t('research.dict.ui.flowAuditionAria', { word: row.word })"
               @click="playRowAudition(row, 'flow', currentDialectDraft())"
             >
               <IconSvg :name="isRowAuditioning(row.id, 'flow') ? 'stop' : 'volume'" :size="10" />
-              <span>语流</span>
+              <span>{{ t('research.dict.ui.flowShort') }}</span>
             </button>
             <button
               type="button"
               class="btn xs icon-only pd-row-act"
-              title="跳转到语音合成页面编辑并可回存试听状态"
-              :aria-label="`在语音合成页面编辑 ${row.word}`"
+              :title="t('research.dict.ui.editInSynthTitle')"
+              :aria-label="t('research.dict.ui.editInSynthAria', { word: row.word })"
               @click="editRowInSynthesis(row, currentDialectDraft())"
             >
               <IconSvg name="external-link" :size="11" />
@@ -1074,30 +1078,30 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <footer class="pd-pagination">
-        <button class="btn xs" type="button" :disabled="page === 0" @click="page--">上一页</button>
+        <button class="btn xs" type="button" :disabled="page === 0" @click="page--">{{ t('research.dict.ui.prevPage') }}</button>
         <span class="mono muted">{{ page + 1 }} / {{ pageCount }}</span>
-        <button class="btn xs" type="button" :disabled="page + 1 >= pageCount" @click="page++">下一页</button>
+        <button class="btn xs" type="button" :disabled="page + 1 >= pageCount" @click="page++">{{ t('research.dict.ui.nextPage') }}</button>
       </footer>
       </template>
     </section>
 
     <SplitPane class="pd-divider-list" direction="vertical" percentage :model-value="splitters[1].value" :min="splitters[1].min" :max="splitters[1].max"
-      :storage-key="splitters[1].storageKey" title="调整词条列表与编辑栏宽度" @update:model-value="setPosition(1, $event)" />
+      :storage-key="splitters[1].storageKey" :title="t('research.dict.ui.split1Title')" @update:model-value="setPosition(1, $event)" />
 
     <section class="panel pd-editor" data-tour="dialect-editor" aria-labelledby="pd-editor-title">
       <template v-if="isMcpDictHub">
         <header class="p-head pd-editor-header">
-          <h2 id="pd-editor-title">方言 / 古音点详情</h2>
+          <h2 id="pd-editor-title">{{ t('research.dict.ui.mcpDetailTitle') }}</h2>
         </header>
         <div class="p-body pd-scroll pd-form">
           <p v-if="!mcpSelectedItem" class="pd-empty muted">
-            {{ ((mcpSourceMode === 'remote' && mcpRemoteReady) || mcpStatus.mounted) ? '从左侧汉字音典列表中选择一个方言点或古音方案以查看字表来源、声调与详细读音。' : '请先在中间栏等待官方目录加载或挂载本地 MCPDict.APK / mcpdict.db。' }}
+            {{ ((mcpSourceMode === 'remote' && mcpRemoteReady) || mcpStatus.mounted) ? t('research.dict.ui.mcpPickVarietyHint') : t('research.dict.ui.mcpWaitMountHint') }}
           </p>
           <template v-else>
             <div class="pd-reading selectable">
               <strong>{{ mcpSelectedItem.name }}</strong>
               <span class="muted">
-                {{ [mcpSelectedItem.location, mcpSelectedItem.partition, mcpSelectedItem.wordCount ? `约 ${mcpSelectedItem.wordCount} 条` : ''].filter(Boolean).join(' · ') }}
+                {{ [mcpSelectedItem.location, mcpSelectedItem.partition, mcpSelectedItem.wordCount ? t('research.dict.ui.approxEntries', { count: mcpSelectedItem.wordCount }) : ''].filter(Boolean).join(' · ') }}
               </span>
               <div class="pd-actions pd-reading-actions">
                 <template v-if="findPinnedMcpDictBook(mcpSelectedItem.langKey)">
@@ -1106,14 +1110,14 @@ onBeforeUnmount(() => {
                     class="btn xs primary"
                     @click="selectDictionary(findPinnedMcpDictBook(mcpSelectedItem.langKey)!.id)"
                   >
-                    <IconSvg name="book" :size="11" /> 打开已固定词典
+                    <IconSvg name="book" :size="11" /> {{ t('research.dict.ui.openPinnedBtn') }}
                   </button>
                   <button
                     type="button"
                     class="btn xs pd-danger"
                     @click="requestUnpinMcpDialect(findPinnedMcpDictBook(mcpSelectedItem.langKey)!.id)"
                   >
-                    <IconSvg name="pin" :size="11" /> 取消固定
+                    <IconSvg name="pin" :size="11" /> {{ t('research.dict.ui.unpinBtn') }}
                   </button>
                 </template>
                 <button
@@ -1126,86 +1130,87 @@ onBeforeUnmount(() => {
                   <IconSvg name="pin" :size="11" />
                   <span>
                     {{ mcpPinningLangKey === mcpSelectedItem.langKey
-                      ? (mcpSourceMode === 'remote' ? '正在下载并清洗…' : '正在导出并清洗…')
-                      : (mcpSourceMode === 'remote' ? '下载并固定为本地词典' : '固定为本地词典') }}
+                      ? (mcpSourceMode === 'remote' ? t('research.dict.ui.pinRemoteBusy') : t('research.dict.ui.pinLocalBusy'))
+                      : (mcpSourceMode === 'remote' ? t('research.dict.ui.pinRemoteAction') : t('research.dict.ui.pinLocalAction')) }}
                   </span>
                 </button>
               </div>
             </div>
 
-            <section v-if="mcpUnpinPrompt" class="pd-inline pd-delete-confirm" role="alertdialog" aria-label="取消固定已修改词典确认">
-              <strong>「{{ mcpUnpinPrompt.name }}」包含您手动修订过的词条</strong>
-              <p class="muted">您可以选择彻底删除副本（恢复对应内置词典），或仅解除音典固定状态并保留为个人词典。</p>
+            <section v-if="mcpUnpinPrompt" class="pd-inline pd-delete-confirm" role="alertdialog" :aria-label="t('research.dict.ui.unpinPromptAria')">
+              <strong>{{ t('research.dict.ui.unpinPromptTitle', { name: mcpUnpinPrompt.name }) }}</strong>
+              <p class="muted">{{ t('research.dict.ui.unpinPromptBody') }}</p>
               <div class="pd-actions">
-                <button type="button" class="btn xs danger" @click="confirmUnpinMcpDialect('delete')">连同改音删除</button>
-                <button type="button" class="btn xs primary" @click="confirmUnpinMcpDialect('keep-personal')">保留为个人词典</button>
-                <button type="button" class="btn xs" @click="mcpUnpinPrompt = null">取消</button>
+                <button type="button" class="btn xs danger" @click="confirmUnpinMcpDialect('delete')">{{ t('research.dict.ui.unpinDeleteAll') }}</button>
+                <button type="button" class="btn xs primary" @click="confirmUnpinMcpDialect('keep-personal')">{{ t('research.dict.ui.unpinKeepPersonal') }}</button>
+                <button type="button" class="btn xs" @click="mcpUnpinPrompt = null">{{ t('common.cancel') }}</button>
               </div>
             </section>
 
             <div v-if="mcpSelectedItem.isMicro" class="pd-inline pd-tips">
-              <strong>微型词表（不足 500 字）</strong>
-              <p>该方言点仅收录少量调查单字，可用于查字对比、试听或单条发送；固定后用于整句自动合成时未收字率会偏高。</p>
+              <strong>{{ t('research.dict.ui.microTitle') }}</strong>
+              <p>{{ t('research.dict.ui.microBody') }}</p>
             </div>
             <div v-if="mcpSelectedItem.isToneless" class="pd-inline pd-tips">
-              <strong>原库字表未附声调调值</strong>
-              <p>原字表仅记录声类或音节而无五度调值定义，试听与整句合成时将按中性平调处理。</p>
+              <strong>{{ t('research.dict.ui.tonelessTitle') }}</strong>
+              <p>{{ t('research.dict.ui.tonelessBody') }}</p>
             </div>
             <div v-if="mcpSelectedItem.synthTier === 'lookup_only'" class="pd-inline pd-tips">
-              <strong>仅支持查阅（暂不可语音合成）</strong>
-              <p>{{ mcpSelectedItem.probeReason || '该分表含反切/汉字释义或非标准 IPA 记号。' }}</p>
+              <strong>{{ t('research.dict.ui.lookupOnlyTitle') }}</strong>
+              <p>{{ mcpSelectedItem.probeReason || t('research.dict.ui.lookupOnlyFallback') }}</p>
             </div>
             <div v-if="mcpSelectedItem.duplicateKind === 'upgrade'" class="pd-inline pd-tips">
               <template v-if="mcpSelectedItem.duplicateBuiltinId === 'builtin:ltc-zhengzhang-oc'">
-                <strong>可替代内置规则推导表</strong>
-                <p>当前内置郑张上古拟音为依规则洁净推导版本（非原著逐字表）；固定本地音典该分表后将自动替代对应内置项并接管【郑张上古】调用标签。</p>
+                <strong>{{ t('research.dict.ui.upgradeZzTitle') }}</strong>
+                <p>{{ t('research.dict.ui.upgradeZzBody') }}</p>
               </template>
               <template v-else-if="mcpSelectedItem.duplicateBuiltinId === 'builtin:ltc-sagart2019-oc'">
-                <strong>可升级内置核心词根表</strong>
-                <p>当前内置版本仅收录 281 个基础词根；固定此本地词表后将自动替代内置项并接管对应调用标签。</p>
+                <strong>{{ t('research.dict.ui.upgradeBsTitle') }}</strong>
+                <p>{{ t('research.dict.ui.upgradeBsBody') }}</p>
               </template>
               <template v-else>
-                <strong>可替代对应内置方言/古音表</strong>
-                <p>固定此本地音典词表后，将自动接管对应【…】调用标签并将内置同源条目收起防重，随时取消固定即可恢复。</p>
+                <strong>{{ t('research.dict.ui.upgradeGenTitle') }}</strong>
+                <p>{{ t('research.dict.ui.upgradeGenBody') }}</p>
               </template>
             </div>
             <div v-else-if="mcpSelectedItem.duplicateKind === 'complementary'" class="pd-inline pd-tips">
-              <strong>与内置旗舰方言分片互补</strong>
-              <p>内置分片包含多字词与连读变调规则，音典本表则提供更完整的单字字表覆盖；可按需固定并同时保留两者对比选用。</p>
+              <strong>{{ t('research.dict.ui.compTitle') }}</strong>
+              <p>{{ t('research.dict.ui.compBody') }}</p>
             </div>
             <div v-else-if="mcpSelectedItem.duplicateKind === 'exact'" class="pd-inline pd-tips">
-              <strong>已存在同名内置方案</strong>
-              <p>该古音拟音与现有内置切韵/近古方案一致；若固定本表，将自动隐藏重复的内置条目。</p>
+              <strong>{{ t('research.dict.ui.exactTitle') }}</strong>
+              <p>{{ t('research.dict.ui.exactBody') }}</p>
             </div>
 
             <div class="pd-section">
-              <span class="pd-section-title">元数据与来源（{{ mcpSourceMode === 'remote' ? '来自官方仓库 _詳情.json' : '来自本地库 info 表' }}）</span>
-              <p v-if="mcpSelectedItem.toneSummary"><strong>声调：</strong><span class="mono">{{ mcpSelectedItem.toneSummary }}</span></p>
-              <p v-if="mcpSelectedItem.sourceBook"><strong>字表来源：</strong>{{ mcpSelectedItem.sourceBook }}</p>
-              <p v-if="mcpSelectedItem.reference"><strong>参考文献：</strong>{{ mcpSelectedItem.reference }}</p>
-              <p v-if="!mcpSelectedItem.sourceBook && !mcpSelectedItem.reference" class="muted">原库元数据未附额外字表出处。</p>
+              <span class="pd-section-title">{{ mcpSourceMode === 'remote' ? t('research.dict.ui.metaSourceRemote') : t('research.dict.ui.metaSourceLocal') }}</span>
+              <p v-if="mcpSelectedItem.toneSummary"><strong>{{ t('research.dict.ui.metaTones') }}</strong><span class="mono">{{ mcpSelectedItem.toneSummary }}</span></p>
+              <p v-if="mcpSelectedItem.sourceBook"><strong>{{ t('research.dict.ui.metaBook') }}</strong>{{ mcpSelectedItem.sourceBook }}</p>
+              <p v-if="mcpSelectedItem.reference"><strong>{{ t('research.dict.ui.metaRef') }}</strong>{{ mcpSelectedItem.reference }}</p>
+              <p v-if="!mcpSelectedItem.sourceBook && !mcpSelectedItem.reference" class="muted">{{ t('research.dict.ui.metaNone') }}</p>
             </div>
 
             <div v-if="mcpSourceMode === 'remote'" class="pd-inline pd-tips">
-              <strong>单点在线试听（按需拉取本点 .tsv）</strong>
+              <strong>{{ t('research.dict.ui.remotePreviewTitle') }}</strong>
               <form class="pd-alias-form" @submit.prevent="previewRemoteMcpChar(mcpSelectedItem)">
+                <!-- i18n-ignore-next-line: object-language specimen -->
                 <input
                   v-model="mcpRemotePreviewChar"
                   class="inp"
                   type="text"
                   maxlength="4"
-                  placeholder="输入 1 个汉字试听（如 水）"
-                  aria-label="单点在线试听汉字"
+                  :placeholder="t('research.dict.ui.remotePreviewPh', { ex: '水' })"
+                  :aria-label="t('research.dict.ui.remotePreviewAria')"
                 />
                 <button type="submit" class="btn xs primary" :disabled="mcpRemotePreviewBusy || mcpSelectedItem.synthTier === 'lookup_only'">
-                  {{ mcpRemotePreviewBusy ? '拉取中…' : '拉取并试听' }}
+                  {{ mcpRemotePreviewBusy ? t('research.dict.ui.fetchingShort') : t('research.dict.ui.fetchAndPlay') }}
                 </button>
               </form>
               <p v-if="mcpRemotePreviewError" class="pd-danger" role="alert">{{ mcpRemotePreviewError }}</p>
             </div>
 
             <div v-if="mcpReadingsForItem(mcpSelectedItem).length" class="pd-section">
-              <span class="pd-section-title">「{{ mcpPreviewDisplayTitle }}」全部清洗读音（{{ mcpReadingsForItem(mcpSelectedItem).length }}）</span>
+              <span class="pd-section-title">{{ t('research.dict.ui.cleanedReadingsTitle', { char: mcpPreviewDisplayTitle, count: mcpReadingsForItem(mcpSelectedItem).length }) }}</span>
               <div v-for="(rd, idx) in mcpReadingsForItem(mcpSelectedItem)" :key="idx" class="pd-inline pd-mcp-reading-card">
                 <div class="pd-alias-head">
                   <span class="ipa notranslate" translate="no">[{{ rd.ipa }}]</span>
@@ -1213,7 +1218,7 @@ onBeforeUnmount(() => {
                     {{ [rd.toneName, rd.variantTag].filter(Boolean).join(' · ') }}
                   </span>
                 </div>
-                <small v-if="rd.note || rd.raw" class="muted">原式：{{ rd.raw }}{{ rd.note ? ` · ${rd.note}` : '' }}</small>
+                <small v-if="rd.note || rd.raw" class="muted">{{ t('research.dict.ui.rawNotation', { raw: rd.raw, note: rd.note ? ` · ${rd.note}` : '' }) }}</small>
                 <div class="pd-actions">
                   <button
                     type="button"
@@ -1223,7 +1228,7 @@ onBeforeUnmount(() => {
                     @click="playMcpReadingAudition(mcpSelectedItem, rd, 'syllable')"
                   >
                     <IconSvg :name="isRowAuditioning(mcpAuditionRowId(mcpSelectedItem, rd), 'syllable') ? 'stop' : 'play'" :size="10" />
-                    {{ isRowAuditioning(mcpAuditionRowId(mcpSelectedItem, rd), 'syllable') ? '停止试听' : '单音试听' }}
+                    {{ isRowAuditioning(mcpAuditionRowId(mcpSelectedItem, rd), 'syllable') ? t('research.dict.ui.stopAudition') : t('research.dict.ui.btnCitAudition') }}
                   </button>
                   <button
                     type="button"
@@ -1233,7 +1238,7 @@ onBeforeUnmount(() => {
                     @click="playMcpReadingAudition(mcpSelectedItem, rd, 'flow')"
                   >
                     <IconSvg :name="isRowAuditioning(mcpAuditionRowId(mcpSelectedItem, rd), 'flow') ? 'stop' : 'volume'" :size="10" />
-                    {{ isRowAuditioning(mcpAuditionRowId(mcpSelectedItem, rd), 'flow') ? '停止试听' : '语流试听' }}
+                    {{ isRowAuditioning(mcpAuditionRowId(mcpSelectedItem, rd), 'flow') ? t('research.dict.ui.stopAudition') : t('research.dict.ui.btnFlowAudition') }}
                   </button>
                   <button
                     type="button"
@@ -1241,7 +1246,7 @@ onBeforeUnmount(() => {
                     :disabled="mcpSelectedItem.synthTier === 'lookup_only'"
                     @click="sendMcpReadingToSynthesis(mcpSelectedItem, rd)"
                   >
-                    <IconSvg name="external-link" :size="10" /> 送至语音合成
+                    <IconSvg name="external-link" :size="10" /> {{ t('research.dict.ui.btnSendSynth') }}
                   </button>
                 </div>
               </div>
@@ -1252,19 +1257,19 @@ onBeforeUnmount(() => {
 
       <template v-else>
       <header class="p-head pd-editor-header">
-        <div v-if="hasSandhiEditor" id="pd-editor-title" class="seg pd-editor-tabs" data-tour="dialect-editor-tabs" role="group" aria-label="编辑内容">
+        <div v-if="hasSandhiEditor" id="pd-editor-title" class="seg pd-editor-tabs" data-tour="dialect-editor-tabs" role="group" :aria-label="t('research.dict.ui.editTabsAria')">
           <button type="button" :class="{ active: editorTab === 'entry' }" :aria-pressed="editorTab === 'entry'"
-            aria-controls="pd-entry-editor" @click="editorTab = 'entry'">词条编辑</button>
+            aria-controls="pd-entry-editor" @click="editorTab = 'entry'">{{ t('research.dict.ui.tabEntry') }}</button>
           <button type="button" :class="{ active: editorTab === 'sandhi' }" :aria-pressed="editorTab === 'sandhi'"
-            aria-controls="pd-sandhi-editor" @click="editorTab = 'sandhi'">连读变调规则</button>
+            aria-controls="pd-sandhi-editor" @click="editorTab = 'sandhi'">{{ t('research.dict.ui.tabSandhi') }}</button>
         </div>
-        <h2 v-else id="pd-editor-title">词条编辑</h2>
-        <button v-if="draft && editorTab === 'entry'" type="button" class="btn xs icon-only" aria-label="关闭词条编辑" @click="clearEditor">
+        <h2 v-else id="pd-editor-title">{{ t('research.dict.ui.tabEntry') }}</h2>
+        <button v-if="draft && editorTab === 'entry'" type="button" class="btn xs icon-only" :aria-label="t('research.dict.ui.closeEditorAria')" @click="clearEditor">
           <IconSvg name="close" :size="12" />
         </button>
       </header>
       <div v-if="!draft" v-show="editorTab === 'entry'" id="pd-entry-editor" class="p-body pd-scroll">
-        <p class="pd-empty muted">从词条列表选一个读音开始编辑。</p>
+        <p class="pd-empty muted">{{ t('research.dict.ui.pickEntryHint') }}</p>
       </div>
       <form v-else v-show="editorTab === 'entry'" id="pd-entry-editor" class="p-body pd-scroll pd-form"
         @submit.prevent="saveEntry(currentDialectDraft())">
@@ -1276,89 +1281,89 @@ onBeforeUnmount(() => {
               type="button"
               class="btn xs"
               :class="{ active: isRowAuditioning(activeDraftRow.id, 'syllable') }"
-              title="逐字本调，按字间停顿一字一顿朗读"
+              :title="t('research.dict.ui.citFullTitle')"
               @click="playRowAudition(activeDraftRow, 'syllable', currentDialectDraft())"
             >
               <IconSvg :name="isRowAuditioning(activeDraftRow.id, 'syllable') ? 'stop' : 'play'" :size="10" />
-              <span>单音节试听</span>
+              <span>{{ t('research.dict.ui.citFullBtn') }}</span>
             </button>
             <button
               type="button"
               class="btn xs"
               :class="{ active: isRowAuditioning(activeDraftRow.id, 'flow') }"
-              title="启用连读变调、轻声与自然语流节奏连贯读出"
+              :title="t('research.dict.ui.flowFullTitle')"
               @click="playRowAudition(activeDraftRow, 'flow', currentDialectDraft())"
             >
               <IconSvg :name="isRowAuditioning(activeDraftRow.id, 'flow') ? 'stop' : 'volume'" :size="10" />
-              <span>语流试听</span>
+              <span>{{ t('research.dict.ui.flowFullBtn') }}</span>
             </button>
-            <span class="pd-badge-muted mono" title="当前试听整体语速（可在右侧「试听语速与节奏」精细调节）">
+            <span class="pd-badge-muted mono" :title="t('research.dict.ui.speedBadgeTitle')">
               {{ auditionTiming.speed.toFixed(2) }}×
             </span>
             <button
               type="button"
               class="btn xs primary"
-              title="跳转到语音合成页面微调基频趋势、时间比例与声道构型后存回词条"
+              :title="t('research.dict.ui.goSynthTitle')"
               @click="editRowInSynthesis(activeDraftRow, currentDialectDraft())"
             >
               <IconSvg name="external-link" :size="10" />
-              <span>去语音合成编辑</span>
+              <span>{{ t('research.dict.ui.goSynthBtn') }}</span>
             </button>
           </div>
           <div v-if="draft.row && rowHasSavedProsody(draft.row)" class="pd-prosody-summary">
-            <span class="pd-prosody-flag">已保存试听状态（基频趋势 / 时间比例）</span>
+            <span class="pd-prosody-flag">{{ t('research.dict.ui.savedProsodyBanner') }}</span>
             <button
               v-if="isEditable && !builtinEditing"
               type="button"
               class="btn xs"
               @click="clearDraftSavedProsody(currentDialectDraft())"
             >
-              清除已存韵律
+              {{ t('research.dict.ui.clearProsodyBtn') }}
             </button>
           </div>
         </div>
 
         <div v-if="!builtinEditing && !batchMode" class="pd-section">
-          <span class="pd-section-title">整词属性</span>
+          <span class="pd-section-title">{{ t('research.dict.ui.secWordAttrs') }}</span>
           <label class="pd-field">
-            <span>字词</span>
-            <input v-model="draft.word" class="inp" required maxlength="160" aria-label="字词" />
+            <span>{{ t('research.dict.col.word') }}</span>
+            <input v-model="draft.word" class="inp" required maxlength="160" :aria-label="t('research.dict.col.word')" />
           </label>
           <template v-if="book">
             <label class="pd-field">
-              <span>语言</span>
-              <CustomSelect v-model="draft.language" :options="langOptions" size="sm" aria-label="语言" />
+              <span>{{ t('research.dict.ui.lblLang') }}</span>
+              <CustomSelect v-model="draft.language" :options="langOptions" size="sm" :aria-label="t('research.dict.ui.lblLang')" />
             </label>
             <label v-if="draft.language === 'zh' || draft.language === 'ltc'" class="pd-field">
-              <span>{{ draft.language === 'ltc' ? '历史拟音方案' : '普通话转写方案' }}</span>
-              <CustomSelect v-model="draft.standard" :options="standardOptions" size="sm" :aria-label="draft.language === 'ltc' ? '历史拟音方案' : '普通话转写方案'" />
+              <span>{{ draft.language === 'ltc' ? t('research.dict.ui.lblHistScheme') : t('research.dict.ui.lblMandarinScheme') }}</span>
+              <CustomSelect v-model="draft.standard" :options="standardOptions" size="sm" :aria-label="draft.language === 'ltc' ? t('research.dict.ui.lblHistScheme') : t('research.dict.ui.lblMandarinScheme')" />
             </label>
           </template>
           <label v-if="dialect" class="pd-field">
-            <span>调类</span>
-            <input v-model="draft.tone" class="inp" placeholder="调类名称、编号或五度调值" aria-label="调类" />
+            <span>{{ t('research.dict.col.tone') }}</span>
+            <input v-model="draft.tone" class="inp" :placeholder="t('research.dict.ui.tonePh')" :aria-label="t('research.dict.col.tone')" />
           </label>
           <label class="pd-field">
-            <span>备注</span>
-            <textarea v-model="draft.note" class="inp" rows="2" maxlength="2000" aria-label="备注" />
+            <span>{{ t('research.dict.col.note') }}</span>
+            <textarea v-model="draft.note" class="inp" rows="2" maxlength="2000" :aria-label="t('research.dict.col.note')" />
           </label>
         </div>
 
         <div class="pd-section">
-          <span class="pd-section-title">音节读音</span>
+          <span class="pd-section-title">{{ t('research.dict.ui.secSylReadings') }}</span>
           <label v-if="draft.mode === 'edit' && (draft.row?.variants?.length ?? 0) > 1" class="pd-field">
-            <span>选读音</span>
+            <span>{{ t('research.dict.ui.lblPickVariant') }}</span>
             <CustomSelect
               :model-value="draft.baseIpa"
               :options="variantOptions"
               size="sm"
-              aria-label="选读音"
+              :aria-label="t('research.dict.ui.lblPickVariant')"
               @update:model-value="selectVariant(String($event))"
             />
           </label>
           <div v-if="draft.mode === 'edit' && editorUnits.length > 1" class="pd-field">
-            <span>选音节（可连续修改后一次保存）</span>
-            <div class="pd-unit-pills" role="group" aria-label="选音节">
+            <span>{{ t('research.dict.ui.lblPickUnit') }}</span>
+            <div class="pd-unit-pills" role="group" :aria-label="t('research.dict.ui.unitPillsAria')">
               <button
                 v-for="(unit, index) in editorUnits"
                 :key="index"
@@ -1374,50 +1379,50 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <label class="pd-field">
-            <span>{{ draft.mode === 'edit' && editorUnits.length > 1 ? `第 ${draft.unit + 1} 音节 IPA` : '国际音标' }}</span>
+            <span>{{ draft.mode === 'edit' && editorUnits.length > 1 ? t('research.dict.ui.unitIpaLabel', { n: draft.unit + 1 }) : t('research.dict.col.ipa') }}</span>
             <input v-model="draft.ipa" class="inp ipa notranslate" translate="no" required maxlength="512"
-              aria-label="新 IPA" autocomplete="off" spellcheck="false" />
+              :aria-label="t('research.dict.ui.newIpaAria')" autocomplete="off" spellcheck="false" />
           </label>
           <fieldset v-if="draft.mode === 'edit'" class="pd-scope" data-tour="dialect-batch">
-            <legend>应用范围</legend>
-            <label><input v-model="changeScope" type="radio" value="single" name="pd-scope" /> 仅此词条</label>
-            <label><input v-model="changeScope" type="radio" value="batch" name="pd-scope" /> 当前词典的所有同音节</label>
+            <legend>{{ t('research.dict.ui.scopeLegend') }}</legend>
+            <label><input v-model="changeScope" type="radio" value="single" name="pd-scope" /> {{ t('research.dict.ui.scopeSingle') }}</label>
+            <label><input v-model="changeScope" type="radio" value="batch" name="pd-scope" /> {{ t('research.dict.ui.scopeBatch') }}</label>
             <template v-if="batchMode">
-              <p class="muted">按完整音素序列匹配，保留各条声调和重音。</p>
+              <p class="muted">{{ t('research.dict.ui.batchHint') }}</p>
               <div class="pd-actions">
                 <button class="btn xs" type="button" :disabled="scanning" @click="previewBatch">
-                  {{ scanning ? `正在匹配 ${scanProgress}%…` : '预览匹配' }}
+                  {{ scanning ? t('research.dict.ui.scanningPct', { pct: scanProgress }) : t('research.dict.ui.previewMatches') }}
                 </button>
-                <button v-if="scanning" class="btn xs" type="button" @click="clearBatch">取消扫描</button>
-                <output v-if="matchCount !== undefined" class="mono" aria-live="polite">{{ matchCount }} 处</output>
+                <button v-if="scanning" class="btn xs" type="button" @click="clearBatch">{{ t('research.dict.ui.cancelScan') }}</button>
+                <output v-if="matchCount !== undefined" class="mono" aria-live="polite">{{ t('research.dict.ui.matchCount', { count: matchCount }) }}</output>
               </div>
             </template>
           </fieldset>
         </div>
 
-        <p v-if="builtinEditing" class="pd-target muted">写入个人词典「{{ book?.name ?? targetName }}」</p>
-        <p v-else-if="source.kind === 'preset'" class="pd-target muted">保存时创建可编辑的方言副本</p>
+        <p v-if="builtinEditing" class="pd-target muted">{{ t('research.dict.ui.targetPersonal', { name: book?.name ?? targetName }) }}</p>
+        <p v-else-if="source.kind === 'preset'" class="pd-target muted">{{ t('research.dict.ui.targetPresetCopy') }}</p>
         <div class="pd-actions">
           <button
             type="submit"
             class="btn xs primary"
             :disabled="batchMode && !matchCount"
-            :title="batchMode && !matchCount ? '请先点击「预览匹配」确认范围' : ''"
+            :title="batchMode && !matchCount ? t('research.dict.ui.batchNeedPreview') : ''"
           >
-            {{ batchMode ? '应用同音节修改' : draft.mode === 'copy' ? '保存为新词条' : '保存词条' }}
+            {{ batchMode ? t('research.dict.ui.saveBatch') : draft.mode === 'copy' ? t('research.dict.ui.saveAsNew') : t('research.dict.ui.saveEntry') }}
           </button>
           <button v-if="draft.row && draft.mode === 'edit' && !builtinEditing" type="button" class="btn xs"
-            @click="openEntry(draft.row, 'copy')"><IconSvg name="copy" :size="12" />复制词条</button>
+            @click="openEntry(draft.row, 'copy')"><IconSvg name="copy" :size="12" />{{ t('research.dict.ui.copyEntry') }}</button>
           <button v-if="draft.row && draft.mode === 'edit' && isEditable && !builtinEditing" type="button" class="btn xs pd-danger"
-            @click="beginDelete('entry')"><IconSvg name="trash" :size="12" />删除词条</button>
-          <button v-if="draft.mode !== 'edit'" type="button" class="btn xs" @click="clearEditor">取消</button>
+            @click="beginDelete('entry')"><IconSvg name="trash" :size="12" />{{ t('research.dict.ui.delEntry') }}</button>
+          <button v-if="draft.mode !== 'edit'" type="button" class="btn xs" @click="clearEditor">{{ t('common.cancel') }}</button>
         </div>
 
-        <section v-if="deletion?.type === 'entry'" class="pd-inline pd-delete-confirm" role="alertdialog" aria-label="确认删除词条">
-          <strong>删除词条「{{ deletion.label }}」？</strong>
+        <section v-if="deletion?.type === 'entry'" class="pd-inline pd-delete-confirm" role="alertdialog" :aria-label="t('research.dict.ui.confirmDelEntryAria')">
+          <strong>{{ t('research.dict.ui.confirmDelEntryTitle', { label: deletion.label }) }}</strong>
           <div class="pd-actions">
-            <button type="button" class="btn xs danger" @click="confirmDelete(currentDialectDraft())">确认删除</button>
-            <button type="button" class="btn xs" @click="deletion = undefined">取消</button>
+            <button type="button" class="btn xs danger" @click="confirmDelete(currentDialectDraft())">{{ t('research.dict.ui.confirmDelete') }}</button>
+            <button type="button" class="btn xs" @click="deletion = undefined">{{ t('common.cancel') }}</button>
           </div>
         </section>
       </form>
@@ -1426,11 +1431,11 @@ onBeforeUnmount(() => {
     </section>
 
     <SplitPane class="pd-divider-editor" direction="vertical" percentage :model-value="splitters[2].value" :min="splitters[2].min" :max="splitters[2].max"
-      :storage-key="splitters[2].storageKey" title="调整编辑栏与词典工具宽度" @update:model-value="setPosition(2, $event)" />
+      :storage-key="splitters[2].storageKey" :title="t('research.dict.ui.split2Title')" @update:model-value="setPosition(2, $event)" />
 
     <aside class="panel pd-tools" data-tour="dialect-tools" aria-labelledby="pd-tools-title">
       <header class="p-head">
-        <h2 id="pd-tools-title">词典工具</h2>
+        <h2 id="pd-tools-title">{{ t('research.dict.ui.toolsTitle') }}</h2>
         <div class="pd-head-right">
           <span class="tree-tag">{{ sourceLabel }}</span>
           <ModuleGuideButton data-tour="dialect-guide-btn" module-id="dialect" size="xs" />
@@ -1439,18 +1444,18 @@ onBeforeUnmount(() => {
       <div class="p-body pd-scroll pd-tools-body">
         <div class="pd-tool-summary">
           <strong>{{ source.name }}</strong>
-          <span v-if="isCurrent" class="pd-current">合成和编曲在用</span>
+          <span v-if="isCurrent" class="pd-current">{{ t('research.dict.ui.activeSynthArranger') }}</span>
           <span v-else-if="isDefaultRouteActive" class="pd-current">
-            {{ defaultRouteRole === 'ltc' ? '古汉语默认在用' : '全局方言在用' }}
+            {{ defaultRouteRole === 'ltc' ? t('research.dict.ui.activeDefaultHist') : t('research.dict.ui.activeDefaultDialect') }}
           </span>
           <span :class="prosodyModeBadge.highlight ? 'tree-tag' : 'pd-badge-muted'" :title="prosodyModeBadge.title">
             {{ prosodyModeBadge.label }}
           </span>
         </div>
         <div class="pd-actions pd-tool-actions">
-          <button v-if="canSetPersonalActive && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">设为当前个人词典</button>
+          <button v-if="canSetPersonalActive && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">{{ t('research.dict.ui.setPersonalActive') }}</button>
           <button v-if="defaultRouteRole && !isDefaultRouteActive" class="btn xs primary" type="button" @click="setAsDefaultRoute">
-            {{ defaultRouteRole === 'ltc' ? '设为默认古汉语词典' : '设为全局方言词典' }}
+            {{ defaultRouteRole === 'ltc' ? t('research.dict.ui.setDefaultHist') : t('research.dict.ui.setDefaultDialect') }}
           </button>
           <button
             v-if="historicalUpgradeKeyword"
@@ -1458,88 +1463,88 @@ onBeforeUnmount(() => {
             type="button"
             @click="openMcpUpgradeSearch(historicalUpgradeKeyword)"
           >
-            使用音典原表升级
+            {{ t('research.dict.ui.upgradeFromMcp') }}
           </button>
           <button v-if="book?.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false" class="btn xs" type="button" @click="requestUnpinMcpDialect(book.id)">
-            <IconSvg name="pin" :size="11" /> 取消音典固定
+            <IconSvg name="pin" :size="11" /> {{ t('research.dict.ui.unpinMcp') }}
           </button>
           <button v-else-if="!isMcpDictHub" class="btn xs" type="button" @click="togglePinSource(source.id)">
-            <IconSvg name="pin" :size="11" /> {{ isDictionaryPinned(source.id) ? '取消常用固定' : '固定到常用' }}
+            <IconSvg name="pin" :size="11" /> {{ isDictionaryPinned(source.id) ? t('research.dict.ui.unpinFreqBtn') : t('research.dict.ui.pinFreq') }}
           </button>
-          <button v-if="book?.customOcRules" class="btn xs" type="button" @click="openRuleModal(true)">编辑声韵规则</button>
-          <button v-if="isEditable" class="btn xs" type="button" @click="beginRename">重命名</button>
+          <button v-if="book?.customOcRules" class="btn xs" type="button" @click="openRuleModal(true)">{{ t('research.dict.ui.editOcRules') }}</button>
+          <button v-if="isEditable" class="btn xs" type="button" @click="beginRename">{{ t('research.dict.ui.renameBtn') }}</button>
           <button v-if="!isMcpDictHub" class="btn xs" type="button" @click="copyDictionary(currentDialectDraft())">
-            <IconSvg name="copy" :size="12" />复制词典
+            <IconSvg name="copy" :size="12" />{{ t('research.dict.ui.copyDict') }}
           </button>
           <button v-if="isEditable && !isPinnedMcpDictBook(book)" class="btn xs pd-danger" type="button"
             :disabled="Boolean(book && isPersonalOverrideBook(book) && personalOverrideBooks.length <= 1)" @click="beginDelete('dictionary')">
-            <IconSvg name="trash" :size="12" />删除词典
+            <IconSvg name="trash" :size="12" />{{ t('research.dict.ui.delDict') }}
           </button>
         </div>
 
-        <section v-if="isMcpDictHub && mcpSourceMode === 'remote'" class="pd-inline pd-tips" aria-label="汉字音典官方仓库状态">
-          <strong>当前来源：osfans/MCPDict 官方仓库</strong>
+        <section v-if="isMcpDictHub && mcpSourceMode === 'remote'" class="pd-inline pd-tips" :aria-label="t('research.dict.ui.mcpRemoteStatusAria')">
+          <strong>{{ t('research.dict.ui.mcpRemoteSourceHead') }}</strong>
           <p class="muted">
-            {{ mcpRemoteReady ? `已索引 ${mcpRemoteTotal} 点 · 镜像：${mcpRemoteMirror}` : '尚未加载官方仓库索引' }}
-            <span v-if="mcpRemoteFetchedAt"> · 同步于 {{ formatMcpFetchedTime(mcpRemoteFetchedAt) }}</span>
+            {{ mcpRemoteReady ? t('research.dict.ui.mcpRemoteIndexed', { total: mcpRemoteTotal, mirror: mcpRemoteMirror }) : t('research.dict.ui.mcpRemoteNotLoaded') }}
+            <span v-if="mcpRemoteFetchedAt">{{ t('research.dict.ui.mcpSyncedAt', { time: formatMcpFetchedTime(mcpRemoteFetchedAt) }) }}</span>
           </p>
           <div class="pd-actions">
             <button type="button" class="btn xs" :disabled="mcpRemoteLoading || mcpBusy" @click="refreshRemoteMcpIndex">
-              {{ mcpRemoteLoading ? '正在同步…' : '刷新目录' }}
+              {{ mcpRemoteLoading ? t('research.dict.ui.mcpSyncing') : t('research.dict.ui.mcpRefreshDir') }}
             </button>
-            <button v-if="!isStaticWeb" type="button" class="btn xs" @click="setMcpSourceMode('local')">切到本地 APK 挂载</button>
-            <a class="btn xs pd-ext-link" :href="MCPDICT_REPO_URL" target="_blank" rel="noopener noreferrer">官方仓库主页</a>
-            <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">官方发布页</a>
+            <button v-if="!isStaticWeb" type="button" class="btn xs" @click="setMcpSourceMode('local')">{{ t('research.dict.ui.mcpSwitchLocalBtn') }}</button>
+            <a class="btn xs pd-ext-link" :href="MCPDICT_REPO_URL" target="_blank" rel="noopener noreferrer">{{ t('research.dict.ui.mcpOpenRepo') }}</a>
+            <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">{{ t('research.dict.ui.mcpReleasesShort') }}</a>
           </div>
         </section>
 
-        <section v-else-if="isMcpDictHub && !isStaticWeb && mcpStatus.mounted" class="pd-inline pd-tips" aria-label="本地音典挂载控制">
-          <strong>当前挂载状态{{ mcpStatus.sourceKind ? `（${mcpStatus.sourceKind.toUpperCase()}）` : '' }}</strong>
+        <section v-else-if="isMcpDictHub && !isStaticWeb && mcpStatus.mounted" class="pd-inline pd-tips" :aria-label="t('research.dict.ui.mcpLocalCtrlAria')">
+          <strong>{{ t('research.dict.ui.mcpMountStatusHead', { kind: mcpStatus.sourceKind ? ` (${mcpStatus.sourceKind.toUpperCase()})` : '' }) }}</strong>
           <p class="mono">{{ mcpStatus.sourcePath }}</p>
-          <p class="muted">共索引 {{ mcpStatus.dialectCount }} 个方言/历史音点</p>
+          <p class="muted">{{ t('research.dict.ui.mcpIndexedCount', { count: mcpStatus.dialectCount }) }}</p>
           <div class="pd-actions">
-            <button type="button" class="btn xs" :disabled="mcpBusy || mcpScanningDownloads" @click="pickAndMountMcpDict">更换文件</button>
+            <button type="button" class="btn xs" :disabled="mcpBusy || mcpScanningDownloads" @click="pickAndMountMcpDict">{{ t('research.dict.ui.mcpChangeFile') }}</button>
             <button type="button" class="btn xs" :disabled="mcpBusy || mcpScanningDownloads" @click="scanAndMountMcpDictDownloads()">
-              {{ mcpScanningDownloads ? '正在扫描…' : '扫描下载目录' }}
+              {{ mcpScanningDownloads ? t('research.dict.ui.mcpScanningShort') : t('research.dict.ui.mcpScanDownloads') }}
             </button>
-            <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">官方发布页</a>
-            <button type="button" class="btn xs" :disabled="mcpBusy" @click="unmountMcpDictAction(false)">卸载</button>
-            <button type="button" class="btn xs pd-danger" :disabled="mcpBusy" @click="unmountMcpDictAction(true)">卸载并删缓存</button>
+            <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">{{ t('research.dict.ui.mcpReleasesShort') }}</a>
+            <button type="button" class="btn xs" :disabled="mcpBusy" @click="unmountMcpDictAction(false)">{{ t('research.dict.ui.mcpUnmount') }}</button>
+            <button type="button" class="btn xs pd-danger" :disabled="mcpBusy" @click="unmountMcpDictAction(true)">{{ t('research.dict.ui.mcpUnmountClear') }}</button>
           </div>
           <div v-if="mcpDownloadCandidates.length" class="pd-inline pd-mcp-candidates">
-            <strong>在「{{ mcpLastDownloadsDir || '下载' }}」发现 {{ mcpDownloadCandidates.length }} 个有效文件：</strong>
+            <strong>{{ t('research.dict.ui.mcpFoundCandidates', { dir: mcpLastDownloadsDir || t('research.dict.ui.mcpDownloadsFallback'), count: mcpDownloadCandidates.length }) }}</strong>
             <div v-for="cand in mcpDownloadCandidates" :key="cand.path" class="pd-alias-head" :title="cand.path">
-              <span class="mono">{{ formatMcpCandidateSubpath(cand.path) }}（{{ cand.kind.toUpperCase() }} · {{ formatFileSizeMb(cand.sizeBytes) }}）</span>
+              <span class="mono">{{ formatMcpCandidateSubpath(cand.path) }} ({{ cand.kind.toUpperCase() }} · {{ formatFileSizeMb(cand.sizeBytes) }})</span>
               <button type="button" class="btn xs primary" :disabled="mcpBusy" @click="mountMcpDictCandidatePath(cand.path)">
-                切换挂载
+                {{ t('research.dict.ui.mcpSwitchMount') }}
               </button>
             </div>
           </div>
         </section>
 
-        <section v-if="mcpUnpinPrompt && !isMcpDictHub" class="pd-inline pd-delete-confirm" role="alertdialog" aria-label="取消固定已修改词典确认">
-          <strong>「{{ mcpUnpinPrompt.name }}」包含您手动修订过的词条</strong>
+        <section v-if="mcpUnpinPrompt && !isMcpDictHub" class="pd-inline pd-delete-confirm" role="alertdialog" :aria-label="t('research.dict.ui.unpinPromptAria')">
+          <strong>{{ t('research.dict.ui.unpinPromptTitle', { name: mcpUnpinPrompt.name }) }}</strong>
           <div class="pd-actions">
-            <button type="button" class="btn xs danger" @click="confirmUnpinMcpDialect('delete')">连同改音删除</button>
-            <button type="button" class="btn xs primary" @click="confirmUnpinMcpDialect('keep-personal')">保留为个人词典</button>
-            <button type="button" class="btn xs" @click="mcpUnpinPrompt = null">取消</button>
+            <button type="button" class="btn xs danger" @click="confirmUnpinMcpDialect('delete')">{{ t('research.dict.ui.unpinDeleteAll') }}</button>
+            <button type="button" class="btn xs primary" @click="confirmUnpinMcpDialect('keep-personal')">{{ t('research.dict.ui.unpinKeepPersonal') }}</button>
+            <button type="button" class="btn xs" @click="mcpUnpinPrompt = null">{{ t('common.cancel') }}</button>
           </div>
         </section>
-        <section class="pd-inline pd-timing-box" aria-label="试听语速与节奏">
+        <section class="pd-inline pd-timing-box" :aria-label="t('research.dict.ui.timingBoxAria')">
           <div class="pd-alias-head">
-            <strong>试听语速与节奏</strong>
+            <strong>{{ t('research.dict.ui.timingBoxAria') }}</strong>
             <button
               type="button"
               class="btn xs"
               :disabled="isDefaultAuditionTiming"
               @click="resetAuditionTiming"
             >
-              重置
+              {{ t('common.reset') }}
             </button>
           </div>
           <CompactSlider
             v-model="auditionTiming.speed"
-            label="整体语速"
+            :label="t('research.dict.ui.speedLabel')"
             :min="0.4"
             :max="2"
             :step="0.05"
@@ -1547,7 +1552,7 @@ onBeforeUnmount(() => {
             unit="×"
             :default-value="1"
           />
-          <div class="pd-actions pd-timing-presets" role="group" aria-label="常用语速档位">
+          <div class="pd-actions pd-timing-presets" role="group" :aria-label="t('research.dict.ui.speedPresetsAria')">
             <button
               v-for="preset in [0.5, 0.75, 1, 1.25, 1.5]"
               :key="preset"
@@ -1560,11 +1565,11 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <details class="pd-timing-advanced" open>
-            <summary class="pd-timing-toggle">精细时长基准（单音本调 vs 语流连读）</summary>
+            <summary class="pd-timing-toggle">{{ t('research.dict.ui.timingDetails') }}</summary>
             <div class="pd-timing-sliders">
               <CompactSlider
                 v-model="auditionTiming.citationSyllableMs"
-                label="单音字长"
+                :label="t('research.dict.ui.citDurLabel')"
                 :min="200"
                 :max="700"
                 :step="10"
@@ -1574,7 +1579,7 @@ onBeforeUnmount(() => {
               />
               <CompactSlider
                 v-model="auditionTiming.citationGapMs"
-                label="单音停顿"
+                :label="t('research.dict.ui.citGapLabel')"
                 :min="80"
                 :max="600"
                 :step="10"
@@ -1584,7 +1589,7 @@ onBeforeUnmount(() => {
               />
               <CompactSlider
                 v-model="auditionTiming.flowSyllableMs"
-                label="语流字长"
+                :label="t('research.dict.ui.flowDurLabel')"
                 :min="130"
                 :max="450"
                 :step="10"
@@ -1595,56 +1600,56 @@ onBeforeUnmount(() => {
             </div>
           </details>
           <p class="pd-timing-summary muted mono">
-            生效：单音 {{ effectiveAuditionPreview.citationMs }} ms · 停顿 {{ effectiveAuditionPreview.gapMs }} ms · 语流 {{ effectiveAuditionPreview.flowMs }} ms
+            {{ t('research.dict.ui.timingPreview', { cit: effectiveAuditionPreview.citationMs, gap: effectiveAuditionPreview.gapMs, flow: effectiveAuditionPreview.flowMs }) }}
           </p>
         </section>
         <form v-if="nameDialog?.kind === 'rename'" class="pd-inline pd-form" @submit.prevent="submitName(currentDialectDraft())">
           <label class="pd-field">
-            <span>重命名词典</span>
-            <input v-model="nameDialog.value" class="inp" aria-label="词典名称" required maxlength="80" />
+            <span>{{ t('research.dict.ui.renameTitle') }}</span>
+            <input v-model="nameDialog.value" class="inp" :aria-label="t('research.dict.ui.dictNameAria')" required maxlength="80" />
           </label>
           <div class="pd-actions">
-            <button type="submit" class="btn xs primary">确认</button>
-            <button type="button" class="btn xs" @click="nameDialog = undefined">取消</button>
+            <button type="submit" class="btn xs primary">{{ t('research.dict.ui.confirmBtn') }}</button>
+            <button type="button" class="btn xs" @click="nameDialog = undefined">{{ t('common.cancel') }}</button>
           </div>
         </form>
-        <section v-if="deletion?.type === 'dictionary'" class="pd-inline pd-delete-confirm" role="alertdialog" aria-label="确认删除词典">
-          <strong>删除「{{ deletion.label }}」？</strong>
-          <p class="muted">词典及其中的词条将从本机移除。</p>
+        <section v-if="deletion?.type === 'dictionary'" class="pd-inline pd-delete-confirm" role="alertdialog" :aria-label="t('research.dict.ui.delDictAria')">
+          <strong>{{ t('research.dict.ui.delDictTitle', { label: deletion.label }) }}</strong>
+          <p class="muted">{{ t('research.dict.ui.delDictWarn') }}</p>
           <div class="pd-actions">
-            <button type="button" class="btn xs danger" @click="confirmDelete(currentDialectDraft())">确认删除</button>
-            <button type="button" class="btn xs" @click="deletion = undefined">取消</button>
+            <button type="button" class="btn xs danger" @click="confirmDelete(currentDialectDraft())">{{ t('research.dict.ui.confirmDelete') }}</button>
+            <button type="button" class="btn xs" @click="deletion = undefined">{{ t('common.cancel') }}</button>
           </div>
         </section>
-        <div v-if="selectedHistoricalMeta" class="pd-inline pd-tips" role="note" aria-label="历史汉语拟音说明">
-          <strong>{{ selectedHistoricalMeta.shortLabel }} · 历史汉语拟音</strong>
+        <div v-if="selectedHistoricalMeta" class="pd-inline pd-tips" role="note" :aria-label="t('research.dict.ui.histNoteAria')">
+          <strong>{{ t('research.dict.ui.histNoteHead', { short: selectedHistoricalMeta.shortLabel }) }}</strong>
           <p>{{ selectedHistoricalMeta.description }}</p>
         </div>
 
-        <div v-if="selectedSiniticMeta" class="pd-inline pd-tips" role="note" aria-label="内置方言词典说明">
-          <strong>{{ selectedSiniticMeta.tier === 1 ? '第一梯队' : '第二梯队' }} · {{ selectedSiniticMeta.license }}</strong>
+        <div v-if="selectedSiniticMeta" class="pd-inline pd-tips" role="note" :aria-label="t('research.dict.ui.siniticNoteAria')">
+          <strong>{{ selectedSiniticMeta.tier === 1 ? t('research.dict.ui.tier1') : t('research.dict.ui.tier2') }} · {{ selectedSiniticMeta.license }}</strong>
           <p>{{ selectedSiniticMeta.description }}</p>
           <p class="muted">{{ selectedSiniticMeta.phonologyNote }}</p>
         </div>
 
-        <div v-if="selectedSiniticMeta?.catalogOnly || isMcpDictHub" class="pd-inline pd-tips" role="note" aria-label="对比库使用边界">
-          <strong>{{ isMcpDictHub ? '仅浏览与单条试听（固定后开放全库调用）' : '仅浏览与单条试听' }}</strong>
-          <p v-if="isMcpDictHub">未固定的音典条目仅用于在本页查字对比与单条试听；点击「固定为本地词典」后即可在语音合成与编曲页使用【…】标签调用。</p>
-          <p v-else>「{{ selectedSiniticMeta?.name }}」定位为多方言对比研究沙盒，支持在本页检索、试听或单条发送至语音合成，不开放【…】整句自动调用。</p>
+        <div v-if="selectedSiniticMeta?.catalogOnly || isMcpDictHub" class="pd-inline pd-tips" role="note" :aria-label="t('research.dict.ui.catalogBoundaryAria')">
+          <strong>{{ isMcpDictHub ? t('research.dict.ui.mcpBoundaryHead') : t('research.dict.ui.catalogBoundaryHead') }}</strong>
+          <p v-if="isMcpDictHub">{{ t('research.dict.ui.mcpBoundaryBody') }}</p>
+          <p v-else>{{ t('research.dict.ui.catalogBoundaryBody', { name: selectedSiniticMeta?.name ?? '' }) }}</p>
         </div>
 
-        <section v-else class="pd-inline pd-alias-box" data-tour="dialect-call-aliases" aria-label="输入栏调用方式">
+        <section v-else class="pd-inline pd-alias-box" data-tour="dialect-call-aliases" :aria-label="t('research.dict.ui.aliasBoxAria')">
           <div class="pd-alias-head">
-            <strong>输入栏调用方式</strong>
-            <span class="muted">用【…】在语音合成页显式指定本词典</span>
+            <strong>{{ t('research.dict.ui.aliasBoxAria') }}</strong>
+            <span class="muted">{{ t('research.dict.ui.aliasBoxSub') }}</span>
             <button
               v-if="hasDefaultDirectAliases"
               type="button"
               class="btn xs"
-              title="恢复该词典的默认【…】调用标签"
+              :title="t('research.dict.ui.restoreDictAliasTitle')"
               @click="restoreDictionaryAliases"
             >
-              恢复默认
+              {{ t('common.restoreDefault') }}
             </button>
           </div>
           <div class="pd-alias-chips">
@@ -1653,27 +1658,28 @@ onBeforeUnmount(() => {
               <button
                 type="button"
                 class="btn xs icon-only pd-alias-del"
-                :aria-label="`移除调用方式【${alias}】`"
-                :title="`移除调用方式【${alias}】`"
+                :aria-label="t('research.dict.ui.removeAliasAria', { alias })"
+                :title="t('research.dict.ui.removeAliasAria', { alias })"
                 @click="deleteCallAlias(alias)"
               >
                 <IconSvg name="close" :size="10" />
               </button>
             </span>
             <span v-if="!directCallAliases.length && !routedLanguages.length" class="muted">
-              暂未绑定专属调用标签，可在下方添加（如输入「粤语」即可用【粤语】调用）
+              <!-- i18n-ignore-next-line: object-language specimen -->
+              {{ t('research.dict.ui.noAliasHint', { ex: '粤语' }) }}
             </span>
           </div>
           <div v-for="item in routedLanguages" :key="'lang:' + item.lang" class="pd-alias-lang-row">
             <div class="pd-alias-lang-head">
-              <span class="muted">当前作为「{{ ROUTED_LANGUAGE_LABELS[item.lang] }}」默认词典</span>
+              <span class="muted">{{ t('research.dict.ui.langDefaultAliasHead', { lang: ROUTED_LANGUAGE_LABELS[item.lang] }) }}</span>
               <button
                 type="button"
                 class="btn xs"
-                title="恢复该语言的默认调用标签"
+                :title="t('research.dict.ui.restoreLangAliasTitle')"
                 @click="restoreLanguageAliases(item.lang)"
               >
-                恢复默认
+                {{ t('common.restoreDefault') }}
               </button>
             </div>
             <div class="pd-alias-chips">
@@ -1682,8 +1688,8 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn xs icon-only pd-alias-del"
-                  :aria-label="`移除默认调用方式【${alias}】`"
-                  :title="`移除默认调用方式【${alias}】`"
+                  :aria-label="t('research.dict.ui.removeDefAliasAria', { alias })"
+                  :title="t('research.dict.ui.removeDefAliasAria', { alias })"
                   @click="removeLanguageAlias(item.lang, alias)"
                 >
                   <IconSvg name="close" :size="10" />
@@ -1692,33 +1698,34 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <form class="pd-alias-form" @submit.prevent="submitCallAlias">
+            <!-- i18n-ignore-next-line: object-language specimen -->
             <input
               v-model="callAliasInput"
               type="text"
               class="inp"
               maxlength="28"
-              placeholder="输入调用文字，如 粤语 / 潮汕 / 个人普通话"
-              aria-label="新增调用方式文字"
+              :placeholder="t('research.dict.ui.aliasInputPh', { ex: '粤语 / 潮汕 / yue' })"
+              :aria-label="t('research.dict.ui.aliasInputAria')"
             />
             <button type="submit" class="btn xs primary" :disabled="!callAliasInput.trim()">
-              添加【…】
+              {{ t('research.dict.ui.addAliasBtn') }}
             </button>
           </form>
           <p v-if="callAliasConflict" class="pd-alias-conflict">
-            「【{{ callAliasInput.trim().replace(/^【|】$/gu, '') }}】」当前指向「{{ callAliasConflict.label }}」，点击添加后将改绑到本词典。
+            {{ t('research.dict.ui.aliasConflict', { alias: callAliasInput.trim().replace(/^【|】$/gu, ''), owner: callAliasConflict.label }) }}
           </p>
           <p class="pd-prosody-hint">
             <template v-if="source.kind === 'cantonese' || source.kind === 'dialect' || source.kind === 'preset' || source.kind === 'sinitic' || source.kind === 'historical' || book?.baseDictionaryId === 'external:sinitic' || book?.baseDictionaryId === 'external:mcpdict' || book?.baseDictionaryId === 'external:ltc'">
-              提示：本词典不在 Text2Prosody-Lite 训练集内，调用后严格按词典声调、调型曲线与连读变调规则合成（未收录字不回退普通话）。
+              {{ t('research.dict.ui.aliasTipRule') }}
             </template>
             <template v-else>
-              提示：训练语种仅修改局部音标时保留神经韵律；若条目已存试听韵律或含显式标调 [IPA]，则优先按规则或已存曲线合成。
+              {{ t('research.dict.ui.aliasTipNeural') }}
             </template>
           </p>
         </section>
 
         <template v-if="dialect">
-          <p v-if="source.kind === 'dialect'" class="pd-target muted">可在语音合成和编曲的词典菜单选用。</p>
+          <p v-if="source.kind === 'dialect'" class="pd-target muted">{{ t('research.dict.ui.dialectMenuHint') }}</p>
           <DialectStudioView
             :key="dialect.id"
             ref="tool"
@@ -1730,9 +1737,9 @@ onBeforeUnmount(() => {
           />
         </template>
 
-        <section class="pd-inline pd-citation-box" role="note" aria-label="词典来源与文献引用">
+        <section class="pd-inline pd-citation-box" role="note" :aria-label="t('research.dict.ui.citationAria')">
           <div class="pd-alias-head">
-            <strong>来源与文献引用</strong>
+            <strong>{{ t('research.dict.ui.citationTitle') }}</strong>
             <span class="pd-badge-muted">{{ selectedCitations.licenseBadge }}</span>
           </div>
           <p>{{ selectedCitations.summary }}</p>
@@ -1742,7 +1749,7 @@ onBeforeUnmount(() => {
               <strong>{{ cItem.title }}</strong>
               <small v-if="cItem.license" class="muted">{{ cItem.license }}</small>
             </div>
-            <small v-if="cItem.authors" class="muted">作者 / 来源：{{ cItem.authors }}</small>
+            <small v-if="cItem.authors" class="muted">{{ t('research.dict.ui.citationAuthors', { authors: cItem.authors }) }}</small>
             <p class="pd-citation-text">{{ cItem.citation }}</p>
             <small v-if="cItem.note" class="muted">{{ cItem.note }}</small>
             <div v-if="cItem.links.length" class="pd-citation-links">
@@ -1755,19 +1762,19 @@ onBeforeUnmount(() => {
 
         <div v-if="!dialect" class="pd-inline pd-tips">
           <template v-if="source.builtin">
-            <strong>个人读音</strong>
-            <p>选择词条后直接编辑 IPA。副本继承内置词条，保存的修改可在「个人词条」查看。</p>
-            <p>在语音合成或编曲的词典菜单启用个人词典优先，即可使用这些读音。</p>
+            <strong>{{ t('research.dict.ui.tipsPersonalTitle') }}</strong>
+            <p>{{ t('research.dict.ui.tipsPersonal1') }}</p>
+            <p>{{ t('research.dict.ui.tipsPersonal2') }}</p>
           </template>
           <template v-else-if="book && !isPersonalOverrideBook(book)">
-            <strong>独立外挂 / 规则词典</strong>
-            <p>本词典作为独立古汉语、方言或音典分表使用，不混入普通话/英语默认个人词典改音簿。</p>
-            <p>可在上方设成默认古汉语/全局方言，用【…】标签调用，或在编曲轨词典菜单直接选用。</p>
+            <strong>{{ t('research.dict.ui.tipsStandaloneTitle') }}</strong>
+            <p>{{ t('research.dict.ui.tipsStandalone1') }}</p>
+            <p>{{ t('research.dict.ui.tipsStandalone2') }}</p>
           </template>
           <template v-else>
-            <strong>读音同步</strong>
-            <p>语音合成与编曲共用当前个人词典。两页保存的读音也会出现在这里。</p>
-            <p>可用 JSON 在不同浏览器间导入和导出整本词典。</p>
+            <strong>{{ t('research.dict.ui.tipsSyncTitle') }}</strong>
+            <p>{{ t('research.dict.ui.tipsSync1') }}</p>
+            <p>{{ t('research.dict.ui.tipsSync2') }}</p>
           </template>
         </div>
       </div>
@@ -1785,36 +1792,36 @@ onBeforeUnmount(() => {
       >
         <div class="export-modal-card pd-import-modal">
           <header class="p-head">
-            <h2 id="pd-import-modal-title">导入词典或词表</h2>
-            <button type="button" class="btn xs icon-only" aria-label="关闭导入弹窗" @click="closeImportModal">
+            <h2 id="pd-import-modal-title">{{ t('research.dict.imp.title') }}</h2>
+            <button type="button" class="btn xs icon-only" :aria-label="t('research.dict.imp.closeAria')" @click="closeImportModal">
               <IconSvg name="close" :size="12" />
             </button>
           </header>
           <div class="p-body pd-import-body">
-            <div class="seg" role="tablist" aria-label="导入方式">
-              <button type="button" class="btn xs" :class="{ active: importTab === 'file' }" @click="importTab = 'file'">文件 / 拖入</button>
-              <button type="button" class="btn xs" :class="{ active: importTab === 'paste' }" @click="importTab = 'paste'">粘贴表格 / 片段</button>
-              <button type="button" class="btn xs" :class="{ active: importTab === 'url' }" @click="importTab = 'url'">HTTPS 公开链接</button>
-              <button type="button" class="btn xs" :class="{ active: importTab === 'mcpdict' }" @click="importTab = 'mcpdict'">汉字音典</button>
+            <div class="seg" role="tablist" :aria-label="t('research.dict.imp.tabsAria')">
+              <button type="button" class="btn xs" :class="{ active: importTab === 'file' }" @click="importTab = 'file'">{{ t('research.dict.imp.tabFile') }}</button>
+              <button type="button" class="btn xs" :class="{ active: importTab === 'paste' }" @click="importTab = 'paste'">{{ t('research.dict.imp.tabPaste') }}</button>
+              <button type="button" class="btn xs" :class="{ active: importTab === 'url' }" @click="importTab = 'url'">{{ t('research.dict.imp.tabUrl') }}</button>
+              <button type="button" class="btn xs" :class="{ active: importTab === 'mcpdict' }" @click="importTab = 'mcpdict'">{{ t('research.dict.imp.tabMcp') }}</button>
             </div>
 
-            <input ref="importFileInput" type="file" accept=".json,.csv,.tsv,.txt,.xlsx,.yaml,.yml,.zip" aria-label="导入词典文件"
+            <input ref="importFileInput" type="file" accept=".json,.csv,.tsv,.txt,.xlsx,.yaml,.yml,.zip" :aria-label="t('research.dict.imp.fileInputAria')"
               hidden @change="openImport" />
 
             <template v-if="importTab === 'mcpdict'">
               <div class="pd-inline pd-tips">
-                <strong>汉字音典（osfans/MCPDict · 仓库按点拉取 + 本地 APK 挂载）</strong>
+                <strong>{{ t('research.dict.imp.mcpHead') }}</strong>
                 <p>{{ MCPDICT_BYOD_NOTICE }}</p>
-                <p>在「汉字音典 (MCPDict)」面板中，网页端与桌面端均可直接浏览官方仓库目录并按需下载单个方言/古音点；桌面端还支持扫描、拖入或选择本地 <code>MCPDict.APK</code> / <code>mcpdict.db</code> 离线查遍全部 3,500+ 语言点。</p>
+                <p>{{ t('research.dict.imp.mcpBody') }}</p>
                 <div class="pd-actions">
                   <button type="button" class="btn xs primary" @click="jumpToMcpDictHub">
-                    <IconSvg name="dialect" :size="12" /> 前往汉字音典面板
+                    <IconSvg name="dialect" :size="12" /> {{ t('research.dict.imp.goMcpPanel') }}
                   </button>
                   <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
-                    <IconSvg name="external-link" :size="12" /> 前往官方发布页下载 APK
+                    <IconSvg name="external-link" :size="12" /> {{ t('research.dict.ui.mcpOpenReleases') }}
                   </a>
                   <button type="button" class="btn xs" @click="importTab = 'file'">
-                    <IconSvg name="upload" :size="12" /> 改用单方言 TSV / XLSX 导入
+                    <IconSvg name="upload" :size="12" /> {{ t('research.dict.imp.useSingleTsv') }}
                   </button>
                 </div>
               </div>
@@ -1828,14 +1835,14 @@ onBeforeUnmount(() => {
                 @dragleave.prevent="dragOver = false"
                 @drop.prevent="handleDropFile"
               >
-                <p class="muted">将文件拖入此处，或点击下方选择文件：支持 CSV、TSV、TXT、XLSX（含白一平–沙加尔 2014 与汉字音典单方言表 TSV / XLSX）、Rime（.dict.yaml，含蜀拼/汉腔/邵东/大埔/兴化等方言记法纯规则本地转换）、CLDF（.zip）及 VoxFigura 导出 JSON。</p>
+                <p class="muted">{{ t('research.dict.imp.fileHint') }}</p>
                 <div class="pd-actions">
                   <button ref="importPicker" class="btn xs" :class="{ primary: !tableImport }" type="button" :disabled="importBusy"
                     @click="importFileInput?.click()">
-                    <IconSvg name="upload" :size="12" /> {{ importBusy ? '正在解析…' : tableImport ? '更换文件' : '选择文件' }}
+                    <IconSvg name="upload" :size="12" /> {{ importBusy ? t('research.dict.imp.parsing') : tableImport ? t('research.dict.ui.mcpChangeFile') : t('research.dict.imp.pickFile') }}
                   </button>
                   <button class="btn xs" type="button" @click="downloadImportExample">
-                    <IconSvg name="download" :size="12" /> 下载 CSV 示例
+                    <IconSvg name="download" :size="12" /> {{ t('research.dict.imp.dlSample') }}
                   </button>
                 </div>
               </div>
@@ -1843,18 +1850,19 @@ onBeforeUnmount(() => {
 
             <template v-else-if="importTab === 'paste'">
               <div class="pd-form">
-                <p class="muted">可直接从 Excel、个人整理表格、论文笔记或 Rime 码表复制后粘贴于此（支持制表符、逗号分列，或「關 *kˤro[n] 雎 *tsʰa」散列片段）。</p>
+                <p class="muted">{{ t('research.dict.imp.pasteHint') }}</p>
+                <!-- i18n-ignore-next-line: object-language specimen -->
                 <textarea
                   v-model="pasteDraft"
                   class="inp mono"
                   rows="5"
                   spellcheck="false"
-                  aria-label="粘贴词表内容"
-                  placeholder="示例：&#10;關	*kˤro[n]	barrier&#10;或：關(*kˤro[n]) 雎(*tsʰa)"
+                  :aria-label="t('research.dict.imp.pasteAria')"
+                  :placeholder="t('research.dict.imp.pastePh', { ex1: '關\t*kˤro[n]\tbarrier', ex2: '關(*kˤro[n]) 雎(*tsʰa)' })"
                 />
                 <div class="pd-actions">
                   <button type="button" class="btn xs primary" :disabled="importBusy || !pasteDraft.trim()" @click="submitPasteImport">
-                    {{ importBusy ? '正在解析…' : '解析粘贴内容' }}
+                    {{ importBusy ? t('research.dict.imp.parsing') : t('research.dict.imp.parsePasteBtn') }}
                   </button>
                 </div>
               </div>
@@ -1862,40 +1870,40 @@ onBeforeUnmount(() => {
 
             <template v-else>
               <div class="pd-form">
-                <p class="muted">浏览器将直接对目标链接发起匿名 HTTPS 请求（不经 VoxFigura 服务器转发，不携带凭据，不留存日志）；目标站点须允许跨域 CORS，否则请下载文件后拖入导入。</p>
+                <p class="muted">{{ t('research.dict.imp.urlHint') }}</p>
                 <div class="pd-alias-form">
                   <input
                     v-model="urlDraft"
                     type="url"
                     class="inp"
-                    aria-label="公开 HTTPS 词表链接"
-                    placeholder="输入公开 https:// 原始数据链接（.csv / .tsv / .xlsx / .dict.yaml / .zip）"
+                    :aria-label="t('research.dict.imp.urlAria')"
+                    :placeholder="t('research.dict.imp.urlPh')"
                   />
                   <button type="button" class="btn xs primary" :disabled="importBusy || !urlDraft.trim()" @click="submitUrlImport">
-                    {{ importBusy ? '拉取中…' : '匿名直连拉取' }}
+                    {{ importBusy ? t('research.dict.ui.fetchingShort') : t('research.dict.imp.fetchUrlBtn') }}
                   </button>
                 </div>
               </div>
             </template>
 
             <div class="pd-inline pd-tips" role="note">
-              <strong>外部词表与版权声明（BYOD · 零内置）</strong>
+              <strong>{{ t('research.dict.imp.byodTitle') }}</strong>
               <p>{{ HISTORICAL_BYOD_NOTICE }}</p>
               <p>{{ DIALECT_BYOD_NOTICE }}</p>
               <p v-if="importTab === 'mcpdict' || (tableImport?.mode === 'dialect-byod' && tableImport.dialectPreset === 'mcpdict-single-table')">{{ MCPDICT_BYOD_NOTICE }}</p>
-              <p>白一平–沙加尔官方发布页参考：<a :href="BAXTER_SAGART_OFFICIAL_URL" target="_blank" rel="noopener noreferrer">{{ BAXTER_SAGART_OFFICIAL_URL }}</a></p>
+              <p>{{ t('research.dict.imp.bsRefPrefix') }}<a :href="BAXTER_SAGART_OFFICIAL_URL" target="_blank" rel="noopener noreferrer">{{ BAXTER_SAGART_OFFICIAL_URL }}</a></p>
             </div>
 
             <p v-if="importError" class="pd-danger" role="alert">{{ importError }}</p>
             <form v-if="tableImport" class="pd-form" @submit.prevent="submitImportAndClose">
-              <div class="seg" role="tablist" aria-label="解析模式">
+              <div class="seg" role="tablist" :aria-label="t('research.dict.imp.parseModeAria')">
                 <button
                   type="button"
                   class="btn xs"
                   :class="{ active: tableImport.mode === 'dialect-byod' }"
                   @click="void switchTableImportMode('dialect-byod')"
                 >
-                  方言 Rime / 词表（BYOD）
+                  {{ t('research.dict.imp.modeDialect') }}
                 </button>
                 <button
                   type="button"
@@ -1903,7 +1911,7 @@ onBeforeUnmount(() => {
                   :class="{ active: tableImport.mode === 'historical' }"
                   @click="void switchTableImportMode('historical')"
                 >
-                  上古拟音转换
+                  {{ t('research.dict.imp.modeHist') }}
                 </button>
                 <button
                   type="button"
@@ -1911,61 +1919,65 @@ onBeforeUnmount(() => {
                   :class="{ active: !tableImport.mode || tableImport.mode === 'table' }"
                   @click="void switchTableImportMode('table')"
                 >
-                  标准 IPA 表
+                  {{ t('research.dict.imp.modeIpa') }}
                 </button>
               </div>
 
               <template v-if="tableImport.mode === 'dialect-byod'">
                 <div class="pd-import-grid">
                   <label class="pd-field">
-                    <span>方言记法转换预设</span>
+                    <span>{{ t('research.dict.imp.dialectPresetLbl') }}</span>
                     <CustomSelect
                       :model-value="tableImport.dialectPreset"
                       :options="DIALECT_BYOD_PRESETS"
                       size="sm"
-                      aria-label="方言记法转换预设"
+                      :aria-label="t('research.dict.imp.dialectPresetLbl')"
                       @update:model-value="tableImport.dialectPreset = $event as typeof tableImport.dialectPreset; void reparseDialectByodImport()"
                     />
                   </label>
                 </div>
                 <label class="pd-checkbox">
                   <input v-model="tableImport.expandTradVariants" type="checkbox" @change="void reparseDialectByodImport()" />
-                  自动按 OpenCC 简繁对照扩展检索键（不覆盖原词条，保留版权注释）
+                  {{ t('research.dict.imp.openccExpand') }}
                 </label>
 
                 <div v-if="tableImport.dialectParsed" class="pd-inline pd-tips">
-                  <strong>已识别为第三方方言词表 · 纯规则本地转换（零内置数据）</strong>
+                  <strong>{{ t('research.dict.imp.dialectSummaryHead') }}</strong>
                   <p>
-                    扫描 {{ tableImport.dialectParsed.rowsScanned }} 行 ·
-                    成功转换 {{ tableImport.dialectParsed.entries.length }} 个词条（{{ tableImport.dialectParsed.validReadings }} 条有效 IPA{{ tableImport.dialectParsed.expandedVariantChars ? ` · 含简繁扩展 ${tableImport.dialectParsed.expandedVariantChars} 字` : '' }}）·
-                    跳过 {{ tableImport.dialectParsed.skippedRows }} 行
+                    {{ t('research.dict.imp.dialectStats', {
+                      scanned: tableImport.dialectParsed.rowsScanned,
+                      entries: tableImport.dialectParsed.entries.length,
+                      valid: tableImport.dialectParsed.validReadings,
+                      expanded: tableImport.dialectParsed.expandedVariantChars ? t('research.dict.imp.expandedInline', { count: tableImport.dialectParsed.expandedVariantChars }) : '',
+                      skipped: tableImport.dialectParsed.skippedRows,
+                    }) }}
                   </p>
                 </div>
 
                 <div v-if="tableImport.dialectParsed?.unknownSymbols.length" class="pd-inline">
                   <div class="pd-alias-head">
-                    <strong>未识别音节/符号替换表（填写对应记法或 IPA 即时重算）</strong>
-                    <button type="button" class="btn xs" @click="saveDialectByodSymbolPatches">保存替换模板</button>
+                    <strong>{{ t('research.dict.imp.unrecDialectHead') }}</strong>
+                    <button type="button" class="btn xs" @click="saveDialectByodSymbolPatches">{{ t('research.dict.imp.savePatchBtn') }}</button>
                   </div>
                   <table class="mini-tbl">
                     <thead>
                       <tr>
-                        <th>原片段</th>
-                        <th>次数 / 示例</th>
-                        <th>替换为</th>
+                        <th>{{ t('research.dict.imp.colOrigFrag') }}</th>
+                        <th>{{ t('research.dict.imp.colCountSample') }}</th>
+                        <th>{{ t('research.dict.imp.colReplace') }}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr v-for="stat in tableImport.dialectParsed.unknownSymbols" :key="stat.symbol">
                         <td class="mono">{{ stat.symbol }}</td>
-                        <td class="muted">{{ stat.count }} 次 · {{ stat.sampleRaw }}</td>
+                        <td class="muted">{{ t('research.dict.imp.countSampleCell', { count: stat.count, sample: stat.sampleRaw }) }}</td>
                         <td>
                           <input
                             v-model="tableImport.symbolPatches[stat.symbol]"
                             class="inp ipa notranslate"
                             translate="no"
                             maxlength="24"
-                            placeholder="如 tsi1 或 tsɿ˥˥"
+                            :placeholder="t('research.dict.imp.dialectPatchPh')"
                             @change="void reparseDialectByodImport()"
                           />
                         </td>
@@ -1975,14 +1987,14 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="tableImport.dialectParsed?.previewRows.length" class="pd-import-preview">
-                  <span class="muted">转换预览（前 {{ tableImport.dialectParsed.previewRows.length }} 条）</span>
+                  <span class="muted">{{ t('research.dict.imp.convPreview', { count: tableImport.dialectParsed.previewRows.length }) }}</span>
                   <table class="mini-tbl">
                     <thead>
                       <tr>
-                        <th>词条</th>
-                        <th>原始拼写</th>
-                        <th>转换 IPA</th>
-                        <th>备注</th>
+                        <th>{{ t('research.dict.imp.colEntry') }}</th>
+                        <th>{{ t('research.dict.imp.colRawSpell') }}</th>
+                        <th>{{ t('research.dict.imp.colConvIpa') }}</th>
+                        <th>{{ t('research.dict.col.note') }}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2002,64 +2014,68 @@ onBeforeUnmount(() => {
               <template v-else-if="tableImport.mode === 'historical'">
                 <div class="pd-import-grid">
                   <label class="pd-field">
-                    <span>记法转换预设</span>
+                    <span>{{ t('research.dict.imp.histPresetLbl') }}</span>
                     <CustomSelect
                       :model-value="tableImport.preset"
                       :options="HISTORICAL_NOTATION_PRESETS"
                       size="sm"
-                      aria-label="记法转换预设"
+                      :aria-label="t('research.dict.imp.histPresetLbl')"
                       @update:model-value="tableImport.preset = $event as typeof tableImport.preset; void reparseHistoricalImport()"
                     />
                   </label>
                   <label v-if="tableImport.languages.length > 1" class="pd-field">
-                    <span>CLDF 语种筛选</span>
+                    <span>{{ t('research.dict.imp.cldfLangLbl') }}</span>
                     <CustomSelect
                       :model-value="tableImport.selectedLanguageId"
                       :options="cldfLangOptions"
                       size="sm"
-                      aria-label="CLDF 语种筛选"
+                      :aria-label="t('research.dict.imp.cldfLangLbl')"
                       @update:model-value="tableImport.selectedLanguageId = String($event); void reparseHistoricalImport()"
                     />
                   </label>
                 </div>
                 <label class="pd-checkbox">
                   <input v-model="tableImport.expandTradVariants" type="checkbox" @change="void reparseHistoricalImport()" />
-                  自动按《广韵》简繁异体关系扩展检索键（如 關→关、發/髮→发合并多音，保留版权声明）
+                  {{ t('research.dict.imp.histExpand') }}
                 </label>
 
                 <div v-if="tableImport.historicalParsed" class="pd-inline pd-tips">
-                  <strong>已识别为上古汉语词表 · 将建立本地个人词典（历史汉语）</strong>
+                  <strong>{{ t('research.dict.imp.histSummaryHead') }}</strong>
                   <p>
-                    扫描 {{ tableImport.historicalParsed.rowsScanned }} 行 ·
-                    成功转换 {{ tableImport.historicalParsed.entries.length }} 个词条（{{ tableImport.historicalParsed.validReadings }} 条有效 IPA{{ tableImport.historicalParsed.expandedVariantChars ? ` · 含繁简扩展 ${tableImport.historicalParsed.expandedVariantChars} 字` : '' }}）·
-                    跳过 {{ tableImport.historicalParsed.skippedRows }} 行
+                    {{ t('research.dict.imp.dialectStats', {
+                      scanned: tableImport.historicalParsed.rowsScanned,
+                      entries: tableImport.historicalParsed.entries.length,
+                      valid: tableImport.historicalParsed.validReadings,
+                      expanded: tableImport.historicalParsed.expandedVariantChars ? t('research.dict.imp.expandedInline', { count: tableImport.historicalParsed.expandedVariantChars }) : '',
+                      skipped: tableImport.historicalParsed.skippedRows,
+                    }) }}
                   </p>
                 </div>
 
                 <div v-if="tableImport.historicalParsed?.unknownSymbols.length" class="pd-inline">
                   <div class="pd-alias-head">
-                    <strong>未识别符号交互替换表（填写对应 IPA 即时重算）</strong>
-                    <button type="button" class="btn xs" @click="saveHistoricalSymbolPatches">保存替换模板</button>
+                    <strong>{{ t('research.dict.imp.unrecHistHead') }}</strong>
+                    <button type="button" class="btn xs" @click="saveHistoricalSymbolPatches">{{ t('research.dict.imp.savePatchBtn') }}</button>
                   </div>
                   <table class="mini-tbl">
                     <thead>
                       <tr>
-                        <th>原符号</th>
-                        <th>次数 / 示例</th>
-                        <th>替换为 IPA</th>
+                        <th>{{ t('research.dict.imp.colOrigSym') }}</th>
+                        <th>{{ t('research.dict.imp.colCountSample') }}</th>
+                        <th>{{ t('research.dict.imp.colReplaceIpa') }}</th>
                       </tr>
                     </thead>
                     <tbody>
                       <tr v-for="stat in tableImport.historicalParsed.unknownSymbols" :key="stat.symbol">
                         <td class="mono">{{ stat.symbol }}</td>
-                        <td class="muted">{{ stat.count }} 次 · {{ stat.sampleRaw }}</td>
+                        <td class="muted">{{ t('research.dict.imp.countSampleCell', { count: stat.count, sample: stat.sampleRaw }) }}</td>
                         <td>
                           <input
                             v-model="tableImport.symbolPatches[stat.symbol]"
                             class="inp ipa notranslate"
                             translate="no"
                             maxlength="12"
-                            placeholder="如 r / æː"
+                            :placeholder="t('research.dict.imp.histPatchPh')"
                             @change="void reparseHistoricalImport()"
                           />
                         </td>
@@ -2069,14 +2085,14 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="tableImport.historicalParsed?.previewRows.length" class="pd-import-preview">
-                  <span class="muted">转换预览（前 {{ tableImport.historicalParsed.previewRows.length }} 条）</span>
+                  <span class="muted">{{ t('research.dict.imp.convPreview', { count: tableImport.historicalParsed.previewRows.length }) }}</span>
                   <table class="mini-tbl">
                     <thead>
                       <tr>
-                        <th>字头</th>
-                        <th>原始记法</th>
-                        <th>转换 IPA</th>
-                        <th>备注</th>
+                        <th>{{ t('research.dict.imp.colHeadChar') }}</th>
+                        <th>{{ t('research.dict.imp.colRawNot') }}</th>
+                        <th>{{ t('research.dict.imp.colConvIpa') }}</th>
+                        <th>{{ t('research.dict.col.note') }}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2095,26 +2111,26 @@ onBeforeUnmount(() => {
               <template v-else>
                 <div class="pd-import-grid">
                   <label class="pd-field">
-                    <span>新词典类型</span>
-                    <CustomSelect v-model="tableImport.kind" :options="importKindOptions" size="sm" aria-label="新词典类型" />
+                    <span>{{ t('research.dict.imp.newKindLbl') }}</span>
+                    <CustomSelect v-model="tableImport.kind" :options="importKindOptions" size="sm" :aria-label="t('research.dict.imp.newKindLbl')" />
                   </label>
                   <label v-for="(label, i) in importColumnLabels" :key="label" class="pd-field">
-                    <span>{{ label }}列</span>
+                    <span>{{ t('research.dict.imp.colSuffix', { label }) }}</span>
                     <CustomSelect
                       :model-value="tableImport.columns[i]"
                       :options="importColumnOptions(i)"
                       size="sm"
-                      :aria-label="label + '列'"
+                      :aria-label="t('research.dict.imp.colSuffix', { label })"
                       @update:model-value="tableImport.columns[i] = Number($event)"
                     />
                   </label>
                 </div>
                 <p v-if="tableImport.kind === 'dialect' && tableImport.profile" class="muted">
-                  沿用「{{ tableImport.profile.name }}」的调型和变调规则。
+                  {{ t('research.dict.imp.inheritProfile', { name: tableImport.profile.name }) }}
                 </p>
-                <label class="pd-checkbox"><input v-model="tableImport.header" type="checkbox" /> 首行为表头（共 {{ tableImport.rows.length }} 行）</label>
+                <label class="pd-checkbox"><input v-model="tableImport.header" type="checkbox" /> {{ t('research.dict.imp.headerRow', { count: tableImport.rows.length }) }}</label>
                 <div v-if="importPreviewRows.length" class="pd-import-preview">
-                  <span class="muted">数据预览（前 {{ importPreviewRows.length }} 条）</span>
+                  <span class="muted">{{ t('research.dict.imp.dataPreview', { count: importPreviewRows.length }) }}</span>
                   <table class="mini-tbl">
                     <thead>
                       <tr>
@@ -2132,8 +2148,8 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <div class="pd-actions">
-                <button type="submit" class="btn xs primary">导入为新词典</button>
-                <button type="button" class="btn xs" @click="closeImportModal">取消</button>
+                <button type="submit" class="btn xs primary">{{ t('research.dict.imp.submitBtn') }}</button>
+                <button type="button" class="btn xs" @click="closeImportModal">{{ t('common.cancel') }}</button>
               </div>
             </form>
           </div>

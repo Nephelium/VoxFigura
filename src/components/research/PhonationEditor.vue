@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { t } from '@/i18n';
 import {
   SAMPLE_RATE_HZ,
   type Clip,
@@ -331,7 +332,7 @@ function onSegDragOver(syl: Syllable, seg: SegmentAnchor, e: DragEvent) {
     id: seg.id,
     startSmp: seg.start_smp,
     endSmp: seg.end_smp,
-    label: `音素 [${seg.ipa}]`,
+    label: t('research.phonEd.phoneLbl', { ipa: seg.ipa }),
   };
 }
 
@@ -369,7 +370,7 @@ function onSylDragOver(syl: Syllable, e: DragEvent) {
     id: syl.id,
     startSmp: syl.start_smp,
     endSmp: syl.end_smp,
-    label: `音节「${syl.text}」`,
+    label: t('research.phonEd.sylLbl', { text: syl.text }),
   };
 }
 
@@ -507,7 +508,7 @@ function apply(profile: VoqsProfile, take: VoqsTake, height?: number) {
   const current = selected.value;
   const time = draftSmp.value;
   if (anchors.value.some((anchor) => anchor.t_smp === time && anchor.id !== current?.id)) {
-    store.pushToast('这个时刻已有锚点。请选择已有锚点，或调整时刻。', 'warning');
+    store.pushToast(t('research.phonEd.dupTime'), 'warning');
     return;
   }
   const result = writeRecordedVoqs(
@@ -550,14 +551,14 @@ onBeforeUnmount(() => {
     >
       <header class="p-head phon-edit-head">
         <div>
-          <strong id="phonation-editor-title">发声态放大编辑器</strong>
+          <strong id="phonation-editor-title">{{ t('research.phonEd.title') }}</strong>
           <small>
-            {{ symbols.length }} 类 VoQS 实录 · 拖拽左栏音质至音素块或泳道自动配对起止锚点 · 拖动锚点可平移时刻
+            {{ t('research.phonEd.sub', { count: symbols.length }) }}
           </small>
         </div>
         <div class="phon-head-actions">
-          <label class="phon-zoom-ctrl" title="横向缩放时间标尺与泳道（适合长句精细定位）">
-            <span class="muted">横向缩放</span>
+          <label class="phon-zoom-ctrl" :title="t('research.phonEd.zoomTitle')">
+            <span class="muted">{{ t('research.phonEd.zoomLbl') }}</span>
             <input v-model.number="editorZoom" type="range" min="1" max="6" step="0.25" />
             <span class="mono">{{ Math.round(editorZoom * 100) }}%</span>
           </label>
@@ -567,7 +568,7 @@ onBeforeUnmount(() => {
             class="btn xs primary"
             @click="assignDraftVoqsToSelectedTarget('seg')"
           >
-            <span>赋予选中音素</span>
+            <span>{{ t('research.phonEd.applyPhone') }}</span>
             <strong class="ipa notranslate" translate="no">[{{ selectedSegmentEntry.seg.ipa }}]</strong>
             <strong class="ipa notranslate" translate="no">{{ draftSymbol }}</strong>
           </button>
@@ -577,10 +578,10 @@ onBeforeUnmount(() => {
             class="btn xs primary"
             @click="assignDraftVoqsToSelectedTarget('syl')"
           >
-            <span>赋予选中音节「{{ selectedSyllable.text }}」</span>
+            <span>{{ t('research.phonEd.applySyl', { text: selectedSyllable.text }) }}</span>
             <strong class="ipa notranslate" translate="no">{{ draftSymbol }}</strong>
           </button>
-          <button class="btn sm" type="button" autofocus @click="dialog?.close()">缩回时间轴</button>
+          <button class="btn sm" type="button" autofocus @click="dialog?.close()">{{ t('research.phonEd.shrinkBtn') }}</button>
         </div>
       </header>
 
@@ -590,14 +591,14 @@ onBeforeUnmount(() => {
           ref="gridScrollRef"
           class="phon-unified-scroll"
           :style="{ '--phon-zoom': String(editorZoom) }"
-          aria-label="同步参考层与发声态泳道矩阵"
+          :aria-label="t('research.phonEd.matrixAria')"
         >
           <div class="phon-zoom-stage">
           <!-- Sticky Synchronized Reference Top Stack (Shares exact 2-column grid alignment!) -->
           <div class="phon-sticky-top">
             <!-- 1. Time Ruler -->
             <div class="phon-sync-row phon-ruler-row">
-              <span class="phon-row-hdr mono muted">时间标尺</span>
+              <span class="phon-row-hdr mono muted">{{ t('research.phonEd.rulerHdr') }}</span>
               <div class="phon-track-canvas phon-map-ticks" @pointerdown="onRulerPointerDown">
                 <span v-for="tick in ticks" :key="tick" class="mono" :style="{ left: pct(tick) + '%' }">
                   {{ seconds(tick) }} s
@@ -610,7 +611,7 @@ onBeforeUnmount(() => {
             <div class="phon-sync-row phon-wave-row">
               <span class="phon-row-hdr muted">
                 <IconSvg name="waveform" :size="12" />
-                <span>同步波形</span>
+                <span>{{ t('research.phonEd.waveHdr') }}</span>
               </span>
               <div class="phon-track-canvas phon-wave-canvas" @pointerdown="onRulerPointerDown">
                 <svg
@@ -633,14 +634,14 @@ onBeforeUnmount(() => {
                     fill-opacity="0.78"
                   />
                 </svg>
-                <span v-else class="phon-wave-empty muted">载入音频或试听合成后显示同步波形</span>
+                <span v-else class="phon-wave-empty muted">{{ t('research.phonEd.waveEmpty') }}</span>
                 <div class="phon-map-playhead" :style="{ left: pct(store.playheadSmp.value) + '%' }" />
               </div>
             </div>
 
             <!-- 3. Word / Syllable Tier -->
             <div class="phon-sync-row phon-tier-row">
-              <span class="phon-row-hdr muted">字词音节</span>
+              <span class="phon-row-hdr muted">{{ t('research.phonEd.sylHdr') }}</span>
               <div class="phon-track-canvas phon-tier-canvas">
                 <button
                   v-for="syl in syllables"
@@ -656,7 +657,7 @@ onBeforeUnmount(() => {
                     left: pct(syl.start_smp) + '%',
                     width: Math.max(0.6, pct(syl.end_smp - syl.start_smp)) + '%',
                   }"
-                  :title="`${syl.text} · 拖入左栏 VoQS 自动配对整音节发声态`"
+                  :title="t('research.phonEd.sylTip', { text: syl.text })"
                   @click="selectHeaderSyllable(syl)"
                   @dragover="onSylDragOver(syl, $event)"
                   @dragleave="clearDropHoverOnLeave($event, () => dropHoverTarget?.kind === 'syl' && dropHoverTarget.id === syl.id)"
@@ -670,7 +671,7 @@ onBeforeUnmount(() => {
 
             <!-- 4. IPA Phoneme Tier -->
             <div class="phon-sync-row phon-tier-row phon-phone-tier-row">
-              <span class="phon-row-hdr muted">IPA 音素</span>
+              <span class="phon-row-hdr muted">{{ t('research.phonEd.phoneHdr') }}</span>
               <div class="phon-track-canvas phon-tier-canvas">
                 <button
                   v-for="{ syl, seg } in flatSegments"
@@ -687,7 +688,7 @@ onBeforeUnmount(() => {
                     left: pct(seg.start_smp) + '%',
                     width: Math.max(0.5, pct(seg.end_smp - seg.start_smp)) + '%',
                   }"
-                  :title="`[${seg.ipa}] · 点击选中，或将左栏 VoQS 拖入此音素自动生成起止锚点`"
+                  :title="t('research.phonEd.phoneTip', { ipa: seg.ipa })"
                   @click="selectHeaderSegment(syl, seg)"
                   @dragover="onSegDragOver(syl, seg, $event)"
                   @dragleave="clearDropHoverOnLeave($event, () => dropHoverTarget?.kind === 'seg' && dropHoverTarget.id === seg.id)"
@@ -705,7 +706,7 @@ onBeforeUnmount(() => {
             <template v-for="group in SYNTHESIS_VOQS_GROUPS" :key="group.id">
               <div class="phon-grid-group-hdr">
                 <span>{{ group.label }}</span>
-                <small class="muted">按住左侧标签拖至上方音素块或右侧泳道即可成对赋音质</small>
+                <small class="muted">{{ t('research.phonEd.dragHint') }}</small>
               </div>
 
               <div
@@ -721,7 +722,7 @@ onBeforeUnmount(() => {
                     draggable="true"
                     :class="{ primary: draftSymbol === profile.symbol }"
                     :aria-pressed="draftSymbol === profile.symbol"
-                    :title="`点击选择 ${profile.symbol} ${profile.label}，或拖拽至音素/泳道自动配对起止锚点`"
+                    :title="t('research.phonEd.profileBtnTip', { sym: profile.symbol, label: profile.label })"
                     @click="draftSymbol = profile.symbol"
                     @dragstart="onVoqsDragStart(profile, $event)"
                     @dragend="onVoqsDragEnd"
@@ -733,7 +734,7 @@ onBeforeUnmount(() => {
 
                 <div
                   class="phon-map-lane"
-                  :title="`点击定位或横向拖选区间写入 ${profile.symbol} · ${profile.label}`"
+                  :title="t('research.phonEd.laneTip', { sym: profile.symbol, label: profile.label })"
                   @pointerdown="onLanePointerDown(profile, $event)"
                   @dragover="onLaneDragOver(profile, $event)"
                   @dragleave="clearDropHoverOnLeave($event, () => dropHoverTarget?.kind === 'lane')"
@@ -771,8 +772,8 @@ onBeforeUnmount(() => {
                       class="phon-map-point"
                       :class="{ active: selected?.id === anchor.id }"
                       :style="{ left: pct(anchor.t_smp) + '%' }"
-                      :title="`${voqsAnchorLabel(anchor)} · ${seconds(anchor.t_smp)} s（左右拖动调整时刻）`"
-                      :aria-label="voqsAnchorLabel(anchor) + ' ' + seconds(anchor.t_smp) + '秒'"
+                      :title="t('research.phonEd.anchorTip', { label: voqsAnchorLabel(anchor), sec: seconds(anchor.t_smp) })"
+                      :aria-label="t('research.phonEd.anchorAria', { label: voqsAnchorLabel(anchor), sec: seconds(anchor.t_smp) })"
                       :aria-pressed="selected?.id === anchor.id"
                       @pointerdown="startPointDrag(anchor, $event)"
                       @click.stop="selectAnchor(anchor)"
@@ -788,23 +789,23 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Right Inspector Aside -->
-        <aside class="phon-inspector" aria-label="发声态锚点属性">
+        <aside class="phon-inspector" :aria-label="t('research.phonEd.inspectorAria')">
           <div class="phon-inspector-head">
-            <strong>{{ selected ? '编辑锚点' : '新建锚点' }}</strong>
-            <button v-if="selected" class="btn xs" type="button" @click="resetDraft">切回新建</button>
+            <strong>{{ selected ? t('research.phonEd.editHead') : t('research.phonEd.newHead') }}</strong>
+            <button v-if="selected" class="btn xs" type="button" @click="resetDraft">{{ t('research.phonEd.switchNew') }}</button>
           </div>
 
           <div class="phon-degree-box">
-            <span class="muted">音质程度（标量混合）</span>
+            <span class="muted">{{ t('research.phonEd.degreeLbl') }}</span>
             <div class="seg" style="width: 100%">
               <button type="button" style="flex: 1" :class="{ active: draftDegree === 1 }" @click="draftDegree = 1">
-                1 轻度
+                {{ t('research.phonEd.deg1') }}
               </button>
               <button type="button" style="flex: 1" :class="{ active: draftDegree === 2 }" @click="draftDegree = 2">
-                2 中度
+                {{ t('research.phonEd.deg2') }}
               </button>
               <button type="button" style="flex: 1" :class="{ active: draftDegree === 3 }" @click="draftDegree = 3">
-                3 实录
+                {{ t('research.phonEd.deg3') }}
               </button>
             </div>
           </div>
@@ -817,7 +818,7 @@ onBeforeUnmount(() => {
               style="width: 100%"
               @click="assignDraftVoqsToSelectedTarget('seg')"
             >
-              <span>一键赋给音素</span>
+              <span>{{ t('research.phonEd.quickPhone') }}</span>
               <strong class="ipa notranslate" translate="no">[{{ selectedSegmentEntry.seg.ipa }}]</strong>
               <span>→</span>
               <strong class="ipa notranslate" translate="no">{{ draftSymbol }}</strong>
@@ -829,13 +830,13 @@ onBeforeUnmount(() => {
               style="width: 100%"
               @click="assignDraftVoqsToSelectedTarget('syl')"
             >
-              <span>一键赋给音节「{{ selectedSyllable.text }}」→</span>
+              <span>{{ t('research.phonEd.quickSyl', { text: selectedSyllable.text }) }}</span>
               <strong class="ipa notranslate" translate="no">{{ draftSymbol }}</strong>
             </button>
           </div>
 
           <label class="phon-time-label">
-            <span>时刻</span>
+            <span>{{ t('research.phonEd.timeLbl') }}</span>
             <input
               :value="seconds(draftSmp)"
               type="number"
@@ -843,7 +844,7 @@ onBeforeUnmount(() => {
               min="0"
               :max="safeDurationSmp / SAMPLE_RATE_HZ"
               step="any"
-              aria-label="发声态锚点时刻"
+              :aria-label="t('research.phonEd.timeAria')"
               @change="updateTime"
               @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
             />
@@ -851,11 +852,11 @@ onBeforeUnmount(() => {
           </label>
 
           <VoqsAnchorPicker :groups="SYNTHESIS_VOQS_GROUPS" :symbol="draftSymbol" :anchor="selected" @apply="apply" />
-          <button v-if="selected" type="button" class="btn xs" @click="remove">删除当前锚点</button>
+          <button v-if="selected" type="button" class="btn xs" @click="remove">{{ t('research.phonEd.delAnchor') }}</button>
 
-          <div class="phon-list-label">全部锚点 · {{ anchors.length }}</div>
+          <div class="phon-list-label">{{ t('research.phonEd.allAnchors', { count: anchors.length }) }}</div>
           <p v-if="!anchors.length" class="muted phon-empty">
-            可拖拽左侧 VoQS 到顶部音素块或在泳道内横向拖选自动生成配对锚点，也可点击上方「写入声门锚点」写入单点。
+            {{ t('research.phonEd.emptyAnchors') }}
           </p>
           <div v-else class="phon-anchor-list">
             <button

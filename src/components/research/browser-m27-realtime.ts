@@ -18,6 +18,7 @@ import { DEFAULT_FEMALE_SPEAKER_F0_HZ, DEFAULT_FEMALE_SPEAKER_ID } from '@/data/
 import { renderBrowserVocoder } from '@/data/browser-vocoder';
 import { browserM27Animation } from './browser-m27-geometry';
 import type { RealtimeOptions, RealtimeStepPayload } from './m27-realtime';
+import { t } from '@/i18n';
 
 export const BROWSER_LIVE_BUILTIN_FEMALE_KEY = 'builtin:default-female';
 export const BROWSER_LIVE_BUILTIN_MALE_KEY = 'builtin:default-male';
@@ -106,7 +107,7 @@ export class BrowserM27Realtime {
         };
         cacheBrowserLiveReference(opts.speakerKey, known);
       }
-      if (!known) throw new Error('请重新准备网页实时参考音色');
+      if (!known) throw new Error(t('research.recon.web.errReprepareTimbre'));
       return { embedding: known.embedding, status: 'reference-cached' };
     }
     if (!this.inputVoice && speech) {
@@ -161,7 +162,7 @@ export class BrowserM27Realtime {
     const phonationId = rawPreset && rawPreset.toLowerCase() !== 'none' ? rawPreset : 'none';
     const presetObj = phonationId !== 'none' ? resolveBrowserM33PhonationPreset(phonationId) : null;
     if (phonationId !== 'none' && !presetObj) {
-      throw new Error(`未知发声态预设: ${phonationId}`);
+      throw new Error(t('research.recon.web.errUnknownPhonation', { id: phonationId }));
     }
     signal?.throwIfAborted();
     const started = performance.now();
@@ -312,7 +313,7 @@ export class BrowserM27Realtime {
     const overlap = Math.min(OVERLAP_24K, left * VOCODER_HOP);
     const start = left * VOCODER_HOP - overlap;
     const count = (end - first) * VOCODER_HOP + overlap;
-    if (raw.length < start + count) throw new Error('浏览器实时声码器输出长度不足');
+    if (raw.length < start + count) throw new Error(t('research.recon.web.errVocoderShort'));
     const audioFloat32 = Float32Array.from({ length: count }, (_, i) => limiter(raw[start + i] * pressureAt(contextM33, start + i)));
     return { audioFloat32, overlap, status: speaker.status };
   }
@@ -325,7 +326,7 @@ export async function warmUpBrowserRealtime(options: RealtimeOptions, frames: nu
     } else if (options.speakerKey === BROWSER_LIVE_BUILTIN_MALE_KEY) {
       await prepareBrowserBuiltinLiveReference('default-male');
     } else {
-      throw new Error('请重新准备网页实时参考音色');
+      throw new Error(t('research.recon.web.errReprepareTimbre'));
     }
   }
   const tone = Float32Array.from({ length: frames * ANALYSIS_HOP }, (_, i) => 0.12 * Math.sin(2 * Math.PI * 160 * i / ANALYSIS_RATE));
