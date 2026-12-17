@@ -383,7 +383,7 @@ VoxFigura/
 ├── src/                         # Vue 3 + TypeScript ワークベンチ UI・状態管理・三言語 i18n
 │   ├── assets/surface-art/      # 8 スタイル専用サーフェステクスチャ
 │   ├── components/              # 研究モジュール、14D M33 声門ダイアログ、編曲／動画編集、発音カード工房、AI アシスタント
-│   ├── data/                    # 33D/27D・32D IPA 契約、ブラウザ推論 Worker、146 件 GB/T 7714 文献データ
+│   ├── data/                    # 33D/27D・32D IPA 契約、ブラウザ推論 Worker、149 件 GB/T 7714 文献データ
 │   ├── editions/                # 単一オープンソース版エントリ (@vocalcut/edition: public)
 │   ├── i18n/                    # zh-CN / en / ja ワークベンチ辞書と動的切替
 │   ├── styles/                  # CSS トークン真源、8 スキン、30 パレット、テーマ・壁紙
@@ -534,7 +534,7 @@ npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
 
 - **中核ワークベンチおよび独立パッケージ**：[GPL-3.0-or-later](./LICENSE) ライセンスで公開されています。
 - **音声記号・UI フォント**：`PTBIPAPlus`・`Doulos SIL`・`Noto Sans/Serif SC`・`Inter`・`Lora`・`JetBrains Mono` はいずれも SIL OFL 1.1 に従い元のライセンス文書を同梱して配布されます。
-- **上流研究・オープンソースへの謝辞**：本プロジェクトは **VocalTractLab 2.4**（Peter Birkholz ら）、**PhoneticToolbox v3**（井立文 / Liwen Jing）、Ball / Esling / Dickson (2018) **VoQS** 体系、Prom-on et al. (2009) **qTA** モデル、Praat / Parselmouth、CHIMERA、SwiftF0、DPDFNet2、MediaPipe、SenseVoice-Small、`pdf.js`、Three.js、Apache ECharts、Salamander Grand Piano v3、STK、CMUdict、Open JTalk / NAIST-JDIC、Rime Cantonese、Unicode Unihan などのオープンソースソフトウェアおよび公開コーパスを基盤として構築され、**[『漢字音典』（osfans/MCPDict）](https://github.com/osfans/MCPDict)** にはユーザー端末側での直接取得またはローカル読み取り専用マウントのみを行うゼロ同梱ブリッジ互換を提供しています（リポジトリ本体には一切同梱・ホストしません）。ワークベンチ内には検索・ワンクリックコピー可能な **146 件**の GB/T 7714 学術文献およびオープンソース謝辞一覧を収録し、公式オンライン**謝辞・参考文献ページ**（[公式サイトミラー](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages ミラー](https://nephelium.github.io/VoxFigura/credits/)）でも公開しています。サードパーティのライセンス境界と開示事項の詳細は [THIRD_PARTY.md](./THIRD_PARTY.md) および [DISCLOSURE.md](./DISCLOSURE.md) をご覧ください。
+- **上流研究・オープンソースへの謝辞**：本プロジェクトは **VocalTractLab 2.4**（Peter Birkholz ら）、**PhoneticToolbox v3**（井立文 / Liwen Jing）、Ball / Esling / Dickson (2018) **VoQS** 体系、Prom-on et al. (2009) **qTA** モデル、Praat / Parselmouth、CHIMERA、SwiftF0、DPDFNet2、MediaPipe、SenseVoice-Small、`pdf.js`、Three.js、Apache ECharts、Salamander Grand Piano v3、STK、CMUdict、Open JTalk / NAIST-JDIC、Rime Cantonese、Unicode Unihan などのオープンソースソフトウェアおよび公開コーパスを基盤として構築され、**[『漢字音典』（osfans/MCPDict）](https://github.com/osfans/MCPDict)** にはユーザー端末側での直接取得またはローカル読み取り専用マウントのみを行うゼロ同梱ブリッジ互換を提供しています（リポジトリ本体には一切同梱・ホストしません）。ワークベンチ内には検索・ワンクリックコピー可能な **149 件**の GB/T 7714 学術文献およびオープンソース謝辞一覧を収録し、公式オンライン**謝辞・参考文献ページ**（[公式サイトミラー](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages ミラー](https://nephelium.github.io/VoxFigura/credits/)）でも公開しています。サードパーティのライセンス境界と開示事項の詳細は [THIRD_PARTY.md](./THIRD_PARTY.md) および [DISCLOSURE.md](./DISCLOSURE.md) をご覧ください。
 
 ### 引用方法
 

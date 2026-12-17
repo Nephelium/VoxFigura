@@ -83,12 +83,12 @@
     if (explicit) return explicit;
     if (SCRIPT_EL && SCRIPT_EL.src) {
       try {
-        return new URL('data/credits-catalog.json', SCRIPT_EL.src).href;
+        return new URL('data/credits-catalog.json?v=20261218v113b', SCRIPT_EL.src).href;
       } catch {
         /* fallback below */
       }
     }
-    return 'data/credits-catalog.json';
+    return 'data/credits-catalog.json?v=20261218v113b';
   }
 
   /* ---------------- Safe DOM & SVG Builders ---------------- */
@@ -402,7 +402,11 @@
 
     const bodyEl = document.getElementById('tribute-body');
     if (bodyEl) {
-      bodyEl.replaceChildren(...tr.paragraphs.map((para) => el('p', { textContent: para })));
+      const nodes = tr.paragraphs.map((para) => el('p', { textContent: para }));
+      if (typeof tr.closingWish === 'string' && tr.closingWish.trim()) {
+        nodes.push(el('p', { className: 'tribute-closing-wish' }, el('strong', { textContent: tr.closingWish })));
+      }
+      bodyEl.replaceChildren(...nodes);
     }
   }
 

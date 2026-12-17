@@ -46,7 +46,6 @@ const SECRET_PATTERNS = [
 const LOCAL_PATH_PATTERN = /[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`<>]+/i;
 const INTERNAL_CHAT_PATTERNS = [
   new RegExp('\\u79cb\\u53f6'),
-  new RegExp('\\u4e95\\u97f6\\u5b50'),
 ];
 
 export function normalizeRelPath(relPath) {

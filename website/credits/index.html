@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d94326">
-  <meta name="description" content="向支撑 VoxFigura 的每一位语音学家、声学研究者、语料构建者、字体设计师与开源维护者致以最诚挚的谢意。完整收录全部学术参考文献、开源模型、开源框架、词典语料与字体素材。">
-  <title>致谢与引用 · VoxFigura — 学术文献、开源模型与开源生态溯源</title>
+  <meta name="description" content="VoxFigura 的学术参考文献、开源模型、软件库、词典语料与字体素材总录，支持三语检索与 BibTeX 导出。">
+  <title>致谢与引用 · VoxFigura — 学术文献与开源项目名录</title>
   <link rel="icon" href="../media/app-icon-blue.png">
-  <link rel="preload" href="../media/fonts/display-serif.woff2?v=20261214v110" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="../media/fonts/display-serif.woff2?v=20261218v113b" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../media/fonts/lora.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../media/fonts/ipa-subset.woff2?v=20261214v110" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="../editions/figura-site.css?v=20261216v112">
-  <link rel="stylesheet" href="credits.css?v=20261217v1">
-  <script defer src="credits.js?v=20261217v1"></script>
+  <link rel="stylesheet" href="../editions/figura-site.css?v=20261218v113b">
+  <link rel="stylesheet" href="credits.css?v=20261218v113b">
+  <script defer src="credits.js?v=20261218v113b"></script>
 </head>
 <body class="credits-page">
   <a class="skip" href="#main" data-credits-i18n="skipToContent">跳到正文</a>
@@ -34,7 +34,7 @@
       </div>
 
       <nav class="nav-links" data-credits-i18n-attr="aria-label:navAria" aria-label="页内目录导航">
-        <a href="#tribute" data-credits-i18n="navTribute">致谢致辞</a>
+        <a href="#tribute" data-credits-i18n="navTribute">致谢</a>
         <a href="#references" data-cat-jump="references" data-credits-i18n="navReferences">参考文献</a>
         <a href="#models" data-cat-jump="models" data-credits-i18n="navModels">开源模型</a>
         <a href="#software" data-cat-jump="software" data-credits-i18n="navSoftware">开源框架</a>
@@ -95,18 +95,18 @@
       <div class="wrap">
         <div class="credits-hero-grid">
           <div class="credits-hero-copy">
-            <p class="hero-eyebrow mono" data-credits-i18n="heroEyebrow">VOXFIGURA · 学术脉络与开源总录</p>
+            <p class="hero-eyebrow mono" data-credits-i18n="heroEyebrow">VOXFIGURA · 参考文献与开源总录</p>
             <p class="poster-ipa hero-ipa" id="hero-ipa" data-credits-i18n="heroIpa">[tʂʅ˥˩ ɕjɛ˥˩ y˨˩˦ in˨˩˦ jʊŋ˥˩]</p>
             <h1 class="poster-title credits-poster-title">
               <span class="t-ink" data-credits-i18n="heroTitleInk">致谢</span>
               <span class="t-cream" data-credits-i18n="heroTitleCream">与引用</span>
             </h1>
-            <p class="poster-sub credits-hero-sub" data-credits-i18n="heroSub">向塑造 VoxFigura 的每一位语音学家、研究者、语料编纂者与开源维护者致敬</p>
-            <p class="credits-hero-lead" data-credits-i18n="heroLead">从三维物理声道几何、国际音标与发声态规范，到现代方言与古音拟音、神经声学引擎与端侧运行栈——此处按源码与协议真源逐条登记，愿每一份学术心血与开源馈赠都被郑重看见。</p>
+            <p class="poster-sub credits-hero-sub" data-credits-i18n="heroSub">收录 VoxFigura 所依托的学术文献、开源软件、语料词典与字体素材</p>
+            <p class="credits-hero-lead" data-credits-i18n="heroLead">这里按类别整理了 VoxFigura 用到的声道物理模型、国际音标规范、古今汉语与方言词典、语音语料、神经模型及前端与桌面端依赖，全部条目均对照源码与许可文本核对，方便查证与引用。</p>
 
             <div class="poster-actions">
               <a class="btn btn-ink" href="#tribute">
-                <span data-credits-i18n="heroBtnTribute">阅读致谢致辞</span>
+                <span data-credits-i18n="heroBtnTribute">阅读致谢</span>
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 3.2v9.6M4.2 9L8 12.8 11.8 9"/></svg>
               </a>
               <a class="btn btn-cream" href="#catalog">
@@ -147,7 +147,7 @@
         </div>
 
         <!-- Dynamically computed summary metrics strip -->
-        <dl class="credits-stats" aria-label="溯源统计摘要">
+        <dl class="credits-stats" aria-label="收录条目统计">
           <div class="stat-cell">
             <dt data-credits-i18n="statRefsLabel">学术文献与语音标准</dt>
             <dd class="mono" id="stat-refs">—</dd>
@@ -157,11 +157,11 @@
             <dd class="mono" id="stat-oss">—</dd>
           </div>
           <div class="stat-cell">
-            <dt data-credits-i18n="statLicensesLabel">已核验许可与研究协议</dt>
+            <dt data-credits-i18n="statLicensesLabel">涉及许可与研究协议</dt>
             <dd class="mono" id="stat-licenses">—</dd>
           </div>
           <div class="stat-cell">
-            <dt data-credits-i18n="statTotalLabel">全部溯源登记条目</dt>
+            <dt data-credits-i18n="statTotalLabel">总计收录条目</dt>
             <dd class="mono" id="stat-total">—</dd>
           </div>
         </dl>
@@ -172,22 +172,22 @@
     <section id="tribute" class="poster-band poster-band-bone credits-tribute-band" data-tone="light">
       <div class="wrap tribute-layout">
         <aside class="tribute-aside">
-          <p class="eyebrow" id="tribute-eyebrow">01 · 致谢致辞 · LETTER OF GRATITUDE</p>
-          <blockquote class="tribute-pullquote" id="tribute-quote">没有一座声道，是在真空里发声的。</blockquote>
+          <p class="eyebrow" id="tribute-eyebrow">01 · 致谢 · ACKNOWLEDGMENTS</p>
+          <blockquote class="tribute-pullquote" id="tribute-quote">声音本无形，学脉自有迹。</blockquote>
 
           <div class="tribute-principles">
-            <h2 class="principles-title" id="tribute-compliance-title">真源核对与署名原则</h2>
+            <h2 class="principles-title" id="tribute-compliance-title">编目体例</h2>
             <ul class="principles-list" id="tribute-compliance-list">
-              <li>全部条目均直接取自仓库真源文档与依赖锁文件，不虚构作者、年份、DOI 或许可条款。</li>
+              <li>全部条目均据仓库文档与依赖清单逐项核定，尽可能保留原始作者、年份、DOI 与上游链接。</li>
             </ul>
           </div>
         </aside>
 
         <article class="tribute-letter" aria-labelledby="tribute-quote">
-          <p class="tribute-lead" id="tribute-lead">当你在 VoxFigura 里点下一个音标、拖动一段舌面曲线，或是听见一首横跨两千年音韵的古诗时，屏幕上缓缓展开的每一帧声道与每一缕声波，都凝聚着跨越数代人的学术积淀与开源馈赠。</p>
+          <p class="tribute-lead" id="tribute-lead">当你在 VoxFigura 里点开一枚音标、轻拖一段舌面曲线，或是顺着两千年音韵流变听完一首古诗时，屏幕上缓缓舒展的每一帧声道与每一缕声波，背后都叠印着几代学人的心血与开源社区的回响。</p>
           <div class="tribute-body" id="tribute-body"></div>
           <footer class="tribute-signoff">
-            <strong id="tribute-signature">井立文 &amp; VoxFigura / PhoneticToolbox</strong>
+            <strong id="tribute-signature">井韶子 &amp; VoxFigura / PhoneticToolbox</strong>
             <span class="mono" id="tribute-signature-meta">写于 VoxFigura Core 2.2 (M33) 开源发布之际</span>
           </footer>
         </article>
@@ -199,12 +199,12 @@
       <div class="wrap">
         <div class="poster-head">
           <div>
-            <p class="eyebrow" data-credits-i18n="catalogEyebrow">02 · 完整学术与开源溯源总录 · VERIFIED CATALOG</p>
+            <p class="eyebrow" data-credits-i18n="catalogEyebrow">02 · 文献与开源总录 · CATALOG</p>
             <h2 class="poster-sec-title">
-              <span data-credits-i18n="catalogTitle">逐条溯源，</span><em data-credits-i18n="catalogTitleEm">致敬每一块基石。</em>
+              <span data-credits-i18n="catalogTitle">分门编目，</span><em data-credits-i18n="catalogTitleEm">逐条可查。</em>
             </h2>
           </div>
-          <p class="poster-sec-lead" data-credits-i18n="catalogLead">所有条目均核对自仓库真源（references.ts、THIRD_PARTY.md、DISCLOSURE.md、ipa-plus-catalog.json 及依赖锁文件），支持三语即时检索、按类别与开源协议筛选，以及一键复制引文与 BibTeX。</p>
+          <p class="poster-sec-lead" data-credits-i18n="catalogLead">以下条目均对照项目文献列表、第三方许可清单与依赖清单整理，支持中英日三语检索、按类别与协议筛选，以及一键复制规范引文和 BibTeX。</p>
         </div>
 
         <!-- Sticky filter & search console -->
@@ -258,7 +258,7 @@
           </div>
 
           <div class="catalog-status-row">
-            <span class="mono result-count" id="result-count">正在载入溯源目录…</span>
+            <span class="mono result-count" id="result-count">正在载入目录…</span>
             <button type="button" class="reset-link" id="reset-filters" hidden data-credits-i18n="resetFilters">重置筛选</button>
           </div>
         </div>
@@ -280,12 +280,12 @@
       <div class="wrap">
         <div class="poster-head">
           <div>
-            <p class="eyebrow eyebrow-light" data-credits-i18n="colophonEyebrow">03 · 开源承诺与署名勘误 · OPEN-SOURCE COLOPHON</p>
+            <p class="eyebrow eyebrow-light" data-credits-i18n="colophonEyebrow">03 · 许可与勘误 · COLOPHON</p>
             <h2 class="poster-sec-title light">
-              <span data-credits-i18n="colophonTitle">开源是一场接力，</span><em data-credits-i18n="colophonTitleEm">署名是对同行最朴素的敬意。</em>
+              <span data-credits-i18n="colophonTitle">源流可考，</span><em data-credits-i18n="colophonTitleEm">出处必书。</em>
             </h2>
           </div>
-          <p class="poster-sec-lead light" data-credits-i18n="colophonLead">VoxFigura 遵循 GNU GPL-3.0-or-later 开源发布，并在仓库内逐项登记外部代码、预训练权重、词典语料与字体的来源及授权边界。</p>
+          <p class="poster-sec-lead light" data-credits-i18n="colophonLead">VoxFigura 按 GNU GPL-3.0-or-later 开源发布，并在仓库内逐项记录外部代码、预训练权重、词典语料与字体的来源及授权范围。</p>
         </div>
 
         <div class="colophon-pillars">
@@ -296,17 +296,17 @@
           </div>
           <div class="colophon-pillar">
             <span class="pillar-num mono">02</span>
-            <h3 data-credits-i18n="pillar2Title">清晰的协议与数据边界</h3>
-            <p data-credits-i18n="pillar2Body">CC BY-SA 4.0 方言运行分片依 GPLv3 §5 以独立数据文件聚合，未重许可且无 DRM，可自由提取复用；受限语料与专有字表（如 TIMIT、白一平–沙加尔版权字表、《汉字音典》分表）均严格零内置、零再分发。</p>
+            <h3 data-credits-i18n="pillar2Title">协议与数据边界</h3>
+            <p data-credits-i18n="pillar2Body">CC BY-SA 4.0 方言运行分片依 GPLv3 §5 以独立数据文件形式分发，未重许可且无 DRM，可自由提取复用。受限语料与专有字表（如 TIMIT、白一平–沙加尔版权字表、《汉字音典》分表）均不随包内置，也不做再分发。</p>
           </div>
           <div class="colophon-pillar">
             <span class="pillar-num mono">03</span>
-            <h3 data-credits-i18n="pillar3Title">欢迎指正与补充署名</h3>
-            <p data-credits-i18n="pillar3Body">若您在任何文献书目、作者姓名、版本年份、DOI 链接或开源许可条款中发现疏漏，恳请通过 GitHub Issue / PR 或邮件告知。维护准确、诚实的学术与开源署名，是本项目持续履行的责任。</p>
+            <h3 data-credits-i18n="pillar3Title">勘误与补充署名</h3>
+            <p data-credits-i18n="pillar3Body">如果发现任何书目信息、作者姓名、年份、DOI 链接或开源许可有误或遗漏，欢迎通过 GitHub Issue、PR 或邮件告知，韶子会及时核对更正。</p>
           </div>
         </div>
 
-        <blockquote class="colophon-closing-quote" data-credits-i18n="colophonQuote">“我们借前人之声管、前人之语料与前人之代码，得以让无形的声音显出轮廓。谨以此页，向所有照亮这段路程的学者、贡献者与社区深鞠一躬。”</blockquote>
+        <blockquote class="colophon-closing-quote" data-credits-i18n="colophonQuote">“韶子借前人的声道模型、语料与代码，让无形的声音得以在屏幕上显出轮廓。谨以此页，向每一位同行的学者、贡献者与开源社区致谢。”</blockquote>
 
         <div class="colophon-actions">
           <a class="btn btn-cream" href="../" data-home-link>
@@ -317,11 +317,8 @@
             <span data-credits-i18n="btnOpenStudio">打开在线工作台</span>
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10"/></svg>
           </a>
-          <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/blob/main/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">
-            <span data-credits-i18n="btnViewThirdParty">查看 THIRD_PARTY.md</span>
-          </a>
-          <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/blob/main/DISCLOSURE.md" target="_blank" rel="noopener noreferrer">
-            <span data-credits-i18n="btnViewDisclosure">查看 DISCLOSURE.md</span>
+          <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/blob/master/THIRD_PARTY.md" target="_blank" rel="noopener noreferrer">
+            <span data-credits-i18n="btnViewThirdParty">第三方许可清单</span>
           </a>
           <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura/issues/new" target="_blank" rel="noopener noreferrer">
             <span data-credits-i18n="btnReportCorrection">提交署名勘误</span>

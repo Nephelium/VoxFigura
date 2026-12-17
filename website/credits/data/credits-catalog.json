@@ -3,13 +3,13 @@
   "updated": "2026-12-18",
   "ui": {
     "zh-CN": {
-      "pageTitle": "致谢与引用 · VoxFigura — 学术文献、开源模型与开源生态溯源",
-      "metaDescription": "向支撑 VoxFigura 的每一位语音学家、声学研究者、语料构建者、字体设计师与开源维护者致以最诚挚的谢意。完整收录全部学术参考文献、开源模型、开源框架、词典语料与字体素材。",
+      "pageTitle": "致谢与引用 · VoxFigura — 学术文献与开源项目名录",
+      "metaDescription": "VoxFigura 的学术参考文献、开源模型、软件库、词典语料与字体素材总录，支持三语检索与 BibTeX 导出。",
       "skipToContent": "跳到正文",
       "brandHomeAria": "返回 VoxFigura 官网首页",
       "backToHome": "返回官网",
       "navAria": "页内目录导航",
-      "navTribute": "致谢致辞",
+      "navTribute": "致谢",
       "navReferences": "参考文献",
       "navModels": "开源模型",
       "navSoftware": "开源框架",
@@ -18,29 +18,29 @@
       "langSwitcherAria": "切换界面语言",
       "langBadge": "中文",
       "navCta": "打开在线工作台",
-      "heroEyebrow": "VOXFIGURA · 学术脉络与开源总录",
+      "heroEyebrow": "VOXFIGURA · 参考文献与开源总录",
       "heroIpa": "[tʂʅ˥˩ ɕjɛ˥˩ y˨˩˦ in˨˩˦ jʊŋ˥˩]",
       "heroTitleInk": "致谢",
       "heroTitleCream": "与引用",
-      "heroSub": "向塑造 VoxFigura 的每一位语音学家、研究者、语料编纂者与开源维护者致敬",
-      "heroLead": "从三维物理声道几何、国际音标与发声态规范，到现代方言与古音拟音、神经声学引擎与端侧运行栈——此处按源码与协议真源逐条登记，愿每一份学术心血与开源馈赠都被郑重看见。",
-      "heroBtnTribute": "阅读致谢致辞",
+      "heroSub": "收录 VoxFigura 所依托的学术文献、开源软件、语料词典与字体素材",
+      "heroLead": "这里按类别整理了 VoxFigura 用到的声道物理模型、国际音标规范、古今汉语与方言词典、语音语料、神经模型及前端与桌面端依赖，全部条目均对照源码与许可文本核对，方便查证与引用。",
+      "heroBtnTribute": "阅读致谢",
       "heroBtnCatalog": "浏览完整总录",
       "heroBtnBibtex": "下载全部 BibTeX (.bib)",
       "statRefsLabel": "学术文献与语音标准",
       "statOssLabel": "开源模型、软件、语料与素材",
-      "statLicensesLabel": "已核验许可与研究协议",
-      "statTotalLabel": "全部溯源登记条目",
-      "catalogEyebrow": "02 · 完整学术与开源溯源总录 · VERIFIED CATALOG",
-      "catalogTitle": "逐条溯源，",
-      "catalogTitleEm": "致敬每一块基石。",
-      "catalogLead": "所有条目均核对自仓库真源（references.ts、THIRD_PARTY.md、DISCLOSURE.md、ipa-plus-catalog.json 及依赖锁文件），支持三语即时检索、按类别与开源协议筛选，以及一键复制引文与 BibTeX。",
+      "statLicensesLabel": "涉及许可与研究协议",
+      "statTotalLabel": "总计收录条目",
+      "catalogEyebrow": "02 · 文献与开源总录 · CATALOG",
+      "catalogTitle": "分门编目，",
+      "catalogTitleEm": "逐条可查。",
+      "catalogLead": "以下条目均对照项目文献列表、第三方许可清单与依赖清单整理，支持中英日三语检索、按类别与协议筛选，以及一键复制规范引文和 BibTeX。",
       "tabAll": "全部条目",
       "searchPlaceholder": "搜索论文标题、作者、开源项目、语料、许可协议或 BibTeX 键…",
       "searchAria": "检索参考文献与开源项目",
       "clearSearch": "清除搜索",
       "licenseFilterLabel": "协议筛选",
-      "resultCountTpl": "当前显示 {shown} / {total} 条溯源记录",
+      "resultCountTpl": "当前显示 {shown} / {total} 条记录",
       "resetFilters": "重置筛选",
       "exportFilteredBib": "复制当前筛选 BibTeX",
       "downloadAllBib": "导出全部 .bib",
@@ -68,21 +68,20 @@
         "catalogue": "馆藏书目",
         "demo": "演示页"
       },
-      "colophonEyebrow": "03 · 开源承诺与署名勘误 · OPEN-SOURCE COLOPHON",
-      "colophonTitle": "开源是一场接力，",
-      "colophonTitleEm": "署名是对同行最朴素的敬意。",
-      "colophonLead": "VoxFigura 遵循 GNU GPL-3.0-or-later 开源发布，并在仓库内逐项登记外部代码、预训练权重、词典语料与字体的来源及授权边界。",
+      "colophonEyebrow": "03 · 许可与勘误 · COLOPHON",
+      "colophonTitle": "源流可考，",
+      "colophonTitleEm": "出处必书。",
+      "colophonLead": "VoxFigura 按 GNU GPL-3.0-or-later 开源发布，并在仓库内逐项记录外部代码、预训练权重、词典语料与字体的来源及授权范围。",
       "pillar1Title": "自由软件与对应源码",
       "pillar1Body": "VoxFigura 源码遵循 GPL-3.0-or-later，浏览器端 VocalTractLab 2.4 WASM 运行包同时随附完整对应源码（corresponding-source.zip）、补丁与构建脚本；所有随包开源依赖均保留上游版权与许可原文。",
-      "pillar2Title": "清晰的协议与数据边界",
-      "pillar2Body": "CC BY-SA 4.0 方言运行分片依 GPLv3 §5 以独立数据文件聚合，未重许可且无 DRM，可自由提取复用；受限语料与专有字表（如 TIMIT、白一平–沙加尔版权字表、《汉字音典》分表）均严格零内置、零再分发。",
-      "pillar3Title": "欢迎指正与补充署名",
-      "pillar3Body": "若您在任何文献书目、作者姓名、版本年份、DOI 链接或开源许可条款中发现疏漏，恳请通过 GitHub Issue / PR 或邮件告知。维护准确、诚实的学术与开源署名，是本项目持续履行的责任。",
-      "colophonQuote": "“我们借前人之声管、前人之语料与前人之代码，得以让无形的声音显出轮廓。谨以此页，向所有照亮这段路程的学者、贡献者与社区深鞠一躬。”",
+      "pillar2Title": "协议与数据边界",
+      "pillar2Body": "CC BY-SA 4.0 方言运行分片依 GPLv3 §5 以独立数据文件形式分发，未重许可且无 DRM，可自由提取复用。受限语料与专有字表（如 TIMIT、白一平–沙加尔版权字表、《汉字音典》分表）均不随包内置，也不做再分发。",
+      "pillar3Title": "勘误与补充署名",
+      "pillar3Body": "如果发现任何书目信息、作者姓名、年份、DOI 链接或开源许可有误或遗漏，欢迎通过 GitHub Issue、PR 或邮件告知，韶子会及时核对更正。",
+      "colophonQuote": "“韶子借前人的声道模型、语料与代码，让无形的声音得以在屏幕上显出轮廓。谨以此页，向每一位同行的学者、贡献者与开源社区致谢。”",
       "btnBackHome": "返回 VoxFigura 官网",
       "btnOpenStudio": "打开在线工作台",
-      "btnViewThirdParty": "查看 THIRD_PARTY.md",
-      "btnViewDisclosure": "查看 DISCLOSURE.md",
+      "btnViewThirdParty": "第三方许可清单",
       "btnReportCorrection": "提交署名勘误",
       "footerTagline": "Core 2.2 M33 · 声音的形状",
       "footerHome": "VoxFigura 官网",
@@ -95,13 +94,13 @@
       "footerQq": "QQ 群：PhoneticToolbox & VoxFigura（698116028）"
     },
     "en": {
-      "pageTitle": "Credits & References · VoxFigura — Academic Lineage & Open-Source Acknowledgments",
-      "metaDescription": "A sincere tribute to every phonetician, acoustic researcher, corpus builder, typeface designer, and open-source maintainer whose scholarship and code make VoxFigura possible.",
+      "pageTitle": "Credits & References · VoxFigura — Bibliography & Open-Source Index",
+      "metaDescription": "Bibliography and open-source index for VoxFigura, listing all cited papers, models, libraries, corpora, and typefaces with trilingual search and BibTeX export.",
       "skipToContent": "Skip to content",
       "brandHomeAria": "Return to VoxFigura homepage",
       "backToHome": "Home",
       "navAria": "Page sections",
-      "navTribute": "Tribute",
+      "navTribute": "Acknowledgments",
       "navReferences": "References",
       "navModels": "Models",
       "navSoftware": "Software",
@@ -110,29 +109,29 @@
       "langSwitcherAria": "Switch language",
       "langBadge": "EN",
       "navCta": "Open Web Studio",
-      "heroEyebrow": "VOXFIGURA · ACADEMIC LINEAGE & OPEN-SOURCE COLOPHON",
+      "heroEyebrow": "VOXFIGURA · BIBLIOGRAPHY & OPEN-SOURCE INDEX",
       "heroIpa": "[ˈkɹɛdɪts ænd ˈɹɛfəɹənsɪz]",
       "heroTitleInk": "Credits &",
       "heroTitleCream": "References",
-      "heroSub": "With deepest gratitude to the phoneticians, researchers, lexicographers, and open-source maintainers behind VoxFigura",
-      "heroLead": "From 3D articulatory vocal-tract physics, IPA and VoQS standards, to historical Chinese phonology, dialect lexicons, neural speech engines, and local runtimes—every upstream source is verified and documented here so every scholarly contribution is honored clearly.",
-      "heroBtnTribute": "Read Letter of Gratitude",
+      "heroSub": "Academic literature, open-source software, corpora, and typefaces behind VoxFigura",
+      "heroLead": "Organized by category and license, this index documents the vocal-tract physics models, IPA standards, historical and dialect lexicons, speech corpora, neural models, and runtime libraries used in VoxFigura for straightforward lookup and citation.",
+      "heroBtnTribute": "Read Acknowledgments",
       "heroBtnCatalog": "Explore Full Catalog",
       "heroBtnBibtex": "Download All BibTeX (.bib)",
       "statRefsLabel": "Academic Papers & Standards",
       "statOssLabel": "Open Models, Software, Corpora & Assets",
-      "statLicensesLabel": "Verified Licenses & Research Terms",
-      "statTotalLabel": "Total Cataloged Sources",
-      "catalogEyebrow": "02 · COMPLETE ACADEMIC & OPEN-SOURCE CATALOG",
-      "catalogTitle": "Every foundation, ",
-      "catalogTitleEm": "honestly attributed.",
-      "catalogLead": "Audited directly against repository truth sources (references.ts, THIRD_PARTY.md, DISCLOSURE.md, ipa-plus-catalog.json, and dependency lockfiles). Filter by discipline or license, search across Chinese, English, and Japanese, and copy formatted citations or BibTeX with one click.",
+      "statLicensesLabel": "Licenses & Research Terms",
+      "statTotalLabel": "Total Entries",
+      "catalogEyebrow": "02 · BIBLIOGRAPHY & OPEN-SOURCE CATALOG",
+      "catalogTitle": "Indexed by field, ",
+      "catalogTitleEm": "ready to verify.",
+      "catalogLead": "Entries are compiled from the project bibliography, third-party license notices, and dependency manifests. Search across Chinese, English, and Japanese, filter by category or license, and copy citations or BibTeX with one click.",
       "tabAll": "All Sources",
       "searchPlaceholder": "Search titles, authors, libraries, corpora, licenses, or BibTeX keys…",
       "searchAria": "Search references and open-source projects",
       "clearSearch": "Clear search",
       "licenseFilterLabel": "License Filter",
-      "resultCountTpl": "Showing {shown} of {total} verified entries",
+      "resultCountTpl": "Showing {shown} of {total} entries",
       "resetFilters": "Reset filters",
       "exportFilteredBib": "Copy Filtered BibTeX",
       "downloadAllBib": "Export All .bib",
@@ -160,21 +159,20 @@
         "catalogue": "Catalogue",
         "demo": "Demo"
       },
-      "colophonEyebrow": "03 · OPEN-SOURCE COMMITMENT & ERRATA",
-      "colophonTitle": "Science is a relay; ",
-      "colophonTitleEm": "attribution is our quiet debt.",
-      "colophonLead": "VoxFigura is released under GNU GPL-3.0-or-later with transparent per-asset provenance, license boundaries, and corresponding source distribution.",
+      "colophonEyebrow": "03 · LICENSE & ERRATA · COLOPHON",
+      "colophonTitle": "Lineage traced, ",
+      "colophonTitleEm": "sources credited.",
+      "colophonLead": "VoxFigura is released under GNU GPL-3.0-or-later, with per-asset provenance, license boundaries, and corresponding source documented in the repository.",
       "pillar1Title": "Free Software & Corresponding Source",
       "pillar1Body": "VoxFigura source code is licensed under GPL-3.0-or-later. The browser VocalTractLab 2.4 WebAssembly runtime ships alongside its full corresponding-source.zip, patches, and build scripts, and all bundled open-source components preserve upstream notices.",
-      "pillar2Title": "Honest License & Corpus Boundaries",
-      "pillar2Body": "CC BY-SA 4.0 dialect runtime shards are distributed as separate aggregate data files under GPLv3 §5 without relicensing or DRM. Restricted corpora and proprietary tables (such as TIMIT, copyrighted Baxter–Sagart tables, and MCPDict databases) are strictly never bundled or redistributed.",
+      "pillar2Title": "License & Corpus Boundaries",
+      "pillar2Body": "CC BY-SA 4.0 dialect runtime shards are distributed as separate aggregate data files under GPLv3 §5 without relicensing or DRM. Restricted corpora and proprietary tables (such as TIMIT, copyrighted Baxter–Sagart tables, and MCPDict databases) are neither bundled nor redistributed.",
       "pillar3Title": "Corrections & Missing Credits",
-      "pillar3Body": "If you notice an error in any citation, author name, publication year, DOI, or license notice, please open a GitHub issue or send an email. Keeping scholarly and open-source credit accurate is an ongoing promise.",
-      "colophonQuote": "“Because generations of phoneticians, fieldworkers, and open-source craftspeople shared their models, corpora, and code, invisible speech can finally take visible shape. Thank you all.”",
+      "pillar3Body": "If you spot an error or omission in any citation, author name, year, DOI, or license notice, please open a GitHub issue, submit a PR, or send an email, and Shaozi will verify and update it promptly.",
+      "colophonQuote": "“Drawing on the vocal-tract models, corpora, and code shared by predecessors and peers, Shaozi was able to give invisible speech a visible outline on screen. This page offers heartfelt thanks to every scholar, contributor, and open-source community.”",
       "btnBackHome": "Back to VoxFigura Home",
       "btnOpenStudio": "Open Web Studio",
-      "btnViewThirdParty": "View THIRD_PARTY.md",
-      "btnViewDisclosure": "View DISCLOSURE.md",
+      "btnViewThirdParty": "Third-Party Licenses",
       "btnReportCorrection": "Suggest a Correction",
       "footerTagline": "Core 2.2 M33 · The Shape of Sound",
       "footerHome": "VoxFigura Home",
@@ -187,8 +185,8 @@
       "footerQq": "QQ Group: PhoneticToolbox & VoxFigura (698116028)"
     },
     "ja": {
-      "pageTitle": "謝辞と参考文献 · VoxFigura — 学術文献・オープンソース総覧",
-      "metaDescription": "VoxFigura を支える音声学者、音響研究者、コーパス構築者、書体デザイナー、オープンソース開発者の皆さまへ心からの感謝を捧げます。全参考文献・オープンソースモデル・フレームワーク・辞書コーパス・書体を網羅した出典総覧ページです。",
+      "pageTitle": "謝辞と参考文献 · VoxFigura — 参考文献・オープンソース目録",
+      "metaDescription": "VoxFigura の学術参考文献、オープンソースモデル、ソフトウェア基盤、辞書・コーパス、書体素材の出典目録。三言語検索と BibTeX 出力に対応しています。",
       "skipToContent": "本文へスキップ",
       "brandHomeAria": "VoxFigura 公式サイトトップへ戻る",
       "backToHome": "公式サイトへ",
@@ -202,29 +200,29 @@
       "langSwitcherAria": "表示言語を切り替え",
       "langBadge": "日本語",
       "navCta": "オンラインスタジオを開く",
-      "heroEyebrow": "VOXFIGURA · 学術的系譜とオープンソース奥付",
+      "heroEyebrow": "VOXFIGURA · 参考文献・オープンソース目録",
       "heroIpa": "[ɕadʑi to saŋkoːbɯŋkeɴ]",
       "heroTitleInk": "謝辞と",
       "heroTitleCream": "参考文献",
-      "heroSub": "VoxFigura の礎を築いてくださったすべての音声学者・研究者・辞書編纂者・オープンソース開発者の皆さまへ",
-      "heroLead": "三次元物理声道モデル、国際音声記号（IPA）および VoQS 規範、漢語音韻史と諸方言辞書、神経音声エンジン、そしてローカル実行基盤に至るまで、リポジトリの一次情報に基づき誠実に記録いたします。",
-      "heroBtnTribute": "感謝の辞を読む",
+      "heroSub": "VoxFigura を支える学術文献、オープンソース、コーパス・辞書、書体の出典記録",
+      "heroLead": "声道物理モデル、国際音声記号規範、漢語音韻史・方言辞書、音声コーパス、神経モデル、各種ランタイム依存を分類整理し、ソースとライセンス本文に照合して収録しています。調査や引用にご活用ください。",
+      "heroBtnTribute": "謝辞を読む",
       "heroBtnCatalog": "出典総覧を見る",
       "heroBtnBibtex": "全 BibTeX (.bib) をダウンロード",
       "statRefsLabel": "学術文献・音声学標準",
       "statOssLabel": "OSS モデル・基盤・コーパス・素材",
-      "statLicensesLabel": "確認済みライセンス・研究規約",
-      "statTotalLabel": "掲載出典の総数",
-      "catalogEyebrow": "02 · 学術文献・オープンソース出典総覧",
-      "catalogTitle": "すべての礎を、",
-      "catalogTitleEm": "誠実に記録する。",
-      "catalogLead": "すべての項目は一次情報（references.ts・THIRD_PARTY.md・DISCLOSURE.md・ipa-plus-catalog.json・依存ロックファイル）と照合しています。日中英での横断検索、カテゴリ・ライセンス絞り込み、引用文および BibTeX のワンクリック複写に対応しています。",
+      "statLicensesLabel": "関連ライセンス・研究規約",
+      "statTotalLabel": "収録項目総数",
+      "catalogEyebrow": "02 · 参考文献・オープンソース目録",
+      "catalogTitle": "分野別に整理、",
+      "catalogTitleEm": "逐条参照可能。",
+      "catalogLead": "リポジトリの文献目録・サードパーティライセンス一覧・依存一覧に基づき整理しています。日中英での検索、カテゴリ・ライセンス絞り込み、引用文と BibTeX の複写に対応しています。",
       "tabAll": "すべて",
       "searchPlaceholder": "論文名、著者名、OSS プロジェクト、コーパス、ライセンス、BibTeX キーを検索…",
       "searchAria": "参考文献とオープンソースプロジェクトを検索",
       "clearSearch": "検索をクリア",
       "licenseFilterLabel": "ライセンス絞り込み",
-      "resultCountTpl": "{total} 件中 {shown} 件を表示しています",
+      "resultCountTpl": "{total} 件中 {shown} 件を表示中",
       "resetFilters": "絞り込みを解除",
       "exportFilteredBib": "表示中の BibTeX を複写",
       "downloadAllBib": "全件 .bib を書き出し",
@@ -252,21 +250,20 @@
         "catalogue": "書誌目録",
         "demo": "デモ"
       },
-      "colophonEyebrow": "03 · オープンソースの約束と訂正受付",
-      "colophonTitle": "研究は知のリレーであり、",
-      "colophonTitleEm": "明記された出典は最も静かな敬意です。",
-      "colophonLead": "VoxFigura は GNU GPL-3.0-or-later のもとで公開され、外部コード・モデル重み・辞書コーパス・書体の出典とライセンス境界を透明に開示しています。",
+      "colophonEyebrow": "03 · ライセンスと訂正 · COLOPHON",
+      "colophonTitle": "源流を辿り、",
+      "colophonTitleEm": "出典を記す。",
+      "colophonLead": "VoxFigura は GNU GPL-3.0-or-later のもとで公開され、外部コード・学習済み重み・辞書コーパス・書体の出典とライセンス範囲をリポジトリ内に記録しています。",
       "pillar1Title": "自由ソフトウェアと対応ソースコード",
       "pillar1Body": "VoxFigura 本体のソースコードは GPL-3.0-or-later に従います。ブラウザ版 VocalTractLab 2.4 WebAssembly ランタイムには完全な対応ソースコード（corresponding-source.zip）・パッチ・ビルド手順を同梱し、各依存の著作権表示を保持しています。",
-      "pillar2Title": "明確なライセンスとデータ境界",
-      "pillar2Body": "CC BY-SA 4.0 の方言データ分割ファイルは GPLv3 第5条に基づく独立集合体として配置し、再ライセンスや DRM を行いません。TIMIT や著作権制約のある字表・漢字音典データベース等は一切同梱・再配布いたしません。",
-      "pillar3Title": "出典の訂正・追記のご連絡",
-      "pillar3Body": "書誌情報、著者表記、刊行年、DOI、ライセンス記載に誤りや漏れをお気づきの際は、GitHub Issue / PR またはメールにてお知らせください。正確で誠実な帰属表示を維持し続けることをお約束します。",
-      "colophonQuote": "「先人たちが築いた声道モデル、丁寧に編まれた音声コーパス、そして無数のオープンソースの技があってこそ、目に見えない声に輪郭を与えることができました。関わられたすべての皆さまに深く感謝申し上げます。」",
+      "pillar2Title": "ライセンスとデータ境界",
+      "pillar2Body": "CC BY-SA 4.0 の方言データ分割ファイルは GPLv3 第5条に基づく独立集合体として配置し、再ライセンスや DRM を行いません。TIMIT や著作権制約のある字表・漢字音典データベース等は同梱せず、再配布も行いません。",
+      "pillar3Title": "訂正と追記のご連絡",
+      "pillar3Body": "書誌情報、著者名、刊行年、DOI、ライセンス記載に誤りや漏れがあれば、GitHub Issue・PR またはメールでお知らせください。韶子が確認のうえ速やかに修正します。",
+      "colophonQuote": "「先人たちの声道モデル、コーパス、そしてコードを借りて、韶子は目に見えない声に画面上の輪郭を与えることができました。ともに歩んでくださったすべての研究者・貢献者・オープンソースコミュニティの皆さまに心より感謝いたします。」",
       "btnBackHome": "VoxFigura 公式サイトへ戻る",
       "btnOpenStudio": "オンラインスタジオを開く",
-      "btnViewThirdParty": "THIRD_PARTY.md を見る",
-      "btnViewDisclosure": "DISCLOSURE.md を見る",
+      "btnViewThirdParty": "サードパーティライセンス一覧",
       "btnReportCorrection": "出典の訂正を報告",
       "footerTagline": "Core 2.2 M33 · 声のかたち",
       "footerHome": "VoxFigura 公式サイト",
@@ -281,60 +278,66 @@
   },
   "tribute": {
     "zh-CN": {
-      "eyebrow": "01 · 致谢致辞 · LETTER OF GRATITUDE",
-      "pullQuote": "没有一座声道，是在真空里发声的。",
-      "lead": "当你在 VoxFigura 里点下一个音标、拖动一段舌面曲线，或是听见一首横跨两千年音韵的古诗时，屏幕上缓缓展开的每一帧声道与每一缕声波，都凝聚着跨越数代人的学术积淀与开源馈赠。",
+      "eyebrow": "01 · 致谢 · ACKNOWLEDGMENTS",
+      "pullQuote": "声音本无形，学脉自有迹。",
+      "lead": "当你在 VoxFigura 里点开一枚音标、轻拖一段舌面曲线，或是顺着两千年音韵流变听完一首古诗时，屏幕上缓缓舒展的每一帧声道与每一缕声波，背后都叠印着几代学人的心血与开源社区的回响。",
       "paragraphs": [
-        "谨向一代代语音学家、声学物理学者与临床语言学者致以最深切的敬意。Peter Birkholz 与 VocalTractLab 团队以惊人的耐心将人体三维声道与声门动力学化作开放可算的物理引擎；Paul Boersma、David Weenink 与 Yannick Jadoul 以 Praat 和 Parselmouth 为全世界实验语音学铺就了共同的测量标尺；国际语音学会（IPA）、ICPLA、John Esling、Martin Ball、许毅（Yi Xu）、Santitham Prom-on 以及众多在 MRI、舌系带解剖、腭咽闭合与发声态领域耕耘的学者，为我们厘清了声调目标逼近、喉部构音与严式记音的科学根基。",
-        "谨向语音信号处理与开源语音社区的研究者致敬。从经典的 Viterbi 解码与 YIN 基频估计，到 WavLM、TensorTract3、DPDFNet2、SwiftF0、SenseVoice-Small、sherpa-onnx、Montreal Forced Aligner 与 MediaPipe，这些坦荡公开的论文、算法与模型让端侧轻量化声学反演和 24 kHz 神经重合成成为现实。更要衷心感谢 AISHELL-3、LibriSpeech、KeSpeech、USC-TIMIT、JSUT、JVS、Seoul Corpus、DoReCo、VoxAngeles、UCLA Voice Quality、VocalSet、GTSinger 等数十座语音、歌唱、情感与田野记录语料库的录制者、标注员与发音人——你们留存下来的真实人声，教会了模型去理解人类如何呼吸、发声、歌唱与倾诉。",
-        "谨向汉语音韵学、方言学与开放词典的编纂者致以由衷的感谢。从高本汉、赵元任、王力、李方桂、吴宗济、郑张尚芳、潘悟云、Axel Schuessler、William Baxter 与 Laurent Sagart 等前辈学者，到今天默默整理开放语料与社区字表的 nk2028、Nulll（PBOC）、Lexibank、Rime 粤拼社区（@CanCLID）、Open JTalk / NAIST-JDIC、CMUdict、ChhoeTaigi 找台语、薪典客家话、蜀拼、WikiPron、OpenCC、Unicode Unihan 与《汉字音典》贡献者，正是你们跨越纸页与代码仓库的接力，让千年前的切韵流变与大江南北的鲜活方言得以被准确记音、被清晰听见。",
-        "最后，谨向每一位开源软件维护者、工具链作者与字体设计师致谢。无论是 Vue、Vite、TypeScript、Three.js、Apache ECharts、KaTeX、PDF.js、ONNX Runtime、Pyodide、Tauri、Node.js、CPython、NumPy、SciPy、PyTorch、Pillow、FFmpeg、7-Zip、STK，还是 SIL International、Google Fonts 与 JetBrains 精心雕琢的音标与西文、中文、等宽字体，正是这些常在幕后静默运转的公共基石，让前沿语音学研究得以走出实验室，化作任何人打开浏览器或桌面就能触碰的免费开源工具。"
+        "谨向一代代语音学家、声学物理学者与临床语言学者致以最深切的敬意。Peter Birkholz 与 VocalTractLab 团队以数十年的深耕，将人体三维声道与声门动力学化作开放可算的物理模型，为这座声学世界立下最初的骨架；Paul Boersma、David Weenink 与 Yannick Jadoul 持续维系的 Praat 与 Parselmouth，为全世界实验语音学铺就了共同的测量标尺；国际语音学会（IPA）、ICPLA、John Esling、Martin Ball、许毅（Yi Xu）、Santitham Prom-on，以及无数在 MRI、舌解剖、腭咽闭合与发声态领域潜心探微的学者，则为韶子厘清了声调目标逼近、喉部构音与严式记音的科学根基。",
+        "谨向语音信号处理与开源语音社区的研究者致敬。从经典的 Viterbi 解码与 YIN 基频估计，到 WavLM、TensorTract3、DPDFNet2、SwiftF0、SenseVoice-Small、sherpa-onnx、Montreal Forced Aligner 与 MediaPipe，正是这些慷慨公开的论文、算法与模型，让轻量化的端侧声道反演和 24 kHz 神经重合成走入寻常电脑与浏览器。更要衷心感谢 AISHELL-3、LibriSpeech、KeSpeech、USC-TIMIT、JSUT、JVS、Seoul Corpus、DoReCo、VoxAngeles、UCLA Voice Quality、VocalSet、GTSinger 等数十套语音、歌唱、情感与田野语料库的采录者、标注员与发音人。他们留存下来的真实人声，让模型学会辨认每一丝气息的起伏、音色的明暗与语气的轻重缓急。",
+        "谨向汉语音韵学、方言学与开放词典的编纂者致以由衷的感谢。从高本汉、赵元任、王力、李方桂、吴宗济、郑张尚芳、潘悟云、Axel Schuessler、William Baxter 与 Laurent Sagart 等前辈学者，到今天默默整理开放语料与社区字表的 nk2028、Nulll⁠（PBOC）、Lexibank、Rime 粤拼社区（@CanCLID）、Open JTalk / NAIST-JDIC、CMUdict、ChhoeTaigi 找台语、薪典客家话、蜀拼、WikiPron、OpenCC、Unicode Unihan 与《汉字音典》贡献者。从泛黄的辞书到开源的代码仓库，正是跨越纸页与时代的一程程校订，让千年前的切韵流变与大江南北的鲜活方言，得以在字句之间被准确记录、被清晰听见。",
+        "谨向每一位开源软件维护者、工具链作者与字体设计师致谢。无论是 Vue、Vite、TypeScript、Three.js、Apache ECharts、KaTeX、PDF.js、ONNX Runtime、Pyodide、Tauri、Node.js、CPython、NumPy、SciPy、PyTorch、Pillow、FFmpeg、7-Zip、STK，还是 SIL International、Google Fonts 与 JetBrains 潜心打磨的音标、多语与等宽字体。正是这些常在幕后静默运转的公共基石，让前沿语音学研究得以走出实验室，化作任何人打开浏览器或桌面就能触碰的免费开源工具。",
+        "最后，谨以最诚挚的私忱，特别致谢韶子多年前刚踏入语音学道路时所遇到的第一位、也是最重要的一位老师——UntPhesoca。韶子当年打下的底子以及形成的记音习惯，（虽然这些年过去也没有太大长进，但却）也是今天 VoxFigura 得以成形的最重要原因。"
       ],
-      "signature": "井立文 & VoxFigura / PhoneticToolbox",
+      "closingWish": "愿声形常在，音韵不绝，愿研究能走出高墙，愿后来者，永远能站在更开阔的起点。",
+      "signature": "井韶子 & VoxFigura / PhoneticToolbox",
       "signatureMeta": "写于 VoxFigura Core 2.2 (M33) 开源发布之际",
-      "complianceTitle": "真源核对与署名原则",
+      "complianceTitle": "编目体例",
       "complianceItems": [
-        "全部条目均直接取自仓库真源文档与依赖锁文件，不虚构作者、年份、DOI 或许可条款。",
-        "区分运行时内置组件、按需下载模型、训练与评测语料、本地只读挂载桥接与学术方法参考，如实标明边界。",
-        "所有开源协议与研究许可原文均保留于仓库与发行包内，遵循上游署名与源码公开义务。"
+        "全部条目均据仓库文档与依赖清单逐项核定，尽可能保留原始作者、年份、DOI 与上游链接。",
+        "明确区分随包内置组件、按需下载模型、训练与评测语料、本地只读挂载接口及方法参考文献，各自标明使用范围。",
+        "各类开源协议与研究许可原文随源码及发行包一并留存，遵循上游署名与对应源码公开约定。"
       ]
     },
     "en": {
-      "eyebrow": "01 · LETTER OF GRATITUDE",
-      "pullQuote": "No vocal tract speaks in a vacuum.",
-      "lead": "Whenever you click a phonetic symbol in VoxFigura, drag a tongue contour, or listen to a poem rendered across two millennia of Chinese phonology, every moving curve and acoustic wave rests upon decades of shared scholarship and open-source generosity.",
+      "eyebrow": "01 · ACKNOWLEDGMENTS",
+      "pullQuote": "Sound has no shape of its own, yet scholarship leaves a clear trace.",
+      "lead": "Whenever you click a phonetic symbol in VoxFigura, trace a tongue contour, or listen to a classical poem unfold across two millennia of phonological change, every moving vocal tract and acoustic wave carries the quiet imprint of generations of scholarship and open-source craft.",
       "paragraphs": [
-        "We extend our deepest gratitude to generations of phoneticians, speech physicists, and clinical linguists. Peter Birkholz and the VocalTractLab community transformed three-dimensional human vocal-tract geometry and glottal mechanics into an open, computable engine. Paul Boersma, David Weenink, and Yannick Jadoul gave the entire discipline its shared acoustic yardstick through Praat and Parselmouth. The International Phonetic Association, ICPLA, John Esling, Martin Ball, Yi Xu, Santitham Prom-on, and the researchers investigating velopharyngeal MRI, lingual anatomy, tonal target approximation, and laryngeal voice quality established the scientific grammar that guides every module in this workbench.",
-        "We are equally indebted to the speech signal processing and open machine-learning researchers behind Viterbi decoding, YIN, WavLM, TensorTract3, DPDFNet2, SwiftF0, SenseVoice-Small, sherpa-onnx, Montreal Forced Aligner, and MediaPipe. Their published methods and open artifacts made lightweight on-device articulatory inversion and 24 kHz neural resynthesis possible. Our heartfelt thanks also go to the speakers, annotators, and curators of AISHELL-3, LibriSpeech, KeSpeech, USC-TIMIT, JSUT, JVS, Seoul Corpus, DoReCo, VoxAngeles, UCLA Voice Quality, VocalSet, GTSinger, and every expressive, singing, and documentary speech corpus whose human voices taught our models how speech breathes and resonates.",
-        "We offer sincere thanks to the historical phonologists, dialectologists, and community lexicographers who kept living dialects and ancient sound systems open and machine-readable—from Bernhard Karlgren, Yuen Ren Chao, Wang Li, Fang-Kuei Li, Wu Zongji, Zhengzhang Shangfang, Pan Wuyun, Axel Schuessler, William Baxter, and Laurent Sagart, to the open-data stewards of nk2028, Nulll (PBOC), Lexibank, Rime Cantonese (@CanCLID), Open JTalk / NAIST-JDIC, CMUdict, ChhoeTaigi, Syndict Hakka, Shupin, WikiPron, OpenCC, Unicode Unihan, and MCPDict.",
-        "Finally, we thank every open-source maintainer, native toolchain engineer, and typeface designer—the communities behind Vue, Vite, TypeScript, Three.js, Apache ECharts, KaTeX, PDF.js, ONNX Runtime, Pyodide, Tauri, Node.js, CPython, NumPy, SciPy, PyTorch, Pillow, FFmpeg, 7-Zip, STK, SIL International, Google Fonts, and JetBrains. Through your quiet craftsmanship, research ideas can leave the laboratory and become free, inspectable tools that anyone can explore right in a browser or desktop window."
+        "Shaozi extends deepest respect to generations of phoneticians, speech physicists, and clinical linguists. Through decades of dedicated work, Peter Birkholz and the VocalTractLab team turned 3D human vocal-tract geometry and glottal mechanics into an open, computable physical model that gave this project its frame. Paul Boersma, David Weenink, and Yannick Jadoul sustained Praat and Parselmouth as the shared acoustic yardstick of experimental phonetics. And the International Phonetic Association, ICPLA, John Esling, Martin Ball, Yi Xu, Santitham Prom-on, along with researchers investigating MRI vocal tracts, lingual anatomy, velopharyngeal closure, and voice quality, clarified the scientific foundations of tonal target approximation, laryngeal articulation, and narrow transcription.",
+        "Shaozi pays tribute to the researchers of speech signal processing and open speech communities. From classic Viterbi decoding and YIN pitch estimation to WavLM, TensorTract3, DPDFNet2, SwiftF0, SenseVoice-Small, sherpa-onnx, Montreal Forced Aligner, and MediaPipe, generously shared papers, algorithms, and models brought lightweight articulatory inversion and 24 kHz neural resynthesis into everyday computers and browsers. Heartfelt gratitude also belongs to the collectors, annotators, and speakers of AISHELL-3, LibriSpeech, KeSpeech, USC-TIMIT, JSUT, JVS, Seoul Corpus, DoReCo, VoxAngeles, UCLA Voice Quality, VocalSet, GTSinger, and dozens of speech, singing, expressive, and documentary corpora. The living human voices they preserved taught the models to recognize subtle rises of breath, shifts of timbre, and nuances of cadence.",
+        "Shaozi offers sincere thanks to the historical phonologists, dialectologists, and open-lexicon editors. From pioneers such as Bernhard Karlgren, Yuen Ren Chao, Wang Li, Fang-Kuei Li, Wu Zongji, Zhengzhang Shangfang, Pan Wuyun, Axel Schuessler, William Baxter, and Laurent Sagart, to the modern stewards of nk2028, Nulll (PBOC), Lexibank, Rime Cantonese (@CanCLID), Open JTalk / NAIST-JDIC, CMUdict, ChhoeTaigi, Syndict Hakka, Shupin, WikiPron, OpenCC, Unicode Unihan, and MCPDict. From weathered dictionaries to open code repositories, generations of careful collation allow millennia of Qieyun shifts and living regional dialects to be accurately documented and clearly heard.",
+        "Shaozi extends gratitude to every open-source maintainer, toolchain author, and typeface designer. Whether Vue, Vite, TypeScript, Three.js, Apache ECharts, KaTeX, PDF.js, ONNX Runtime, Pyodide, Tauri, Node.js, CPython, NumPy, SciPy, PyTorch, Pillow, FFmpeg, 7-Zip, and STK, or the phonetic, multilingual, and monospace typefaces crafted by SIL International, Google Fonts, and JetBrains, these public foundations running quietly behind the scenes allow frontier phonetics research to step out of the laboratory and become a free, open-source tool anyone can reach in a browser or desktop window.",
+        "Finally, with the deepest personal gratitude, Shaozi wishes to thank UntPhesoca—the very first, and the most important, teacher Shaozi met years ago upon first stepping onto the path of phonetics. The foundation Shaozi laid and the transcription habits formed back then (even if Shaozi hasn’t made much progress over all these years) remain the single most important reason VoxFigura could take shape today."
       ],
-      "signature": "Liwen Jing & VoxFigura / PhoneticToolbox",
+      "closingWish": "May the shape of sound endure and phonology live on; may scholarship step beyond high walls; and may those who follow always stand on a broader starting ground.",
+      "signature": "Jing Shaozi & VoxFigura / PhoneticToolbox",
       "signatureMeta": "Written for the VoxFigura Core 2.2 (M33) Open-Source Release",
-      "complianceTitle": "Provenance & Attribution Principles",
+      "complianceTitle": "Editorial & Attribution Notes",
       "complianceItems": [
-        "Every entry is audited directly against repository truth sources and lockfiles—zero fabricated authors, DOIs, or licenses.",
-        "We distinguish clearly between bundled runtime code, on-demand models, training/evaluation corpora, local read-only bridges, and scholarly references.",
-        "All upstream copyright notices, SIL OFL texts, GPL/LGPL corresponding sources, and GPLv3 §5 aggregation notices are preserved intact."
+        "Each entry is checked against repository notices and dependency manifests, preserving original authors, years, DOIs, and upstream links wherever available.",
+        "Bundled runtime modules, on-demand models, training and evaluation corpora, local read-only bridges, and methodological references are clearly distinguished by scope.",
+        "All upstream copyright notices, SIL OFL texts, GPL/LGPL corresponding sources, and GPLv3 §5 aggregation notices remain intact in both repository and release packages."
       ]
     },
     "ja": {
-      "eyebrow": "01 · 感謝の辞 · LETTER OF GRATITUDE",
-      "pullQuote": "真空のなかで響く声道は、ひとつとしてありません。",
-      "lead": "VoxFigura で国際音声記号をクリックし、舌面の曲線を動かし、あるいは二千年の音韻史を貫く朗読に耳を傾けるとき、画面に描かれる声道の一瞬一瞬と一筋の音波には、幾世代にもわたる学術の蓄積とオープンソースの贈り物が息づいています。",
+      "eyebrow": "01 · 謝辞 · ACKNOWLEDGMENTS",
+      "pullQuote": "声に形はなくとも、学脈には確かな跡がある。",
+      "lead": "VoxFigura で一つの音声記号を鳴らし、舌面の曲線をそっと動かし、二千年の音韻史をたどる古詩の朗読に耳を澄ますとき、画面にゆるやかに広がる声道の一瞬一瞬と一筋の音波の奥には、幾世代もの学者の心血とオープンソースコミュニティの響きが重なっています。",
       "paragraphs": [
-        "まず、実験音声学・音響物理学・臨床言語学の礎を築いてこられた研究者の皆さまに深く敬意を表します。Peter Birkholz 氏と VocalTractLab チームは、三次元声道形状と声門力学を開かれた計算エンジンへと昇華させてくださいました。Paul Boersma 氏、David Weenink 氏、Yannick Jadoul 氏は、Praat と Parselmouth によって世界中の音声研究者に共通の計測基準を与えてくださいました。国際音声学会（IPA）、ICPLA、John Esling 氏、Martin Ball 氏、許毅（Yi Xu）氏、Santitham Prom-on 氏をはじめ、MRI 調音観察、舌解剖、鼻咽腔閉鎖、声調の目標近似モデル（qTA）、喉頭調音と声質表記（VoQS）を探究された数多くの研究者の知見が、本ツールのあらゆる設計を支えています。",
-        "次に、音声信号処理およびオープンな機械学習コミュニティの皆さまに心から感謝申し上げます。Viterbi アルゴリズムや YIN といった古典から、WavLM、TensorTract3、DPDFNet2、SwiftF0、SenseVoice-Small、sherpa-onnx、Montreal Forced Aligner、MediaPipe に至るまで、惜しみなく公開された論文と実装のおかげで、端末上で動作する軽量な声道逆推定と 24 kHz 神経合成が実現しました。さらに、AISHELL-3、LibriSpeech、KeSpeech、USC-TIMIT、JSUT、JVS、Seoul Corpus、DoReCo、VoxAngeles、UCLA Voice Quality、VocalSet、GTSinger をはじめとする多彩な音声・歌唱・感情・記録言語学コーパスの話者・注釈者・編纂者の皆さまに厚く御礼申し上げます。",
-        "また、漢語音韻史・諸方言研究およびオープン発音辞書の編纂者の皆さまに深く感謝いたします。Bernhard Karlgren（高本漢）、趙元任、王力、李方桂、呉宗済、鄭張尚芳、潘悟雲、Axel Schuessler、William Baxter、Laurent Sagart 各氏の碩学から、現代のオープンデータ基盤を支える nk2028、Nulll（PBOC）、Lexibank、Rime 広東語コミュニティ（@CanCLID）、Open JTalk / NAIST-JDIC、CMUdict、ChhoeTaigi、薪典客家語、蜀拼、WikiPron、OpenCC、Unicode Unihan、漢字音典の貢献者の皆さまに至るまで、紙の書物からコードリポジトリへと受け継がれた努力によって、歴史的音韻変遷と生きた方言の響きを正確に記述し聴き比べることが可能になりました。",
-        "最後に、オープンソースのフレームワーク・ツールチェーン・書体を支えるすべての開発者とデザイナーの皆さまに感謝を捧げます。Vue、Vite、TypeScript、Three.js、Apache ECharts、KaTeX、PDF.js、ONNX Runtime、Pyodide、Tauri、Node.js、CPython、NumPy、SciPy、PyTorch、Pillow、FFmpeg、7-Zip、STK、そして SIL International、Google Fonts、JetBrains の美しい書体群があってこそ、実験室の研究成果を誰もがブラウザやデスクトップで自由に試せる無償のオープンソースソフトウェアへと結実させることができました。"
+        "幾世代にもわたる音声学者・音響物理学者・臨床言語学者の皆さまに、最も深い敬意を表します。Peter Birkholz 氏と VocalTractLab チームは数十年の研鑽によって三次元声道形状と声門力学を開かれた計算モデルへと築き上げ、本プロジェクトの骨格を据えてくださいました。Paul Boersma 氏、David Weenink 氏、Yannick Jadoul 氏が育て続ける Praat と Parselmouth は、世界中の実験音声学に共通の計測基準を与えてきました。さらに、国際音声学会（IPA）、ICPLA、John Esling 氏、Martin Ball 氏、許毅（Yi Xu）氏、Santitham Prom-on 氏をはじめ、MRI・舌解剖・鼻咽腔閉鎖・発声様式を探究された数多くの研究者が、声調目標近似・喉頭調音・精密表記の確かな礎を韶子に示してくださいました。",
+        "音声信号処理およびオープン音声コミュニティの研究者の皆さまに敬意を表します。古典的な Viterbi 復号や YIN 基本周波数推定から、WavLM、TensorTract3、DPDFNet2、SwiftF0、SenseVoice-Small、sherpa-onnx、Montreal Forced Aligner、MediaPipe に至るまで、惜しみなく公開された論文・アルゴリズム・モデルがあったからこそ、軽量な端末上声道逆推定と 24 kHz 神経再合成が普段のパソコンやブラウザに届きました。また、AISHELL-3、LibriSpeech、KeSpeech、USC-TIMIT、JSUT、JVS、Seoul Corpus、DoReCo、VoxAngeles、UCLA Voice Quality、VocalSet、GTSinger など数十にのぼる音声・歌唱・感情・記録コーパスの収録者・注釈者・話者の皆さまに心から感謝申し上げます。残された生きた肉声の一つひとつが、息遣いの起伏や音色の明暗、語調の緩急をモデルに教えてくれました。",
+        "漢語音韻史・方言学・オープン発音辞書の編纂者の皆さまに厚く御礼申し上げます。Bernhard Karlgren（高本漢）、趙元任、王力、李方桂、呉宗済、鄭張尚芳、潘悟雲、Axel Schuessler、William Baxter、Laurent Sagart 各氏ら先達から、今日オープンデータと字表を黙々と整える nk2028、Nulll⁠（PBOC）、Lexibank、Rime 広東語コミュニティ（@CanCLID）、Open JTalk / NAIST-JDIC、CMUdict、ChhoeTaigi、薪典客家語、蜀拼、WikiPron、OpenCC、Unicode Unihan、漢字音典の貢献者の皆さまに至るまで。古びた辞典からオープンなコードリポジトリへ、紙面と時代を越えて重ねられた校訂によって、千年の切韻の流転と各地の生きた方言が正確に記録され、澄んだ響きとして聴き比べられるようになりました。",
+        "すべてのオープンソース開発者・ツールチェーン作者・書体デザイナーの皆さまに感謝を捧げます。Vue、Vite、TypeScript、Three.js、Apache ECharts、KaTeX、PDF.js、ONNX Runtime、Pyodide、Tauri、Node.js、CPython、NumPy、SciPy、PyTorch、Pillow、FFmpeg、7-Zip、STK から、SIL International、Google Fonts、JetBrains が丹念に磨き上げた音声記号・多言語・等幅書体に至るまで。舞台裏で静かに動き続けるこれらの公共の礎があってこそ、先端の音声学研究は研究室の外へ歩み出し、誰もがブラウザやデスクトップを開けばすぐ触れられる無償のオープンソースツールへと実を結びました。",
+        "最後に、心からの感謝を込めて、何年も前に韶子が音声学の道へ踏み出したばかりの頃に出会った最初にして最も大切な先生、UntPhesoca に特別なお礼を申し上げます。当時に築いた基礎と身につけた記音の習慣は（この何年かの間にさほど進歩できたわけではありませんが）、今日 VoxFigura が形を結ぶことができた最も大切な理由です。"
       ],
-      "signature": "井立文 & VoxFigura / PhoneticToolbox",
+      "closingWish": "声のかたちが長く息づき、音韻の響きが絶えぬことを。研究が高い壁を越えて広がり、後に続く人々がいつもより開かれた出発点に立てることを願って。",
+      "signature": "井韶子 & VoxFigura / PhoneticToolbox",
       "signatureMeta": "VoxFigura Core 2.2 (M33) オープンソース公開に寄せて",
-      "complianceTitle": "出典照合と帰属表示の原則",
+      "complianceTitle": "収録と出典記載の方針",
       "complianceItems": [
-        "全項目はリポジトリの一次情報およびロックファイルと照合し、著者・年・DOI・ライセンスの推測や創作を一切行いません。",
-        "同梱ランタイム、オンデマンド取得モデル、学習・評価用コーパス、ローカル読み取り専用連携、学術参照の境界を誠実に区別しています。",
-        "各上流の著作権表示、SIL OFL 全文、GPL/LGPL 対応ソースコード、および GPLv3 第5条に基づく集合体注記をそのまま保持します。"
+        "各項目はリポジトリの各種文書および依存マニフェストと照合し、原著者・刊行年・DOI・一次リンクを可能な限り明記しています。",
+        "同梱ランタイム、オンデマンド取得モデル、学習・評価用コーパス、ローカル読み取り専用連携、方法論参考文献の区分と利用範囲を明確に分けて記載しています。",
+        "上流の著作権表示、SIL OFL 全文、GPL/LGPL 対応ソースコード、および GPLv3 第5条に基づく集合体注記をリポジトリと配布パッケージの双方に保持します。"
       ]
     }
   },
@@ -353,9 +356,9 @@
         "ja": "参考文献"
       },
       "subtitle": {
-        "zh-CN": "收录 VoxFigura 引用的全部声道物理、声学分析、神经网络、国际音标 / extIPA / VoQS、现代汉语语音与汉语音韵史研究文献（含 12 项国际音标表 Plus 权威来源）。",
-        "en": "Every scholarly paper, monograph, and official phonetic standard cited by VoxFigura—including articulatory modeling, acoustic analysis, neural speech foundations, all 12 authoritative IPA / extIPA / VoQS sources, and modern & historical Chinese phonology.",
-        "ja": "声道物理モデル、音響分析、神経音声基盤、国際音声記号表 Plus の全12件の権威ある一次標準（IPA / extIPA / VoQS）、現代中国語音声学および漢語音韻史の学術文献をすべて収録しています。"
+        "zh-CN": "收录 VoxFigura 引用的声道物理、声学分析、神经网络、国际音标 / extIPA / VoQS、现代汉语语音与汉语音韵史文献（含 12 项国际音标表 Plus 参考来源）。",
+        "en": "Scholarly papers, monographs, and phonetic standards cited by VoxFigura, covering articulatory modeling, acoustic analysis, neural speech, all 12 IPA / extIPA / VoQS references, and modern & historical Chinese phonology.",
+        "ja": "声道物理モデル、音響分析、神経音声基盤、国際音声記号表 Plus の全12件の一次標準（IPA / extIPA / VoQS）、現代中国語音声学および漢語音韻史の学術文献を収録しています。"
       }
     },
     {
@@ -372,9 +375,9 @@
         "ja": "モデル"
       },
       "subtitle": {
-        "zh-CN": "驱动三维声道几何、48 kHz 物理声学合成、高分辨率语音降噪、极速基频追踪、多语转写与面部特征点联合重建的开源引擎与模型。",
+        "zh-CN": "用于三维声道建模、48 kHz 物理声学合成、语音降噪、基频提取、按需语音转写与面部特征点追踪的开源引擎与模型。",
         "en": "Open-source physical synthesizers, acoustic analysis engines, neural speech enhancement, pitch tracking, on-demand ASR, and 3D facial landmark models integrated with VoxFigura.",
-        "ja": "三次元声道幾何、48 kHz 物理音声合成、高精細雑音抑制、高速基本周波数推定、オンデマンド音声認識、三次元顔特徴点追跡を支えるオープンソースエンジンおよびモデル群です。"
+        "ja": "三次元声道モデル、48 kHz 物理音声合成、雑音抑制、基本周波数推定、オンデマンド音声認識、三次元顔特徴点追跡に用いるオープンソースエンジンとモデル群です。"
       }
     },
     {
@@ -391,9 +394,9 @@
         "ja": "フレームワーク"
       },
       "subtitle": {
-        "zh-CN": "构筑跨端界面、2D/3D 声道渲染、浏览器端科学计算（Pyodide / ONNX Runtime Web）、Tauri 2 桌面启动壳、音视频编解码与物理波导乐器的全部开源软件基石。",
-        "en": "The frontend frameworks, 3D graphics engines, browser & native scientific runtimes, Tauri 2 desktop shell, media encoders, waveguide synthesis libraries, and open web specifications powering VoxFigura.",
-        "ja": "フロントエンド基盤、2D/3D 声道描画、ブラウザ科学計算（Pyodide / ONNX Runtime Web）、Tauri 2 デスクトップ殻、音声映像エンコーダ、物理導波管楽器を支えるオープンソースソフトウェア群です。"
+        "zh-CN": "用于界面构建、2D/3D 声道渲染、浏览器端运行（Pyodide / ONNX Runtime Web）、Tauri 2 桌面封装、音视频编码与物理波导乐器的开源软件库与工具链。",
+        "en": "The frontend frameworks, 3D graphics engines, browser & native scientific runtimes, Tauri 2 desktop shell, media encoders, waveguide synthesis libraries, and open web specifications used in VoxFigura.",
+        "ja": "UI 構築、2D/3D 声道描画、ブラウザ実行基盤（Pyodide / ONNX Runtime Web）、Tauri 2 デスクトップ殻、音声映像エンコーダ、物理導波管楽器に用いるオープンソースソフトウェア群です。"
       }
     },
     {
@@ -410,9 +413,9 @@
         "ja": "コーパス・辞書"
       },
       "subtitle": {
-        "zh-CN": "涵盖多语离线发音词典、二十套上古至近代汉语拟音与现代方言分片、钢琴采样，以及用于训练与独立验证的多语种、情感、歌唱与发声态公开语音语料库。",
-        "en": "Offline multilingual pronouncing dictionaries, 20 historical Chinese & flagship Sinitic dialect resources, sampled instrument audio, and the multilingual, expressive, singing, and voice-quality corpora supporting model training and validation.",
-        "ja": "多言語オフライン発音辞書、20系統の漢語歴史擬音と現代方言データ、サンプリング音源、さらにモデル学習・検証を支える多言語・感情・歌唱・発声様式コーパスを網羅しています。"
+        "zh-CN": "包含多语离线发音词典、二十套上古至近代汉语拟音与现代方言词表、钢琴采样，以及用于训练和验证的多语种、情感、歌唱与发声态公开语料库。",
+        "en": "Offline multilingual pronouncing dictionaries, 20 historical Chinese & Sinitic dialect resources, sampled instrument audio, and multilingual, expressive, singing, and voice-quality corpora used for training and validation.",
+        "ja": "多言語オフライン発音辞書、20系統の漢語歴史擬音と現代方言データ、ピアノサンプル音源、および学習・検証に用いた多言語・感情・歌唱・発声様式コーパスです。"
       }
     },
     {
@@ -429,9 +432,9 @@
         "ja": "書体・素材"
       },
       "subtitle": {
-        "zh-CN": "保障国际音标、extIPA / VoQS 扩展附标、多语排版、等宽声学时间码以及三维人头与鼻腔解剖视口清晰呈现的开源字库与网格素材。",
-        "en": "SIL Open Font License typefaces rendering IPA, extIPA, VoQS, multilingual prose, and acoustic telemetry cleanly, alongside open 3D human head and nasal-cavity anatomical meshes.",
-        "ja": "国際音声記号・extIPA・VoQS 補助記号・多言語本文・音響テレメトリを明瞭に組版するオープンフォント群と、三次元頭部・鼻腔解剖メッシュ素材です。"
+        "zh-CN": "用于显示国际音标、extIPA / VoQS 附标、多语正文、等宽数值，以及三维人头与鼻腔解剖视口的开源字体与网格素材。",
+        "en": "SIL Open Font License typefaces for IPA, extIPA, VoQS, multilingual text, and monospace readouts, alongside open 3D human head and nasal-cavity anatomical meshes.",
+        "ja": "国際音声記号・extIPA・VoQS 補助記号・多言語本文・等幅数値表示に用いるオープンフォント群と、三次元頭部・鼻腔解剖メッシュ素材です。"
       }
     }
   ],
@@ -447,9 +450,9 @@
       "ja": "音声信号・神経音響"
     },
     "ipa_voqs": {
-      "zh-CN": "IPA · extIPA · VoQS 权威标准",
-      "en": "IPA · extIPA · VoQS Authoritative Standards",
-      "ja": "IPA・extIPA・VoQS 権威標準"
+      "zh-CN": "IPA · extIPA · VoQS 记音规范",
+      "en": "IPA · extIPA · VoQS Standards",
+      "ja": "IPA・extIPA・VoQS 表記規範"
     },
     "modern_chinese": {
       "zh-CN": "现代汉语语音与记音规范",
@@ -612,7 +615,7 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "奠定了 VocalTractLab 三维几何声道参数化与控制机制的奠基论文，也是 VoxFigura 2D/3D 声道几何、面积函数与物理合成架构的直接理论源头。",
+        "zh-CN": "提出 VocalTractLab 三维几何声道参数化与控制机制的核心论文，也是 VoxFigura 2D/3D 声道几何、面积函数与物理合成架构的直接理论来源。",
         "en": "The foundational paper introducing the three-dimensional geometric vocal-tract parameterization behind VocalTractLab, underpinning VoxFigura’s 2D/3D articulation geometry, area functions, and physical synthesis.",
         "ja": "VocalTractLab における三次元声道形状のパラメータ化と制御手法を確立した基礎論文であり、VoxFigura の 2D/3D 声道幾何・面積関数・物理音声合成の直接的な理論的基盤です。"
       },
@@ -1053,7 +1056,7 @@
       },
       "citation": "FORNEY G D Jr. The Viterbi algorithm[J]. Proceedings of the IEEE, 1973, 61(3): 268–278. DOI: 10.1109/PROC.1973.9030.",
       "bibtexKey": "forney1973viterbi",
-      "bibtex": "@article{forney1973viterbi,\n  author  = {Forney, G. David},\n  title   = {The {Viterbi} algorithm},\n  journal = {Proceedings of the IEEE},\n  year    = {1973},\n  volume  = {61},\n  number  = {3},\n  pages   = {268--278},\n  doi     = {10.1109/PROC.1973.9030}\n}",
+      "bibtex": "@article{forney1973viterbi,\n  author  = {Forney, Jr., G. David},\n  title   = {The {Viterbi} algorithm},\n  journal = {Proceedings of the IEEE},\n  year    = {1973},\n  volume  = {61},\n  number  = {3},\n  pages   = {268--278},\n  doi     = {10.1109/PROC.1973.9030}\n}",
       "links": [
         {
           "kind": "doi",
@@ -1081,11 +1084,11 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "语音与乐音基频估计的里程碑方法参考（当前 VoxFigura 运行时基频追踪采用 SwiftF0 ONNX，本条保留为重要声学方法文献）。",
+        "zh-CN": "语音与乐音基频估计的经典方法参考（当前 VoxFigura 运行时基频追踪采用 SwiftF0 ONNX，本条保留为声学方法文献）。",
         "en": "Milestone reference in fundamental frequency estimation for speech and music (current runtime F0 tracking uses SwiftF0 ONNX; cited as a core methodological foundation).",
         "ja": "音声および音楽の基本周波数推定における記念碑的手法の参照文献です（現行ランタイムの F0 推定には SwiftF0 ONNX を使用しています）。"
       },
-      "citation": "DE CHEVEIGNÉ A, KAWAHARA H. YIN, a fundamental frequency estimator for speech and music[J]. Journal of the Acoustical Society of America, 2002, 111(4): 1917–1930. DOI: 10.1121/1.1458024.",
+      "citation": "DE CHEVEIGNÉ A, KAWAHARA H. YIN, a fundamental frequency estimator for speech and music[J]. The Journal of the Acoustical Society of America, 2002, 111(4): 1917–1930. DOI: 10.1121/1.1458024.",
       "bibtexKey": "decheveigne2002yin",
       "bibtex": "@article{decheveigne2002yin,\n  author  = {de Cheveign{\\'e}, Alain and Kawahara, Hideki},\n  title   = {{YIN}, a fundamental frequency estimator for speech and music},\n  journal = {The Journal of the Acoustical Society of America},\n  year    = {2002},\n  volume  = {111},\n  number  = {4},\n  pages   = {1917--1930},\n  doi     = {10.1121/1.1458024}\n}",
       "links": [
@@ -1229,7 +1232,7 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "语音学开源强制对齐工具及其词典体系的奠基论文；VoxFigura 模型训练阶段使用 MFA 进行多语对齐，运行时同时内置其 CC BY 4.0 普通话、日语与韩语发音词典。",
+        "zh-CN": "开源强制对齐工具 Montreal Forced Aligner 及其词典体系的核心论文。VoxFigura 模型训练阶段使用 MFA 进行多语对齐，运行时同时内置其 CC BY 4.0 普通话、日语与韩语发音词典。",
         "en": "Foundational paper for Montreal Forced Aligner, used during offline model training and the upstream source of VoxFigura’s bundled Mandarin, Japanese, and Korean CC BY 4.0 pronunciation dictionaries.",
         "ja": "Montreal Forced Aligner（MFA）の基礎論文です。モデル学習時のアライメント基盤として活用したほか、CC BY 4.0 の中国語・日本語・韓国語発音辞書の出典となっています。"
       },
@@ -1269,8 +1272,8 @@
       ],
       "role": {
         "zh-CN": "在 Core 2.2 研发门禁中用于 50 句中英合成清晰度离线评测（Whisper Large-v3-Turbo CER/WER）；工作台运行时不打包亦不加载 Whisper 权重。",
-        "en": "Used strictly for offline intelligibility benchmarking (CER/WER via Whisper Large-v3-Turbo) during model validation; not bundled or loaded in the VoxFigura runtime.",
-        "ja": "Core 2.2 モデルのオフライン明瞭度評価（CER/WER 検証）にのみ使用した論文です。VoxFigura の実行環境や配布パッケージには同梱・読み込みを行いません。"
+        "en": "ASR benchmark paper used to evaluate Core 2.2 synthesis intelligibility on a 50-sentence Chinese/English test set with Whisper Large-v3-Turbo (runtime ASR uses on-demand SenseVoice-Small ONNX, not Whisper).",
+        "ja": "Core 2.2 合成音声の明瞭度評価（中英50文、Whisper Large-v3-Turbo）で参照した ASR 論文です（ランタイム文字起こしには Whisper ではなくオンデマンドの SenseVoice-Small ONNX を使用します）。"
       },
       "citation": "RADFORD A, KIM J W, XU T, BROCKMAN G, MCLEAVEY C, SUTSKEVER I. Robust speech recognition via large-scale weak supervision[C]//Proceedings of the 40th International Conference on Machine Learning (ICML). PMLR, 2023, 202: 28492–28518. DOI: 10.48550/arXiv.2212.04356.",
       "bibtexKey": "radford2023whisper",
@@ -1301,7 +1304,7 @@
         "ja": "Contribution of F0 and phonation to tone perception in the Zaiwa language"
       },
       "authors": {
-        "zh-CN": "鲁尧（Yao Lu）、梁昌维（Changwei Liang）、孔江平（Jiangping Kong）",
+        "zh-CN": "陆尧（Yao Lu）、梁昌维（Changwei Liang）、孔江平（Jiangping Kong）",
         "en": "Yao Lu, Changwei Liang, Jiangping Kong",
         "ja": "Yao Lu・Changwei Liang・Jiangping Kong（孔江平）"
       },
@@ -1352,7 +1355,7 @@
         "cc-sa"
       ],
       "role": {
-        "zh-CN": "VoxFigura「国际音标表 Plus」全部 381 项 IPA 入口、肺气流与非肺气流辅音矩阵、元音四边形、附加符号与超音段分类的最高权威依据（ipa-chart-2026）。",
+        "zh-CN": "VoxFigura「国际音标表 Plus」全部 381 项 IPA 入口、肺气流与非肺气流辅音矩阵、元音四边形、附加符号与超音段分类的核心依据（ipa-chart-2026）。",
         "en": "The authoritative specification governing all 381 IPA entries, pulmonic/non-pulmonic matrices, vowel quadrilateral, diacritics, and suprasegmentals in VoxFigura’s IPA Chart Plus (ipa-chart-2026).",
         "ja": "国際音声記号表 Plus に収録された全381項目の IPA 記号、肺気流・非肺気流子音表、母音四辺形、補助記号および超分節的特徴の最高典拠です（ipa-chart-2026）。"
       },
@@ -1470,7 +1473,7 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "喉部构音器理论（Laryngeal Articulator Model）权威专著，为 VoxFigura 的喉部构音分区、假声/耳语/紧声/嘎裂声与喉位升降释义提供理论基石（voice-quality-esling-2019）。",
+        "zh-CN": "喉部构音器理论（Laryngeal Articulator Model）专著，为 VoxFigura 的喉部构音分区、假声/耳语/紧声/嘎裂声与喉位升降说明提供理论依据（voice-quality-esling-2019）。",
         "en": "Definitive monograph on the Laryngeal Articulator Model, anchoring VoxFigura’s laryngeal articulation columns and descriptions of falsetto, whisper, pressed, creaky, and raised/lowered-larynx voice qualities (voice-quality-esling-2019).",
         "ja": "喉頭調音器モデル（Laryngeal Articulator Model）の代表的専著であり、VoxFigura の喉頭調音分類および各種発声様式の解説の理論的根拠となっています（voice-quality-esling-2019）。"
       },
@@ -1759,10 +1762,6 @@
         {
           "kind": "paper",
           "url": "https://jasptl.haoyicn.cn/summary/19224?eng=0&type=history"
-        },
-        {
-          "kind": "docs",
-          "url": "https://www.nopss.gov.cn/n/2015/0721/c358205-27339164.html"
         }
       ]
     },
@@ -1777,9 +1776,9 @@
         "ja": "Unicode 音声記号・補助記号符号化資料（Unicode 16.0 Ch. 7・L2/20-113・L2/24-182R・SIL 連結補助記号）"
       },
       "authors": {
-        "zh-CN": "The Unicode Consortium；Kirk Miller、Martin J. Ball；SIL Global",
-        "en": "The Unicode Consortium; Kirk Miller, Martin J. Ball; SIL Global",
-        "ja": "The Unicode Consortium・Kirk Miller・Martin J. Ball・SIL Global"
+        "zh-CN": "The Unicode Consortium；Kirk Miller、Martin Ball；SIL Global",
+        "en": "The Unicode Consortium; Kirk Miller, Martin Ball; SIL Global",
+        "ja": "The Unicode Consortium・Kirk Miller・Martin Ball・SIL Global"
       },
       "license": "Technical Standards & Proposals",
       "licenseGroups": [
@@ -1861,7 +1860,7 @@
         "en": "Tianheng Wang (UntPhesoca)",
         "ja": "王天恒（UntPhesoca）"
       },
-      "license": "Scholarly Web Reference",
+      "license": "Personal Scholarly Note (Non-Peer-Reviewed)",
       "licenseGroups": [
         "academic"
       ],
@@ -1872,7 +1871,7 @@
       },
       "citation": "UntPhesoca. 新老派普通话的宽严式记音（含儿化韵）[EB/OL]. (2019-04-22 / rev. 2024-10-11). https://phesoca.com/aws/268/.",
       "bibtexKey": "untphesoca2019mandarin",
-      "bibtex": "@misc{untphesoca2019mandarin,\n  author = {Wang, Tianheng},\n  title  = {Broad and Narrow Transcription of Modern Standard Mandarin (with Erhua)},\n  year   = {2019},\n  url    = {https://phesoca.com/aws/268/}\n}",
+      "bibtex": "@misc{untphesoca2019mandarin,\n  author       = {Wang, Tianheng},\n  title        = {现代标准汉语的音系和音值 (Phonology and Phonetic Values of Modern Standard Chinese)},\n  howpublished = {Personal web note (phesoca.com); not peer-reviewed},\n  year         = {2019},\n  note         = {Updated 2024; accessed 2026-12-18},\n  url          = {https://phesoca.com/aws/268/}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -1900,9 +1899,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "赵元任五度标调法与汉语口语音系分析的经典著作，对应工作台十套普通话注音方案中的赵元任记音体系。",
-        "en": "Yuen Ren Chao’s classic treatise on spoken Chinese grammar and phonology (and five-level tone letters), corresponding to the Chao transcription standard in VoxFigura.",
-        "ja": "趙元任による五度式声調表記と口語音韻論の古典的名著であり、VoxFigura の普通話転写方式における趙元任方式の典拠です。"
+        "zh-CN": "赵元任五度标调法与汉语口语音系分析经典著作，承自 PhoneticToolbox v3 普通话多标准标音研究的学术背景参考（当前工作台内置 Standard Chinese 与 UntPhesoca 宽严四式及汉语拼音）。",
+        "en": "Classic reference on five-level tone letters and spoken Chinese phonology, inherited from PhoneticToolbox v3’s multi-standard Mandarin transcription studies (VoxFigura ships Standard Chinese and UntPhesoca broad/narrow presets plus Pinyin).",
+        "ja": "趙元任の五度声調記号と中国語口語音韻分析の古典的名著であり、PhoneticToolbox v3 の普通話多方式表記研究に由来する学術参照です（現行ワークベンチは Standard Chinese・UntPhesoca 広狭4方式と拼音を内蔵）。"
       },
       "citation": "赵元任. 汉语口语语法[M]. 吕叔湘, 译. 北京: 商务印书馆, 1979.",
       "bibtexKey": "chao1979grammar",
@@ -1934,9 +1933,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "汉语方言学与北京音记音的权威工具书，对应 VoxFigura 普通话十套注音方案中的《汉语方音字汇》记音规范。",
-        "en": "Authoritative dialectology reference corresponding to the Hanyu Fangyin Zihui transcription option in VoxFigura’s Mandarin G2P module.",
-        "ja": "中国語方言学・北京音表記の権威的基礎資料であり、VoxFigura の普通話10方式転写における『漢語方音字彙』方式の典拠です。"
+        "zh-CN": "汉语方言学与北京音记音常用工具书，承自 PhoneticToolbox v3 普通话多标准标音研究的学术背景参考（当前工作台内置 Standard Chinese 与 UntPhesoca 宽严四式及汉语拼音）。",
+        "en": "Widely used Chinese dialectology and Beijing Mandarin transcription reference, inherited from PhoneticToolbox v3’s multi-standard Mandarin studies.",
+        "ja": "中国語方言学・北京音表記の基礎資料であり、PhoneticToolbox v3 の普通話多方式表記研究に由来する学術参照です。"
       },
       "citation": "北京大学中国语言文学系语言学教研室. 汉语方音字汇[M]. 2版重排本. 北京: 语文出版社, 2003.",
       "bibtexKey": "pku2003fangyinzihui",
@@ -1960,7 +1959,7 @@
       },
       "authors": {
         "zh-CN": "吴宗济（主编）；赵金铭、朱竹、刘骥（编写）",
-        "en": "Zongji Wu (ed.); Jinming Zhao, Zhu Zhu, Ji Liu",
+        "en": "Wu Zongji (Ed.); Zhao Jinming, Zhu Zhu, Liu Ji",
         "ja": "呉宗済（主編）・趙金銘・朱竹・劉驥"
       },
       "license": "Academic Monograph",
@@ -1968,9 +1967,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "中国实验语音学奠基人吴宗济先生主编的经典语音学著作，作为工作台普通话多套记音方案中吴宗济体系的学术参照。",
-        "en": "Classic Chinese experimental phonetics monograph edited by Wu Zongji, referenced for the Wu Zongji Mandarin phonetic transcription preset.",
-        "ja": "中国実験音声学の先駆者・呉宗済氏主編による古典的音声学書であり、普通話転写における呉宗済体系の学術参照となっています。"
+        "zh-CN": "吴宗济先生主编的实验语音学经典著作，承自 PhoneticToolbox v3 普通话多标准标音研究的学术背景参考。",
+        "en": "Classic Chinese experimental phonetics handbook edited by Wu Zongji, inherited from PhoneticToolbox v3’s multi-standard Mandarin transcription studies.",
+        "ja": "呉宗済編の中国語実験音声学の代表的概説書であり、PhoneticToolbox v3 の普通話多方式表記研究に由来する学術参照です。"
       },
       "citation": "吴宗济, 主编. 现代汉语语音概要[M]. 北京: 华语教学出版社, 1992.",
       "bibtexKey": "wu1992phonetics",
@@ -1983,7 +1982,7 @@
       ]
     },
     {
-      "id": "REF-HUANG-LIAO-2012",
+      "id": "REF-HUANG-LIAO-2011",
       "category": "references",
       "subgroup": "modern_chinese",
       "year": "2011",
@@ -1994,7 +1993,7 @@
       },
       "authors": {
         "zh-CN": "黄伯荣、廖序东（主编）",
-        "en": "Borong Huang, Xudong Liao (eds.)",
+        "en": "Huang Borong, Liao Xudong (Eds.)",
         "ja": "黄伯栄・廖序東（主編）"
       },
       "license": "Academic Textbook",
@@ -2002,9 +2001,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "对应 VoxFigura 普通话十套教学注音方案中的黄伯荣、廖序东《现代汉语》音标规范。",
-        "en": "Corresponds to the Huang & Liao Modern Chinese IPA transcription standard in VoxFigura’s Mandarin G2P options.",
-        "ja": "VoxFigura の普通話教学用 IPA 転写における黄伯栄・廖序東『現代漢語』方式の典拠です。"
+        "zh-CN": "高校中文系通行《现代汉语》教材（实据 2011 年增订五版上册），承自 PhoneticToolbox v3 普通话多标准标音研究的学术背景参考。",
+        "en": "Standard university Modern Chinese textbook (citing the 2011 5th enlarged edition, Vol. 1), inherited from PhoneticToolbox v3’s multi-standard Mandarin transcription studies.",
+        "ja": "中国の大学で広く用いられる『現代漢語』教科書（2011年増訂五版上冊に拠る）であり、PhoneticToolbox v3 の普通話多方式表記研究に由来する学術参照です。"
       },
       "citation": "黄伯荣, 廖序东, 主编. 现代汉语: 上册[M]. 增订5版. 北京: 高等教育出版社, 2011.",
       "bibtexKey": "huang2011xiandaihanyu",
@@ -2028,7 +2027,7 @@
       },
       "authors": {
         "zh-CN": "胡裕树（主编）",
-        "en": "Yushu Hu (ed.)",
+        "en": "Hu Yushu (Ed.)",
         "ja": "胡裕樹（主編）"
       },
       "license": "Academic Textbook",
@@ -2036,9 +2035,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "对应 VoxFigura 普通话十套教学注音方案中的胡裕树《现代汉语》音标规范。",
-        "en": "Corresponds to the Hu Yushu Modern Chinese IPA transcription option in VoxFigura’s Mandarin G2P module.",
-        "ja": "VoxFigura の普通話教学用 IPA 転写における胡裕樹『現代漢語』方式の典拠です。"
+        "zh-CN": "胡裕树主编《现代汉语》重订本，承自 PhoneticToolbox v3 普通话多标准标音研究的学术背景参考。",
+        "en": "Revised Modern Chinese textbook edited by Hu Yushu, inherited from PhoneticToolbox v3’s multi-standard Mandarin transcription studies.",
+        "ja": "胡裕樹編『現代漢語』重訂本であり、PhoneticToolbox v3 の普通話多方式表記研究に由来する学術参照です。"
       },
       "citation": "胡裕树, 主编. 现代汉语: 重订本[M]. 上海: 上海教育出版社, 1995.",
       "bibtexKey": "hu1995xiandaihanyu",
@@ -2062,7 +2061,7 @@
       },
       "authors": {
         "zh-CN": "钱乃荣（主编）",
-        "en": "Nairong Qian (ed.)",
+        "en": "Qian Nairong (Ed.)",
         "ja": "銭乃栄（主編）"
       },
       "license": "Academic Textbook",
@@ -2070,9 +2069,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "对应 VoxFigura 普通话十套教学注音方案中的钱乃荣《现代汉语》音标规范。",
-        "en": "Corresponds to the Qian Nairong Modern Chinese IPA transcription preset in VoxFigura.",
-        "ja": "VoxFigura の普通話 IPA 転写における銭乃栄『現代漢語』方式の典拠です。"
+        "zh-CN": "钱乃荣主编《现代汉语》教材，承自 PhoneticToolbox v3 普通话多标准标音研究的学术背景参考。",
+        "en": "Modern Chinese textbook edited by Qian Nairong, inherited from PhoneticToolbox v3’s multi-standard Mandarin transcription studies.",
+        "ja": "銭乃栄編『現代漢語』教科書であり、PhoneticToolbox v3 の普通話多方式表記研究に由来する学術参照です。"
       },
       "citation": "钱乃荣, 主编. 现代汉语[M]. 北京: 高等教育出版社, 1990.",
       "bibtexKey": "qian1990xiandaihanyu",
@@ -2146,9 +2145,9 @@
         "en": "Authoritative online reference used to audit anomalous character readings and traditional/variant character mappings across all Mandarin transcription standards.",
         "ja": "普通話字表における例外的な読音および簡体字・繁体字・異体字対応の校正照合に用いた参考辞典です。"
       },
-      "citation": "教育部. 重編國語辭典修訂本[DB/OL]. 臺灣學術網路第6版. (2021-11). https://dict.revised.moe.edu.tw/.\n教育部. 異體字字典[DB/OL]. 臺灣學術網路第14版（正式7版）. (2024-03). https://dict.variants.moe.edu.tw/.",
+      "citation": "教育部. 重編國語辭典修訂本[DB/OL]. 臺灣學術網路第6版. (2021-10-28). https://dict.revised.moe.edu.tw/.\n教育部. 異體字字典[DB/OL]. 臺灣學術網路第14版（正式7版）. (2024-03). https://dict.variants.moe.edu.tw/.",
       "bibtexKey": "moe2021reviseddict",
-      "bibtex": "@misc{moe2021reviseddict,\n  author = {{Ministry of Education, Taiwan}},\n  title  = {Revised Mandarin Chinese Dictionary and Dictionary of Chinese Character Variants},\n  year   = {2021},\n  url    = {https://dict.revised.moe.edu.tw/}\n}",
+      "bibtex": "@misc{moe2021dict,\n  author = {{Ministry of Education (Taiwan)}},\n  title  = {重編國語辭典修訂本（臺灣學術網路第6版）},\n  year   = {2021},\n  month  = oct,\n  url    = {https://dict.revised.moe.edu.tw/}\n}\n\n@misc{moe2024variants,\n  author = {{Ministry of Education (Taiwan)}},\n  title  = {異體字字典（正式七版 / 網路十四版）},\n  year   = {2024},\n  month  = mar,\n  url    = {https://dict.variants.moe.edu.tw/}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2213,7 +2212,7 @@
         "en": "Tianheng Wang (unt)",
         "ja": "王天恒（Tianheng Wang / unt）"
       },
-      "license": "MIT",
+      "license": "Community Derivation (Non-Peer-Reviewed)",
       "licenseGroups": [
         "mit",
         "academic"
@@ -2223,17 +2222,21 @@
         "en": "Community phonological derivation studies bridging Qieyun categories to High Tang, Mid-Tang rhyme tables, and Northern Song Shao Yong sound-harmony tables.",
         "ja": "『切韻』の音韻地位に基づき盛唐平水韻・中唐韻図・北宋『声音唱和図』を導出する研究であり、唐宋期の三つの擬音系統を支えています。"
       },
-      "citation": "WANG T (unt). 盛唐平水韵、中唐韵图与北宋声音唱和图切韵推导方案[OL]. nk2028/tshet-uinh-examples, 2021–2026. https://github.com/nk2028/tshet-uinh-examples.",
+      "citation": "王天恒 (unt). 盛唐平水韵、中唐韵图与北宋声音唱和图推导专题[EB/OL]. 2022–2024[2026-12-18]. https://phesoca.com/aws/351/; https://zhuanlan.zhihu.com/p/681190661; https://phesoca.com/linguistics/mid-tang.png; https://zhuanlan.zhihu.com/p/498778513.",
       "bibtexKey": "wang2026postqieyun",
-      "bibtex": "@misc{wang2026postqieyun,\n  author = {Wang, Tianheng},\n  title  = {High Tang, Mid-Tang Rhyme Tables, and Northern Song Reconstructions in tshet-uinh-examples},\n  year   = {2026},\n  url    = {https://github.com/nk2028/tshet-uinh-examples}\n}",
+      "bibtex": "@misc{wang2024postqieyun,\n  author       = {Wang, Tianheng},\n  title        = {盛唐平水韵、中唐韵图与北宋声音唱和图推导专题 (High Tang, Mid-Tang, and Northern Song Phonological Derivations)},\n  howpublished = {Personal site, Zhihu columns, and MIT derivation scripts; not peer-reviewed},\n  year         = {2024},\n  url          = {https://phesoca.com/aws/351/}\n}",
       "links": [
         {
-          "kind": "repo",
-          "url": "https://github.com/nk2028/tshet-uinh-examples"
+          "kind": "homepage",
+          "url": "https://phesoca.com/aws/351/"
         },
         {
           "kind": "docs",
           "url": "https://zhuanlan.zhihu.com/p/681190661"
+        },
+        {
+          "kind": "docs",
+          "url": "https://phesoca.com/linguistics/mid-tang.png"
         },
         {
           "kind": "docs",
@@ -2335,7 +2338,7 @@
       },
       "citation": "SCHUESSLER A. ABC Etymological Dictionary of Old Chinese[M]. Honolulu: University of Hawaiʻi Press, 2007. ISBN 978-0-8248-2975-9.\nSCHUESSLER A. Minimal Old Chinese and Later Han Chinese: A Companion to Grammata Serica Recensa[M]. Honolulu: University of Hawaiʻi Press, 2009.",
       "bibtexKey": "schuessler2007abc",
-      "bibtex": "@book{schuessler2007abc,\n  author    = {Schuessler, Axel},\n  title     = {{ABC} Etymological Dictionary of {Old Chinese}},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2007},\n  isbn      = {978-0-8248-2975-9}\n}",
+      "bibtex": "@book{schuessler2007abc,\n  author    = {Schuessler, Axel},\n  title     = {ABC Etymological Dictionary of Old Chinese},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2007},\n  isbn      = {978-0-8248-2975-9}\n}\n\n@book{schuessler2009minimal,\n  author    = {Schuessler, Axel},\n  title     = {Minimal Old Chinese and Later Han Chinese: A Companion to Grammata Serica Recensa},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2009},\n  isbn      = {978-0-8248-3264-3}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2355,7 +2358,7 @@
       },
       "authors": {
         "zh-CN": "郑张尚芳",
-        "en": "Shangfang Zhengzhang",
+        "en": "Zhengzhang Shangfang",
         "ja": "鄭張尚芳"
       },
       "license": "Academic Monograph",
@@ -2369,7 +2372,7 @@
       },
       "citation": "郑张尚芳. 上古音系[M]. 上海: 上海教育出版社, 2003 (第 2 版, 2013).",
       "bibtexKey": "zhengzhang2003shanggu",
-      "bibtex": "@book{zhengzhang2003shanggu,\n  author    = {Zhengzhang, Shangfang},\n  title     = {Shanggu Yinxi (Old Chinese Phonology)},\n  publisher = {Shanghai Educational Publishing House},\n  address   = {Shanghai},\n  year      = {2003},\n  note      = {2nd edition published 2013}\n}",
+      "bibtex": "@book{zhengzhang2003shangguyinxi,\n  author    = {Zhengzhang, Shangfang},\n  title     = {上古音系 (The Phonological System of Old Chinese)},\n  publisher = {Shanghai Educational Publishing House},\n  address   = {Shanghai},\n  year      = {2003},\n  note      = {2nd ed. 2013, ISBN 978-7-5444-4675-4}\n}",
       "links": []
     },
     {
@@ -2384,7 +2387,7 @@
       },
       "authors": {
         "zh-CN": "潘悟云、张洪明",
-        "en": "Wuyun Pan, Hongming Zhang",
+        "en": "Pan Wuyun; Zhang Hongming",
         "ja": "潘悟雲・張洪明"
       },
       "license": "Academic Monographs & Paper",
@@ -2398,7 +2401,7 @@
       },
       "citation": "潘悟云. 汉语历史音韵学[M]. 上海: 上海教育出版社, 2000.\n潘悟云, 张洪明. 汉语中古音[J]. 语言研究, 2013, 33(2): 1–7.\n潘悟云. 汉语古音手册[M]. 上海: 中西书局, 2023.",
       "bibtexKey": "pan2023guyin",
-      "bibtex": "@book{pan2023guyin,\n  author    = {Pan, Wuyun},\n  title     = {Hanyu Guyin Shouce (Handbook of Historical Chinese Phonology)},\n  publisher = {Zhongxi Book Company},\n  address   = {Shanghai},\n  year      = {2023}\n}",
+      "bibtex": "@book{pan2000lishiyinyun,\n  author    = {Pan, Wuyun},\n  title     = {汉语历史音韵学 (Chinese Historical Phonology)},\n  publisher = {Shanghai Educational Publishing House},\n  address   = {Shanghai},\n  year      = {2000},\n  isbn      = {7-5320-6820-X}\n}\n\n@article{pan2013zhongguyin,\n  author  = {Pan, Wuyun and Zhang, Hongming},\n  title   = {汉语中古音 (Middle Chinese Phonology)},\n  journal = {Studies in Language and Linguistics (语言研究)},\n  year    = {2013},\n  volume  = {33},\n  number  = {2},\n  pages   = {1--7}\n}\n\n@book{pan2023guyinshouce,\n  author    = {Pan, Wuyun},\n  title     = {汉语古音手册 (Handbook of Historical Chinese Phonology)},\n  publisher = {Zhongxi Book Company},\n  address   = {Shanghai},\n  year      = {2023},\n  isbn      = {978-7-5475-2119-9}\n}",
       "links": []
     },
     {
@@ -2425,9 +2428,9 @@
         "en": "Classical four-vowel Old Chinese framework (with labiovelars kʷ/ɡʷ and voiceless sonorants m̥/n̥/ŋ̥/l̥) cleanly rule-derived in VoxFigura from CC0 Guangyun and Shuowen.",
         "ja": "4母音・円唇軟口蓋音 kʷ/ɡʷ・無声鼻流音 m̥/n̥/ŋ̥/l̥ の古典的枠組みに基づき、CC0『広韻』と『説文』段注からクリーンルーム導出した李方桂上古案の典拠です。"
       },
-      "citation": "李方桂. 上古音研究[J]. 清华学报（新九卷一期）, 1971: 1–61（商务印书馆单行本, 1980）.",
+      "citation": "李方桂. 上古音研究[J]. 清华学报, 1971, 新9(1/2): 1–61.\n李方桂. 上古音研究[M]. 北京: 商务印书馆, 1980.",
       "bibtexKey": "li1971shangguyin",
-      "bibtex": "@article{li1971shangguyin,\n  author  = {Li, Fang-Kuei},\n  title   = {Shangguyin Yanjiu (Studies on Archaic Chinese Phonology)},\n  journal = {Tsing Hua Journal of Chinese Studies},\n  year    = {1971},\n  volume  = {9},\n  number  = {1--2},\n  pages   = {1--61}\n}",
+      "bibtex": "@article{li1971shangguyin,\n  author  = {Li, Fang-Kuei},\n  title   = {上古音研究 (Studies on Archaic Chinese)},\n  journal = {Tsing Hua Journal of Chinese Studies},\n  year    = {1971},\n  volume  = {9},\n  number  = {1--2},\n  pages   = {1--61}\n}\n\n@book{li1980shangguyin,\n  author    = {Li, Fang-Kuei},\n  title     = {上古音研究 (Shangguyin Yanjiu)},\n  publisher = {The Commercial Press},\n  address   = {Beijing},\n  year      = {1980}\n}",
       "links": []
     },
     {
@@ -2442,7 +2445,7 @@
       },
       "authors": {
         "zh-CN": "王力",
-        "en": "Li Wang",
+        "en": "Wang Li",
         "ja": "王力"
       },
       "license": "Academic Monographs",
@@ -2454,9 +2457,9 @@
         "en": "Grounds VoxFigura’s Wang Li Middle Chinese scheme (preserving voiced breathy initials and eight-tone contours) and rule-derived 30-rhyme × 33-initial Old Chinese scheme.",
         "ja": "王力中古擬音（全濁帯気 ʱ と陰陽八調を保持）および『漢語音声史』（1985）の30韻部×33声母規則によるクリーンルーム導出上古案の典拠です。"
       },
-      "citation": "王力. 汉语史稿（上册）[M]. 北京: 科学出版社, 1957 (中华书局重排本, 1980).\n王力. 汉语语音史[M]. 北京: 中国社会科学出版社, 1985.",
+      "citation": "王力. 汉语史稿（上册）[M]. 北京: 科学出版社, 1957 (中华书局新1版, 1980; 重排本, 2004).\n王力. 汉语语音史[M]. 北京: 中国社会科学出版社, 1985.",
       "bibtexKey": "wang1985yuyinshi",
-      "bibtex": "@book{wang1985yuyinshi,\n  author    = {Wang, Li},\n  title     = {Hanyu Yuyin Shi (History of Chinese Phonology)},\n  publisher = {China Social Sciences Press},\n  address   = {Beijing},\n  year      = {1985}\n}",
+      "bibtex": "@book{wang1957hanyushigao,\n  author    = {Wang, Li},\n  title     = {汉语史稿（上册） (Hanyu Shigao, Vol. 1)},\n  publisher = {Science Press / Zhonghua Book Company},\n  address   = {Beijing},\n  year      = {1957},\n  note      = {Zhonghua Book Company New 1st ed. 1980; reset edition 2004}\n}\n\n@book{wang1985yuyinshi,\n  author    = {Wang, Li},\n  title     = {汉语语音史 (History of Chinese Phonology)},\n  publisher = {China Social Sciences Press},\n  address   = {Beijing},\n  year      = {1985}\n}",
       "links": []
     },
     {
@@ -2479,47 +2482,77 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "现代汉语音韵构拟奠基之作。内置高本汉后期中古拟音依据 GSR 体系与通用国际音标整理，配合全浊送气 ʱ 与入声无闻除阻合成。",
+        "zh-CN": "现代汉语音韵构拟奠基之作。内置高本汉后期中古拟音依据 GSR 体系与通用国际音标整理（参考李荣 1956《切韵音系》与潘悟云 2000 音标对照），配合全浊送气 ʱ 与入声无闻除阻合成。",
         "en": "Foundational works of modern historical Chinese reconstruction. VoxFigura’s late Karlgren Middle Chinese scheme adapts GSR into standard IPA with voiced aspiration and unreleased stops.",
         "ja": "近代漢語音韻再構の礎を築いた記念碑的著作です。GSR 体系を現代標準 IPA へ整理し、全濁帯気 ʱ および入声無開放を伴う中古擬音として内蔵しています。"
       },
       "citation": "KARLGREN B. Compendium of Phonetics in Ancient and Archaic Chinese[J]. Bulletin of the Museum of Far Eastern Antiquities, 1954, 26: 211–367.\nKARLGREN B. Grammata Serica Recensa[J]. Bulletin of the Museum of Far Eastern Antiquities, 1957, 29: 1–332.",
       "bibtexKey": "karlgren1957gsr",
-      "bibtex": "@article{karlgren1957gsr,\n  author  = {Karlgren, Bernhard},\n  title   = {Grammata Serica Recensa},\n  journal = {Bulletin of the Museum of Far Eastern Antiquities},\n  year    = {1957},\n  volume  = {29},\n  pages   = {1--332}\n}",
+      "bibtex": "@article{karlgren1954compendium,\n  author  = {Karlgren, Bernhard},\n  title   = {Compendium of Phonetics in Ancient and Archaic Chinese},\n  journal = {Bulletin of the Museum of Far Eastern Antiquities},\n  year    = {1954},\n  volume  = {26},\n  pages   = {211--367}\n}\n\n@article{karlgren1957gsr,\n  author  = {Karlgren, Bernhard},\n  title   = {Grammata Serica Recensa},\n  journal = {Bulletin of the Museum of Far Eastern Antiquities},\n  year    = {1957},\n  volume  = {29},\n  pages   = {1--332}\n}",
       "links": []
     },
     {
-      "id": "REF-MSOEG-POLYHEDRON-MC",
+      "id": "REF-MSOEG-MC-V8",
       "category": "references",
       "subgroup": "historical_phonology",
       "year": "2020",
       "title": {
-        "zh-CN": "msoeg 中古拟音 V8 与 Polyhedron 古韵实用拟音",
-        "en": "msoeg Middle Chinese Reconstruction V8 & Polyhedron Practical Qieyun Transcription",
-        "ja": "msoeg 中古擬音 V8 および Polyhedron 古韻実用擬音"
+        "zh-CN": "msoeg 中古拟音 V8",
+        "en": "msoeg Middle Chinese Reconstruction V8",
+        "ja": "msoeg 中古擬音 V8"
       },
       "authors": {
-        "zh-CN": "msoeg；Polyhedron（Bianchen）",
-        "en": "msoeg; Polyhedron (Bianchen)",
-        "ja": "msoeg・Polyhedron（Bianchen）"
+        "zh-CN": "msoeg",
+        "en": "msoeg",
+        "ja": "msoeg"
       },
-      "license": "Community Research Reference",
+      "license": "Community Reconstruction (Non-Peer-Reviewed)",
       "licenseGroups": [
         "academic"
       ],
       "role": {
-        "zh-CN": "支撑 VoxFigura 内置的两套广受社区欢迎的中古汉语实用拟音与古韵罗马字教学对照方案。",
-        "en": "Community-developed Middle Chinese reconstructions powering VoxFigura’s msoeg V8 and Polyhedron practical teaching presets.",
-        "ja": "コミュニティで広く親しまれている中古漢語の実用擬音案であり、VoxFigura の msoeg V8 および Polyhedron 方式を支えています。"
+        "zh-CN": "社区中古汉语拟音方案（非同行评议），经 nk2028/tshet-uinh-examples（unt 实现）接入 VoxFigura 的 msoeg V8 预设（合成时剥离调尾 ʔ/h 并换算八调五度符，原生形式留存附注）。",
+        "en": "Non-peer-reviewed community Middle Chinese reconstruction powering VoxFigura’s msoeg V8 preset via nk2028/tshet-uinh-examples (implemented by unt; tonal codas ʔ/h are mapped to five-level tone contours for synthesis while retaining raw forms in notes).",
+        "ja": "コミュニティによる中古漢語擬音案（査読論文ではなく非公式案）であり、nk2028/tshet-uinh-examples（unt 実装）経由で VoxFigura の msoeg V8 方式に組み込んでいます。"
       },
-      "citation": "MSOEG. 中古拟音 V8[OL]. 2020. https://zhuanlan.zhihu.com/p/145409852.\nPOLYHEDRON. 中古汉语拼音与古韵实用拟音[OL]. https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3.",
-      "bibtexKey": "msoeg2020polyhedron",
-      "bibtex": "@misc{msoeg2020polyhedron,\n  author = {{msoeg} and {Polyhedron}},\n  title  = {Middle Chinese Reconstruction V8 and Practical Qieyun Romanization},\n  year   = {2020},\n  url    = {https://zhuanlan.zhihu.com/p/145409852}\n}",
+      "citation": "MSOEG. 中古拟音 V8[EB/OL]. 2020[2026-12-18]. https://zhuanlan.zhihu.com/p/145409852.",
+      "bibtexKey": "msoeg2020v8",
+      "bibtex": "@misc{msoeg2020v8,\n  author       = {{msoeg}},\n  title        = {中古拟音 V8 (Middle Chinese Reconstruction V8)},\n  howpublished = {Zhihu column; community reconstruction, not peer-reviewed},\n  year         = {2020},\n  note         = {Integrated via nk2028/tshet-uinh-examples (msoeg\\_v8.js by unt)},\n  url          = {https://zhuanlan.zhihu.com/p/145409852}\n}",
       "links": [
         {
           "kind": "docs",
           "url": "https://zhuanlan.zhihu.com/p/145409852"
-        },
+        }
+      ]
+    },
+    {
+      "id": "REF-POLYHEDRON-MC",
+      "category": "references",
+      "subgroup": "historical_phonology",
+      "year": "n.d.",
+      "title": {
+        "zh-CN": "Polyhedron 古韵实用拟音与中古汉语拼音（《中古汉语语音教程》）",
+        "en": "Polyhedron Practical Qieyun Transcription & Middle Chinese Romanization",
+        "ja": "Polyhedron 古韻実用擬音および中古漢語拼音（『中古漢語語音教程』）"
+      },
+      "authors": {
+        "zh-CN": "Polyhedron（biopolyhedron / 古韵）",
+        "en": "Polyhedron (biopolyhedron)",
+        "ja": "Polyhedron（biopolyhedron／古韻）"
+      },
+      "license": "Community Reconstruction (Non-Peer-Reviewed)",
+      "licenseGroups": [
+        "academic"
+      ],
+      "role": {
+        "zh-CN": "社区中古汉语教学实用拟音与古韵罗马字方案（非同行评议，源自维基用户页与《中古汉语语音教程》），经 nk2028/obsolete-romanizations-examples（Ayaka & unt 实现）接入 VoxFigura 的 Polyhedron 预设。",
+        "en": "Non-peer-reviewed community practical Middle Chinese system and romanization (from Polyhedron’s Wikipedia user page and instructional course), integrated via nk2028/obsolete-romanizations-examples (implemented by Ayaka & unt) for VoxFigura’s Polyhedron preset.",
+        "ja": "コミュニティによる中古漢語実用擬音・古韻ローマ字案（非査読の解説ページ・動画講座に基づく）であり、nk2028/obsolete-romanizations-examples（Ayaka & unt 実装）経由で VoxFigura の Polyhedron 方式に採用しています。"
+      },
+      "citation": "POLYHEDRON. 中古汉语拼音与古韵实用拟音[EB/OL]. [2026-12-18]. https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3.",
+      "bibtexKey": "polyhedron_mc",
+      "bibtex": "@misc{polyhedron_mc,\n  author       = {{Polyhedron (biopolyhedron)}},\n  title        = {中古汉语拼音与古韵实用拟音 (Practical Qieyun Transcription and Middle Chinese Romanization)},\n  howpublished = {Wikipedia user page and instructional video series; community scheme, not peer-reviewed},\n  year         = {2020},\n  note         = {Undated ongoing web resource; integrated via nk2028/obsolete-romanizations-examples (polyhedron.js by Ayaka and unt)},\n  url          = {https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3}\n}",
+      "links": [
         {
           "kind": "homepage",
           "url": "https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3"
@@ -2527,36 +2560,116 @@
       ]
     },
     {
-      "id": "REF-ZHONGYUAN-YINYUN",
+      "id": "REF-ZHONGYUAN-1981",
       "category": "references",
       "subgroup": "historical_phonology",
-      "year": "1921–2007",
+      "year": "1981 / 1985 / 1990",
       "title": {
-        "zh-CN": "中原音韵、蒙古字韵（八思巴字）与老国音音系研究文献",
-        "en": "Zhongyuan Yinyun, Menggu Ziyun (’Phags-pa Chinese) & Old National Pronunciation Literature",
-        "ja": "中原音韻・蒙古字韻（パスパ文字）・老国音の音韻研究文献群"
+        "zh-CN": "《中原音韵》音系研究文献与社区推导",
+        "en": "Zhongyuan Yinyun Phonology Studies & Community Derivation",
+        "ja": "『中原音韻』音系研究文献およびコミュニティ導出"
       },
       "authors": {
-        "zh-CN": "杨耐思、宁继福、薛凤生、照那斯图、W. South Coblin、赵元任",
-        "en": "Naisi Yang, Jifu Ning, Fengsheng Xue, Junast, W. South Coblin, Yuen Ren Chao",
-        "ja": "楊耐思・寧継福・薛鳳生・照那斯図・W. South Coblin・趙元任"
+        "zh-CN": "杨耐思、宁继福、薛凤生（鲁国尧、侍建国译）；社区推导：unt",
+        "en": "Yang Naisi, Ning Jifu, Feng-sheng Hsueh (trans. Lu Guoyao & Shi Jianguo); community derivation: unt",
+        "ja": "楊耐思・寧継福・薛鳳生（魯国堯・侍建国訳）、コミュニティ導出：unt"
       },
-      "license": "Academic Monographs",
+      "license": "Academic Monographs & Community Derivation",
       "licenseGroups": [
         "academic"
       ],
       "role": {
-        "zh-CN": "为 VoxFigura 内置元代《中原音韵》、八思巴字《蒙古字韵》及民国老国音三套近古至近代汉语拟音提供语音学与文献考据支撑。",
-        "en": "Scholarly foundation for VoxFigura’s Yuan-dynasty Zhongyuan Yinyun, ’Phags-pa Menggu Ziyun, and 1920s Old National Pronunciation reconstructions.",
-        "ja": "元代『中原音韻』、パスパ文字『蒙古字韻』、民国期老国音の三つの近古・近代漢語擬音を支える音声学・文献学の根拠群です。"
+        "zh-CN": "支撑 VoxFigura 内置元代《中原音韵》音系方案的经典专著（含薛凤生 1975 英文原著中译本）与 nk2028/tshet-uinh-examples 中 unt (2021) 社区推导脚本。",
+        "en": "Core monographs on Yuan-dynasty Zhongyuan Yinyun phonology (including Lu Guoyao & Shi Jianguo’s Chinese translation of Hsueh 1975) alongside unt’s (2021) community derivation script in nk2028/tshet-uinh-examples.",
+        "ja": "元代『中原音韻』音系方式の典拠となる専著群（薛鳳生 1975 原著の魯国堯・侍建国訳を含む）と、nk2028/tshet-uinh-examples における unt（2021）のコミュニティ導出スクリプトです。"
       },
-      "citation": "杨耐思. 中原音韵音系[M]. 北京: 中国社会科学出版社, 1981.\n宁继福. 中原音韵表稿[M]. 长春: 吉林文史出版社, 1985.\n薛凤生. 中原音韵音位系统[M]. 北京: 北京语言学院出版社, 1990.\n照那斯图, 杨耐思. 蒙古字韵校本[M]. 北京: 民族出版社, 1987.\nCOBLIN W S. A Handbook of ’Phags-pa Chinese[M]. Honolulu: University of Hawaiʻi Press, 2007. DOI: 10.1515/9780824861261.\n赵元任. 国语留声片课本[M]. 上海: 商务印书馆, 1922.",
+      "citation": "杨耐思. 中原音韵音系[M]. 北京: 中国社会科学出版社, 1981.\n宁继福. 中原音韵表稿[M]. 长春: 吉林文史出版社, 1985.\n薛凤生. 中原音韵音位系统[M]. 鲁国尧, 侍建国, 译. 北京: 北京语言学院出版社, 1990.\nUNT. 中原音韵推导说明[EB/OL]. 2021[2026-12-18]. https://zhuanlan.zhihu.com/p/353713058.",
+      "bibtexKey": "yang1981zhongyuan",
+      "bibtex": "@book{yang1981zhongyuan,\n  author    = {Yang, Naisi},\n  title     = {中原音韵音系 (Zhongyuan Yinyun Yinxi)},\n  publisher = {China Social Sciences Press},\n  address   = {Beijing},\n  year      = {1981}\n}\n\n@book{ning1985zhongyuan,\n  author    = {Ning, Jifu},\n  title     = {中原音韵表稿 (Zhongyuan Yinyun Biaogao)},\n  publisher = {Jilin Literature and History Press},\n  address   = {Changchun},\n  year      = {1985}\n}\n\n@book{hsueh1990zhongyuan,\n  author     = {Hsueh, Feng-sheng},\n  translator = {Lu, Guoyao and Shi, Jianguo},\n  title      = {中原音韵音位系统 (Phonology of Old Mandarin)},\n  publisher  = {Beijing Language Institute Press},\n  address    = {Beijing},\n  year       = {1990}\n}\n\n@misc{unt2021zhongyuan,\n  author       = {Wang, Tianheng},\n  title        = {中原音韵推导说明 (Zhongyuan Yinyun Derivation Notes)},\n  howpublished = {Community derivation script and web essay; not peer-reviewed},\n  year         = {2021},\n  url          = {https://zhuanlan.zhihu.com/p/353713058}\n}",
+      "links": [
+        {
+          "kind": "docs",
+          "url": "https://zhuanlan.zhihu.com/p/353713058"
+        },
+        {
+          "kind": "repo",
+          "url": "https://github.com/nk2028/tshet-uinh-examples"
+        }
+      ]
+    },
+    {
+      "id": "REF-MENGGU-ZIYUN",
+      "category": "references",
+      "subgroup": "historical_phonology",
+      "year": "1987 / 2007",
+      "title": {
+        "zh-CN": "《蒙古字韵》与八思巴字汉语研究文献",
+        "en": "Menggu Ziyun & ’Phags-pa Chinese Phonology Studies",
+        "ja": "『蒙古字韻』およびパスパ文字漢語音系研究文献"
+      },
+      "authors": {
+        "zh-CN": "照那斯图、杨耐思；W. South Coblin；社区推导：unt",
+        "en": "Junast, Yang Naisi; W. South Coblin; community derivation: unt",
+        "ja": "照那斯図・楊耐思、W. South Coblin、コミュニティ導出：unt"
+      },
+      "license": "Academic Monographs & Community Derivation",
+      "licenseGroups": [
+        "academic"
+      ],
+      "role": {
+        "zh-CN": "支撑 VoxFigura 内置元代八思巴字《蒙古字韵》拟音方案的校本与英文专著，并结合 nk2028/tshet-uinh-examples 中 unt (2023) 社区推导脚本。",
+        "en": "Core editions and monographs on Yuan-dynasty ’Phags-pa Chinese (Menggu Ziyun) alongside unt’s (2023) community derivation script in nk2028/tshet-uinh-examples.",
+        "ja": "元代パスパ文字『蒙古字韻』擬音方式の典拠となる校本・専著と、nk2028/tshet-uinh-examples における unt（2023）のコミュニティ導出スクリプトです。"
+      },
+      "citation": "照那斯图, 杨耐思. 蒙古字韵校本[M]. 北京: 民族出版社, 1987.\nCOBLIN W S. A Handbook of ’Phags-pa Chinese[M]. Honolulu: University of Hawaiʻi Press, 2007. DOI: 10.1515/9780824861261.\nUNT. 蒙古字韵推导说明[EB/OL]. 2023[2026-12-18]. https://zhuanlan.zhihu.com/p/597563597.",
       "bibtexKey": "coblin2007phagspa",
-      "bibtex": "@book{coblin2007phagspa,\n  author    = {Coblin, W. South},\n  title     = {A Handbook of 'Phags-pa Chinese},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2007},\n  doi       = {10.1515/9780824861261}\n}",
+      "bibtex": "@book{junast1987menggu,\n  author    = {Junast and Yang, Naisi},\n  title     = {蒙古字韵校本 (Menggu Ziyun Jiaoben)},\n  publisher = {Minzu Publishing House},\n  address   = {Beijing},\n  year      = {1987}\n}\n\n@book{coblin2007phagspa,\n  author    = {Coblin, W. South},\n  title     = {A Handbook of 'Phags-pa Chinese},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2007},\n  isbn      = {978-0-8248-3000-7},\n  doi       = {10.1515/9780824861261}\n}\n\n@misc{unt2023mongol,\n  author       = {Wang, Tianheng},\n  title        = {蒙古字韵推导说明 (Menggu Ziyun Derivation Notes)},\n  howpublished = {Community derivation script and web essay; not peer-reviewed},\n  year         = {2023},\n  url          = {https://zhuanlan.zhihu.com/p/597563597}\n}",
       "links": [
         {
           "kind": "doi",
           "url": "https://doi.org/10.1515/9780824861261"
+        },
+        {
+          "kind": "docs",
+          "url": "https://zhuanlan.zhihu.com/p/597563597"
+        },
+        {
+          "kind": "repo",
+          "url": "https://github.com/nk2028/tshet-uinh-examples"
+        }
+      ]
+    },
+    {
+      "id": "REF-OLD-NATIONAL-PRON",
+      "category": "references",
+      "subgroup": "historical_phonology",
+      "year": "1921 / 1922",
+      "title": {
+        "zh-CN": "老国音音系标准文献（《校改国音字典》与《国语留声片课本》）",
+        "en": "Old National Pronunciation Standards (Jiaogai Guoyin Zidian & Chao 1922)",
+        "ja": "老国音音系標準文献（『校改国音字典』および『国語留声片課本』）"
+      },
+      "authors": {
+        "zh-CN": "教育部国语统一筹备会；赵元任；社区推导：307587",
+        "en": "Ministry of Education Committee for the Unification of the National Language; Yuen Ren Chao; community derivation: 307587",
+        "ja": "教育部国語統一籌備会・趙元任、コミュニティ導出：307587"
+      },
+      "license": "Historical Standards & Community Derivation",
+      "licenseGroups": [
+        "academic"
+      ],
+      "role": {
+        "zh-CN": "支撑 VoxFigura 内置民国老国音（入声、尖团与微疑母分立）方案的官方字典与赵元任留声片教材，并结合 nk2028/tshet-uinh-examples 中 307587 的推导脚本。",
+        "en": "Official Republican-era Old National Pronunciation dictionary and Yuen Ren Chao’s phonograph textbook supporting VoxFigura’s Old National Pronunciation preset, alongside 307587’s derivation script in nk2028/tshet-uinh-examples.",
+        "ja": "VoxFigura の老国音方式を支える1921年公式字典および趙元任の蓄音機教材、ならびに nk2028/tshet-uinh-examples における 307587 の導出スクリプトです。"
+      },
+      "citation": "教育部国语统一筹备会. 校改国音字典[M]. 上海: 商务印书馆, 1921.\n赵元任. 国语留声片课本[M]. 上海: 商务印书馆, 1922.\n307587. onp.js (Old National Pronunciation derivation)[CP/OL]. [2026-12-18]. https://github.com/nk2028/tshet-uinh-examples.",
+      "bibtexKey": "moe1921guoyin",
+      "bibtex": "@book{moe1921guoyin,\n  author    = {{Ministry of Education Committee for the Unification of the National Language}},\n  title     = {校改国音字典 (Jiaogai Guoyin Zidian)},\n  publisher = {The Commercial Press},\n  address   = {Shanghai},\n  year      = {1921}\n}\n\n@book{chao1922guoyu,\n  author    = {Chao, Yuen Ren},\n  title     = {国语留声片课本 (Guoyu Liushengpian Keben)},\n  publisher = {The Commercial Press},\n  address   = {Shanghai},\n  year      = {1922}\n}\n\n@software{nk2028_onp,\n  author  = {{307587} and {nk2028 Contributors}},\n  title   = {onp.js: Old National Pronunciation Derivation},\n  year    = {2024},\n  license = {MIT},\n  url     = {https://github.com/nk2028/tshet-uinh-examples}\n}",
+      "links": [
+        {
+          "kind": "repo",
+          "url": "https://github.com/nk2028/tshet-uinh-examples"
         }
       ]
     },
@@ -2580,13 +2693,13 @@
         "gpl"
       ],
       "role": {
-        "zh-CN": "VoxFigura 物理声道的核心心脏：承担三维矢状面与声管截面几何求解、面积函数 A(x) 与传递函数 H(f) 计算及 48 kHz 物理发声合成；网页静态版经 Emscripten 4.0.9 编译为 WASM 并随附完整对应源码包。",
-        "en": "The physical vocal-tract heart of VoxFigura, powering 3D/2D tract geometry, area functions A(x), transfer functions H(f), and 48 kHz articulatory synthesis across both native Windows C++ and browser WebAssembly (with full corresponding source).",
+        "zh-CN": "VoxFigura 的物理声道引擎，承担三维矢状面与声管截面几何求解、面积函数 A(x) 与传递函数 H(f) 计算及 48 kHz 物理发声合成。网页静态版经 Emscripten 4.0.9 编译为 WASM 并随附完整对应源码包。",
+        "en": "The physical vocal-tract engine in VoxFigura, computing 3D/2D tract geometry, area functions A(x), transfer functions H(f), and 48 kHz articulatory synthesis across both native Windows C++ and browser WebAssembly (with full corresponding source).",
         "ja": "VoxFigura の物理声道の中核を担うエンジンです。2D/3D 声道幾何、声道断面積関数 A(x)、声道伝達関数 H(f)、48 kHz 物理音声合成をネイティブ C++ とブラウザ版 WASM（対応ソース同梱）の両方で駆動しています。"
       },
       "citation": "BIRKHOLZ P AND VOCALTRACTLAB CONTRIBUTORS. VocalTractLab API 2.4[CP/OL]. https://www.vocaltractlab.de/.\nKRUG P. VocalTractLab-Python[CP/OL]. https://github.com/paul-krug/VocalTractLab-Python.",
       "bibtexKey": "birkholz2025vtl24",
-      "bibtex": "@software{birkholz2025vtl24,\n  author  = {Birkholz, Peter and {VocalTractLab Contributors}},\n  title   = {{VocalTractLab} {API} 2.4},\n  version = {2.4},\n  license = {GPL-3.0-or-later},\n  url     = {https://www.vocaltractlab.de/}\n}",
+      "bibtex": "@software{birkholz2025vtl24,\n  author  = {Birkholz, Peter},\n  title   = {VocalTractLab 2.4},\n  year    = {2025},\n  license = {GPL-3.0-or-later},\n  url     = {https://www.vocaltractlab.de/}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2632,7 +2745,7 @@
       },
       "citation": "BOERSMA P, WEENINK D. Praat: doing phonetics by computer[CP/OL]. https://www.praat.org/.\nJADOUL Y AND CONTRIBUTORS. praat-parselmouth 0.4.7[CP/OL]. https://github.com/YannickJadoul/Parselmouth.",
       "bibtexKey": "boersma2021praat",
-      "bibtex": "@software{boersma2021praat,\n  author  = {Boersma, Paul and Weenink, David},\n  title   = {{Praat}: doing phonetics by computer},\n  license = {GPL-2.0-or-later},\n  url     = {https://www.praat.org/}\n}",
+      "bibtex": "@software{boersma2021praat,\n  author  = {Boersma, Paul and Weenink, David},\n  title   = {Praat: doing phonetics by computer (Version 6.1.38)},\n  year    = {2021},\n  license = {GPL-3.0-or-later},\n  url     = {https://www.fon.hum.uva.nl/praat/}\n}\n\n@software{jadoul2024parselmouth,\n  author  = {Jadoul, Yannick and Thompson, Bill and de Boer, Bart},\n  title   = {Parselmouth: Praat in Python (Version 0.4.7)},\n  year    = {2024},\n  license = {GPL-3.0-or-later},\n  url     = {https://github.com/YannickJadoul/Parselmouth}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2674,7 +2787,7 @@
       },
       "citation": "CEVA AND CONTRIBUTORS. DPDFNet (dpdfnet2_48khz_hr.onnx)[CP/OL]. https://github.com/ceva-ip/DPDFNet.",
       "bibtexKey": "ceva2026dpdfnet",
-      "bibtex": "@software{ceva2026dpdfnet,\n  author  = {{CEVA} and {DPDFNet Contributors}},\n  title   = {{DPDFNet}: Dual-Path {DeepFilterNet2} Speech Enhancement},\n  license = {Apache-2.0},\n  url     = {https://github.com/ceva-ip/DPDFNet}\n}",
+      "bibtex": "@software{ceva2026dpdfnet,\n  author  = {{CEVA-IP}},\n  title   = {DPDFNet: Real-Time Speech Enhancement ONNX Implementation},\n  year    = {2026},\n  license = {Apache-2.0},\n  url     = {https://github.com/ceva-ip/DPDFNet}\n}",
       "links": [
         {
           "kind": "repo",
@@ -2712,7 +2825,7 @@
       },
       "citation": "NIERADZIK L. SwiftF0 v0.3.0[CP/OL]. https://github.com/lars76/swift-f0.",
       "bibtexKey": "nieradzik2025swiftf0code",
-      "bibtex": "@software{nieradzik2025swiftf0code,\n  author  = {Nieradzik, Lars},\n  title   = {{SwiftF0}},\n  version = {0.3.0},\n  license = {MIT},\n  url     = {https://github.com/lars76/swift-f0}\n}",
+      "bibtex": "@software{nieradzik2025swiftf0code,\n  author  = {Nieradzik, Lars},\n  title   = {SwiftF0: Fast and Accurate Monophonic Pitch Detection (v0.3.0)},\n  year    = {2025},\n  license = {MIT},\n  url     = {https://github.com/lars76/swift-f0}\n}",
       "links": [
         {
           "kind": "repo",
@@ -2735,9 +2848,10 @@
         "en": "Tongyi Speech Lab / FunAudioLLM Contributors",
         "ja": "Tongyi Speech Lab / FunAudioLLM 貢献者"
       },
-      "license": "Apache-2.0 (Upstream model terms)",
+      "license": "MIT (Code) / FunASR Model License v1.1 (Weights)",
       "licenseGroups": [
-        "apache"
+        "mit",
+        "academic"
       ],
       "role": {
         "zh-CN": "可选本地多语语音自动转写（普通话、粤语、英语、日语、韩语），为 Vox2Align-Lite v2 生成音素对齐引导文本。不随仓库或安装包预置，仅在用户主动点击后下载至本地持久缓存。",
@@ -2746,7 +2860,7 @@
       },
       "citation": "FUNAUDIOLLM CONTRIBUTORS. SenseVoice: Multilingual speech understanding model[CP/OL]. https://github.com/FunAudioLLM/SenseVoice.",
       "bibtexKey": "funaudiollm2024sensevoice",
-      "bibtex": "@software{funaudiollm2024sensevoice,\n  author  = {{FunAudioLLM Contributors}},\n  title   = {{SenseVoice}: Multilingual Speech Understanding Model},\n  year    = {2024},\n  license = {Apache-2.0},\n  url     = {https://github.com/FunAudioLLM/SenseVoice}\n}",
+      "bibtex": "@misc{an2024sensevoice,\n  author  = {An, Keyu and Chen, Qian and Deng, Chong and Du, Zhihao and Gao, Changfeng and Gao, Zhifu and Gu, Yue and He, Ting and Hu, Hangrui and Hu, Kai and Ji, Shengpeng and Li, Yabin and Li, Zerui and Lu, Heng and Luo, Haoneng and Lv, Xiang and Ma, Bin and Ma, Ziyang and Ni, Chongjia and Song, Changhe and Shi, Jiaqi and Shi, Xian and Wang, Hao and Wang, Wen and Wang, Yuxuan and Xiao, Zhangyu and Yan, Zhijie and Yang, Yexin and Zhang, Bin and Zhang, Qinglin and Zhang, Shiliang and Zhao, Nan and Zheng, Siqi},\n  title   = {FunAudioLLM: Voice Understanding and Generation Foundation Models for Natural Interaction Between Humans and LLMs},\n  year    = {2024},\n  note    = {Code under MIT; weights under FunASR Model Open Source License Agreement v1.1},\n  url     = {https://github.com/FunAudioLLM/SenseVoice}\n}",
       "links": [
         {
           "kind": "repo",
@@ -2777,10 +2891,9 @@
         "en": "k2-fsa / sherpa-onnx Contributors",
         "ja": "k2-fsa / sherpa-onnx 貢献者"
       },
-      "license": "Apache-2.0 / MIT",
+      "license": "Apache-2.0 (Upstream FunASR model terms)",
       "licenseGroups": [
-        "apache",
-        "mit"
+        "apache"
       ],
       "role": {
         "zh-CN": "提供 SenseVoice-Small 的 INT8 量化 ONNX 权重与词表文件，使 VoxFigura 无需引入 PyTorch、CTranslate2 或 faster-whisper 即可直接复用现有 ONNX Runtime 完成本地转写。",
@@ -2789,7 +2902,7 @@
       },
       "citation": "K2-FSA AND SHERPA-ONNX CONTRIBUTORS. sherpa-onnx[CP/OL]. https://github.com/k2-fsa/sherpa-onnx.",
       "bibtexKey": "k2fsa2024sherpaonnx",
-      "bibtex": "@software{k2fsa2024sherpaonnx,\n  author  = {{k2-fsa} and {sherpa-onnx Contributors}},\n  title   = {{sherpa-onnx}},\n  license = {Apache-2.0},\n  url     = {https://github.com/k2-fsa/sherpa-onnx}\n}",
+      "bibtex": "@software{k2fsa2024sherpaonnx,\n  author  = {{Next-gen Kaldi (k2-fsa) Contributors}},\n  title   = {sherpa-onnx: Speech Recognition and Synthesis with Next-gen Kaldi},\n  year    = {2024},\n  license = {Apache-2.0},\n  url     = {https://github.com/k2-fsa/sherpa-onnx}\n}",
       "links": [
         {
           "kind": "repo",
@@ -2827,7 +2940,7 @@
       },
       "citation": "GOOGLE AND MEDIAPIPE CONTRIBUTORS. MediaPipe Tasks Vision v0.10.14 & Face Landmarker float16/1[CP/OL]. https://github.com/google-ai-edge/mediapipe/tree/v0.10.14.",
       "bibtexKey": "google2024mediapipevision",
-      "bibtex": "@software{google2024mediapipevision,\n  author  = {{Google} and {MediaPipe Contributors}},\n  title   = {{MediaPipe} Tasks Vision and Face Landmarker},\n  version = {0.10.14},\n  license = {Apache-2.0},\n  url     = {https://github.com/google-ai-edge/mediapipe/tree/v0.10.14}\n}",
+      "bibtex": "@software{google2024mediapipevision,\n  author  = {{Google MediaPipe Contributors}},\n  title   = {MediaPipe Tasks Vision / Face Landmarker (v0.10.14)},\n  year    = {2024},\n  license = {Apache-2.0},\n  url     = {https://github.com/google-ai-edge/mediapipe/tree/v0.10.14}\n}",
       "links": [
         {
           "kind": "repo",
@@ -2867,9 +2980,9 @@
         "en": "Supplies the 468-vertex canonical face topology (canonical_face_model.obj) establishing surface correspondence for real-time 3D head deformation transfer.",
         "ja": "468頂点の標準顔メッシュおよび三角形トポロジー（canonical_face_model.obj）を提供し、リアルタイム三次元頭部の表面変形対応を構築しています。"
       },
-      "citation": "GOOGLE MEDIAPIPE CONTRIBUTORS. Canonical Face Model: MediaPipe v0.10.14[DS/OL]. https://github.com/google-ai-edge/mediapipe/blob/v0.10.14/mediapipe/modules/face_geometry/data/canonical_face_model.obj.",
+      "citation": "GOOGLE MEDIAPIPE CONTRIBUTORS. Canonical Face Model: MediaPipe v0.10.14[DB/OL]. https://github.com/google-ai-edge/mediapipe/blob/v0.10.14/mediapipe/modules/face_geometry/data/canonical_face_model.obj.",
       "bibtexKey": "google2024canonicalface",
-      "bibtex": "@misc{google2024canonicalface,\n  author  = {{Google MediaPipe Contributors}},\n  title   = {{MediaPipe} Canonical Face Model},\n  version = {0.10.14},\n  license = {Apache-2.0},\n  url     = {https://github.com/google-ai-edge/mediapipe/blob/v0.10.14/mediapipe/modules/face_geometry/data/canonical_face_model.obj}\n}",
+      "bibtex": "@dataset{google2024canonicalface,\n  author  = {{Google MediaPipe Contributors}},\n  title   = {MediaPipe Canonical Face Model (v0.10.14)},\n  year    = {2024},\n  license = {Apache-2.0},\n  url     = {https://github.com/google-ai-edge/mediapipe/blob/v0.10.14/mediapipe/modules/face_geometry/data/canonical_face_model.obj}\n}",
       "links": [
         {
           "kind": "repo",
@@ -2907,7 +3020,7 @@
       },
       "citation": "井立文. PhoneticToolbox v3 (3.1.3)[CP/OL]. https://www.phonetictoolbox.com/ (GitHub: https://github.com/Nephelium/PhoneticToolbox).",
       "bibtexKey": "jing2026phonetictoolbox",
-      "bibtex": "@software{jing2026phonetictoolbox,\n  author  = {Jing, Liwen},\n  title   = {{PhoneticToolbox} v3},\n  version = {3.1.3},\n  license = {GPL-3.0-or-later},\n  url     = {https://github.com/Nephelium/PhoneticToolbox}\n}",
+      "bibtex": "@software{jing2026phonetictoolbox,\n  author  = {Jing, Liwen},\n  title   = {{PhoneticToolbox} v3},\n  version = {3.1.3},\n  license = {GPL-3.0-or-later},\n  url     = {https://github.com/Nephelium/PhoneticToolbox},\n  year    = {2026}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2945,7 +3058,7 @@
       },
       "citation": "VUE.JS CONTRIBUTORS. Vue.js 3[CP/OL]. https://github.com/vuejs/core.",
       "bibtexKey": "vuejs2025core",
-      "bibtex": "@software{vuejs2025core,\n  author  = {{Vue.js Contributors}},\n  title   = {{Vue.js} 3},\n  license = {MIT},\n  url     = {https://github.com/vuejs/core}\n}",
+      "bibtex": "@software{vuejs2025core,\n  author  = {{Vue.js Contributors}},\n  title   = {{Vue.js} 3},\n  license = {MIT},\n  url     = {https://github.com/vuejs/core},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2983,7 +3096,7 @@
       },
       "citation": "VITE CONTRIBUTORS. Vite[CP/OL]. https://github.com/vitejs/vite.",
       "bibtexKey": "vite2025build",
-      "bibtex": "@software{vite2025build,\n  author  = {{Vite Contributors}},\n  title   = {{Vite}},\n  license = {MIT},\n  url     = {https://github.com/vitejs/vite}\n}",
+      "bibtex": "@software{vite2025build,\n  author  = {{Vite Contributors}},\n  title   = {{Vite}},\n  license = {MIT},\n  url     = {https://github.com/vitejs/vite},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3016,13 +3129,13 @@
         "mit"
       ],
       "role": {
-        "zh-CN": "守护 48 kHz 整数采样内核、带单位字段契约、工程文件 Schema、多语 G2P 包与全前端组件的类型安全。",
+        "zh-CN": "保障 48 kHz 整数采样内核、带单位字段契约、工程文件 Schema、多语 G2P 包与全前端组件的类型安全。",
         "en": "Ensures strict type safety across the 48 kHz integer-sample core, unit-suffixed acoustic contracts, project schema, G2P packages, and Vue components.",
         "ja": "48 kHz 整数サンプルコア、単位付き音響パラメータ契約、プロジェクトスキーマ、多言語 G2P パッケージおよび Vue コンポーネント全体の型安全を担保します。"
       },
-      "citation": "MICROSOFT. TypeScript[CP/OL]. https://github.com/microsoft/TypeScript.",
+      "citation": "MICROSOFT. TypeScript[CP/OL]. 2025[2026-12-18]. https://github.com/microsoft/TypeScript.\nVUE LANGUAGE TOOLS CONTRIBUTORS. vue-tsc (vuejs/language-tools)[CP/OL]. 2025[2026-12-18]. https://github.com/vuejs/language-tools.",
       "bibtexKey": "microsoft2025typescript",
-      "bibtex": "@software{microsoft2025typescript,\n  author  = {{Microsoft}},\n  title   = {{TypeScript}},\n  license = {Apache-2.0},\n  url     = {https://github.com/microsoft/TypeScript}\n}",
+      "bibtex": "@software{microsoft2025typescript,\n  author  = {{Microsoft Corporation}},\n  title   = {TypeScript},\n  year    = {2025},\n  license = {Apache-2.0},\n  url     = {https://github.com/microsoft/TypeScript}\n}\n\n@software{vuejs2025vuetsc,\n  author  = {{Vue Language Tools Contributors}},\n  title   = {vue-tsc (vuejs/language-tools)},\n  year    = {2025},\n  license = {MIT},\n  url     = {https://github.com/vuejs/language-tools}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3031,6 +3144,10 @@
         {
           "kind": "homepage",
           "url": "https://www.typescriptlang.org/"
+        },
+        {
+          "kind": "repo",
+          "url": "https://github.com/vuejs/language-tools"
         }
       ]
     },
@@ -3060,7 +3177,7 @@
       },
       "citation": "VITEST CONTRIBUTORS. Vitest[CP/OL]. https://github.com/vitest-dev/vitest.",
       "bibtexKey": "vitest2025test",
-      "bibtex": "@software{vitest2025test,\n  author  = {{Vitest Contributors}},\n  title   = {{Vitest}},\n  license = {MIT},\n  url     = {https://github.com/vitest-dev/vitest}\n}",
+      "bibtex": "@software{vitest2025test,\n  author  = {{Vitest Contributors}},\n  title   = {{Vitest}},\n  license = {MIT},\n  url     = {https://github.com/vitest-dev/vitest},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3098,7 +3215,7 @@
       },
       "citation": "THREE.JS AUTHORS. Three.js (r180 & r172)[CP/OL]. https://github.com/mrdoob/three.js.",
       "bibtexKey": "threejs2025",
-      "bibtex": "@software{threejs2025,\n  author  = {{three.js authors}},\n  title   = {{Three.js}},\n  license = {MIT},\n  url     = {https://github.com/mrdoob/three.js}\n}",
+      "bibtex": "@software{threejs2025,\n  author  = {{three.js authors}},\n  title   = {{Three.js}},\n  license = {MIT},\n  url     = {https://github.com/mrdoob/three.js},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3134,13 +3251,13 @@
         "apache"
       ],
       "role": {
-        "zh-CN": "承载工作台内多维声学统计、共振峰分布与模型性能评测图表的交互式绘制。",
+        "zh-CN": "负责工作台内多维声学统计、共振峰分布与模型性能评测图表的交互式绘制。",
         "en": "Renders interactive acoustic charts, statistical plots, and model benchmark visualizations across the VoxFigura workbench.",
         "ja": "ワークベンチ内の音響統計グラフやモデル性能ベンチマーク図表のインタラクティブ描画を担います。"
       },
       "citation": "APACHE SOFTWARE FOUNDATION AND CONTRIBUTORS. Apache ECharts[CP/OL]. https://github.com/apache/echarts.",
       "bibtexKey": "apache2025echarts",
-      "bibtex": "@software{apache2025echarts,\n  author  = {{Apache Software Foundation}},\n  title   = {{Apache ECharts}},\n  license = {Apache-2.0},\n  url     = {https://github.com/apache/echarts}\n}",
+      "bibtex": "@software{apache2025echarts,\n  author  = {{Apache Software Foundation}},\n  title   = {{Apache ECharts}},\n  license = {Apache-2.0},\n  url     = {https://github.com/apache/echarts},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3178,7 +3295,7 @@
       },
       "citation": "KATEX CONTRIBUTORS. KaTeX 0.19.1[CP/OL]. https://github.com/KaTeX/KaTeX.",
       "bibtexKey": "katex2025",
-      "bibtex": "@software{katex2025,\n  author  = {{KaTeX Contributors}},\n  title   = {{KaTeX}},\n  version = {0.19.1},\n  license = {MIT},\n  url     = {https://github.com/KaTeX/KaTeX}\n}",
+      "bibtex": "@software{katex2025,\n  author  = {{KaTeX Contributors}},\n  title   = {{KaTeX}},\n  version = {0.19.1},\n  license = {MIT},\n  url     = {https://github.com/KaTeX/KaTeX},\n  year    = {2024}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3212,7 +3329,7 @@
       },
       "citation": "MOZILLA AND CONTRIBUTORS. PDF.js[CP/OL]. https://mozilla.github.io/pdf.js/.",
       "bibtexKey": "mozilla2025pdfjs",
-      "bibtex": "@software{mozilla2025pdfjs,\n  author  = {{Mozilla and Contributors}},\n  title   = {{PDF.js}},\n  license = {Apache-2.0},\n  url     = {https://github.com/mozilla/pdf.js}\n}",
+      "bibtex": "@software{mozilla2025pdfjs,\n  author  = {{Mozilla and Contributors}},\n  title   = {{PDF.js}},\n  license = {Apache-2.0},\n  url     = {https://github.com/mozilla/pdf.js},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3250,7 +3367,7 @@
       },
       "citation": "BARRETT A. fflate 0.8.2[CP/OL]. https://github.com/101arrowz/fflate.",
       "bibtexKey": "barrett2024fflate",
-      "bibtex": "@software{barrett2024fflate,\n  author  = {Barrett, Arjun},\n  title   = {{fflate}},\n  version = {0.8.2},\n  license = {MIT},\n  url     = {https://github.com/101arrowz/fflate}\n}",
+      "bibtex": "@software{barrett2024fflate,\n  author  = {Barrett, Arjun},\n  title   = {{fflate}},\n  version = {0.8.2},\n  license = {MIT},\n  url     = {https://github.com/101arrowz/fflate},\n  year    = {2024}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3284,7 +3401,7 @@
       },
       "citation": "THAXTON C. midi-file 1.2.4[CP/OL]. https://github.com/carter-thaxton/midi-file.",
       "bibtexKey": "thaxton2024midifile",
-      "bibtex": "@software{thaxton2024midifile,\n  author  = {Thaxton, Carter},\n  title   = {{midi-file}},\n  version = {1.2.4},\n  license = {MIT},\n  url     = {https://github.com/carter-thaxton/midi-file}\n}",
+      "bibtex": "@software{thaxton2024midifile,\n  author  = {Thaxton, Carter},\n  title   = {{midi-file}},\n  version = {1.2.4},\n  license = {MIT},\n  url     = {https://github.com/carter-thaxton/midi-file},\n  year    = {2024}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3307,7 +3424,7 @@
         "en": "Microsoft & ONNX Runtime Contributors",
         "ja": "Microsoft・ONNX Runtime 貢献者"
       },
-      "license": "MIT",
+      "license": "MIT (with bundled third-party notices)",
       "licenseGroups": [
         "mit"
       ],
@@ -3316,9 +3433,9 @@
         "en": "Unified inference runtime powering all 9 VoxFigura Core 2.2 ONNX slots—running pure-CPU on desktop (v1.32.0) and WebAssembly in browsers (v1.22.0) with identical 24 kHz weights.",
         "ja": "VoxFigura Core 2.2 の全9スロット ONNX 推論を支える統合ランタイムです。デスクトップ版では CPU（v1.32.0）、静的 Web 版では WASM（v1.22.0）で同一の 24 kHz 重みを実行します。"
       },
-      "citation": "MICROSOFT AND CONTRIBUTORS. ONNX Runtime & ONNX Runtime Web 1.22.0[CP/OL]. https://github.com/microsoft/onnxruntime.",
+      "citation": "MICROSOFT AND ONNX RUNTIME CONTRIBUTORS. ONNX Runtime 1.32.0 & ONNX Runtime Web 1.22.0[CP/OL]. 2025[2026-12-18]. https://github.com/microsoft/onnxruntime.",
       "bibtexKey": "microsoft2025onnxruntime",
-      "bibtex": "@software{microsoft2025onnxruntime,\n  author  = {{Microsoft and Contributors}},\n  title   = {{ONNX Runtime} and {ONNX Runtime Web}},\n  license = {MIT},\n  url     = {https://github.com/microsoft/onnxruntime}\n}",
+      "bibtex": "@software{microsoft2025onnxruntime,\n  author  = {{Microsoft and ONNX Runtime Contributors}},\n  title   = {ONNX Runtime (v1.32.0) and ONNX Runtime Web (v1.22.0)},\n  year    = {2025},\n  license = {MIT},\n  url     = {https://github.com/microsoft/onnxruntime}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3327,6 +3444,10 @@
         {
           "kind": "repo",
           "url": "https://github.com/microsoft/onnxruntime/tree/v1.22.0"
+        },
+        {
+          "kind": "docs",
+          "url": "https://github.com/microsoft/onnxruntime/tree/v1.32.0"
         }
       ]
     },
@@ -3341,11 +3462,11 @@
         "ja": "Pyodide・OpenBLAS・Emscripten ブラウザ科学計算基盤"
       },
       "authors": {
-        "zh-CN": "Pyodide、OpenBLAS 与 Emscripten 贡献者",
-        "en": "Pyodide, OpenBLAS & Emscripten Contributors",
-        "ja": "Pyodide・OpenBLAS・Emscripten 貢献者"
+        "zh-CN": "Pyodide 维护者、Python Software Foundation、OpenBLAS 与 Emscripten 团队",
+        "en": "Pyodide Maintainers, Python Software Foundation, OpenBLAS & Emscripten Contributors",
+        "ja": "Pyodide 保守チーム・Python Software Foundation・OpenBLAS・Emscripten 貢献者"
       },
-      "license": "MPL-2.0 / BSD-3-Clause / MIT",
+      "license": "MPL-2.0 / PSF-2.0 / BSD-3-Clause / MIT / UoI-NCSA",
       "licenseGroups": [
         "bsd",
         "mit"
@@ -3357,7 +3478,7 @@
       },
       "citation": "PYODIDE CONTRIBUTORS. Pyodide 0.29.3[CP/OL]. https://github.com/pyodide/pyodide/tree/0.29.3.",
       "bibtexKey": "pyodide2025runtime",
-      "bibtex": "@software{pyodide2025runtime,\n  author  = {{Pyodide Contributors}},\n  title   = {{Pyodide}},\n  version = {0.29.3},\n  license = {MPL-2.0},\n  url     = {https://github.com/pyodide/pyodide/tree/0.29.3}\n}",
+      "bibtex": "@software{pyodide2025wasm,\n  author  = {{Pyodide Contributors}},\n  title   = {Pyodide 0.29.3 (CPython 3.13.2, OpenBLAS 0.3.26, Emscripten 4.0.9)},\n  year    = {2025},\n  license = {MPL-2.0},\n  url     = {https://github.com/pyodide/pyodide/tree/0.29.3}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3366,6 +3487,14 @@
         {
           "kind": "homepage",
           "url": "https://pyodide.org/"
+        },
+        {
+          "kind": "repo",
+          "url": "https://github.com/OpenMathLib/OpenBLAS/tree/v0.3.26"
+        },
+        {
+          "kind": "repo",
+          "url": "https://github.com/emscripten-core/emscripten/tree/4.0.9"
         }
       ]
     },
@@ -3390,13 +3519,13 @@
         "mit"
       ],
       "role": {
-        "zh-CN": "构筑 Windows 单文件免安装版原生桌面窗口（WebView2），负责用户缓存展开校验（sha2）、本地引擎与代理进程托管、主题联动窗口图标及关闭自动回收。",
+        "zh-CN": "提供 Windows 单文件免安装版原生桌面窗口（WebView2），负责用户缓存展开校验（sha2）、本地引擎与代理进程托管、主题联动窗口图标及关闭自动回收。",
         "en": "Builds the native Windows portable single-EXE desktop window (WebView2), handling SHA-256 cache extraction, local proxy/engine lifecycle management, and dynamic theme-matched window icons.",
         "ja": "Windows 単一 EXE ポータブル版のネイティブデスクトップウィンドウ（WebView2）を構築し、SHA-256 キャッシュ検証・ローカルプロセス管理・配色連動アイコン制御を担います。"
       },
       "citation": "TAURI CONTRIBUTORS. Tauri 2[CP/OL]. https://github.com/tauri-apps/tauri.",
       "bibtexKey": "tauri2025v2",
-      "bibtex": "@software{tauri2025v2,\n  author  = {{Tauri Contributors}},\n  title   = {{Tauri} 2},\n  license = {Apache-2.0 OR MIT},\n  url     = {https://github.com/tauri-apps/tauri}\n}",
+      "bibtex": "@software{tauri2025v2,\n  author  = {{Tauri Contributors}},\n  title   = {{Tauri} 2},\n  license = {Apache-2.0 OR MIT},\n  url     = {https://github.com/tauri-apps/tauri},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3434,7 +3563,7 @@
       },
       "citation": "OPENJS FOUNDATION AND NODE.JS CONTRIBUTORS. Node.js v24.13.0[CP/OL]. https://nodejs.org/.",
       "bibtexKey": "nodejs2025",
-      "bibtex": "@software{nodejs2025,\n  author  = {{OpenJS Foundation and Node.js Contributors}},\n  title   = {{Node.js}},\n  version = {24.13.0},\n  license = {MIT},\n  url     = {https://nodejs.org/}\n}",
+      "bibtex": "@software{nodejs2025,\n  author  = {{OpenJS Foundation and Node.js Contributors}},\n  title   = {{Node.js}},\n  version = {24.13.0},\n  license = {MIT},\n  url     = {https://nodejs.org/},\n  year    = {2026}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3474,7 +3603,7 @@
       },
       "citation": "PYTHON SOFTWARE FOUNDATION. Python 3.11.9 / 3.13.2[CP/OL]. https://www.python.org/.",
       "bibtexKey": "psf2025python",
-      "bibtex": "@software{psf2025python,\n  author  = {{Python Software Foundation}},\n  title   = {{Python} (CPython)},\n  license = {PSF-2.0},\n  url     = {https://www.python.org/}\n}",
+      "bibtex": "@software{psf2025python,\n  author  = {{Python Software Foundation}},\n  title   = {{Python} (CPython)},\n  license = {PSF-2.0},\n  url     = {https://www.python.org/},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3486,7 +3615,7 @@
       "id": "SRC-NUMPY-SCIPY",
       "category": "software",
       "subgroup": "runtime_desktop",
-      "year": "NumPy 2.x / SciPy 1.x",
+      "year": "NumPy 2.4.6 / 2.2.5 · SciPy 1.17.1 / 1.14.1",
       "title": {
         "zh-CN": "NumPy 与 SciPy 科学计算库",
         "en": "NumPy & SciPy Scientific Computing Libraries",
@@ -3497,7 +3626,7 @@
         "en": "NumPy Developers; SciPy Developers",
         "ja": "NumPy Developers・SciPy Developers"
       },
-      "license": "BSD-3-Clause",
+      "license": "BSD-3-Clause (with bundled wheel notices)",
       "licenseGroups": [
         "bsd"
       ],
@@ -3508,7 +3637,7 @@
       },
       "citation": "HARRIS C R, MILLMAN K J, VAN DER WALT S J, et al. Array programming with NumPy[J]. Nature, 2020, 585: 357–362. DOI: 10.1038/s41586-020-2649-2.\nVIRTANEN P, GOMMERS R, OLIPHANT T E, et al. SciPy 1.0: Fundamental algorithms for scientific computing in Python[J]. Nature Methods, 2020, 17: 261–272. DOI: 10.1038/s41592-019-0686-2.",
       "bibtexKey": "harris2020numpy",
-      "bibtex": "@article{harris2020numpy,\n  author  = {Harris, Charles R. and Millman, K. Jarrod and van der Walt, St{\\'e}fan J. and others},\n  title   = {Array programming with {NumPy}},\n  journal = {Nature},\n  year    = {2020},\n  volume  = {585},\n  pages   = {357--362},\n  doi     = {10.1038/s41586-020-2649-2}\n}",
+      "bibtex": "@article{harris2020numpy,\n  author  = {Harris, Charles R. and Millman, K. Jarrod and van der Walt, St{\\'e}fan J. and Gommers, Ralf and Virtanen, Pauli and Cournapeau, David and Wieser, Eric and Taylor, Julian and Berg, Sebastian and Smith, Nathaniel J. and Kern, Robert and Picus, Matti and Hoyer, Stephan and van Kerkwijk, Marten H. and Brett, Matthew and Haldane, Allan and del R{\\'i}o, Jaime Fern{\\'a}ndez and Wiebe, Mark and Peterson, Pearu and G{\\'e}rard-Marchant, Pierre and Sheppard, Kevin and Reddy, Tyler and Weckesser, Warren and Abbasi, Hameer and Gohlke, Christoph and Oliphant, Travis E.},\n  title   = {Array programming with {NumPy}},\n  journal = {Nature},\n  year    = {2020},\n  volume  = {585},\n  number  = {7825},\n  pages   = {357--362},\n  doi     = {10.1038/s41586-020-2649-2}\n}\n\n@article{virtanen2020scipy,\n  author  = {Virtanen, Pauli and Gommers, Ralf and Oliphant, Travis E. and Haberland, Matt and Reddy, Tyler and Cournapeau, David and Burovski, Evgeni and Peterson, Pearu and Weckesser, Warren and Bright, Jonathan and van der Walt, St{\\'e}fan J. and Brett, Matthew and Wilson, Joshua and Millman, K. Jarrod and Mayorov, Nikolay and Nelson, Andrew R. J. and Jones, Eric and Kern, Robert and Larson, Eric and Carey, C J and Polat, {\\.I}lhan and Feng, Yu and Moore, Eric W. and VanderPlas, Jake and Laxalde, Denis and Perktold, Josef and Cimrman, Robert and Henriksen, Ian and Quintero, E. A. and Harris, Charles R. and Archibald, Anne M. and Ribeiro, Ant{\\^o}nio H. and Pedregosa, Fabian and van Mulbregt, Paul},\n  title   = {{SciPy} 1.0: fundamental algorithms for scientific computing in {Python}},\n  journal = {Nature Methods},\n  year    = {2020},\n  volume  = {17},\n  pages   = {261--272},\n  doi     = {10.1038/s41592-019-0686-2}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3592,7 +3721,7 @@
       },
       "citation": "CLARK A AND CONTRIBUTORS. Pillow 12.1.1[CP/OL]. https://github.com/python-pillow/Pillow.",
       "bibtexKey": "clark2025pillow",
-      "bibtex": "@software{clark2025pillow,\n  author  = {Clark, Alex and {Pillow Contributors}},\n  title   = {{Pillow}},\n  version = {12.1.1},\n  license = {MIT-CMU},\n  url     = {https://github.com/python-pillow/Pillow}\n}",
+      "bibtex": "@software{clark2025pillow,\n  author  = {Clark, Alex and {Pillow Contributors}},\n  title   = {{Pillow}},\n  version = {12.1.1},\n  license = {MIT-CMU},\n  url     = {https://github.com/python-pillow/Pillow},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3608,7 +3737,7 @@
       "id": "PKG-SOUNDFILE",
       "category": "software",
       "subgroup": "dsp_media",
-      "year": "0.14.0 / 0.13.1",
+      "year": "0.14.0",
       "title": {
         "zh-CN": "python-soundfile (soundfile / libsndfile)",
         "en": "python-soundfile (soundfile / libsndfile)",
@@ -3619,7 +3748,7 @@
         "en": "Bastian Bechtold & Contributors",
         "ja": "Bastian Bechtold および貢献者"
       },
-      "license": "BSD-3-Clause (libsndfile LGPL)",
+      "license": "BSD-3-Clause (libsndfile LGPL-2.1 / bundled BSD-3-Clause & LGPL codecs)",
       "licenseGroups": [
         "bsd",
         "gpl"
@@ -3629,9 +3758,9 @@
         "en": "Reliable audio I/O interface in the local Python engine for lossless 24 kHz and 48 kHz WAV reading and writing.",
         "ja": "ローカル Python エンジンにおける 24 kHz・48 kHz 無損失 WAV 音声の読み書きを担うライブラリです。"
       },
-      "citation": "BECHTOLD B AND CONTRIBUTORS. python-soundfile[CP/OL]. https://github.com/bastibe/python-soundfile.",
+      "citation": "BECHTOLD B, GEIER M. python-soundfile 0.14.0 (wrapping libsndfile)[CP/OL]. 2025[2026-12-18]. https://github.com/bastibe/python-soundfile.",
       "bibtexKey": "bechtold2025soundfile",
-      "bibtex": "@software{bechtold2025soundfile,\n  author  = {Bechtold, Bastian and {Contributors}},\n  title   = {{python-soundfile}},\n  license = {BSD-3-Clause},\n  url     = {https://github.com/bastibe/python-soundfile}\n}",
+      "bibtex": "@software{bechtold2025soundfile,\n  author  = {Bechtold, Bastian and Geier, Matthias},\n  title   = {python-soundfile (v0.14.0)},\n  year    = {2025},\n  license = {BSD-3-Clause},\n  note    = {Bundles libsndfile (LGPL-2.1) and BSD-3-Clause / LGPL audio codecs},\n  url     = {https://github.com/bastibe/python-soundfile}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3643,7 +3772,7 @@
       "id": "SRC-FFMPEG",
       "category": "software",
       "subgroup": "dsp_media",
-      "year": "imageio-ffmpeg 0.8.1",
+      "year": "imageio-ffmpeg 0.8.1 / FFmpeg v9.0.2",
       "title": {
         "zh-CN": "FFmpeg 与 imageio-ffmpeg",
         "en": "FFmpeg & imageio-ffmpeg",
@@ -3654,9 +3783,10 @@
         "en": "FFmpeg Contributors; imageio-ffmpeg Maintainers",
         "ja": "FFmpeg 貢献者・imageio-ffmpeg メンテナ"
       },
-      "license": "LGPL-2.1-or-later / GPL",
+      "license": "BSD-2-Clause (imageio-ffmpeg); LGPL-2.1-or-later / GPL (FFmpeg binary)",
       "licenseGroups": [
-        "gpl"
+        "gpl",
+        "bsd"
       ],
       "role": {
         "zh-CN": "驱动桌面免安装包内的本地 1080p MP4 / WebM 教学视频封装、发音卡动态音视频编码及高精度音频转码。",
@@ -3665,7 +3795,7 @@
       },
       "citation": "FFMPEG CONTRIBUTORS. FFmpeg[CP/OL]. https://ffmpeg.org/.\nIMAGEIO CONTRIBUTORS. imageio-ffmpeg 0.8.1[CP/OL]. https://github.com/imageio/imageio-ffmpeg.",
       "bibtexKey": "ffmpeg2025",
-      "bibtex": "@software{ffmpeg2025,\n  author  = {{FFmpeg Contributors}},\n  title   = {{FFmpeg}},\n  license = {LGPL-2.1-or-later},\n  url     = {https://ffmpeg.org/}\n}",
+      "bibtex": "@software{ffmpeg2025,\n  author  = {{FFmpeg Developers}},\n  title   = {FFmpeg Multimedia Framework (v9.0.2 binary via imageio-ffmpeg)},\n  year    = {2025},\n  license = {LGPL-2.1-or-later / GPL},\n  url     = {https://ffmpeg.org/}\n}\n\n@software{imageio2025ffmpeg,\n  author  = {{imageio Contributors}},\n  title   = {imageio-ffmpeg (v0.8.1)},\n  year    = {2025},\n  license = {BSD-2-Clause},\n  url     = {https://github.com/imageio/imageio-ffmpeg}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3707,7 +3837,7 @@
       },
       "citation": "PAVLOV I. 7-Zip (7zr 26.06)[CP/OL]. https://github.com/ip7z/7zip.",
       "bibtexKey": "pavlov2026sevenzip",
-      "bibtex": "@software{pavlov2026sevenzip,\n  author  = {Pavlov, Igor},\n  title   = {{7-Zip}},\n  version = {26.06},\n  license = {LGPL-2.1-or-later},\n  url     = {https://github.com/ip7z/7zip}\n}",
+      "bibtex": "@software{pavlov2026sevenzip,\n  author  = {Pavlov, Igor},\n  title   = {{7-Zip}},\n  version = {26.06},\n  license = {LGPL-2.1-or-later},\n  url     = {https://github.com/ip7z/7zip},\n  year    = {2026}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3741,7 +3871,7 @@
       },
       "citation": "COOK P R, SCAVONE G P. The Synthesis ToolKit in C++ (STK)[CP/OL]. https://github.com/thestk/stk.",
       "bibtexKey": "cook2002stk",
-      "bibtex": "@software{cook2002stk,\n  author  = {Cook, Perry R. and Scavone, Gary P.},\n  title   = {The Synthesis {ToolKit} in {C++} ({STK})},\n  url     = {https://github.com/thestk/stk}\n}",
+      "bibtex": "@software{cook2002stk,\n  author  = {Cook, Perry R. and Scavone, Gary P.},\n  title   = {The Synthesis {ToolKit} in {C++} ({STK})},\n  url     = {https://github.com/thestk/stk},\n  year    = {2023}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3779,7 +3909,7 @@
       },
       "citation": "JAMESONDH AND CONTRIBUTORS. CHIMERA vocal synthesizer: Singing syllables on notes[CP/OL]. https://github.com/jamesondh/chimera-vocal-synth.",
       "bibtexKey": "jamesondh2024chimera",
-      "bibtex": "@software{jamesondh2024chimera,\n  author  = {{jamesondh and Contributors}},\n  title   = {{CHIMERA} Vocal Synthesizer},\n  license = {MIT},\n  url     = {https://github.com/jamesondh/chimera-vocal-synth}\n}",
+      "bibtex": "@software{jamesondh2024chimera,\n  author  = {{jamesondh and Contributors}},\n  title   = {{CHIMERA} Vocal Synthesizer},\n  license = {MIT},\n  url     = {https://github.com/jamesondh/chimera-vocal-synth},\n  year    = {2023}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3813,7 +3943,7 @@
       },
       "citation": "VINCENTWEI1021. video-shotcraft[CP/OL]. https://github.com/Vincentwei1021/video-shotcraft.",
       "bibtexKey": "vincentwei2025shotcraft",
-      "bibtex": "@software{vincentwei2025shotcraft,\n  author  = {Vincentwei1021},\n  title   = {{video-shotcraft}},\n  license = {Apache-2.0},\n  url     = {https://github.com/Vincentwei1021/video-shotcraft}\n}",
+      "bibtex": "@software{vincentwei2025shotcraft,\n  author  = {Vincentwei1021},\n  title   = {{video-shotcraft}},\n  license = {Apache-2.0},\n  url     = {https://github.com/Vincentwei1021/video-shotcraft},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -3841,13 +3971,13 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "在「国际音标表 Plus」的符号分区、矩阵点击交互与附加符号组合输入体验上提供了宝贵的先行交互设计启发。",
+        "zh-CN": "为「国际音标表 Plus」的符号分区、矩阵点击交互与附加符号组合输入提供了交互设计参考。",
         "en": "Inspiring prior interactive phonetic chart interfaces informing symbol grouping, click-to-audition ergonomics, and diacritic composition in IPA Chart Plus.",
         "ja": "国際音声記号表 Plus における記号グルーピング、クリック試聴、補助記号の組合せ入力設計に有益な示唆を与えた先行ツール群です。"
       },
       "citation": "IPACHART.COM. Interactive IPA Chart[EB/OL]. https://www.ipachart.com/.\nRUTER W. International Phonetic Alphabet (IPA) Unicode Chart and Character Picker[CP/OL]. https://github.com/westonruter/ipa-chart.\nESLING J, COEY C. iPA Phonetics v3.0[EB/OL]. https://apps.apple.com/us/app/ipa-phonetics/id869642260.",
       "bibtexKey": "ruter2025ipachart",
-      "bibtex": "@misc{ruter2025ipachart,\n  author = {Ruter, Weston and Esling, John and Coey, Christopher},\n  title  = {Interactive {IPA} Chart, {IPA} Unicode Keyboard, and {iPA Phonetics}},\n  url    = {https://github.com/westonruter/ipa-chart}\n}",
+      "bibtex": "@software{ruter2025ipachart,\n  author = {Ruter, Weston},\n  title  = {IPA Chart and IPA Unicode Keyboard},\n  year   = {2025},\n  url    = {https://github.com/westonruter/ipa-chart}\n}\n\n@misc{ipachartcom,\n  author = {{IPAChart.com}},\n  title  = {Interactive IPA Chart},\n  year   = {2025},\n  url    = {https://www.ipachart.com/}\n}\n\n@software{esling2024ipaphonetics,\n  author = {Esling, John H. and Coey, Christopher},\n  title  = {iPA Phonetics (Version 3.0)},\n  year   = {2024},\n  url    = {https://apps.apple.com/app/ipa-phonetics/id869642260}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3890,7 +4020,7 @@
       },
       "citation": "THAPEN N. Pink Trombone[CP/OL]. https://dood.al/pinktrombone/.\nTALKIN D AND CONTRIBUTORS. REAPER: Robust Epoch And Pitch EstimatoR[CP/OL]. https://github.com/google/REAPER.",
       "bibtexKey": "thapen2017pinktrombone",
-      "bibtex": "@misc{thapen2017pinktrombone,\n  author  = {Thapen, Neil and Talkin, David},\n  title   = {{Pink Trombone} and {REAPER} (Inspirational References)},\n  url     = {https://dood.al/pinktrombone/}\n}",
+      "bibtex": "@software{thapen2017pinktrombone,\n  author  = {Thapen, Neil},\n  title   = {Pink Trombone: Bare-Handed Speech Synthesis},\n  year    = {2017},\n  license = {MIT},\n  url     = {https://dood.al/pinktrombone/}\n}\n\n@software{talkin2015reaper,\n  author  = {Talkin, David},\n  title   = {REAPER: Robust Epoch And Pitch EstimatoR},\n  year    = {2015},\n  license = {Apache-2.0},\n  url     = {https://github.com/google/REAPER}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3928,7 +4058,7 @@
       },
       "citation": "W3C WEB MEDIA WORKING GROUP. WebCodecs[S/OL]. https://www.w3.org/TR/webcodecs/.\nTHE WEBM PROJECT. WebM Container Guidelines[EB/OL]. https://www.webmproject.org/docs/container/.\nW3C CSS WORKING GROUP. CSS Font Loading Module Level 3[S/OL]. https://www.w3.org/TR/2023/WD-css-font-loading-3-20230406/.",
       "bibtexKey": "w3c2023webmedia",
-      "bibtex": "@misc{w3c2023webmedia,\n  author = {{W3C Web Media and CSS Working Groups} and {The WebM Project}},\n  title  = {{WebCodecs}, {WebM} Container Guidelines, and {CSS} Font Loading Level 3},\n  url    = {https://www.w3.org/TR/webcodecs/}\n}",
+      "bibtex": "@techreport{w3c2024webcodecs,\n  author      = {{W3C Media Working Group}},\n  title       = {WebCodecs Specification},\n  institution = {W3C},\n  year        = {2024},\n  url         = {https://www.w3.org/TR/webcodecs/}\n}\n\n@misc{webmproject,\n  author = {{The WebM Project}},\n  title  = {WebM Media Container Format Specification},\n  year   = {2024},\n  url    = {https://www.webmproject.org/}\n}\n\n@techreport{w3c2023cssfontloading,\n  author      = {{W3C CSS Working Group}},\n  title       = {CSS Font Loading Module Level 3},\n  institution = {W3C},\n  year        = {2023},\n  url         = {https://www.w3.org/TR/css-font-loading-3/}\n}",
       "links": [
         {
           "kind": "docs",
@@ -3968,9 +4098,9 @@
         "en": "Bundled offline English pronouncing dictionary powering English text-to-IPA conversion, speech synthesis, vocal arranging, and text-guided alignment.",
         "ja": "同梱のオフライン英語発音辞書であり、英語テキストの IPA 変換、音声合成、ボーカル編曲、テキスト誘導アライメントを支えています。"
       },
-      "citation": "CARNEGIE MELLON UNIVERSITY SPEECH GROUP AND CONTRIBUTORS. The Carnegie Mellon University Pronouncing Dictionary (CMUdict)[DS/OL]. https://github.com/cmusphinx/cmudict.",
+      "citation": "CARNEGIE MELLON UNIVERSITY SPEECH GROUP AND CONTRIBUTORS. The Carnegie Mellon University Pronouncing Dictionary (CMUdict)[DB/OL]. https://github.com/cmusphinx/cmudict.",
       "bibtexKey": "cmu2024cmudict",
-      "bibtex": "@misc{cmu2024cmudict,\n  author  = {{Carnegie Mellon University Speech Group}},\n  title   = {The {Carnegie Mellon University} Pronouncing Dictionary ({CMUdict})},\n  license = {BSD-2-Clause},\n  url     = {https://github.com/cmusphinx/cmudict}\n}",
+      "bibtex": "@misc{cmu2024cmudict,\n  author  = {{Carnegie Mellon University Speech Group}},\n  title   = {The {Carnegie Mellon University} Pronouncing Dictionary ({CMUdict})},\n  license = {BSD-2-Clause},\n  url     = {https://github.com/cmusphinx/cmudict},\n  year    = {2014}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4006,7 +4136,7 @@
         "en": "Byte-verified upstream Mandarin MFA dictionaries supporting Mandarin G2P and Vox2Align-Lite v2 forced alignment in the inference engine.",
         "ja": "上流配布ファイルと SHA-256 が一致する普通話 MFA 辞書であり、推論エンジンの中国語音素変換と強制アライメントに使用しています。"
       },
-      "citation": "MCAULIFFE M, SONDEREGGER M. Mandarin (China) MFA dictionary v3.0.0 & Mandarin MFA dictionary v2.0.0a[DS/OL]. 2022–2024. https://mfa-models.readthedocs.io/.",
+      "citation": "MCAULIFFE M, SONDEREGGER M. Mandarin (China) MFA dictionary v3.0.0 & Mandarin MFA dictionary v2.0.0a[DB/OL]. 2022–2024. https://mfa-models.readthedocs.io/.",
       "bibtexKey": "mcauliffe2024mfamandarin",
       "bibtex": "@misc{mcauliffe2024mfamandarin,\n  author  = {McAuliffe, Michael and Sonderegger, Morgan},\n  title   = {Mandarin ({China}) {MFA} Dictionary v3.0.0 and v2.0.0a},\n  year    = {2024},\n  license = {CC BY 4.0},\n  url     = {https://mfa-models.readthedocs.io/en/latest/dictionary/Mandarin/Mandarin%20(China)%20MFA%20dictionary%20v3_0_0.html}\n}",
       "links": [
@@ -4048,7 +4178,7 @@
         "en": "Filtered pure-kana lexicon shards (ja-mfa-v3) supporting offline Japanese kana segmentation and pronunciation lookup.",
         "ja": "純仮名見出し語を抽出・分割圧縮したオフライン辞書（ja-mfa-v3）として、日本語仮名分割と発音照合を支えています。"
       },
-      "citation": "MCAULIFFE M, SONDEREGGER M. Japanese MFA dictionary v3.0.0[DS/OL]. 2024. https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-japanese_mfa-v3.0.0.",
+      "citation": "MCAULIFFE M, SONDEREGGER M. Japanese MFA dictionary v3.0.0[DB/OL]. 2024. https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-japanese_mfa-v3.0.0.",
       "bibtexKey": "mcauliffe2024mfajapanese",
       "bibtex": "@misc{mcauliffe2024mfajapanese,\n  author  = {McAuliffe, Michael and Sonderegger, Morgan},\n  title   = {Japanese {MFA} Dictionary v3.0.0},\n  year    = {2024},\n  license = {CC BY 4.0},\n  url     = {https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-japanese_mfa-v3.0.0}\n}",
       "links": [
@@ -4070,16 +4200,16 @@
       "id": "DATA-JAPANESE-ACCENT",
       "category": "corpora",
       "subgroup": "runtime_lexicons",
-      "year": "408k entries",
+      "year": "2008–2017",
       "title": {
         "zh-CN": "Open JTalk / NAIST-JDIC & UniDic 日语东京高低音调精简词典",
         "en": "Open JTalk / NAIST-JDIC & UniDic Japanese Pitch-Accent Dictionary",
         "ja": "Open JTalk / NAIST-JDIC & UniDic 日本語東京式アクセント辞書"
       },
       "authors": {
-        "zh-CN": "奈良先端科学技术大学院大学（NAIST）；UniDic Consortium；名古屋工业大学 HTS 工作组",
-        "en": "Nara Institute of Science and Technology (NAIST); The UniDic Consortium; HTS Working Group (NITech)",
-        "ja": "奈良先端科学技術大学院大学（NAIST）・UniDic コンソーシアム・名古屋工業大学 HTS ワーキンググループ"
+        "zh-CN": "Open JTalk / NAIST-JDIC 与 UniDic 贡献者",
+        "en": "Open JTalk / NAIST-JDIC & UniDic Contributors",
+        "ja": "Open JTalk・NAIST-JDIC・UniDic 貢献者"
       },
       "license": "BSD-3-Clause (Modified BSD)",
       "licenseGroups": [
@@ -4090,9 +4220,9 @@
         "en": "Compact 408,422-entry extract (16 shards, 2.34 MB) providing pure offline Japanese kanji/kana reading resolution, Tokyo pitch-accent nuclei, and F0 contour synthesis.",
         "ja": "408,422語の表層形・平仮名読み・東京式アクセント核・助詞情報を16分割（計 2.34 MB）で収録し、完全オフラインの日本語アクセント付与と F0 曲線生成を実現します。"
       },
-      "citation": "HTS WORKING GROUP, NAIST, THE UNIDIC CONSORTIUM. Open JTalk / NAIST-JDIC & UniDic Japanese Dictionary[DS/OL]. 2008–2017. http://open-jtalk.sourceforge.net/.",
+      "citation": "HTS WORKING GROUP, NAIST, THE UNIDIC CONSORTIUM. Open JTalk / NAIST-JDIC & UniDic Japanese Dictionary[DB/OL]. 2008–2017. http://open-jtalk.sourceforge.net/.",
       "bibtexKey": "naist2017openjtalk",
-      "bibtex": "@misc{naist2017openjtalk,\n  author  = {{HTS Working Group} and {Nara Institute of Science and Technology} and {The UniDic Consortium}},\n  title   = {{Open JTalk} / {NAIST-JDIC} and {UniDic} Japanese Pitch-Accent Dictionary},\n  license = {BSD-3-Clause},\n  url     = {http://open-jtalk.sourceforge.net/}\n}",
+      "bibtex": "@misc{naist2017openjtalk,\n  author  = {{HTS Working Group} and {Nara Institute of Science and Technology} and {The UniDic Consortium}},\n  title   = {{Open JTalk} / {NAIST-JDIC} and {UniDic} Japanese Pitch-Accent Dictionary},\n  license = {BSD-3-Clause},\n  url     = {http://open-jtalk.sourceforge.net/},\n  year    = {2017}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -4125,7 +4255,7 @@
         "en": "55,260-entry offline Hangul narrow IPA dictionary (ko-mfa-v2, aligned to Core 2.2 Seoul Corpus narrow conventions) handling Korean tensification and phonological assimilation.",
         "ja": "Core 2.2 Seoul Corpus の精密表記基準に整合した 55,260 語のハングルオフライン IPA 辞書（ko-mfa-v2）であり、濃音化や連音・同化処理を支えます。"
       },
-      "citation": "MCAULIFFE M, SONDEREGGER M. Korean MFA dictionary v2.0.0a[DS/OL]. 2022. https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-korean_mfa-v2.0.0a.",
+      "citation": "MCAULIFFE M, SONDEREGGER M. Korean MFA dictionary v2.0.0a[DB/OL]. 2022. https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-korean_mfa-v2.0.0a.",
       "bibtexKey": "mcauliffe2022mfakorean",
       "bibtex": "@misc{mcauliffe2022mfakorean,\n  author  = {McAuliffe, Michael and Sonderegger, Morgan},\n  title   = {Korean {MFA} Dictionary v2.0.0a},\n  year    = {2022},\n  license = {CC BY 4.0},\n  url     = {https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-korean_mfa-v2.0.0a}\n}",
       "links": [
@@ -4167,7 +4297,7 @@
         "en": "Strictly extracted from the CC BY 4.0 character and word tables (excluding ODbL maps) to power frequency-ranked Hong Kong Cantonese narrow IPA and 31,952-entry polyphone disambiguation.",
         "ja": "CC BY 4.0 の単字表・単語表のみを厳格に抽出し（ODbL の maps は除外）、頻度順粤拼および 31,952 語の多音語曖昧性解消による香港広東語精密 IPA 変換を実現しています。"
       },
-      "citation": "CANTONESE COMPUTATIONAL LINGUISTICS INFRASTRUCTURE DEVELOPMENT WORKGROUP (@CanCLID). Rime Cantonese (jyut6ping3) Dictionary v2026.08.10[DS/OL]. 2026. https://github.com/rime/rime-cantonese.",
+      "citation": "CANTONESE COMPUTATIONAL LINGUISTICS INFRASTRUCTURE DEVELOPMENT WORKGROUP (@CanCLID). Rime Cantonese (jyut6ping3) Dictionary v2026.08.10[DB/OL]. 2026. https://github.com/rime/rime-cantonese.",
       "bibtexKey": "canclid2026rimecantonese",
       "bibtex": "@misc{canclid2026rimecantonese,\n  author  = {{@CanCLID} and {Rime Cantonese Contributors}},\n  title   = {{Rime Cantonese} ({jyut6ping3}) Dictionary},\n  version = {2026.08.10},\n  year    = {2026},\n  license = {CC BY 4.0},\n  url     = {https://github.com/rime/rime-cantonese}\n}",
       "links": [
@@ -4205,9 +4335,9 @@
         "en": "Complements Rime Cantonese with kCantonese readings and simplified/traditional variant mappings across 32,694 CJK characters under Unicode License V3.",
         "ja": "Rime Cantonese と連携し、32,694字におよぶ広東語読音および簡体・繁体異体字対応を補完するデータベースです。"
       },
-      "citation": "THE UNICODE CONSORTIUM. Unicode Character Database — Unihan Database[DS/OL]. 1991–2026. https://www.unicode.org/charts/unihan.html.",
+      "citation": "THE UNICODE CONSORTIUM. Unicode Character Database — Unihan Database[DB/OL]. 1991–2026. https://www.unicode.org/charts/unihan.html.",
       "bibtexKey": "unicode2026unihan",
-      "bibtex": "@misc{unicode2026unihan,\n  author  = {{The Unicode Consortium}},\n  title   = {{Unicode} Character Database --- {Unihan} Database},\n  license = {Unicode-3.0},\n  url     = {https://www.unicode.org/charts/unihan.html}\n}",
+      "bibtex": "@misc{unicode2026unihan,\n  author  = {{The Unicode Consortium}},\n  title   = {{Unicode} Character Database --- {Unihan} Database},\n  license = {Unicode-3.0},\n  url     = {https://www.unicode.org/charts/unihan.html},\n  year    = {2026}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -4244,9 +4374,9 @@
         "en": "Supplies the curated CC0 Guangyun 3,893 phonological positions and 1,557 polyphone disambiguations powering 13 Middle-to-Early-Modern Chinese reconstructions in VoxFigura.",
         "ja": "校訂済み『広韻』3,893音韻地位および 1,557 語の多音語曖昧性解消を提供し、VoxFigura の中古〜近代漢語13系統の擬音を直接支えています。"
       },
-      "citation": "NK2028 CONTRIBUTORS. tshet-uinh-data, tshet-uinh-examples, obsolete-romanizations-examples & rime-tupa[DS/CP/OL]. 2022–2026. https://github.com/nk2028.",
+      "citation": "NK2028 CONTRIBUTORS. tshet-uinh-data, tshet-uinh-examples, obsolete-romanizations-examples & rime-tupa[DB/CP/OL]. 2022–2026. https://github.com/nk2028.",
       "bibtexKey": "nk2028tshetuinh",
-      "bibtex": "@misc{nk2028tshetuinh,\n  author  = {{nk2028 Contributors}},\n  title   = {{tshet-uinh-data}, {tshet-uinh-examples}, and {rime-tupa}},\n  year    = {2026},\n  license = {CC0-1.0 AND MIT},\n  url     = {https://github.com/nk2028/tshet-uinh-data}\n}",
+      "bibtex": "@misc{nk2028tshetuinh,\n  author  = {{nk2028 Contributors}},\n  title   = {tshet-uinh-data, tshet-uinh-examples, obsolete-romanizations-examples, and rime-tupa},\n  year    = {2026},\n  note    = {tshet-uinh-data (CC0-1.0); tshet-uinh-examples, obsolete-romanizations-examples, rime-tupa (MIT)},\n  url     = {https://github.com/nk2028}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4290,9 +4420,9 @@
         "en": "Expands simplified, traditional, and regional variant lookup indexes across 22,434 CJK characters for all 20 historical Chinese schemes and built-in dialect dictionaries.",
         "ja": "20系統の歴史漢語擬音および現代方言オフライン辞書に対し、22,434漢字の簡体・繁体・地域異体字索引展開を提供しています。"
       },
-      "citation": "BYVOID AND OPENCC CONTRIBUTORS. Open Chinese Convert (opencc-data)[DS/OL]. https://github.com/nk2028/opencc-data.",
+      "citation": "BYVOID AND OPENCC CONTRIBUTORS. Open Chinese Convert (opencc-data)[DB/OL]. https://github.com/nk2028/opencc-data.",
       "bibtexKey": "byvoid2024opencc",
-      "bibtex": "@misc{byvoid2024opencc,\n  author  = {{BYVoid} and {OpenCC Contributors}},\n  title   = {Open Chinese Convert ({OpenCC} / opencc-data)},\n  license = {Apache-2.0},\n  url     = {https://github.com/nk2028/opencc-data}\n}",
+      "bibtex": "@misc{byvoid2024opencc,\n  author  = {{BYVoid} and {OpenCC Contributors}},\n  title   = {Open Chinese Convert ({OpenCC} / opencc-data)},\n  license = {Apache-2.0},\n  url     = {https://github.com/nk2028/opencc-data},\n  year    = {2024}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4329,7 +4459,7 @@
         "en": "CC BY 4.0 Philology-Based Old Chinese dataset (12,308 simplified/traditional characters after IPA normalization and CC0 Guangyun ordering; independently adapted without implying author endorsement).",
         "ja": "CC BY 4.0 で公開されている PBOC 上古漢語データ（12,308字、IPA 正規化および CC0『広韻』基準の多音字整列を実施した独立翻案）を支えています。"
       },
-      "citation": "NULLL (PBOC / PHILOLOGY-BASED OLD CHINESE). Philology-Based Old Chinese (PBOC) dataset v26.11.21 in xtext[DS/OL]. 2024–2026. https://github.com/Qwert-ly/xtext.",
+      "citation": "NULLL (PBOC / PHILOLOGY-BASED OLD CHINESE). Philology-Based Old Chinese (PBOC) dataset v26.11.21 in xtext[DB/OL]. 2024–2026. https://github.com/Qwert-ly/xtext.",
       "bibtexKey": "nulll2026pboc",
       "bibtex": "@misc{nulll2026pboc,\n  author  = {Nulll},\n  title   = {Philology-Based Old Chinese ({PBOC}) Dataset in xtext},\n  version = {26.11.21},\n  year    = {2026},\n  license = {CC BY 4.0},\n  url     = {https://github.com/Qwert-ly/xtext}\n}",
       "links": [
@@ -4371,7 +4501,7 @@
         "en": "Author-licensed CLDF lexical dataset powering VoxFigura’s Minimal Old Chinese (OCM, 3,933 chars) and Later Han Chinese (LHan, 4,001 chars) schemes with strict gap transparency.",
         "ja": "原著者許諾のもと CLDF 形式で公開されたデータセットであり、最小上古音 OCM（3,933字）と後漢音 LHan（4,001字）を欠損補完なしで誠実に収録しています。"
       },
-      "citation": "SCHUESSLER A, COOPER D, LIST J M. CLDF dataset derived from Schuessler’s \"ABC Etymological Dictionary of Old Chinese\"[DS/OL]. 2022. https://github.com/yinyunxue/schuesslerhanchinese.",
+      "citation": "SCHUESSLER A, COOPER D, LIST J M. CLDF dataset derived from Schuessler’s \"ABC Etymological Dictionary of Old Chinese\"[DB/OL]. 2022. https://github.com/yinyunxue/schuesslerhanchinese.",
       "bibtexKey": "schuessler2022cldf",
       "bibtex": "@misc{schuessler2022cldf,\n  author  = {Schuessler, Axel and Cooper, Doug and List, Johann-Mattis},\n  title   = {{CLDF} Dataset Derived from {Schuessler}'s {ABC} Etymological Dictionary of {Old Chinese}},\n  year    = {2022},\n  license = {CC BY 4.0},\n  url     = {https://github.com/yinyunxue/schuesslerhanchinese}\n}",
       "links": [
@@ -4409,7 +4539,7 @@
         "en": "Provides 281 core Old Chinese etymological roots (355 simplified/traditional characters via OpenCC) under CC BY 4.0.",
         "ja": "281の基礎語根の上古擬音（OpenCC 簡繁展開後355字）を CC BY 4.0 で収録し、Sagart 2019 中核語彙モジュールを構成しています。"
       },
-      "citation": "SAGART L, JACQUES G, LAI Y, LIST J M. Sino-Tibetan Database of Lexical Cognates (lexibank/sagartst v2.1)[DS/OL]. Zenodo, 2024. DOI: 10.5281/zenodo.13162889.",
+      "citation": "SAGART L, JACQUES G, LAI Y, LIST J M. Sino-Tibetan Database of Lexical Cognates (lexibank/sagartst v2.1)[DB/OL]. Zenodo, 2024. DOI: 10.5281/zenodo.13162889.",
       "bibtexKey": "sagart2024lexibanksagartst",
       "bibtex": "@misc{sagart2024lexibanksagartst,\n  author    = {Sagart, Laurent and Jacques, Guillaume and Lai, Yunfan and List, Johann-Mattis},\n  title     = {Sino-Tibetan Database of Lexical Cognates ({lexibank/sagartst} v2.1)},\n  year      = {2024},\n  publisher = {Zenodo},\n  license   = {CC BY 4.0},\n  doi       = {10.5281/zenodo.13162889}\n}",
       "links": [
@@ -4451,7 +4581,7 @@
         "en": "Supplies 9,833 structured phonetic-series relationships combined with CC0 Guangyun for clean-room rule derivation of Wang Li, Fang-Kuei Li, and Zhengzhang Old Chinese schemes.",
         "ja": "9,833件の諧声声符関連データを提供し、CC0『広韻』と組み合わせて王力・李方桂・鄭張尚芳の上古規則導出を支える基盤となっています。"
       },
-      "citation": "SHUOWEN.ORG CONTRIBUTORS. 《说文解字》段玉裁注开放字库 (shuowenjiezi/shuowen)[DS/OL]. 2019. https://github.com/shuowenjiezi/shuowen.",
+      "citation": "SHUOWEN.ORG CONTRIBUTORS. 《说文解字》段玉裁注开放字库 (shuowenjiezi/shuowen)[DB/OL]. 2019. https://github.com/shuowenjiezi/shuowen.",
       "bibtexKey": "shuowen2019dataset",
       "bibtex": "@misc{shuowen2019dataset,\n  author  = {{Shuowen.org Contributors}},\n  title   = {Shuowen Jiezi Structured Open Dataset},\n  year    = {2019},\n  license = {Apache-2.0},\n  url     = {https://github.com/shuowenjiezi/shuowen}\n}",
       "links": [
@@ -4486,9 +4616,9 @@
         "en": "Uses only #7 iTaigi (CC0-1.0) and #1 Taihoa Soannteng (CC BY-SA 4.0 independent runtime shard under GPLv3 §5), strictly excluding NC/ND dictionaries, powering Taiwanese Hokkien IPA and tone sandhi.",
         "ja": "ライセンス明確な #7 iTaigi（CC0）と #1 台華線頂（GPLv3 第5条独立集合体 CC BY-SA 4.0）のみを採用し、台湾閩南語の精密 IPA および連続変調合成を実現しています。"
       },
-      "citation": "CHHOETAIGI CONTRIBUTORS. ChhoeTaigiDatabase (iTaigi & TaihoaSoannteng)[DS/OL]. commit b33c6a1. https://github.com/ChhoeTaigi/ChhoeTaigiDatabase.",
+      "citation": "CHHOETAIGI CONTRIBUTORS. ChhoeTaigiDatabase (iTaigi & TaihoaSoannteng)[DB/OL]. commit b33c6a1. https://github.com/ChhoeTaigi/ChhoeTaigiDatabase.",
       "bibtexKey": "chhoetaigi2025db",
-      "bibtex": "@misc{chhoetaigi2025db,\n  author  = {{ChhoeTaigi Contributors} and Cheng, Liang-wei and Iu, Un-gian},\n  title   = {{ChhoeTaigiDatabase} ({iTaigi} and {TaihoaSoannteng})},\n  license = {CC0-1.0 AND CC BY-SA 4.0},\n  url     = {https://github.com/ChhoeTaigi/ChhoeTaigiDatabase}\n}",
+      "bibtex": "@misc{chhoetaigi2025db,\n  author  = {{ChhoeTaigi Contributors} and Cheng, Liang-wei and Iu, Un-gian},\n  title   = {{ChhoeTaigiDatabase} ({iTaigi} and {TaihoaSoannteng})},\n  license = {CC0-1.0 AND CC BY-SA 4.0},\n  url     = {https://github.com/ChhoeTaigi/ChhoeTaigiDatabase},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4507,7 +4637,7 @@
         "ja": "薪典・梅恵客家語字詞表（syndict/hakka）"
       },
       "authors": {
-        "zh-CN": "薪典客家话小组（syndict.com）及贡献者",
+        "zh-CN": "薪典（syndict.com）及贡献者",
         "en": "Syndict Hakka Language Collective & Contributors",
         "ja": "薪典客家語グループ（syndict.com）および貢献者"
       },
@@ -4520,9 +4650,9 @@
         "en": "Strictly extracted from raw CC BY-SA 4.0 data tables as an independent GPLv3 §5 shard, powering Meihui Hakka narrow IPA with unreleased checked-tone codas.",
         "ja": "CC BY-SA 4.0 の原データ表のみを独立集合体として収録し、梅恵客家語の6調単字・8調枠語彙および無開放入声尾を含む IPA 合成を支えます。"
       },
-      "citation": "SYNDICT HAKKA CONTRIBUTORS. Meihui Hakka Character Table & Lexical Forms (syndict/hakka)[DS/OL]. Zenodo, commit c2fc8fd. https://zenodo.org/records/24754884.",
+      "citation": "SYNDICT HAKKA CONTRIBUTORS. Meihui Hakka Character Table & Lexical Forms (syndict/hakka)[DB/OL]. Zenodo, commit c2fc8fd. https://zenodo.org/records/24754884.",
       "bibtexKey": "syndict2025hakka",
-      "bibtex": "@misc{syndict2025hakka,\n  author    = {{Syndict Hakka Language Collective}},\n  title     = {Meihui Hakka Character Table and Lexical Forms ({syndict/hakka})},\n  publisher = {Zenodo},\n  license   = {CC BY-SA 4.0},\n  url       = {https://zenodo.org/records/24754884}\n}",
+      "bibtex": "@dataset{syndict2025hakka,\n  author  = {{Syndict (syndict.com) and Contributors}},\n  title   = {syndict/hakka: Meizhou--Huizhou Hakka Wordlist},\n  year    = {2025},\n  license = {CC BY-SA 4.0},\n  url     = {https://github.com/syndict/hakka}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4558,9 +4688,9 @@
         "en": "Independent GPL-3.0 runtime shard converting Chengdu Shupin orthography into five-level tone IPA (55/21/53/213) with OpenCC simplified indexing.",
         "ja": "成都音韻規則に基づき蜀拼語彙を五度調値（55/21/53/213）付き精密 IPA へ変換する独立 GPL-3.0 データ分割ファイルです。"
       },
-      "citation": "PAPNAS, CIPHOTIS, ET AL. 蜀拼（四川话通用拼音方案）[DS/OL]. commit fad8ebe. https://github.com/Papnas/shupin.",
+      "citation": "PAPNAS, CIPHOTIS, ET AL. 蜀拼（四川话通用拼音方案）[DB/OL]. commit fad8ebe. https://github.com/Papnas/shupin.",
       "bibtexKey": "papnas2025shupin",
-      "bibtex": "@misc{papnas2025shupin,\n  author  = {Papnas and Ciphotis and {Shupin Contributors}},\n  title   = {Shupin: General Sichuanese Romanization ({Chengdu} Lexicon)},\n  license = {GPL-3.0},\n  url     = {https://github.com/Papnas/shupin}\n}",
+      "bibtex": "@misc{papnas2025shupin,\n  author  = {Papnas and Ciphotis and {Shupin Contributors}},\n  title   = {Shupin: General Sichuanese Romanization ({Chengdu} Lexicon)},\n  license = {GPL-3.0},\n  url     = {https://github.com/Papnas/shupin},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4611,7 +4741,7 @@
       "id": "DATA-BEIDASINITIC",
       "category": "corpora",
       "subgroup": "historical_dialects",
-      "year": "1964 / CLDF",
+      "year": "1964 / 2024",
       "title": {
         "zh-CN": "北京大学《汉语方言词汇》18 点方言 CLDF 数据集 (lexibank/beidasinitic)",
         "en": "Peking University Hanyu Fangyan Cihui 18-Dialect CLDF Dataset (lexibank/beidasinitic)",
@@ -4627,17 +4757,29 @@
         "cc-by"
       ],
       "role": {
-        "zh-CN": "覆盖北京、济南、西安、成都、苏州、温州、长沙、双峰、南昌、梅县、广州、厦门、潮州、福州等 18 点（实载 20 地点）方言词汇对照库，用于工作台多方言词汇浏览对比与单条试听沙盒。",
-        "en": "CC BY 4.0 CLDF digitization of Peking University’s classic 18-dialect (20-doculect) comparative vocabulary for interactive cross-dialect comparison and single-entry audition.",
-        "ja": "北京・成都・蘇州・温州・長沙・南昌・梅県・広州・廈門・潮州・福州など18地点（実録20地点）の方言対照語彙を CC BY 4.0 CLDF 化したデータであり、方言比較試聴に用いています。"
+        "zh-CN": "覆盖北京、济南、沈阳、西安、成都、昆明、合肥、扬州、苏州、温州、长沙、南昌、梅县、广州、阳江、厦门、潮州、福州共 18 个方言点（1964 年初版，不含双峰）的多方言词汇对照库，用于工作台词汇对比与单条试听沙盒。",
+        "en": "18-dialect comparative lexicon from the 1964 first edition (Beijing, Jinan, Shenyang, Xi’an, Chengdu, Kunming, Hefei, Yangzhou, Suzhou, Wenzhou, Changsha, Nanchang, Meixian, Guangzhou, Yangjiang, Xiamen, Chaozhou, Fuzhou; excluding Shuangfeng), used as a side-by-side comparison and audition sandbox.",
+        "ja": "1964年初版の18方言地点（北京・済南・瀋陽・西安・成都・昆明・合肥・揚州・蘇州・温州・長沙・南昌・梅県・広州・陽江・廈門・潮州・福州、双峰は含まず）を収録した方言比較語彙データであり、対照閲覧および単項目試聴サンドボックスとして利用します。"
       },
-      "citation": "北京大学中国语言文学系语言学教研室. 汉语方言词汇[M]. 北京: 文字改革出版社, 1964.\nLIST J M, et al. CLDF dataset derived from Beijing University’s \"Hànyǔ fāngyán cíhuì\" (lexibank/beidasinitic)[DS/OL]. https://github.com/lexibank/beidasinitic.",
+      "citation": "北京大学中国语言文学系语言学教研室. 汉语方言词汇[M]. 北京: 文字改革出版社, 1964.\nLIST J M, FORKEL R, GREENHILL S J, et al. Lexibank, a public repository of standardized wordlists with computed phonological and lexical features[J]. Scientific Data, 2022, 9: 316. DOI: 10.1038/s41597-022-01432-0.\nLEXIBANK / BEIDASINITIC CONTRIBUTORS. lexibank/beidasinitic (CLDF)[DB/OL]. 2024[2026-12-18]. DOI: 10.5281/zenodo.1295535. https://github.com/lexibank/beidasinitic.",
       "bibtexKey": "list2024beidasinitic",
-      "bibtex": "@misc{list2024beidasinitic,\n  author  = {List, Johann-Mattis and {Peking University Department of Chinese Language and Literature}},\n  title   = {{CLDF} Dataset Derived from {Hanyu Fangyan Cihui} ({lexibank/beidasinitic})},\n  license = {CC BY 4.0},\n  url     = {https://github.com/lexibank/beidasinitic}\n}",
+      "bibtex": "@book{beida1964cihui,\n  author    = {{Department of Chinese Language and Literature, Peking University}},\n  title     = {汉语方言词汇 (Hanyu Fangyan Cihui)},\n  publisher = {Wenzi Gaige Chubanshe},\n  address   = {Beijing},\n  year      = {1964}\n}\n\n@article{list2022lexibank,\n  author  = {List, Johann-Mattis and Forkel, Robert and Greenhill, Simon J. and Rzymski, Christoph and Englisch, Johannes and Gray, Russell D.},\n  title   = {Lexibank, a public repository of standardized wordlists with computed phonological and lexical features},\n  journal = {Scientific Data},\n  year    = {2022},\n  volume  = {9},\n  pages   = {316},\n  doi     = {10.1038/s41597-022-01432-0}\n}\n\n@dataset{list2024beidasinitic,\n  author  = {List, Johann-Mattis and {Lexibank Contributors}},\n  title   = {lexibank/beidasinitic: Hanyu Fangyan Cihui (1964) CLDF Dataset},\n  year    = {2024},\n  doi     = {10.5281/zenodo.1295535},\n  license = {CC BY 4.0},\n  url     = {https://github.com/lexibank/beidasinitic}\n}",
       "links": [
         {
           "kind": "repo",
           "url": "https://github.com/lexibank/beidasinitic"
+        },
+        {
+          "kind": "zenodo",
+          "url": "https://doi.org/10.5281/zenodo.1295535"
+        },
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1038/s41597-022-01432-0"
+        },
+        {
+          "kind": "license",
+          "url": "https://creativecommons.org/licenses/by/4.0/"
         }
       ]
     },
@@ -4667,7 +4809,7 @@
       },
       "citation": "OSFANS AND MCPDICT CONTRIBUTORS. MCPDict (漢字音典)[CP/OL]. https://github.com/osfans/MCPDict.",
       "bibtexKey": "osfans2025mcpdict",
-      "bibtex": "@software{osfans2025mcpdict,\n  author  = {{osfans and MCPDict Contributors}},\n  title   = {{MCPDict}},\n  license = {MIT},\n  url     = {https://github.com/osfans/MCPDict}\n}",
+      "bibtex": "@software{osfans2025mcpdict,\n  author  = {{osfans and MCPDict Contributors}},\n  title   = {{MCPDict}},\n  license = {MIT},\n  url     = {https://github.com/osfans/MCPDict},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4703,13 +4845,13 @@
         "cc-by"
       ],
       "role": {
-        "zh-CN": "为 VoxFigura 声乐编曲台提供温暖自然的 Yamaha C5 钢琴试听音色（采用两层力度交叉混合与释键共鸣，随包样本经 MP3 转码）。",
-        "en": "Provides warm Yamaha C5 grand piano playback (dual velocity layers and release resonance, transcoded to MP3) inside VoxFigura’s Vocal Arranger.",
+        "zh-CN": "为 VoxFigura 声乐编曲台提供 Yamaha C5 钢琴试听音色（采用两层力度交叉混合与释键共鸣，随包样本经 MP3 转码）。",
+        "en": "Provides Yamaha C5 grand piano playback (dual velocity layers and release resonance, transcoded to MP3) inside VoxFigura’s Vocal Arranger.",
         "ja": "ボーカル編曲台における Yamaha C5 グランドピアノ試聴音源（2層ベロシティ・リリース共鳴付き、MP3 変換済み）を提供しています。"
       },
-      "citation": "HOLM A. Salamander Grand Piano v3[DS/OL]. https://github.com/sfzinstruments/SalamanderGrandPiano.",
+      "citation": "HOLM A. Salamander Grand Piano v3[DB/OL]. https://github.com/sfzinstruments/SalamanderGrandPiano.",
       "bibtexKey": "holm2012salamander",
-      "bibtex": "@misc{holm2012salamander,\n  author  = {Holm, Alexander},\n  title   = {Salamander Grand Piano v3},\n  license = {CC BY 3.0},\n  url     = {https://github.com/sfzinstruments/SalamanderGrandPiano}\n}",
+      "bibtex": "@misc{holm2012salamander,\n  author  = {Holm, Alexander},\n  title   = {Salamander Grand Piano v3},\n  license = {CC BY 3.0},\n  url     = {https://github.com/sfzinstruments/SalamanderGrandPiano},\n  year    = {2010}\n}",
       "links": [
         {
           "kind": "repo",
@@ -4863,7 +5005,7 @@
         "en": "Classic hand-aligned benchmark used strictly for offline boundary-accuracy evaluation (7.99 ms MAE). Strictly excluded from the Git repo and all releases (runtime uses BSD-2-Clause CMUdict).",
         "ja": "音素境界誤差評価（MAE 7.99 ms）にのみ用いた古典的基準コーパスです。リポジトリおよび配布物から音声・辞書を完全に除外し、実行時は BSD-2-Clause の CMUdict を使用します。"
       },
-      "citation": "GAROFOLO J S, LAMEL L F, FISHER W M, et al. TIMIT Acoustic-Phonetic Continuous Speech Corpus: LDC93S1[DS/OL]. Philadelphia: Linguistic Data Consortium, 1993. DOI: 10.35111/17gk-bn40.",
+      "citation": "GAROFOLO J S, LAMEL L F, FISHER W M, et al. TIMIT Acoustic-Phonetic Continuous Speech Corpus: LDC93S1[DB/OL]. Philadelphia: Linguistic Data Consortium, 1993. DOI: 10.35111/17gk-bn40.",
       "bibtexKey": "garofolo1993timit",
       "bibtex": "@misc{garofolo1993timit,\n  author    = {Garofolo, John S. and Lamel, Lori F. and Fisher, William M. and Fiscus, Jonathan G. and Pallett, David S.},\n  title     = {{TIMIT} Acoustic-Phonetic Continuous Speech Corpus ({LDC93S1})},\n  publisher = {Linguistic Data Consortium},\n  address   = {Philadelphia},\n  year      = {1993},\n  doi       = {10.35111/17gk-bn40}\n}",
       "links": [
@@ -4930,9 +5072,10 @@
         "en": "Ryosuke Sonobe, Shinnosuke Takamichi, Hiroshi Saruwatari",
         "ja": "園部良介・高道慎之介・猿渡洋"
       },
-      "license": "CC BY-SA 4.0",
+      "license": "CC BY-SA 4.0 (Text) / Non-Commercial Academic (Audio)",
       "licenseGroups": [
-        "cc-sa"
+        "cc-sa",
+        "academic"
       ],
       "role": {
         "zh-CN": "支撑 Core 2.2 日语 24 kHz 神经声码器与东京日语高低重音韵律对齐建模的公开日语语音库（原始音频不随仓分发）。",
@@ -5002,12 +5145,13 @@
         "ja": "Seoul Corpus（韓国語自然発話音声コーパス・OpenSLR 113）"
       },
       "authors": {
-        "zh-CN": "Weonhee Yun、Kyuwhan Yoon、Sunwoo Park 等（首尔国立大学）",
-        "en": "Weonhee Yun, Kyuwhan Yoon, Sunwoo Park, et al. (Seoul National University)",
-        "ja": "Weonhee Yun・Kyuwhan Yoon・Sunwoo Park ほか（ソウル大学）"
+        "zh-CN": "Weonhee Yun、Kyuchul Yoon、Sunwoo Park、Juhee Lee、Sungmoon Cho、Ducksoo Kang、Koonhyuk Byun、Hyeseung Hahn、Jungsun Kim",
+        "en": "Weonhee Yun, Kyuchul Yoon, Sunwoo Park, Juhee Lee, Sungmoon Cho, Ducksoo Kang, Koonhyuk Byun, Hyeseung Hahn, Jungsun Kim",
+        "ja": "Weonhee Yun・Kyuchul Yoon・Sunwoo Park・Juhee Lee・Sungmoon Cho・Ducksoo Kang・Koonhyuk Byun・Hyeseung Hahn・Jungsun Kim"
       },
-      "license": "OpenSLR 113 Academic",
+      "license": "CC BY-NC 2.0 (OpenSLR 113)",
       "licenseGroups": [
+        "cc-by",
         "academic"
       ],
       "role": {
@@ -5015,17 +5159,17 @@
         "en": "Supports Core 2.2 Korean narrow IPA alignment, prosody modeling, and three-way laryngeal contrast (lenis, fortis, aspirated) articulation.",
         "ja": "Core 2.2 の韓国語精密 IPA アライメント・韻律モデルおよび平音・濃音・激音の三項対立調音学習を支えました。"
       },
-      "citation": "YUN W, YOON K, PARK S, et al. The Korean corpus of spontaneous speech[J]. Phonetics and Speech Sciences, 2015, 7(2): 103–109. https://www.openslr.org/113/.",
-      "bibtexKey": "yun2015seoulcorpus",
-      "bibtex": "@article{yun2015seoulcorpus,\n  author  = {Yun, Weonhee and Yoon, Kyuwhan and Park, Sunwoo and Lee, Juhee and Cho, Sungmoon and Kang, Ducksoo and Byun, Koonhyuk and Hahn, Hyeseung and Kim, Jungsun},\n  title   = {The {Korean} corpus of spontaneous speech},\n  journal = {Phonetics and Speech Sciences},\n  year    = {2015},\n  volume  = {7},\n  number  = {2},\n  pages   = {103--109},\n  url     = {https://www.openslr.org/113/}\n}",
+      "citation": "YUN W, YOON K, PARK S, LEE J, CHO S, KANG D, BYUN K, HAHN H, KIM J. The Korean Corpus of Spontaneous Speech[J]. Phonetics and Speech Sciences (Journal of the Korean Society of Speech Sciences), 2015, 7(2): 103–109. DOI: 10.13064/KSSS.2015.7.2.103.",
+      "bibtexKey": "yun2015seoul",
+      "bibtex": "@article{yun2015seoul,\n  author  = {Yun, Weonhee and Yoon, Kyuchul and Park, Sunwoo and Lee, Juhee and Cho, Sungmoon and Kang, Ducksoo and Byun, Koonhyuk and Hahn, Hyeseung and Kim, Jungsun},\n  title   = {The Korean Corpus of Spontaneous Speech},\n  journal = {Phonetics and Speech Sciences},\n  year    = {2015},\n  volume  = {7},\n  number  = {2},\n  pages   = {103--109},\n  doi     = {10.13064/KSSS.2015.7.2.103}\n}",
       "links": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.13064/KSSS.2015.7.2.103"
+        },
         {
           "kind": "dataset",
           "url": "https://www.openslr.org/113/"
-        },
-        {
-          "kind": "paper",
-          "url": "http://dspace.kci.go.kr/handle/kci/164209"
         }
       ]
     },
@@ -5067,30 +5211,30 @@
       "id": "DATA-PERSIAN-SPEECH",
       "category": "corpora",
       "subgroup": "speech_corpora",
-      "year": "Persian Corpus",
+      "year": "2017",
       "title": {
         "zh-CN": "Persian Speech Corpus 波斯语语音合成语料库",
         "en": "Persian Speech Corpus",
         "ja": "Persian Speech Corpus（ペルシア語音声コーパス）"
       },
       "authors": {
-        "zh-CN": "Mohsen Rahmani 等",
-        "en": "Mohsen Rahmani et al.",
-        "ja": "Mohsen Rahmani ほか"
+        "zh-CN": "Persian Speech Corpus（基于 Nawar Halabi 架构 / MicroLinkPC，ELRA-S0393）",
+        "en": "Persian Speech Corpus (Nawar Halabi framework / MicroLinkPC, ELRA-S0393)",
+        "ja": "Persian Speech Corpus（Nawar Halabi 枠組み／MicroLinkPC、ELRA-S0393）"
       },
-      "license": "CC BY-NC-SA 4.0",
+      "license": "CC BY-NC-SA 4.0 (ELRA-S0393)",
       "licenseGroups": [
-        "academic",
-        "cc-sa"
+        "cc-sa",
+        "academic"
       ],
       "role": {
         "zh-CN": "用于 Core 2.2 波斯语严式记音对齐与长短音对比韵律建模（原始音频不随仓分发）。",
         "en": "Supports Core 2.2 Persian narrow phonetic alignment and duration-contrast prosody modeling during offline training.",
         "ja": "Core 2.2 におけるペルシア語の精密アライメントおよび長短音韻律モデルの学習に用いました。"
       },
-      "citation": "PERSIAN SPEECH CORPUS. Single-speaker Persian speech corpus for speech synthesis[DS/OL]. http://www.persianspeechcorpus.com/.",
-      "bibtexKey": "rahmani2018persian",
-      "bibtex": "@misc{rahmani2018persian,\n  author  = {Rahmani, Mohsen and others},\n  title   = {{Persian Speech Corpus} for Speech Synthesis},\n  license = {CC BY-NC-SA 4.0},\n  url     = {http://www.persianspeechcorpus.com/}\n}",
+      "citation": "HALABI N / PERSIAN SPEECH CORPUS. Persian Speech Corpus (ELRA-S0393)[DB/OL]. 2017[2026-12-18]. http://www.persianspeechcorpus.com/.",
+      "bibtexKey": "halabi2017persian",
+      "bibtex": "@dataset{halabi2017persian,\n  author  = {Halabi, Nawar and {Persian Speech Corpus}},\n  title   = {Persian Speech Corpus (ELRA-S0393)},\n  year    = {2017},\n  license = {CC BY-NC-SA 4.0},\n  url     = {http://www.persianspeechcorpus.com/}\n}",
       "links": [
         {
           "kind": "dataset",
@@ -5124,13 +5268,17 @@
         "en": "Cross-linguistic language documentation corpus expanding VoxFigura’s 252-symbol IPA generalization, alignment, and vocal-tract inversion across diverse language families.",
         "ja": "世界各地の多様な語族にわたるフィールド言語記録コーパスであり、252記号 IPA の汎化能力と多言語声道逆推定の基盤を大きく広げました。"
       },
-      "citation": "SEIFART F, PASCHEN L, STAVE M (eds.). Language Documentation Reference Corpus (DoReCo) 1.2/2.0[DS/OL]. Lyon: LDL / Berlin: ZAS, 2022–2024. https://doreco.huma-num.fr/.",
+      "citation": "SEIFART F, PASCHEN L, STAVE M (eds.). Language Documentation Reference Corpus (DoReCo) 1.2/2.0[DB/OL]. Lyon: LDL / Berlin: ZAS, 2022–2024. https://doreco.huma-num.fr/. DOI: 10.34847/nkl.7cbfq779.",
       "bibtexKey": "seifart2024doreco",
-      "bibtex": "@misc{seifart2024doreco,\n  editor    = {Seifart, Frank and Paschen, Ludger and Stave, Matthew},\n  title     = {Language Documentation Reference Corpus ({DoReCo}) 1.2/2.0},\n  publisher = {Laboratoire Dynamique Du Langage / ZAS},\n  year      = {2024},\n  url       = {https://doreco.huma-num.fr/}\n}",
+      "bibtex": "@misc{seifart2024doreco,\n  editor    = {Seifart, Frank and Paschen, Ludger and Stave, Matthew},\n  title     = {Language Documentation Reference Corpus ({DoReCo}) 1.2/2.0},\n  publisher = {Laboratoire Dynamique Du Langage / ZAS},\n  year      = {2024},\n  url       = {https://doreco.huma-num.fr/},\n  doi    = {10.34847/nkl.7cbfq779}\n}",
       "links": [
         {
           "kind": "dataset",
           "url": "https://doreco.huma-num.fr/"
+        },
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.34847/nkl.7cbfq779"
         }
       ]
     },
@@ -5140,17 +5288,18 @@
       "subgroup": "speech_corpora",
       "year": "2024",
       "title": {
-        "zh-CN": "VoxAngeles 多语种严式同位音语音语料库",
-        "en": "VoxAngeles: A Large-Scale Multilingual Allophonic Speech Corpus",
-        "ja": "VoxAngeles 多言語異音精密表記音声コーパス"
+        "zh-CN": "VoxAngeles / UCLA 语音实验室档案音段切分语料库",
+        "en": "VoxAngeles (Phonetic Segmentation of the UCLA Phonetics Lab Archive)",
+        "ja": "VoxAngeles（UCLA 音声学アーカイブ音素分節コーパス）"
       },
       "authors": {
-        "zh-CN": "Caleb Chodroff、Jiwon Paik 等（UC Santa Cruz / PacSciLab）",
-        "en": "Caleb Chodroff, Jiwon Paik, et al. (UC Santa Cruz / PacSciLab)",
-        "ja": "Caleb Chodroff・Jiwon Paik ほか（UC Santa Cruz / PacSciLab）"
+        "zh-CN": "Eleanor Chodroff、Blaž Pažon、Annie Baker、Steven Moran",
+        "en": "Eleanor Chodroff, Blaž Pažon, Annie Baker, Steven Moran",
+        "ja": "Eleanor Chodroff・Blaž Pažon・Annie Baker・Steven Moran"
       },
-      "license": "Upstream Repository Terms",
+      "license": "CC BY-NC 4.0",
       "licenseGroups": [
+        "cc-by",
         "academic"
       ],
       "role": {
@@ -5158,17 +5307,21 @@
         "en": "Paired with DoReCo as the Tier-A world allophonic bucket (27 pulmonic packages) informing Vox2Align-Lite v2, Text2Prosody-Lite v3, and IPA2Tract-Lite v4.",
         "ja": "DoReCo とともに Core 2.2 の多言語異音バケット（肺気流音 27 パッケージ）を構成し、精密アライメント・韻律・調音計画モデルの学習を支えました。"
       },
-      "citation": "VOXANGELES AUTHORS. VoxAngeles: A large-scale multilingual allophonic corpus[EB/OL]. arXiv:2403.19509, 2024. https://github.com/pacscilab/voxangeles.",
+      "citation": "CHODROFF E, PAŽON B, BAKER A, MORAN S. Phonetic Segmentation of the UCLA Phonetics Lab Archive[C]//Proceedings of the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024). 2024: 12724–12733. arXiv:2403.19509.",
       "bibtexKey": "chodroff2024voxangeles",
-      "bibtex": "@misc{chodroff2024voxangeles,\n  author        = {Chodroff, Caleb and Paik, Jiwon and others},\n  title         = {{VoxAngeles}: A Large-Scale Multilingual Allophonic Corpus},\n  year          = {2024},\n  eprint        = {2403.19509},\n  archivePrefix = {arXiv},\n  url           = {https://github.com/pacscilab/voxangeles}\n}",
+      "bibtex": "@inproceedings{chodroff2024voxangeles,\n  author    = {Chodroff, Eleanor and Pa{\\v{z}}on, Bla{\\v{z}} and Baker, Annie and Moran, Steven},\n  title     = {Phonetic Segmentation of the UCLA Phonetics Lab Archive},\n  booktitle = {Proceedings of the 2024 Joint International Conference on Computational Linguistics, Language Resources and Evaluation (LREC-COLING 2024)},\n  year      = {2024},\n  pages     = {12724--12733},\n  eprint    = {2403.19509},\n  archivePrefix = {arXiv},\n  url       = {https://github.com/pacscilab/VoxAngeles}\n}",
       "links": [
+        {
+          "kind": "paper",
+          "url": "https://aclanthology.org/2024.lrec-main.1114/"
+        },
         {
           "kind": "paper",
           "url": "https://arxiv.org/abs/2403.19509"
         },
         {
           "kind": "repo",
-          "url": "https://github.com/pacscilab/voxangeles"
+          "url": "https://github.com/pacscilab/VoxAngeles"
         }
       ]
     },
@@ -5176,7 +5329,7 @@
       "id": "DATA-UCLA-VOICE-QUALITY",
       "category": "corpora",
       "subgroup": "speech_corpora",
-      "year": "UCLA Voice",
+      "year": "2007–2012",
       "title": {
         "zh-CN": "UCLA 语音实验室发声态与声门电图数据库",
         "en": "UCLA Phonetics Lab Voice Quality / EGG Phonation Corpus",
@@ -5187,8 +5340,9 @@
         "en": "Patricia Keating, Jody Kreiman, Abeer Alwan, Christina Esposito, Jianjing Kuang, et al.",
         "ja": "Patricia Keating・Jody Kreiman・Abeer Alwan・Christina Esposito・Jianjing Kuang ほか"
       },
-      "license": "Academic Research",
+      "license": "CC BY-NC-SA 3.0",
       "licenseGroups": [
+        "cc-sa",
         "academic"
       ],
       "role": {
@@ -5196,9 +5350,9 @@
         "en": "Cross-linguistic voice quality database informing rare phonation modeling (breathy, creaky, tense) and a 7-language, 161-utterance held-out physiological benchmark.",
         "ja": "息もれ声・きしみ声・りきみ声など希少発声様式の跨言語実証データベースであり、24 kHz 発声モデリングおよび7言語161発話の保留話者検証に用いました。"
       },
-      "citation": "KEATING P, KREIMAN J, ALWAN A, ESPOSITO C, KUANG J, et al. UCLA Phonetics Lab Voice Quality Database[DS/OL]. University of California, Los Angeles. http://www.phonetics.ucla.edu/voiceproject/voice.html.",
+      "citation": "KEATING P, KREIMAN J, ALWAN A, ESPOSITO C, KUANG J, et al. UCLA Phonetics Lab Voice Quality Database[DB/OL]. University of California, Los Angeles. http://www.phonetics.ucla.edu/voiceproject/voice.html.",
       "bibtexKey": "keating2018uclavoice",
-      "bibtex": "@misc{keating2018uclavoice,\n  author      = {Keating, Patricia and Kreiman, Jody and Alwan, Abeer and Esposito, Christina and Kuang, Jianjing},\n  title       = {{UCLA} Phonetics Lab Voice Quality Database},\n  institution = {University of California, Los Angeles},\n  url         = {http://www.phonetics.ucla.edu/voiceproject/voice.html}\n}",
+      "bibtex": "@dataset{keating2012uclavoice,\n  author  = {Keating, Patricia and Esposito, Christina and Garellek, Marc and Khan, Sameer ud Dowla and Kuang, Jianjing},\n  title   = {UCLA Voice Quality Project Recordings (NSF BCS-0720304)},\n  year    = {2012},\n  license = {CC BY-NC-SA 3.0},\n  url     = {https://phonetics.ucla.edu/voiceproject/voice.html}\n}",
       "links": [
         {
           "kind": "dataset",
@@ -5230,9 +5384,9 @@
         "en": "Bilingual Mandarin–English emotional speech corpus used during offline research training to broaden expressive prosody and glottal tension coverage.",
         "ja": "研究学習段階における中英感情韻律と声門緊張変化のカバレッジ拡張に参照しました（原データ未再配布）。"
       },
-      "citation": "ZHOU K, SISMAN B, LIU R, LI H. Emotional voice conversion: Theory, databases and ESD[J]. Speech Communication, 2022, 137: 1–18. DOI: 10.1016/j.specom.2021.11.006.",
+      "citation": "ZHOU K, SISMAN B, LIU R, LI H. Seen and Unseen Emotional Style Conversion for Voice Conversion with a New Emotional Speech Dataset[C]//ICASSP 2021. IEEE, 2021: 920–924. DOI: 10.1109/ICASSP39728.2021.9413391.\nZHOU K, SISMAN B, LIU R, LI H. Emotional Voice Conversion: Theory, Databases and ESD[J]. Speech Communication, 2022, 137: 1–18. DOI: 10.1016/j.specom.2021.11.006.",
       "bibtexKey": "zhou2022esd",
-      "bibtex": "@article{zhou2022esd,\n  author  = {Zhou, Kun and Sisman, Berrak and Liu, Rui and Li, Haizhou},\n  title   = {Emotional voice conversion: Theory, databases and {ESD}},\n  journal = {Speech Communication},\n  year    = {2022},\n  volume  = {137},\n  pages   = {1--18},\n  doi     = {10.1016/j.specom.2021.11.006}\n}",
+      "bibtex": "@inproceedings{zhou2021esd,\n  author    = {Zhou, Kun and Sisman, Berrak and Liu, Rui and Li, Haizhou},\n  title     = {Seen and Unseen Emotional Style Conversion for Voice Conversion with a New Emotional Speech Dataset},\n  booktitle = {IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP)},\n  year      = {2021},\n  pages     = {920--924},\n  doi       = {10.1109/ICASSP39728.2021.9413391}\n}\n\n@article{zhou2022esd,\n  author  = {Zhou, Kun and Sisman, Berrak and Liu, Rui and Li, Haizhou},\n  title   = {Emotional Voice Conversion: Theory, Databases and ESD},\n  journal = {Speech Communication},\n  year    = {2022},\n  volume  = {137},\n  pages   = {1--18},\n  doi     = {10.1016/j.specom.2021.11.006}\n}",
       "links": [
         {
           "kind": "doi",
@@ -5241,6 +5395,10 @@
         {
           "kind": "repo",
           "url": "https://github.com/HLTSingapore/Emotional-Speech-Data"
+        },
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1109/ICASSP39728.2021.9413391"
         }
       ]
     },
@@ -5329,7 +5487,7 @@
       "id": "DATA-CSEMOTIONS",
       "category": "corpora",
       "subgroup": "speech_corpora",
-      "year": "CSEMOTIONS",
+      "year": "2025",
       "title": {
         "zh-CN": "CSEMOTIONS 中文专业棚录情感语音语料库",
         "en": "CSEMOTIONS: Chinese Speech Emotion Dataset",
@@ -5349,13 +5507,17 @@
         "en": "Apache-2.0 studio Chinese voice-acting emotion corpus (9.62 h) supporting neural vocoder and emotion-invariant speaker embedding training.",
         "ja": "Apache-2.0 の中国語スタジオ収録感情音声（9.62時間）であり、神経ボコーダと感情独立話者表現の学習に貢献しました。"
       },
-      "citation": "ATH-MAAS / AIDC-AI. CSEMOTIONS: Chinese speech emotion dataset[DS/OL]. Hugging Face. https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS.",
+      "citation": "TIAN F, et al. Marco-Voice Technical Report (CSEMOTIONS Dataset)[R/OL]. 2025. arXiv:2508.02038. https://huggingface.co/datasets/AIDC-AI/CSEMOTIONS.",
       "bibtexKey": "athmaas2025csemotions",
-      "bibtex": "@misc{athmaas2025csemotions,\n  author  = {{ATH-MaaS / AIDC-AI}},\n  title   = {{CSEMOTIONS}: Chinese Speech Emotion Dataset},\n  license = {Apache-2.0},\n  url     = {https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS}\n}",
+      "bibtex": "@misc{aidc2025csemotions,\n  author = {Tian, Fengping and {AIDC-AI}},\n  title  = {Marco-Voice Technical Report and CSEMOTIONS Dataset},\n  year   = {2025},\n  eprint = {2508.02038},\n  archivePrefix = {arXiv},\n  url    = {https://huggingface.co/datasets/AIDC-AI/CSEMOTIONS}\n}",
       "links": [
         {
           "kind": "dataset",
           "url": "https://huggingface.co/datasets/ATH-MaaS/CSEMOTIONS"
+        },
+        {
+          "kind": "paper",
+          "url": "https://arxiv.org/abs/2508.02038"
         }
       ]
     },
@@ -5519,7 +5681,7 @@
       ]
     },
     {
-      "id": "DATA-OPENCCPOP",
+      "id": "DATA-OPENCPOP",
       "category": "corpora",
       "subgroup": "speech_corpora",
       "year": "2022",
@@ -5622,7 +5784,7 @@
         "en": "A cappella Peking opera recordings (10.45 h) used in Batch-2 research training to strengthen extreme high-pitch resonance and falsetto reconstruction.",
         "ja": "京劇の無伴奏歌唱データ（10.45時間）により、超高音域の共鳴・ファルセット・高基本周波数再構築の性能強化に寄与しました。"
       },
-      "citation": "GONG R, REPETTO R C, YANG Y, SERRA X. Jingju a Cappella Singing Dataset (Part 1–3)[DS/OL]. Zenodo, 2017–2018. https://zenodo.org/records/1323561.",
+      "citation": "GONG R, REPETTO R C, YANG Y, SERRA X. Jingju a Cappella Singing Dataset (Part 1–3)[DB/OL]. Zenodo, 2017–2018. https://zenodo.org/records/1323561.",
       "bibtexKey": "gong2018jingju",
       "bibtex": "@misc{gong2018jingju,\n  author    = {Gong, Rong and Repetto, Rafael Caro and Yang, Yile and Serra, Xavier},\n  title     = {{Jingju} a Cappella Singing Dataset (Part 1--3)},\n  publisher = {Zenodo},\n  year      = {2018},\n  url       = {https://zenodo.org/records/1323561}\n}",
       "links": [
@@ -5644,7 +5806,7 @@
       "id": "DATA-EMVD",
       "category": "corpora",
       "subgroup": "speech_corpora",
-      "year": "2024",
+      "year": "2024 / 2025",
       "title": {
         "zh-CN": "EMVD 极端喉部发声数据集 (Extreme Metal Vocals Dataset)",
         "en": "Extreme Metal Vocals Dataset (EMVD)",
@@ -5664,21 +5826,21 @@
         "en": "CC BY 4.0 dataset capturing ventricular fold vibration, aryepiglottic growl, and ingressive phonation, widening extreme laryngeal modeling bounds.",
         "ja": "仮声帯振動・披裂喉頭蓋発声・吸気発声などを収録した CC BY 4.0 データセットであり、極端な発声様式の表現範囲を広げました。"
       },
-      "citation": "TAILLEUR M, PINQUIER J, MILLOT L, VOGEL C, LAGRANGE M. Extreme Metal Vocals Dataset (EMVD)[DS/OL]. Zenodo, 2024. https://zenodo.org/records/17813678.",
+      "citation": "GUILBAULT N, GOMEZ E, BARKATI K, et al. EMVD dataset: a dataset of extreme vocal distortion techniques used in heavy metal[C]//21st International Conference on Content-Based Multimedia Indexing (CBMI 2024). IEEE, 2024. DOI: 10.1109/CBMI62980.2024.10859205. arXiv:2406.17732.\nEMVD CONTRIBUTORS. EMVD Dataset[DB/OL]. Zenodo, 2025. DOI: 10.5281/zenodo.17813678.",
       "bibtexKey": "tailleur2024emvd",
-      "bibtex": "@misc{tailleur2024emvd,\n  author    = {Tailleur, Modan and Pinquier, Julien and Millot, Laurent and Vogel, Corsin and Lagrange, Mathieu},\n  title     = {Extreme Metal Vocals Dataset ({EMVD})},\n  publisher = {Zenodo},\n  year      = {2024},\n  license   = {CC BY 4.0},\n  url       = {https://zenodo.org/records/17813678}\n}",
+      "bibtex": "@inproceedings{emvd2024cbmi,\n  author    = {Guilbault, Nicolas and {EMVD Contributors}},\n  title     = {EMVD dataset: a dataset of extreme vocal distortion techniques used in heavy metal},\n  booktitle = {21st International Conference on Content-Based Multimedia Indexing (CBMI 2024)},\n  year      = {2024},\n  doi       = {10.1109/CBMI62980.2024.10859205},\n  eprint    = {2406.17732},\n  archivePrefix = {arXiv}\n}\n\n@dataset{emvd2025zenodo,\n  author    = {{EMVD Contributors}},\n  title     = {Extreme Metal Vocal Distortion (EMVD) Dataset},\n  publisher = {Zenodo},\n  year      = {2025},\n  doi       = {10.5281/zenodo.17813678},\n  url       = {https://zenodo.org/records/17813678}\n}",
       "links": [
         {
-          "kind": "zenodo",
-          "url": "https://zenodo.org/records/17813678"
+          "kind": "doi",
+          "url": "https://doi.org/10.1109/CBMI62980.2024.10859205"
         },
         {
           "kind": "paper",
           "url": "https://arxiv.org/abs/2406.17732"
         },
         {
-          "kind": "repo",
-          "url": "https://github.com/modantailleur/ExtremeMetalVocalsDataset"
+          "kind": "zenodo",
+          "url": "https://zenodo.org/records/17813678"
         }
       ]
     },
@@ -5686,16 +5848,16 @@
       "id": "DATA-AVP",
       "category": "corpora",
       "subgroup": "speech_corpora",
-      "year": "2019–2021",
+      "year": "2019 / 2021",
       "title": {
         "zh-CN": "AVP 人声打击与口腔瞬态爆破语料库",
         "en": "Amateur Vocal Percussion (AVP) Dataset",
         "ja": "AVP（ボーカルパーカッション音声データセット）"
       },
       "authors": {
-        "zh-CN": "Alejandro Delgado、Skander Hachicha、Emmanouil Benetos、Mark Sandler",
-        "en": "Alejandro Delgado, Skander Hachicha, Emmanouil Benetos, Mark Sandler",
-        "ja": "Alejandro Delgado・Skander Hachicha・Emmanouil Benetos・Mark Sandler"
+        "zh-CN": "Alejandro Delgado、SKoT McDonald、Ning Xu、Mark Sandler",
+        "en": "Alejandro Delgado, SKoT McDonald, Ning Xu, Mark Sandler",
+        "ja": "Alejandro Delgado・SKoT McDonald・Ning Xu・Mark Sandler"
       },
       "license": "CC BY 4.0",
       "licenseGroups": [
@@ -5706,17 +5868,21 @@
         "en": "CC BY 4.0 vocal percussion transients aiding crisp plosive release bursts and transient noise excitation modeling.",
         "ja": "破裂音開放バーストや無声過渡ノイズの鮮鋭度向上に寄与した CC BY 4.0 ボーカルパーカッションデータセットです。"
       },
-      "citation": "DELGADO A, HACHICHA S, BENETOS E, SANDLER M. Amateur Vocal Percussion (AVP) Dataset[DS/OL]. Zenodo, 2019–2021. DOI: 10.5281/zenodo.3245959.",
-      "bibtexKey": "delgado2021avp",
-      "bibtex": "@misc{delgado2021avp,\n  author    = {Delgado, Alejandro and Hachicha, Skander and Benetos, Emmanouil and Sandler, Mark},\n  title     = {Amateur Vocal Percussion ({AVP}) Dataset},\n  publisher = {Zenodo},\n  year      = {2021},\n  license   = {CC BY 4.0},\n  doi       = {10.5281/zenodo.3245959}\n}",
+      "citation": "DELGADO A, MCDONALD S, XU N, SANDLER M. A New Dataset for Amateur Vocal Percussion Analysis[C]//Proceedings of the 14th International Audio Mostly Conference (AM '19). 2019. arXiv:2009.11737.\nDELGADO A. Amateur Vocal Percussion (AVP) Dataset[DB/OL]. Zenodo, 2021. DOI: 10.5281/zenodo.3245959.",
+      "bibtexKey": "delgado2019avp",
+      "bibtex": "@inproceedings{delgado2019avp,\n  author    = {Delgado, Alejandro and McDonald, SKoT and Xu, Ning and Sandler, Mark},\n  title     = {A New Dataset for Amateur Vocal Percussion Analysis},\n  booktitle = {Proceedings of the 14th International Audio Mostly Conference},\n  year      = {2019},\n  eprint    = {2009.11737},\n  archivePrefix = {arXiv}\n}\n\n@dataset{delgado2021avpdataset,\n  author    = {Delgado, Alejandro},\n  title     = {Amateur Vocal Percussion (AVP) Dataset},\n  publisher = {Zenodo},\n  year      = {2021},\n  doi       = {10.5281/zenodo.3245959},\n  url       = {https://zenodo.org/records/5036529}\n}",
       "links": [
+        {
+          "kind": "zenodo",
+          "url": "https://zenodo.org/records/5036529"
+        },
         {
           "kind": "doi",
           "url": "https://doi.org/10.5281/zenodo.3245959"
         },
         {
-          "kind": "zenodo",
-          "url": "https://zenodo.org/records/5036529"
+          "kind": "paper",
+          "url": "https://arxiv.org/abs/2009.11737"
         }
       ]
     },
@@ -5744,10 +5910,14 @@
         "en": "Isolated oral percussion transients supporting crisp voiceless stop and fricative time-domain FIR excitation modeling.",
         "ja": "無声破裂音および摩擦音の時間領域 FIR 音源の明瞭度強化に活用した孤立口腔打音データセットです。"
       },
-      "citation": "MEHTA P, MAHESHWARI M, JOSHI B, CHAKRABORTY T. BaDumTss: Multi-task learning for beatbox transcription[C]//PAKDD 2022. Springer, 2022.",
+      "citation": "EVAIN S, LECOUTEUX B, ROSSATO S, SCHWAB D. BaDumTss: A Beatbox Dataset for Automatic Transcription[C]//International Conference on Text, Speech, and Dialogue (TSD 2022), LNCS 13282. Springer, 2022: 173–186. DOI: 10.1007/978-3-031-05981-0_14.",
       "bibtexKey": "mehta2022badumtss",
-      "bibtex": "@inproceedings{mehta2022badumtss,\n  author    = {Mehta, Priya and Maheshwari, Meet and Joshi, Brihi and Chakraborty, Tanmoy},\n  title     = {{BaDumTss}: Multi-Task Learning for Beatbox Transcription},\n  booktitle = {Advances in Knowledge Discovery and Data Mining (PAKDD 2022)},\n  publisher = {Springer},\n  year      = {2022}\n}",
+      "bibtex": "@inproceedings{evain2022badumtss,\n  author    = {Evain, Sol{\\`e}ne and Lecouteux, Benjamin and Rossato, Solange and Schwab, Didier},\n  title     = {BaDumTss: A Beatbox Dataset for Automatic Transcription},\n  booktitle = {Text, Speech, and Dialogue (TSD 2022)},\n  series    = {Lecture Notes in Computer Science},\n  volume    = {13282},\n  pages     = {173--186},\n  publisher = {Springer},\n  year      = {2022},\n  doi       = {10.1007/978-3-031-05981-0_14}\n}",
       "links": [
+        {
+          "kind": "doi",
+          "url": "https://doi.org/10.1007/978-3-031-05981-0_14"
+        },
         {
           "kind": "dataset",
           "url": "https://huggingface.co/datasets/maxardito/beatbox"
@@ -5778,7 +5948,7 @@
         "en": "eLife open-access studio recordings of biphonic Tuvan throat singing, offering empirical extrema of formant focusing and subharmonic phonation.",
         "ja": "eLife で公開されたトゥバ・ホーメイのスタジオ録音データであり、極端なフォルマント集中と分数調波発声の貴重な実証資料となりました。"
       },
-      "citation": "BERGEVIN C, NARAYAN C, WILLIAMS J, et al. Overtone focusing in biphonic Tuvan throat singing[J]. eLife, 2020, 9: e50476. DOI: 10.7554/eLife.50476.",
+      "citation": "BERGEVIN C, NARAYAN C, WILLIAMS J, et al. Overtone focusing in biphonic Tuvan throat singing[J]. eLife, 2020, 9: e50476. DOI: 10.7554/eLife.50476 (Dryad data: DOI 10.5061/dryad.cvdncjt14).",
       "bibtexKey": "bergevin2020tuvan",
       "bibtex": "@article{bergevin2020tuvan,\n  author  = {Bergevin, Christopher and Narayan, Chandan and Williams, Joy and Mhatre, Natasha and Steeves, Jennifer Ke and Bernstein, Joshua G. W. and Story, Brad},\n  title   = {Overtone focusing in biphonic {Tuvan} throat singing},\n  journal = {eLife},\n  year    = {2020},\n  volume  = {9},\n  pages   = {e50476},\n  doi     = {10.7554/eLife.50476}\n}",
       "links": [
@@ -5789,6 +5959,10 @@
         {
           "kind": "zenodo",
           "url": "https://zenodo.org/records/4966580"
+        },
+        {
+          "kind": "dataset",
+          "url": "https://doi.org/10.5061/dryad.cvdncjt14"
         }
       ]
     },
@@ -5816,9 +5990,9 @@
         "en": "Studio vocal primitives preview collection (subharmonic creak, overtone, pressed, breathy, ingressive) used in Batch-2 non-modal phonation research.",
         "ja": "分数調波きしみ声・倍音・りきみ声・息もれ声・吸気発声のスタジオ収録プレビュー集であり、非通常発声の研究拡張に活用しました。"
       },
-      "citation": "HARMONIC FRONTIER AUDIO. Vocal Primitives Preview Datasets[DS/OL]. Hugging Face. https://huggingface.co/Harmonic-Frontier-Audio.",
+      "citation": "HARMONIC FRONTIER AUDIO. Vocal Primitives Preview Datasets[DB/OL]. Hugging Face. https://huggingface.co/Harmonic-Frontier-Audio.",
       "bibtexKey": "pullen2025harmonicfrontier",
-      "bibtex": "@misc{pullen2025harmonicfrontier,\n  author  = {{Harmonic Frontier Audio} and Pullen, Blake},\n  title   = {Vocal Primitives Preview Datasets},\n  license = {CC BY-NC 4.0},\n  url     = {https://huggingface.co/Harmonic-Frontier-Audio}\n}",
+      "bibtex": "@misc{pullen2025harmonicfrontier,\n  author  = {{Harmonic Frontier Audio} and Pullen, Blake},\n  title   = {Vocal Primitives Preview Datasets},\n  license = {CC BY-NC 4.0},\n  url     = {https://huggingface.co/Harmonic-Frontier-Audio},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "dataset",
@@ -5852,15 +6026,19 @@
       },
       "citation": "井立文. PTB IPA Plus 1.000 (derived from SIL Global Doulos SIL 7.000 & Noto Sans Math)[CP/OL]. https://github.com/Nephelium/PhoneticToolbox.",
       "bibtexKey": "jing2026ptbipaplus",
-      "bibtex": "@misc{jing2026ptbipaplus,\n  author  = {Jing, Liwen and {SIL Global} and {Noto Authors}},\n  title   = {{PTB IPA Plus} Font v1.000},\n  license = {OFL-1.1},\n  url     = {https://github.com/Nephelium/PhoneticToolbox}\n}",
+      "bibtex": "@misc{jing2026ptbipaplus,\n  author  = {Jing, Liwen and {SIL Global} and {Noto Authors}},\n  title   = {{PTB IPA Plus} Font v1.000},\n  license = {OFL-1.1},\n  url     = {https://github.com/Nephelium/PhoneticToolbox},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
+          "url": "https://www.phonetictoolbox.com/"
+        },
+        {
+          "kind": "docs",
           "url": "https://software.sil.org/doulos/"
         },
         {
           "kind": "repo",
-          "url": "https://github.com/notofonts/noto-fonts"
+          "url": "https://github.com/notofonts/math"
         }
       ]
     },
@@ -5875,9 +6053,9 @@
         "ja": "Doulos SIL 国際音声記号書体"
       },
       "authors": {
-        "zh-CN": "SIL Global（SIL International）",
-        "en": "SIL Global (SIL International)",
-        "ja": "SIL Global（SIL International）"
+        "zh-CN": "SIL Global",
+        "en": "SIL Global",
+        "ja": "SIL Global"
       },
       "license": "SIL OFL 1.1",
       "licenseGroups": [
@@ -5890,7 +6068,7 @@
       },
       "citation": "SIL GLOBAL. Doulos SIL[CP/OL]. https://software.sil.org/doulos/.",
       "bibtexKey": "sil2025doulos",
-      "bibtex": "@misc{sil2025doulos,\n  author  = {{SIL Global}},\n  title   = {{Doulos SIL}},\n  license = {OFL-1.1},\n  url     = {https://software.sil.org/doulos/}\n}",
+      "bibtex": "@misc{sil2025doulos,\n  author  = {{SIL Global}},\n  title   = {{Doulos SIL}},\n  license = {OFL-1.1},\n  url     = {https://software.sil.org/doulos/},\n  year    = {2025}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -5922,13 +6100,13 @@
         "ofl"
       ],
       "role": {
-        "zh-CN": "随工作台与发音卡工坊内置的中文无衬线与衬线开源字体（WOFF2），保障中文、古汉字与多语界面在不同操作系统下的一致阅读美感。",
+        "zh-CN": "随工作台与发音卡工坊内置的中文无衬线与衬线开源字体（WOFF2），保证中文、古汉字与多语界面在不同操作系统下的一致显示效果。",
         "en": "Bundled open-source CJK sans and serif fonts (WOFF2) providing consistent Chinese, classical text, and multilingual typography across platforms.",
         "ja": "ワークベンチおよび発音カード工房に同梱された CJK サンセリフ／セリフ書体（WOFF2）であり、環境を問わず一貫した組版品質を保ちます。"
       },
-      "citation": "GOOGLE AND ADOBE. Noto Sans SC & Noto Serif SC[DS/OL]. https://github.com/notofonts/noto-cjk.",
+      "citation": "GOOGLE AND ADOBE. Noto Sans SC & Noto Serif SC[DB/OL]. https://github.com/notofonts/noto-cjk.",
       "bibtexKey": "google2024notocjk",
-      "bibtex": "@misc{google2024notocjk,\n  author  = {{Google Inc.} and {Adobe}},\n  title   = {{Noto Sans SC} and {Noto Serif SC}},\n  license = {OFL-1.1},\n  url     = {https://github.com/notofonts/noto-cjk}\n}",
+      "bibtex": "@misc{google2024notocjk,\n  author  = {{Google Inc.} and {Adobe}},\n  title   = {{Noto Sans SC} and {Noto Serif SC}},\n  license = {OFL-1.1},\n  url     = {https://github.com/notofonts/noto-cjk},\n  year    = {2024}\n}",
       "links": [
         {
           "kind": "repo",
@@ -5960,13 +6138,13 @@
         "ofl"
       ],
       "role": {
-        "zh-CN": "专为高信息密度科研界面与英文版官网正文打造的清晰无衬线西文字体，随包提供 WOFF2 与 OFL 1.1 许可。",
-        "en": "Clean UI and editorial Latin sans-serif font crafted for dense scientific interfaces and English documentation, bundled with its SIL OFL 1.1 text.",
-        "ja": "高密度な研究用インターフェースと英文本文のために設計された明瞭な欧文サンセリフ書体です。"
+        "zh-CN": "随工作台内置的无衬线西文字体（public/fonts/inter.woff2，附 OFL 1.1 许可），用于工作台界面与英文版正文排版。",
+        "en": "Clean UI Latin sans-serif typeface bundled in the workbench (public/fonts/inter.woff2 with SIL OFL 1.1 text) and referenced for English editorial typography.",
+        "ja": "ワークベンチに同梱した欧文サンセリフ書体（public/fonts/inter.woff2、SIL OFL 1.1 同梱）であり、UI および英文本文の組版に用います。"
       },
-      "citation": "ANDERSSON R AND THE INTER PROJECT AUTHORS. Inter[DS/OL]. https://github.com/rsms/inter.",
+      "citation": "ANDERSSON R AND THE INTER PROJECT AUTHORS. Inter[DB/OL]. https://github.com/rsms/inter.",
       "bibtexKey": "andersson2024inter",
-      "bibtex": "@misc{andersson2024inter,\n  author  = {Andersson, Rasmus and {The Inter Project Authors}},\n  title   = {{Inter} Typeface},\n  license = {OFL-1.1},\n  url     = {https://github.com/rsms/inter}\n}",
+      "bibtex": "@misc{andersson2024inter,\n  author  = {Andersson, Rasmus and {The Inter Project Authors}},\n  title   = {{Inter} Typeface},\n  license = {OFL-1.1},\n  url     = {https://github.com/rsms/inter},\n  year    = {2023}\n}",
       "links": [
         {
           "kind": "repo",
@@ -5994,13 +6172,13 @@
         "ofl"
       ],
       "role": {
-        "zh-CN": "赋予 VoxFigura 英文版品牌标识、官网海报标题、学术书目与排版卡片沉静典雅的书卷气息。",
-        "en": "Gives VoxFigura’s wordmark, English editorial poster display titles, scholarly quotations, and cards their warm archival serif voice.",
-        "ja": "VoxFigura のロゴタイプ、英語版ポスター見出し、および学術引用ブロックに端正な書物の風格を与えるセリフ書体です。"
+        "zh-CN": "用于 VoxFigura 英文版标识、官网标题、学术书目与引用卡片的衬线字体。",
+        "en": "Used for VoxFigura’s wordmark, English headings, citations, and quotation blocks.",
+        "ja": "VoxFigura のロゴタイプ、英語版見出し、書誌・引用ブロックに使用しているセリフ書体です。"
       },
-      "citation": "CYREAL AND THE LORA PROJECT AUTHORS. Lora[DS/OL]. https://github.com/cyrealtype/Lora-Cyrillic.",
+      "citation": "CYREAL AND THE LORA PROJECT AUTHORS. Lora[DB/OL]. https://github.com/cyrealtype/Lora-Cyrillic.",
       "bibtexKey": "cyreal2024lora",
-      "bibtex": "@misc{cyreal2024lora,\n  author  = {{Cyreal} and {The Lora Project Authors}},\n  title   = {{Lora} Typeface},\n  license = {OFL-1.1},\n  url     = {https://github.com/cyrealtype/Lora-Cyrillic}\n}",
+      "bibtex": "@misc{cyreal2024lora,\n  author  = {{Cyreal} and {The Lora Project Authors}},\n  title   = {{Lora} Typeface},\n  license = {OFL-1.1},\n  url     = {https://github.com/cyrealtype/Lora-Cyrillic},\n  year    = {2020}\n}",
       "links": [
         {
           "kind": "repo",
@@ -6033,8 +6211,8 @@
         "ja": "48 kHz サンプル番号、タイムコード、F0・声門下圧の数値表示、モデル仕様および BibTeX コード片の視認性を支える等幅書体です。"
       },
       "citation": "JETBRAINS MONO PROJECT AUTHORS. JetBrains Mono v2.304[CP/OL]. https://github.com/JetBrains/JetBrainsMono/tree/v2.304.",
-      "bibtexKey": "jetbrains2024mono",
-      "bibtex": "@misc{jetbrains2024mono,\n  author  = {{The JetBrains Mono Project Authors}},\n  title   = {{JetBrains Mono}},\n  version = {2.304},\n  license = {OFL-1.1},\n  url     = {https://github.com/JetBrains/JetBrainsMono/tree/v2.304}\n}",
+      "bibtexKey": "jetbrains2023mono",
+      "bibtex": "@misc{jetbrains2023mono,\n  author  = {{JetBrains s.r.o.}},\n  title   = {JetBrains Mono (v2.304)},\n  year    = {2023},\n  license = {SIL OFL 1.1},\n  url     = {https://www.jetbrains.com/lp/mono/}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -6070,13 +6248,13 @@
         "cc-by"
       ],
       "role": {
-        "zh-CN": "以 CC0 公有领域协议为 VoxFigura 2D/3D 声道视口提供清晰克制的外部人头轮廓参照与透视包裹网格。",
+        "zh-CN": "以 CC0 公有领域协议为 VoxFigura 2D/3D 声道视口提供外部人头轮廓参照与透视包裹网格。",
         "en": "Public-domain CC0-1.0 external human head silhouette and translucent 3D shell surrounding the vocal-tract anatomy viewer.",
         "ja": "CC0-1.0 パブリックドメインで提供される三次元頭部メッシュであり、2D/3D 声道ビューの外郭シルエットおよび透視シェルを形成しています。"
       },
-      "citation": "BYZMOD3D. 3D human parts pack: FACE2[DS/OL]. https://opengameart.org/content/3d-human-parts-pack.",
+      "citation": "BYZMOD3D. 3D human parts pack: FACE2[DB/OL]. https://opengameart.org/content/3d-human-parts-pack.",
       "bibtexKey": "byzmod3d2020face2",
-      "bibtex": "@misc{byzmod3d2020face2,\n  author  = {byzmod3d},\n  title   = {3D Human Parts Pack ({FACE2})},\n  license = {CC0-1.0},\n  url     = {https://opengameart.org/content/3d-human-parts-pack}\n}",
+      "bibtex": "@misc{byzmod3d2020face2,\n  author  = {byzmod3d},\n  title   = {3D Human Parts Pack ({FACE2})},\n  license = {CC0-1.0},\n  url     = {https://opengameart.org/content/3d-human-parts-pack},\n  year    = {2021}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -6108,7 +6286,7 @@
         "en": "Statistically averaged healthy human nasal cavity 3D mesh registered into VoxFigura’s 2D/3D vocal-tract viewer to visualize nasal resonance anatomically under CC BY 4.0.",
         "ja": "健常成人の平均鼻腔三次元解剖メッシュであり、位置合わせのうえ VoxFigura の 2D/3D 声道ビューにおける鼻腔共鳴空間の可視化に CC BY 4.0 で活用しています。"
       },
-      "citation": "BRÜNING J, HILDEBRANDT T, HEPPT W, et al. Data for \"Characterization of the Airflow within an Average Geometry of the Healthy Human Nasal Cavity\": version 4[DS/OL]. figshare, 2020-02-25. DOI: 10.6084/m9.figshare.9585410.v4.",
+      "citation": "BRÜNING J, HILDEBRANDT T, HEPPT W, et al. Data for \"Characterization of the Airflow within an Average Geometry of the Healthy Human Nasal Cavity\": version 4[DB/OL]. figshare, 2020-02-25. DOI: 10.6084/m9.figshare.9585410.v4.",
       "bibtexKey": "bruning2020nasalcavity",
       "bibtex": "@misc{bruning2020nasalcavity,\n  author    = {Br{\\\"u}ning, Jan and Hildebrandt, Thomas and Heppt, Werner and Lamecker, Hans and Schmidt, Nora and Szengel, Angelika and Amiridze, Natalja and Ramm, Heiko and Bindernagel, Matthias and Zachow, Stefan and Goubergrits, Leonid},\n  title     = {Data for \"Characterization of the Airflow within an Average Geometry of the Healthy Human Nasal Cavity\" (Version 4)},\n  publisher = {figshare},\n  year      = {2020},\n  license   = {CC BY 4.0},\n  doi       = {10.6084/m9.figshare.9585410.v4}\n}",
       "links": [

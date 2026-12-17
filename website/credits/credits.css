@@ -201,6 +201,9 @@ html[lang^="ja"] .credits-poster-title {
   line-height: 1.78;
   color: rgba(244, 234, 216, 0.92);
   max-width: 64ch;
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 
 .credits-hero-emblem {
@@ -250,8 +253,8 @@ html[lang^="ja"] .credits-poster-title {
 }
 .tribute-layout {
   display: grid;
-  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.28fr);
-  gap: clamp(32px, 5vw, 72px);
+  grid-template-columns: minmax(0, 0.62fr) minmax(0, 1.38fr);
+  gap: clamp(32px, 4.2vw, 60px);
   align-items: start;
 }
 .tribute-aside {
@@ -264,9 +267,9 @@ html[lang^="ja"] .credits-poster-title {
 .tribute-pullquote {
   margin: 0;
   font-family: var(--font-serif);
-  font-size: clamp(28px, 3vw, 42px);
+  font-size: clamp(24px, 2.3vw, 34px);
   font-weight: 900;
-  line-height: 1.22;
+  line-height: 1.28;
   letter-spacing: -0.015em;
   color: var(--ink);
   padding-left: 18px;
@@ -294,10 +297,14 @@ html[lang^="ja"] .credits-poster-title {
   font-size: 13.5px;
   line-height: 1.68;
   color: var(--ink-soft);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 
 .tribute-letter {
-  max-width: 68ch;
+  width: 100%;
+  max-width: none;
   border-top: 2px solid var(--ink);
   padding-top: 26px;
 }
@@ -308,6 +315,9 @@ html[lang^="ja"] .credits-poster-title {
   font-weight: 700;
   line-height: 1.72;
   color: var(--ink);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 .tribute-body {
   display: flex;
@@ -319,6 +329,17 @@ html[lang^="ja"] .credits-poster-title {
 }
 .tribute-body p {
   margin: 0;
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
+}
+.tribute-body p.tribute-closing-wish {
+  margin-top: 6px;
+  color: var(--ink);
+  font-weight: 700;
+}
+.tribute-body p.tribute-closing-wish strong {
+  font-weight: 700;
 }
 .tribute-signoff {
   margin-top: 30px;
@@ -345,20 +366,45 @@ html[lang^="ja"] .credits-poster-title {
 .credits-catalog-band {
   padding-top: clamp(72px, 6.5vw, 96px);
 }
+.credits-page .poster-sec-lead {
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
+}
 .catalog-console {
   position: sticky;
-  top: 76px;
+  top: 68px;
   z-index: 40;
   margin-bottom: 42px;
   padding: 18px 20px 14px;
   border-top: 2px solid var(--ink);
   border-bottom: 1px solid var(--line);
-  background: rgba(243, 236, 224, 0.92);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(243, 236, 224, 0.96);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   display: flex;
   flex-direction: column;
   gap: 13px;
+}
+.catalog-console::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  right: -24px;
+  top: -22px;
+  height: 22px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(243, 236, 224, 0.72), rgba(243, 236, 224, 0.96));
+}
+.catalog-console::after {
+  content: "";
+  position: absolute;
+  left: -24px;
+  right: -24px;
+  bottom: -18px;
+  height: 18px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(243, 236, 224, 0.72), rgba(243, 236, 224, 0));
 }
 
 .catalog-cat-tabs {
@@ -555,6 +601,9 @@ html[lang^="ja"] .credits-poster-title {
   font-size: 14px;
   color: var(--ink-soft);
   max-width: 72ch;
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 .cat-section-count {
   font-family: var(--font-mono);
@@ -679,6 +728,9 @@ html[lang^="ja"] .credits-poster-title {
   font-size: 13.8px;
   line-height: 1.72;
   color: var(--ink-soft);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 
 .card-citation-box {
@@ -814,6 +866,9 @@ html[lang^="ja"] .credits-poster-title {
   font-size: 14px;
   line-height: 1.78;
   color: rgba(244, 234, 216, 0.78);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 
 .colophon-closing-quote {
@@ -825,6 +880,9 @@ html[lang^="ja"] .credits-poster-title {
   font-size: clamp(18px, 1.8vw, 23px);
   line-height: 1.72;
   color: var(--cream);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  hyphens: auto;
 }
 
 .colophon-actions {

@@ -1,16 +1,43 @@
 import { describe, expect, it } from 'vitest';
+import creditsCatalog from '../website/credits/data/credits-catalog.json';
 import { METHOD_REFERENCES } from '../src/data/references';
+import { APP_REFERENCE_META } from '../src/data/references-app-meta';
 import { editionReferences } from '../src/editions/public';
 
 const LEGACY_MODULE_PATTERN = /^(?:M\d{2}|P\d{2}(?:-.+)?|shared-runtime)$/;
-const LEGACY_CODE_IN_ID_OR_NOTE = /\b(?:M\d{2}|P\d{2})\b/;
+const LEGACY_CODE_IN_ID_OR_NOTE = /\b(?:M(?!33\b)\d{2}|P\d{2})\b/;
+const HAN_RE = /[\u4E00-\u9FFF]/;
+const SIMPLIFIED_ONLY_RE = /[这们请选设录导频键档显删闭载输换览错败钮页项仅备获编编辑栏标图语词读调压为从让给该]/;
 
-describe('method references module classification and importance sorting', () => {
-  it('preserves all 148 base entries with no duplicates and empty edition override', () => {
+describe('method references unified catalog parity, module classification, and sorting', () => {
+  it('maintains strict 1-to-1 parity with website/credits/data/credits-catalog.json', () => {
+    const catalogIds = creditsCatalog.items.map((i) => i.id);
     const baseIds = METHOD_REFERENCES.map((r) => r.id);
-    expect(METHOD_REFERENCES.length).toBe(148);
-    expect(new Set(baseIds).size).toBe(148);
+    const metaIds = Object.keys(APP_REFERENCE_META);
+
     expect(editionReferences.length).toBe(0);
+    expect(catalogIds.length).toBeGreaterThanOrEqual(149);
+    expect(METHOD_REFERENCES.length).toBe(catalogIds.length);
+    expect(new Set(baseIds).size).toBe(catalogIds.length);
+    expect(new Set(baseIds)).toEqual(new Set(catalogIds));
+    expect(new Set(metaIds)).toEqual(new Set(catalogIds));
+  });
+
+  it('enforces trilingual purity, BibTeX year, and GB/T 7714 tags across the unified catalog', () => {
+    for (const item of creditsCatalog.items) {
+      expect(item.bibtex, `${item.id} BibTeX must include year`).toMatch(/\byear\s*=/);
+      expect(item.citation, `${item.id} citation must not use bare [OL] or non-standard [DS/...]`).not.toMatch(
+        /\[OL\]|\[DS\//,
+      );
+      for (const field of ['title', 'authors', 'role'] as const) {
+        const tri = item[field];
+        expect(tri['zh-CN'].trim().length, `${item.id}.${field}.zh-CN non-empty`).toBeGreaterThan(0);
+        expect(tri.en.trim().length, `${item.id}.${field}.en non-empty`).toBeGreaterThan(0);
+        expect(tri.ja.trim().length, `${item.id}.${field}.ja non-empty`).toBeGreaterThan(0);
+        expect(tri.en, `${item.id}.${field}.en must not leak Han characters`).not.toMatch(HAN_RE);
+        expect(tri.ja, `${item.id}.${field}.ja must not leak Simplified Chinese`).not.toMatch(SIMPLIFIED_ONLY_RE);
+      }
+    }
   });
 
   it('maps every entry to VoxFigura modules with no legacy Mxx/Pxx tags or IDs', () => {

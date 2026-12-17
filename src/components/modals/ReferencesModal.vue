@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { METHOD_REFERENCES, type MethodReference } from '@/data/references';
+import {
+  CREDITS_CATEGORIES,
+  METHOD_REFERENCES,
+  getCreditsCategoryLabel,
+  getCreditsSubgroupLabel,
+  getLocalizedReferenceModule,
+  type CreditsCategoryId,
+  type MethodReference,
+} from '@/data/references';
 import { currentLocale, t } from '@/i18n';
 import { useWorkbenchStore } from '@/stores/workbench';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
@@ -10,7 +18,7 @@ defineProps<{ inline?: boolean }>();
 const store = useWorkbenchStore();
 
 const query = ref('');
-const groupFilter = ref<'all' | 'academic' | 'software'>('all');
+const categoryFilter = ref<'all' | CreditsCategoryId>('all');
 const moduleFilter = ref<string>('ALL');
 
 const MODULE_DISPLAY_ORDER: readonly string[] = [
@@ -22,26 +30,14 @@ const MODULE_DISPLAY_ORDER: readonly string[] = [
   '发声调音台',
   '声道连续统',
   '发音词典管理',
+  '发音探索',
   '编曲',
   '剪辑',
   '发音卡工坊',
 ];
 
 function displayModuleLabel(raw: string): string {
-  switch (raw) {
-    case '核心引擎与模型': return t('modal.ref.modCoreEngine');
-    case '工作台与基础架构': return t('modal.ref.modWorkbenchInfra');
-    case '语音合成': return t('nav.main.label');
-    case '国际音标表 Plus': return t('nav.ipa.label');
-    case '声道动态重建': return t('nav.m27.label');
-    case '发声调音台': return t('nav.mixer.label');
-    case '声道连续统': return t('nav.continuum.label');
-    case '发音词典管理': return t('nav.dialect.label');
-    case '编曲': return t('nav.arranger.label');
-    case '剪辑': return t('nav.stage.label');
-    case '发音卡工坊': return t('app.asyncCardStudioLabel');
-    default: return raw;
-  }
+  return getLocalizedReferenceModule(raw);
 }
 
 const allModules = computed<SelectOption[]>(() => {
@@ -68,28 +64,40 @@ const allModules = computed<SelectOption[]>(() => {
 const counts = computed(() => {
   let academic = 0;
   let software = 0;
+  const byCat: Record<string, number> = {};
   for (const r of METHOD_REFERENCES) {
     if (r.acknowledgement_group === 'academic') academic += 1;
     else software += 1;
+    byCat[r.category] = (byCat[r.category] ?? 0) + 1;
   }
-  return { total: METHOD_REFERENCES.length, academic, software };
+  return { total: METHOD_REFERENCES.length, academic, software, byCat };
+});
+
+const categoryTabs = computed(() => {
+  void currentLocale.value;
+  return CREDITS_CATEGORIES.map((c) => ({
+    id: c.id,
+    label: c.label,
+    count: counts.value.byCat[c.id] ?? 0,
+  }));
 });
 
 const filtered = computed(() => {
+  void currentLocale.value;
   const q = query.value.trim().toLowerCase();
   return METHOD_REFERENCES.filter((r) => {
-    if (groupFilter.value === 'academic' && r.acknowledgement_group !== 'academic') return false;
-    if (groupFilter.value === 'software' && r.acknowledgement_group === 'academic') return false;
+    if (categoryFilter.value !== 'all' && r.category !== categoryFilter.value) return false;
     if (moduleFilter.value !== 'ALL' && !r.modules.includes(moduleFilter.value)) return false;
     if (!q) return true;
-    const hay = `${r.id} ${r.title} ${r.authors} ${r.modules.join(' ')} ${r.citation} ${r.license} ${r.reference_note}`.toLowerCase();
+    const subgroupLabel = getCreditsSubgroupLabel(r.subgroup);
+    const hay = `${r.id} ${r.title} ${r.authors} ${r.modules.join(' ')} ${subgroupLabel} ${r.citation} ${r.bibtexKey} ${r.license} ${r.reference_note}`.toLowerCase();
     return hay.includes(q);
   }).sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0));
 });
 
 function formatGb7714(r: MethodReference): string {
   if (r.citation && r.citation.trim()) return r.citation.trim();
-  const url = Object.values(r.urls)[0] ?? '';
+  const url = r.links[0]?.url ?? Object.values(r.urls)[0] ?? '';
   return `${r.authors || 'Contributors'}. ${r.title}[EB/OL]${url ? `. ${url}` : ''}.`;
 }
 
@@ -98,6 +106,16 @@ async function copyCitation(r: MethodReference): Promise<void> {
   try {
     await navigator.clipboard.writeText(txt);
     store.pushToast(t('modal.ref.copiedOne', { id: r.id }), 'success', 2200);
+  } catch {
+    store.pushToast(t('modal.ref.copyManual'), 'warning');
+  }
+}
+
+async function copyBibtex(r: MethodReference): Promise<void> {
+  if (!r.bibtex) return;
+  try {
+    await navigator.clipboard.writeText(r.bibtex);
+    store.pushToast(t('modal.ref.copiedBibtex', { id: r.id }), 'success', 2200);
   } catch {
     store.pushToast(t('modal.ref.copyManual'), 'warning');
   }
@@ -140,15 +158,18 @@ function close(): void {
         </div>
 
         <div class="ref-toolbar">
-          <div class="seg">
-            <button type="button" :class="{ active: groupFilter === 'all' }" @click="groupFilter = 'all'">
+          <div class="seg ref-cat-seg">
+            <button type="button" :class="{ active: categoryFilter === 'all' }" @click="categoryFilter = 'all'">
               {{ t('modal.ref.tabAll', { count: counts.total }) }}
             </button>
-            <button type="button" :class="{ active: groupFilter === 'academic' }" @click="groupFilter = 'academic'">
-              {{ t('modal.ref.tabAcademic', { count: counts.academic }) }}
-            </button>
-            <button type="button" :class="{ active: groupFilter === 'software' }" @click="groupFilter = 'software'">
-              {{ t('modal.ref.tabSoftware', { count: counts.software }) }}
+            <button
+              v-for="tab in categoryTabs"
+              :key="tab.id"
+              type="button"
+              :class="{ active: categoryFilter === tab.id }"
+              @click="categoryFilter = tab.id"
+            >
+              {{ tab.label }} ({{ tab.count }})
             </button>
           </div>
 
@@ -183,14 +204,20 @@ function close(): void {
             <div class="ref-row-top">
               <div style="display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap">
                 <span class="mono muted" style="font-size: 0.833333rem">{{ item.id }}</span>
-                <span class="tree-tag">{{ item.acknowledgement_group === 'academic' ? t('modal.ref.tagAcademic') : t('modal.ref.tagSoftware') }}</span>
+                <span class="tree-tag">{{ getCreditsCategoryLabel(item.category) }}</span>
                 <span v-for="m in item.modules" :key="m" class="ref-mod-pill mono">{{ displayModuleLabel(m) }}</span>
                 <span v-if="item.license" class="ref-lic-pill mono">{{ item.license }}</span>
               </div>
-              <button type="button" class="btn xs" @click="copyCitation(item)">
-                <IconSvg name="copy" :size="11" />
-                <span>{{ t('modal.ref.copyCitation') }}</span>
-              </button>
+              <div class="ref-row-actions">
+                <button type="button" class="btn xs" @click="copyCitation(item)">
+                  <IconSvg name="copy" :size="11" />
+                  <span>{{ t('modal.ref.copyCitation') }}</span>
+                </button>
+                <button v-if="item.bibtex" type="button" class="btn xs" @click="copyBibtex(item)">
+                  <IconSvg name="copy" :size="11" />
+                  <span>{{ t('modal.ref.copyBibtex') }}</span>
+                </button>
+              </div>
             </div>
 
             <h4 class="ref-title selectable">{{ item.title }}</h4>
@@ -198,16 +225,16 @@ function close(): void {
             <div class="ref-cite selectable">{{ formatGb7714(item) }}</div>
             <div v-if="item.reference_note" class="muted" style="font-size: 0.866667rem">{{ item.reference_note }}</div>
 
-            <div v-if="Object.keys(item.urls).length > 0" class="ref-links">
+            <div v-if="item.links.length > 0" class="ref-links">
               <a
-                v-for="(href, label) in item.urls"
-                :key="label"
-                :href="href"
+                v-for="(lnk, idx) in item.links"
+                :key="`${lnk.kind}-${idx}`"
+                :href="lnk.url"
                 target="_blank"
                 rel="noopener noreferrer"
                 class="ref-link-item"
               >
-                <span>{{ label }}</span>
+                <span>{{ lnk.label }}</span>
                 <IconSvg name="external-link" :size="10" />
               </a>
             </div>
@@ -266,6 +293,17 @@ function close(): void {
   color: var(--text);
 }
 
+.ref-cat-seg {
+  flex-wrap: wrap;
+}
+
+.ref-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
 .ref-cite {
   font-size: 0.9rem;
   line-height: 1.55;
@@ -273,6 +311,7 @@ function close(): void {
   border-left: 2px solid var(--accent);
   background: color-mix(in srgb, var(--panel) 72%, transparent);
   border-radius: 0 4px 4px 0;
+  white-space: pre-line;
 }
 
 .ref-mod-pill,

@@ -383,7 +383,7 @@ VoxFigura/
 ├── src/                         # Vue 3 + TypeScript 工作台主界面与状态管理（含三语 i18n）
 │   ├── assets/surface-art/      # 八套设计风格专属材质与导览纹理图谱
 │   ├── components/              # 科研模块、14D M33 高级声门面板、编曲剪辑、发音卡工坊、AI 助手
-│   ├── data/                    # 33D/27D 与 32D IPA 契约、浏览器推理 Worker、146 条 GB/T 7714 致谢
+│   ├── data/                    # 33D/27D 与 32D IPA 契约、浏览器推理 Worker、149 条 GB/T 7714 致谢
 │   ├── editions/                # 单一开源版入口 (@vocalcut/edition: public)
 │   ├── i18n/                    # 简体中文 / English / 日本語 工作台语言表与运行时切换
 │   ├── styles/                  # CSS Token 真源、8 套皮肤、30 套色板、明暗主题与壁纸系统
@@ -533,7 +533,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
 
 - **主工程与核心独立包**：采用 [GPL-3.0-or-later](./LICENSE) 开源许可。
 - **专用音标与界面字体**：`PTBIPAPlus`、`Doulos SIL`、`Noto Sans/Serif SC`、`Inter`、`Lora`、`JetBrains Mono` 均遵循 SIL OFL 1.1 随原许可文本分发。
-- **上游研究与开源致谢**：本项目依托 **VocalTractLab 2.4**（Peter Birkholz 等）、**PhoneticToolbox v3**（井立文）、Ball / Esling / Dickson (2018) **VoQS** 体系、Prom-on et al. (2009) **qTA** 模型、Praat / Parselmouth、CHIMERA、SwiftF0、DPDFNet2、MediaPipe、SenseVoice-Small、`pdf.js`、Three.js、Apache ECharts、Salamander Grand Piano v3、STK、CMUdict、Open JTalk / NAIST-JDIC、Rime Cantonese 与 Unicode Unihan 等开源软件与公开语料构建，并对 **[《汉字音典》（osfans/MCPDict）](https://github.com/osfans/MCPDict)** 提供仅限用户端外链拉取或本地只读挂载的零内置桥接兼容（仓库本身零内置、不托管其原表）。工作台内置 **146 条** 可检索、可一键复制的 GB/T 7714 学术文献与开源致谢清单，并同步发布于官方在线致谢与文献页（[国内官网镜像](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages 镜像](https://nephelium.github.io/VoxFigura/credits/)）；完整第三方许可边界见 [THIRD_PARTY.md](./THIRD_PARTY.md) 与 [DISCLOSURE.md](./DISCLOSURE.md)。
+- **上游研究与开源致谢**：本项目依托 **VocalTractLab 2.4**（Peter Birkholz 等）、**PhoneticToolbox v3**（井立文）、Ball / Esling / Dickson (2018) **VoQS** 体系、Prom-on et al. (2009) **qTA** 模型、Praat / Parselmouth、CHIMERA、SwiftF0、DPDFNet2、MediaPipe、SenseVoice-Small、`pdf.js`、Three.js、Apache ECharts、Salamander Grand Piano v3、STK、CMUdict、Open JTalk / NAIST-JDIC、Rime Cantonese 与 Unicode Unihan 等开源软件与公开语料构建，并对 **[《汉字音典》（osfans/MCPDict）](https://github.com/osfans/MCPDict)** 提供仅限用户端外链拉取或本地只读挂载的零内置桥接兼容（仓库本身零内置、不托管其原表）。工作台内置 **149 条** 可检索、可一键复制的 GB/T 7714 学术文献与开源致谢清单，并同步发布于官方在线致谢与文献页（[国内官网镜像](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages 镜像](https://nephelium.github.io/VoxFigura/credits/)）；完整第三方许可边界见 [THIRD_PARTY.md](./THIRD_PARTY.md) 与 [DISCLOSURE.md](./DISCLOSURE.md)。
 
 ### 引用建议
 

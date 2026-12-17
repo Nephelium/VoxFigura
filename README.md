@@ -383,7 +383,7 @@ VoxFigura/
 ├── src/                         # Vue 3 + TypeScript workbench UI, state & trilingual i18n
 │   ├── assets/surface-art/      # Dedicated material textures for all 8 surface styles
 │   ├── components/              # Research modules, 14D M33 glottal modal, studio, card studio, AI assistant
-│   ├── data/                    # 33D/27D & 32D IPA contracts, browser workers, 146 GB/T 7714 credits
+│   ├── data/                    # 33D/27D & 32D IPA contracts, browser workers, 149 GB/T 7714 credits
 │   ├── editions/                # Unified open-source edition entry (@vocalcut/edition: public)
 │   ├── i18n/                    # zh-CN / en / ja workbench locale catalogs & runtime switcher
 │   ├── styles/                  # CSS token source of truth, 8 skins, 30 palettes, themes & wallpapers
@@ -534,7 +534,7 @@ Because the frontend (Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
 
 - **Core Workbench & Standalone Packages**: Licensed under [GPL-3.0-or-later](./LICENSE).
 - **Phonetic & Interface Fonts**: `PTBIPAPlus`, `Doulos SIL`, `Noto Sans/Serif SC`, `Inter`, `Lora`, and `JetBrains Mono` are distributed under SIL OFL 1.1 with their original license texts preserved.
-- **Upstream Research & Open-Source Acknowledgments**: Built upon **VocalTractLab 2.4** (Peter Birkholz et al.), **PhoneticToolbox v3** (Liwen Jing), Ball / Esling / Dickson (2018) **VoQS**, Prom-on et al. (2009) **qTA**, Praat / Parselmouth, CHIMERA, SwiftF0, DPDFNet2, MediaPipe, SenseVoice-Small, `pdf.js`, Three.js, Apache ECharts, Salamander Grand Piano v3, STK, CMUdict, Open JTalk / NAIST-JDIC, Rime Cantonese, and Unicode Unihan, with zero-bundled user-local bridge compatibility for **[MCPDict (`osfans/MCPDict`)](https://github.com/osfans/MCPDict)** (the repository bundles and hosts zero MCPDict tables). The workbench includes **146** searchable, one-click copyable GB/T 7714 academic references and open-source attributions, also published online on the official **Credits & References** page ([Official CN Mirror](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages Mirror](https://nephelium.github.io/VoxFigura/credits/)). Full third-party license boundaries and provenance disclosures are documented in [THIRD_PARTY.md](./THIRD_PARTY.md) and [DISCLOSURE.md](./DISCLOSURE.md).
+- **Upstream Research & Open-Source Acknowledgments**: Built upon **VocalTractLab 2.4** (Peter Birkholz et al.), **PhoneticToolbox v3** (Liwen Jing), Ball / Esling / Dickson (2018) **VoQS**, Prom-on et al. (2009) **qTA**, Praat / Parselmouth, CHIMERA, SwiftF0, DPDFNet2, MediaPipe, SenseVoice-Small, `pdf.js`, Three.js, Apache ECharts, Salamander Grand Piano v3, STK, CMUdict, Open JTalk / NAIST-JDIC, Rime Cantonese, and Unicode Unihan, with zero-bundled user-local bridge compatibility for **[MCPDict (`osfans/MCPDict`)](https://github.com/osfans/MCPDict)** (the repository bundles and hosts zero MCPDict tables). The workbench includes **149** searchable, one-click copyable GB/T 7714 academic references and open-source attributions, also published online on the official **Credits & References** page ([Official CN Mirror](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages Mirror](https://nephelium.github.io/VoxFigura/credits/)). Full third-party license boundaries and provenance disclosures are documented in [THIRD_PARTY.md](./THIRD_PARTY.md) and [DISCLOSURE.md](./DISCLOSURE.md).
 
 ### Citation
 

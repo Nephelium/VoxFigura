@@ -81,9 +81,16 @@ function mapRefItem(refId: string, noteOverride?: string): DictionaryCitationIte
   const ref = REFERENCE_BY_ID.get(refId);
   if (!ref) return null;
   const links: Array<{ label: string; url: string }> = [];
-  for (const [k, url] of Object.entries(ref.urls ?? {})) {
-    if (!url || !/^https?:\/\//iu.test(url)) continue;
-    links.push({ label: URL_LABEL_MAP[k] ?? k, url });
+  if (Array.isArray(ref.links) && ref.links.length > 0) {
+    for (const lnk of ref.links) {
+      if (!lnk.url || !/^https?:\/\//iu.test(lnk.url)) continue;
+      links.push({ label: lnk.label || URL_LABEL_MAP[lnk.kind] || lnk.kind, url: lnk.url });
+    }
+  } else {
+    for (const [k, url] of Object.entries(ref.urls ?? {})) {
+      if (!url || !/^https?:\/\//iu.test(url)) continue;
+      links.push({ label: URL_LABEL_MAP[k] ?? k, url });
+    }
   }
   return {
     id: ref.id,
@@ -117,8 +124,8 @@ const HISTORICAL_CITATION_IDS: Readonly<Record<HistoricalChineseSchemeId, readon
   'zhengzhang-oc': ['DATA-NK2028-TSHET-UINH', 'DATA-SHUOWENJIEZI', 'REF-ZHENGZHANG-SGYX-2003', 'DATA-OPENCC'],
   'schuessler-lhan': ['DATA-SCHUESSLER-CLDF', 'REF-SCHUESSLER-ABC-2007', 'DATA-OPENCC'],
   unt: ['DATA-NK2028-TSHET-UINH', 'REF-UNT-QIEYUN-2026', 'DATA-OPENCC'],
-  msoeg: ['DATA-NK2028-TSHET-UINH', 'REF-MSOEG-POLYHEDRON-MC', 'DATA-OPENCC'],
-  polyhedron: ['DATA-NK2028-TSHET-UINH', 'REF-MSOEG-POLYHEDRON-MC', 'DATA-OPENCC'],
+  msoeg: ['DATA-NK2028-TSHET-UINH', 'REF-MSOEG-MC-V8', 'DATA-OPENCC'],
+  polyhedron: ['DATA-NK2028-TSHET-UINH', 'REF-POLYHEDRON-MC', 'DATA-OPENCC'],
   zhengzhang: ['DATA-NK2028-TSHET-UINH', 'REF-ZHENGZHANG-SGYX-2003', 'DATA-OPENCC'],
   panwuyun: ['DATA-NK2028-TSHET-UINH', 'REF-PANWUYUN-HYGYSC-2023', 'DATA-OPENCC'],
   wangli: ['DATA-NK2028-TSHET-UINH', 'REF-WANGLI-HYSS-1957', 'DATA-OPENCC'],
@@ -126,9 +133,9 @@ const HISTORICAL_CITATION_IDS: Readonly<Record<HistoricalChineseSchemeId, readon
   'high-tang': ['DATA-NK2028-TSHET-UINH', 'REF-UNT-POST-QIEYUN', 'DATA-OPENCC'],
   'mid-tang': ['DATA-NK2028-TSHET-UINH', 'REF-UNT-POST-QIEYUN', 'DATA-OPENCC'],
   'n-song': ['DATA-NK2028-TSHET-UINH', 'REF-UNT-POST-QIEYUN', 'DATA-OPENCC'],
-  mongol: ['DATA-NK2028-TSHET-UINH', 'REF-ZHONGYUAN-YINYUN', 'DATA-OPENCC'],
-  zhongyuan: ['DATA-NK2028-TSHET-UINH', 'REF-ZHONGYUAN-YINYUN', 'DATA-OPENCC'],
-  onp: ['DATA-NK2028-TSHET-UINH', 'REF-ZHONGYUAN-YINYUN', 'DATA-OPENCC'],
+  mongol: ['DATA-NK2028-TSHET-UINH', 'REF-MENGGU-ZIYUN', 'DATA-OPENCC'],
+  zhongyuan: ['DATA-NK2028-TSHET-UINH', 'REF-ZHONGYUAN-1981', 'DATA-OPENCC'],
+  onp: ['DATA-NK2028-TSHET-UINH', 'REF-OLD-NATIONAL-PRON', 'DATA-OPENCC'],
 };
 
 const SINITIC_CITATION_IDS: Readonly<Record<SiniticDialectId, readonly string[]>> = {
