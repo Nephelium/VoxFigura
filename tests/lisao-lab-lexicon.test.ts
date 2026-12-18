@@ -78,6 +78,12 @@ describe('lisao-lab lexicon hub & pure-TS SQLite3 FTS5 reader', () => {
     expect(res.dialectCount).toBeGreaterThanOrEqual(5);
     expect(res.items.some((it) => it.id === 'builtin_hist_pboc' && it.title === '知乎新派上古')).toBe(true);
     expect(res.items.some((it) => it.id === 'builtin_hist_polyhedron' && it.seal === 'Polyhedron')).toBe(true);
+    expect(res.items.find((it) => it.id === 'builtin_hist_high-tang')?.subtitle).toContain('unt');
+    expect(res.items.find((it) => it.id === 'builtin_hist_mid-tang')?.subtitle).toContain('unt');
+    expect(res.items.find((it) => it.id === 'builtin_hist_n-song')?.subtitle).toContain('unt');
+    expect(res.items.find((it) => it.id === 'builtin_hist_mongol')?.subtitle).toContain('unt 2023');
+    expect(res.items.find((it) => it.id === 'builtin_hist_zhongyuan')?.subtitle).toContain('unt 2021');
+    expect(res.items.find((it) => it.id === 'builtin_hist_onp')?.subtitle).toContain('307587');
     expect(res.items.some((it) => it.id === 'builtin_dia_mandarin')).toBe(true);
     expect(res.items.some((it) => it.id === 'builtin_dia_yue_hk')).toBe(true);
     for (const item of res.items) {
@@ -194,6 +200,13 @@ describe('lisao-lab lexicon hub & pure-TS SQLite3 FTS5 reader', () => {
         expect(baisha!.syllables[0].displayIpa).toContain('Cə.rˤak-s');
         expect(baisha!.syllables[0].synthIpa).toBe('rˤaks');
         expect(baisha!.syllables[0].synthIpa).not.toContain('̚');
+
+        // Verify historical MCPDict entries carry explicit author/transcriber attributions
+        const xiru = screened.items.find((it) => it.subtitle.includes('西儒耳目资'));
+        expect(xiru?.subtitle).toContain('金尼阁');
+        expect(xiru?.subtitle).toContain('unt');
+        const jingyin = screened.items.find((it) => it.subtitle.includes('荆音韵汇'));
+        expect(jingyin?.subtitle).toContain('黄河');
 
         // Verify modern /r/ -> ɻ keeps displayIpa faithful while fixing synthIpa
         const retroflexSyl = screened.items

@@ -446,7 +446,7 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
   'high-tang': {
     title: '盛唐平水韵',
     seal: 'unt',
-    subtitle: '唐宋音系 · 盛唐平水韵拟音',
+    subtitle: '唐宋音系 · 盛唐平水韵拟音（unt）',
     category: '拟音 · 唐宋音系',
     partition: '唐宋音系',
     isNaturalIntonation: false,
@@ -466,7 +466,7 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
   'n-song': {
     title: '北宋唱和图',
     seal: 'unt',
-    subtitle: '唐宋音系 · 北宋声音唱和图拟音',
+    subtitle: '唐宋音系 · 北宋声音唱和图拟音（unt）',
     category: '拟音 · 唐宋音系',
     partition: '唐宋音系',
     isNaturalIntonation: false,
@@ -475,8 +475,8 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
   },
   mongol: {
     title: '蒙古字韵',
-    seal: '八思巴字',
-    subtitle: '元明近代 · 元代蒙古字韵拟音',
+    seal: 'unt 2023',
+    subtitle: '元明近代 · 元代蒙古字韵拟音（unt 2023）',
     category: '拟音 · 元明近代',
     partition: '元明近代',
     isNaturalIntonation: true,
@@ -486,7 +486,7 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
   zhongyuan: {
     title: '中原音韵',
     seal: 'unt 2021',
-    subtitle: '元明近代 · 元代中原音韵拟音',
+    subtitle: '元明近代 · 元代中原音韵拟音（unt 2021）',
     category: '拟音 · 元明近代',
     partition: '元明近代',
     isNaturalIntonation: false,
@@ -495,8 +495,8 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
   },
   onp: {
     title: '民国老国音',
-    seal: '1919',
-    subtitle: '元明近代 · 民国老国音拟音',
+    seal: '307587',
+    subtitle: '元明近代 · 民国老国音拟音（赵元任标音 / 307587 推导）',
     category: '拟音 · 元明近代',
     partition: '元明近代',
     isNaturalIntonation: false,
@@ -1680,10 +1680,51 @@ export class LexiconHub {
         const simpShort = foldZhTradToSimp(item.shortName);
         let { title, seal } = makeCleanVerticalTitle(simpName, simpShort);
         let subtitle = item.isHistorical ? simpName : `${partition} · ${simpName}`;
-        if (/pboc|nulll/iu.test(`${item.name} ${item.shortName}`)) {
+        const mcpHistHay = `${simpName} ${simpShort}`;
+        if (/pboc|nulll/iu.test(mcpHistHay)) {
           title = '知乎新派上古';
           seal = 'PBOC · Nulll';
           subtitle = '上古拟音 · 知乎新派（PBOC / Nulll）';
+        } else if (item.isHistorical && /盛唐|平水韵/u.test(mcpHistHay) && !/unt/iu.test(simpName)) {
+          title = '盛唐平水韵';
+          seal = 'unt';
+          subtitle = '唐宋音系 · 盛唐平水韵拟音（unt）';
+        } else if (item.isHistorical && /北宋|声音唱和/u.test(mcpHistHay) && !/unt/iu.test(simpName)) {
+          title = '北宋唱和图';
+          seal = 'unt';
+          subtitle = '唐宋音系 · 北宋声音唱和图拟音（unt）';
+        } else if (item.isHistorical && /蒙古字韵/u.test(mcpHistHay) && !/unt/iu.test(simpName)) {
+          title = '蒙古字韵';
+          seal = 'unt 2023';
+          subtitle = '元明近代 · 元代蒙古字韵拟音（unt 2023）';
+        } else if (item.isHistorical && /西儒耳目资/u.test(mcpHistHay)) {
+          title = '西儒耳目资';
+          seal = '金尼阁/unt';
+          subtitle = '明清近代 · 西儒耳目资（金尼阁原著 / unt 拟音）';
+        } else if (item.isHistorical && /老国音/u.test(mcpHistHay) && !/unt|baopaau|307587/iu.test(simpName)) {
+          title = '民国老国音';
+          seal = '1913 · unt';
+          subtitle = '元明近代 · 民国老国音（1913–1926 · unt 标音 / baopaau）';
+        } else if (item.isHistorical && /荆音韵汇|1792宜兴/u.test(mcpHistHay)) {
+          title = '荆音韵汇';
+          seal = '1792 · 黄河';
+          subtitle = '清代吴语 · 1792《荆音韵汇》宜兴话（周仁原著 / 黄河拟音）';
+        } else if (/训诂谐音/u.test(mcpHistHay)) {
+          title = '训诂谐音';
+          seal = 'DaiDzao';
+          subtitle = '清末湘语 · 1882《训诂谐音》长沙读书音（星沙槐荫主人 / DaiDzao 录）';
+        } else if (/天籁字汇/u.test(mcpHistHay)) {
+          title = '天籁字汇';
+          seal = '1890s · 杭之';
+          subtitle = '清末湘语 · 1890s《天籁字汇》邵阳读书音（佚名原著 / 杭之录）';
+        } else if (/类音字汇|1925盐城/u.test(mcpHistHay)) {
+          title = '类音字汇';
+          seal = '1925 · 徐宗斌';
+          subtitle = '民国江淮 · 1925《类音字汇》盐城马沟话（徐宗斌原著 / osfans 录）';
+        } else if (/1926.*嘉应|1926综合/u.test(mcpHistHay)) {
+          title = '嘉应揭西话';
+          seal = '1926 · 赖里';
+          subtitle = '民国客语 · 1926《客法辞典》嘉应揭西话（赖里原著 / 到格拉夫კ 录）';
         }
 
         const built = tryBuildMatch(

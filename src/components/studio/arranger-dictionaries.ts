@@ -18,6 +18,8 @@ import {
   isDialectCompatibleBook,
   isDictionarySuperseded,
   listAllPinnedDictionaries,
+  localizedHistoricalSchemeName,
+  localizedHistoricalSchemeShort,
   mandarinStandardFromDictionaryId,
   resolveDialectProfileById,
   resolveLegacyDictionaryId,
@@ -128,8 +130,8 @@ export function resolveArrangerDictionary(
       return {
         id: historical.dictId,
         kind: 'historical',
-        shortLabel: historical.shortLabel,
-        name: historical.name,
+        shortLabel: localizedHistoricalSchemeShort(historical.id, historical.shortLabel),
+        name: localizedHistoricalSchemeName(historical.id, historical.name),
         impliedPrimaryLang: 'ltc',
         mandarinStandard: fallbackStd,
         historicalScheme: historical.id,
@@ -426,9 +428,9 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
       .filter((scheme) => !isDictionarySuperseded(scheme.dictId) && !pinnedValues.has(scheme.dictId))
       .map((scheme): SelectOption<string> => ({
         value: scheme.dictId,
-        label: scheme.name,
+        label: localizedHistoricalSchemeName(scheme.id, scheme.name),
         group: t('studio.dict.group.historical'),
-        keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
+        keywords: `${scheme.name} ${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
       })),
     ...SINITIC_DIALECT_SCHEMES
       .filter((scheme) => !scheme.catalogOnly && !isDictionarySuperseded(scheme.dictId) && !pinnedValues.has(scheme.dictId))

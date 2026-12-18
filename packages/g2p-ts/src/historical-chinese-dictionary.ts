@@ -182,7 +182,7 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'high-tang',
     dictId: 'builtin:ltc-high-tang',
-    name: '盛唐汉语 · 平水韵拟音',
+    name: '盛唐汉语 · 平水韵拟音（unt）',
     shortLabel: '盛唐平水韵',
     description: '基于切韵地位推导的盛唐通用语与平水韵音系（unt 拟音，含五度声调与无除阻入声尾）',
     defaultAliases: ['盛唐'],
@@ -191,7 +191,7 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'mid-tang',
     dictId: 'builtin:ltc-mid-tang',
-    name: '中唐汉语 · 韵图拟音',
+    name: '中唐汉语 · 韵图拟音（unt）',
     shortLabel: '中唐韵图',
     description: '据慧琳《一切经音义》及《韵镜》等韵图音系推导（unt 拟音）',
     defaultAliases: ['中唐'],
@@ -200,7 +200,7 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'n-song',
     dictId: 'builtin:ltc-n-song',
-    name: '北宋汉语 · 声音唱和图拟音',
+    name: '北宋汉语 · 声音唱和图拟音（unt）',
     shortLabel: '北宋唱和图',
     description: '据邵雍《皇极经世 · 声音唱和图》与北宋中原韵系推导（unt 表层拟音）',
     defaultAliases: ['北宋'],
@@ -209,7 +209,7 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'mongol',
     dictId: 'builtin:ltc-mongol',
-    name: '元代汉语 · 蒙古字韵拟音',
+    name: '元代汉语 · 蒙古字韵拟音（unt 2023）',
     shortLabel: '蒙古字韵',
     description: '依八思巴字《蒙古字韵》音系推导（unt 2023 无调拟音，附注保留八思巴字拼写）',
     defaultAliases: ['蒙古字韵'],
@@ -218,7 +218,7 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'zhongyuan',
     dictId: 'builtin:ltc-zhongyuan',
-    name: '元代汉语 · 中原音韵拟音',
+    name: '元代汉语 · 中原音韵拟音（unt 2021）',
     shortLabel: '中原音韵',
     description: '周德清《中原音韵》元代北曲官话音系（unt 2021 音值，阴平 ˧ / 阳平 ˧˥ / 上 ˨˩˦ / 去 ˥˩）',
     defaultAliases: ['中原音韵'],
@@ -227,7 +227,7 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'onp',
     dictId: 'builtin:ltc-onp',
-    name: '近代汉语 · 老国音拟音',
+    name: '近代汉语 · 老国音拟音（赵元任 / 307587）',
     shortLabel: '老国音',
     description: '民国初年标准国音（307587 切韵推导，采用赵元任五度调值符号、尖团分立与入声喉塞 ʔ）',
     defaultAliases: ['老国音'],
