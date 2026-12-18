@@ -439,6 +439,12 @@ function loadAliasConfig(): StoredAliasConfig {
 
 export const dictionaryAliasConfig = ref<StoredAliasConfig>(loadAliasConfig());
 
+/** Re-read pinned dictionaries and call-tag aliases from localStorage (after a backup restore). */
+export function reloadDictionaryRegistryFromStorage(): void {
+  pinnedBuiltinDictIds.value = loadPinnedBuiltinDictIds();
+  dictionaryAliasConfig.value = loadAliasConfig();
+}
+
 function persistAliasConfig(): void {
   try {
     if (typeof localStorage !== 'undefined') {

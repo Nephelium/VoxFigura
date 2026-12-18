@@ -6,7 +6,7 @@ import { t } from '@/i18n';
 
 // Yamaha C5 stereo recordings from Alexander Holm's Salamander Grand Piano v3.
 const BANK_URL = `${import.meta.env.BASE_URL}audio/salamander-piano/`;
-const bankByContext = new WeakMap<BaseAudioContext, Map<string, Promise<AudioBuffer>>>();
+const bankBySampleRate = new Map<number, Map<string, Promise<AudioBuffer>>>();
 const roomIrByContext = new WeakMap<BaseAudioContext, AudioBuffer>();
 
 const REVERB_SEND: Record<Instrument, number> = {
@@ -110,10 +110,11 @@ function createAcousticStage(context: BaseAudioContext, destination: AudioNode):
 }
 
 function sample(context: BaseAudioContext, name: string): Promise<AudioBuffer> {
-  let bank = bankByContext.get(context);
+  const rate = context.sampleRate || 48000;
+  let bank = bankBySampleRate.get(rate);
   if (!bank) {
     bank = new Map();
-    bankByContext.set(context, bank);
+    bankBySampleRate.set(rate, bank);
   }
   let entry = bank.get(name);
   if (!entry) {
@@ -127,6 +128,17 @@ function sample(context: BaseAudioContext, name: string): Promise<AudioBuffer> {
     bank.set(name, entry);
   }
   return entry;
+}
+
+function requiredPianoSampleNames(note: InstrumentCue): string[] {
+  const midi = 69 + 12 * Math.log2(note.hz / 440);
+  const root = Math.max(36, Math.min(78, Math.round(midi / 3) * 3));
+  const velocity = clamp(note.velocity ?? 0.58, 0.12, 1);
+  if (velocity > 0.54 && velocity < 0.72) {
+    return [`${root}-7`, `${root}-12`, `${root}-release`];
+  }
+  const layer = velocity >= 0.63 ? 12 : 7;
+  return [`${root}-${layer}`, `${root}-release`];
 }
 
 async function prepareNote(context: BaseAudioContext, note: InstrumentCue) {
@@ -394,21 +406,69 @@ async function prepareJob(context: BaseAudioContext, job: InstrumentJob, index: 
 }
 
 export async function renderInstrumentTimeline(
-  instrument: Instrument, cues: readonly InstrumentCue[], durationSmp: number, sampleRate: number, signal: AbortSignal,
+  instrument: Instrument,
+  cues: readonly InstrumentCue[],
+  durationSmp: number,
+  sampleRate: number,
+  signal: AbortSignal,
+  onProgress?: (fraction: number) => void,
 ): Promise<AudioBuffer> {
   const context = new OfflineAudioContext(2, durationSmp, sampleRate);
   const stage = createAcousticStage(context, context.destination);
+  let renderTicker: ReturnType<typeof setInterval> | undefined;
   try {
+    onProgress?.(0);
     const jobs = instrumentJobs(instrument, cues);
+    // Pre-fetch & decode all unique piano samples in parallel before scheduling notes
+    const pianoSampleNames = new Set<string>();
+    for (const job of jobs) {
+      if (job.voice === 'piano' && job.notes[0]) {
+        for (const name of requiredPianoSampleNames(job.notes[0])) pianoSampleNames.add(name);
+      }
+    }
+    if (pianoSampleNames.size > 0) {
+      const uniqueNames = [...pianoSampleNames];
+      let loaded = 0;
+      await Promise.all(uniqueNames.map(async (name) => {
+        await sample(context, name);
+        loaded += 1;
+        onProgress?.(0.15 * (loaded / uniqueNames.length));
+      }));
+      signal.throwIfAborted();
+    }
+    const schedStart = pianoSampleNames.size > 0 ? 0.15 : 0;
+    const schedSpan = 0.45 - schedStart;
+    let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
     for (const [index, job] of jobs.entries()) {
       signal.throwIfAborted();
       const play = await prepareJob(context, job, index);
       play(0, stage);
-      if (index % 3 === 0) await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (jobs.length > 0 && ((index + 1) % 24 === 0 || index === jobs.length - 1)) {
+        onProgress?.(schedStart + schedSpan * ((index + 1) / jobs.length));
+      }
+      const now = typeof performance !== 'undefined' ? performance.now() : 0;
+      if (now - lastYield >= 16) {
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
+      }
     }
     signal.throwIfAborted();
-    return await context.startRendering();
+    onProgress?.(0.45);
+    if (onProgress && typeof setInterval !== 'undefined') {
+      const renderStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const estimatedMs = Math.max(800, (durationSmp / Math.max(1, sampleRate)) * 45);
+      renderTicker = setInterval(() => {
+        if (signal.aborted) return;
+        const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - renderStartMs;
+        const frac = 1 - Math.exp(-elapsed / estimatedMs);
+        onProgress(0.45 + 0.51 * Math.min(0.98, frac));
+      }, 180);
+    }
+    const rendered = await context.startRendering();
+    onProgress?.(1);
+    return rendered;
   } finally {
+    if (renderTicker !== undefined) clearInterval(renderTicker);
     stage.dispose();
   }
 }

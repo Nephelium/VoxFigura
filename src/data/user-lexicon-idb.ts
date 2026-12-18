@@ -74,6 +74,8 @@ function openLexiconDb(): Promise<IDBDatabase> {
 
 export async function idbLoadBookEntries(bookId: string): Promise<Record<string, UserLexiconEntry> | null> {
   if (!isIdbAvailable() || !bookId) return null;
+  // Read after any queued put/delete for this book so callers never observe a stale record.
+  await pendingWrites.get(bookId)?.catch(() => undefined);
   const db = await openLexiconDb();
   try {
     return await new Promise<Record<string, UserLexiconEntry> | null>((resolve, reject) => {

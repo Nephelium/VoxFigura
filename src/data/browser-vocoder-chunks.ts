@@ -107,10 +107,14 @@ export function planBrowserVocoderStream(
     let rightSilent = true;
     if (end < 0 && count - start <= hardMax) end = count;
     if (end < 0) {
+      const wideFrom = start + min;
       const from = start + Math.max(min, Math.floor(max * 0.6));
       const near = (frame: number) => energy(frame) + Math.abs(frame - (prefer ?? frame)) * 0.001;
+      const nearWide = (frame: number) => energy(frame) + (from - frame) * 0.002;
       end = minEnergyCut(closure, from, limit, near);
+      if (end < 0) end = minEnergyCut(closure, wideFrom, from - 1, nearWide);
       if (end < 0) end = minEnergyCut(sortedBoundaries, from, limit, near);
+      if (end < 0) end = minEnergyCut(sortedBoundaries, wideFrom, from - 1, nearWide);
       if (end < 0) end = minEnergyCut(Array.from({ length: limit - from + 1 }, (_, i) => from + i), from, limit, energy);
       rightSilent = rows[end][prCol] <= SILENCE_PA;
     }

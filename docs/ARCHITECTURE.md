@@ -104,6 +104,7 @@ flowchart TD
 - **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（`26751`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
 - 发音卡组件位于 `src/components/phonetic-card/`。桌面与本地代理端支持浏览器 PNG 与代理 FFmpeg 编码 MP4/GIF；静态网页端同时具备零后端纯浏览器动画编码器 `src/components/phonetic-card/card/browser-card-encoder.ts`（GIF89a 与 WebCodecs ISO-BMFF H.264/AAC MP4）。本地含演示音频时优先使用演示音频，云端构建或未随仓附带时回退 `public/prewarm/` 资源。
 - 自定义工作区背景和应用图标按应用地址保存在浏览器 IndexedDB，上次选中项由本地偏好恢复。切回预设背景或默认图标后，已保存图片仍可在设置中选取。
+- **用户词典持久备份（`server/user-data-store.mjs` + `src/data/user-lexicon-backup.ts`）**：浏览器存储按协议、主机与端口隔离，端口或地址变化后个人词典本、MCPDict 固定词典与自定义古音规则本会从当前源消失。前端在每次词典写入后防抖约 1.5 s，把书目元数据、各书词条、词典偏好与已存方言包推送到 `GET/PUT /api/user-data/lexicon`（清单）与 `GET/PUT /api/user-data/lexicon/book`（单书），启动时先读取备份再恢复缺失或更旧的书。服务端按书分文件原子写入（临时文件加 rename，保留 `.bak`），文件名取书 id 的 SHA-256 摘要，清单上限 16 MiB、单书上限 64 MiB，并要求 `X-VoxFigura-User-Data: 1` 请求头。合并规则为同 id 的 `updatedAt` 新者胜，空副本不覆盖非空副本，恢复不删除本地独有的书，无时间戳的旧书按词条合并。静态网页版与无该接口的服务静默跳过。
 
 ## 5. 目录与运行缓存边界
 
@@ -126,6 +127,7 @@ flowchart TD
 | `VOCALCUT_ENGINE_PARENT_PIPE` | `server/portable.mjs`、`engine/server.py` | 未设置（便携态 `1`） | 启用后监听父进程 stdin 管道，父进程关闭时自动终止引擎 |
 | `VOCALCUT_CPU_ONLY` | `server/portable.mjs`、`engine/` | 未设置（便携态 `1`） | 强制纯 CPU ONNX Runtime 推理 |
 | `VOCALCUT_DISABLE_LOCAL_ASR` | `engine/server.py` | 未设置（本地 ASR 路由启用） | 直接启动引擎时设为 `1` 可关闭本地 SenseVoice-Small 转写与下载路由 |
+| `VOCALCUT_USER_DATA_DIR` | `server/user-data-store.mjs`、`server/portable.mjs` | 开发态 `.cache/user-data/`，便携态 `%LOCALAPPDATA%/VoxFigura/UserData` | 用户词典持久备份根目录（实际写入其下 `lexicon/`），不随版本缓存清理 |
 | `VOCALCUT_ASR_CACHE_DIR` | `engine/asr_models.py`、`server/portable.mjs` | 开发态 `.cache/asr/`，便携态 `%LOCALAPPDATA%/VoxFigura/ASR` | 指定用户下载权重的缓存根目录 |
 | `VOCALCUT_ASR_DOWNLOAD_HOST` / `VOCALCUT_ASR_MODEL_DIR` | `engine/asr_install.py`、`engine/speech_to_text.py` | 自动选源 / 使用缓存目录 | 引擎可指定下载源或已有的 SenseVoice-Small ONNX 权重与词表目录 |
 | `VOCALCUT_FFMPEG` | `server/{portable,card-encoding,studio-encoding}.mjs`、`engine/` | 系统 `ffmpeg` | 指定锁定的 FFmpeg 可执行文件路径 |

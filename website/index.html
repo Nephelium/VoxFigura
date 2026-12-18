@@ -4,17 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d94326">
-  <meta name="description" content="VoxFigura v1.1.3 Core 2.2 M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。" data-i18n-attr="content:meta.description">
+  <meta name="description" content="VoxFigura v1.1.4 Core 2.2 M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。" data-i18n-attr="content:meta.description">
   <title data-i18n="meta.title">VoxFigura · 声音的形状 — Core 2.2 M33 声腔谱一体化工作台</title>
   <link rel="icon" href="media/app-icon-blue.png">
-  <link rel="preload" href="media/fonts/display-serif.woff2?v=20261218v113b" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="media/fonts/display-serif.woff2?v=20261218v114" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="media/fonts/ipa-subset.woff2?v=20261217v112" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="media/examples/head-atlas.json?v=20261214v110" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/pipa-stage.json?v=20261214v110" as="fetch" crossorigin>
+  <link rel="preload" href="media/examples/bishangguan-stage.json?v=20261218v114" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/experiment-atlas.json?v=20261214v110" as="fetch" crossorigin>
-  <link rel="stylesheet" href="editions/figura-site.css?v=20261218v113b">
-  <script defer src="editions/figura-i18n.js?v=20261217v112"></script>
-  <script defer src="editions/figura-site.js?v=20261217v112"></script>
+  <link rel="stylesheet" href="editions/figura-site.css?v=20261218v114">
+  <script defer src="editions/figura-i18n.js?v=20261218v114"></script>
+  <script defer src="editions/figura-site.js?v=20261218v114"></script>
 </head>
 <body>
   <a class="skip" href="#main" data-i18n="skip.main">跳到正文</a>
@@ -27,7 +28,7 @@
         <a href="#top" class="brand" aria-label="VoxFigura 首页" data-i18n-attr="aria-label:nav.brandAria">
           <img src="media/app-icon-blue.png" width="28" height="28" alt="">
           <span>VoxFigura</span>
-          <span class="brand-tag mono">v1.1.3 · M33</span>
+          <span class="brand-tag mono">v1.1.4 · M33</span>
         </a>
         <a class="sister-link" href="https://www.phonetictoolbox.com/" title="返回 PhoneticToolbox 主站" data-i18n-attr="title:nav.sisterTitle">PhoneticToolbox ↗</a>
       </div>
@@ -84,30 +85,33 @@
     </div>
   </header>
 
-  <!-- ==================== RIGHT CHAPTER RAIL (8 CHAPTERS) ==================== -->
+  <!-- ==================== RIGHT CHAPTER RAIL (9 CHAPTERS) ==================== -->
   <aside class="chapter-rail" id="chapter-rail" aria-label="章节快速跳转" data-i18n-attr="aria-label:rail.aria">
     <button type="button" class="chapter-dot is-active" data-jump="act1"><span class="dot-label" data-i18n="rail.01">01 声音的形状</span><span class="dot-pip"></span></button>
     <button type="button" class="chapter-dot" data-jump="act2"><span class="dot-label" data-i18n="rail.02">02 舌位分叉</span><span class="dot-pip"></span></button>
     <button type="button" class="chapter-dot" data-jump="act3"><span class="dot-label" data-i18n="rail.03">03 琵琶行舞台</span><span class="dot-pip"></span></button>
-    <button type="button" class="chapter-dot" data-jump="#explore-live"><span class="dot-label" data-i18n="rail.04">04 发音探索</span><span class="dot-pip"></span></button>
-    <button type="button" class="chapter-dot" data-jump="#lab"><span class="dot-label" data-i18n="rail.05">05 真人实证</span><span class="dot-pip"></span></button>
-    <button type="button" class="chapter-dot" data-jump="#voice"><span class="dot-label" data-i18n="rail.06">06 声门语谱</span><span class="dot-pip"></span></button>
-    <button type="button" class="chapter-dot" data-jump="#engine"><span class="dot-label" data-i18n="rail.07">07 M33 九模</span><span class="dot-pip"></span></button>
-    <button type="button" class="chapter-dot" data-jump="#access"><span class="dot-label" data-i18n="rail.08">08 下载体验</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="act4"><span class="dot-label" data-i18n="rail.04">04 壁上观舞台</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#explore-live"><span class="dot-label" data-i18n="rail.05">05 发音探索</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#lab"><span class="dot-label" data-i18n="rail.06">06 真人实证</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#voice"><span class="dot-label" data-i18n="rail.07">07 声门语谱</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#engine"><span class="dot-label" data-i18n="rail.08">08 M33 九模</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#access"><span class="dot-label" data-i18n="rail.09">09 下载体验</span><span class="dot-pip"></span></button>
   </aside>
 
   <main id="main">
     <!-- ======================================================================
-     * CHAPTERS 01–03: HERO SCROLLYTELLING RUNWAY (350vh -> 100vh sticky stage)
+     * CHAPTERS 01–04: HERO SCROLLYTELLING RUNWAY (460vh -> 100vh sticky stage)
      * Act I   : Vermilion Poster 「声音的形状」 + [i](blue)/[a](ink)/[u](red)
      * Act II  : Archival Bone Morph 「算 [swan⁵¹] vs swan [swɒn]」 (6% onset)
      * Act III : Night-Indigo 「琵琶行」 Full 5:08 Female 1=E3 Live Stage
+     * Act IV  : Dunhuang Fresco 「壁上观」 High Tang 3-Part Chorus Multi-Track Stage
      * ====================================================================== -->
     <section id="top" class="story-track" aria-label="声形海报滚动叙事舞台" data-i18n-attr="aria-label:hero.trackAria">
       <div class="story-sticky" id="story-sticky">
         <div class="story-bg story-bg-vermilion" id="bg-vermilion" aria-hidden="true"></div>
         <div class="story-bg story-bg-bone" id="bg-bone" aria-hidden="true"></div>
         <div class="story-bg story-bg-indigo" id="bg-indigo" aria-hidden="true"></div>
+        <div class="story-bg story-bg-dunhuang" id="bg-dunhuang" aria-hidden="true"></div>
 
         <!-- Persistent registered human head silhouette gliding & morphing across all 3 Acts -->
         <div class="story-head-stage" aria-hidden="true">
@@ -133,7 +137,7 @@
                   <span data-i18n="hero.act1.ctaWeb">打开在线工作台</span>
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10"/></svg>
                 </a>
-                <a class="btn btn-cream" href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.3-win-x64-cpu-api-local.exe" download>
+                <a class="btn btn-cream" href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.4-win-x64-cpu-api-local.exe" download>
                   <span data-i18n="hero.act1.ctaWin">Windows 桌面版</span>
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 3v7.5M4.8 7.5L8 10.7l3.2-3.2M3 13h10"/></svg>
                 </a>
@@ -280,11 +284,166 @@
           </div>
         </div>
 
+        <!-- ACT IV: DUNHUANG FRESCO HIGH-TANG MULTI-TRACK CHORUS 「壁上观」 STAGE -->
+        <div class="story-act" id="story-act-4" style="opacity:0">
+          <div class="act-4-stage">
+            <div class="act-4-head-slot">
+              <div class="mobile-act-head mobile-act4-head" aria-hidden="true">
+                <svg id="mobile-head-act4" class="bleed-head-svg" viewBox="-14.8 -17.6 24.0 26.2"></svg>
+              </div>
+              <div class="bsg-head-hud" role="group" aria-label="声部实时活性与声道聚焦" data-i18n-attr="aria-label:hero.act4.hudAria">
+                <button type="button" class="bsg-vchip is-singing" data-bsg-voice="female" aria-pressed="false">
+                  <i class="bsg-vdot vdot-female" aria-hidden="true"></i>
+                  <span class="bsg-vname" data-i18n="hero.act4.voiceFemaleShort">女声</span>
+                </button>
+                <button type="button" class="bsg-vchip is-singing" data-bsg-voice="harm" aria-pressed="false">
+                  <i class="bsg-vdot vdot-harm" aria-hidden="true"></i>
+                  <span class="bsg-vname" data-i18n="hero.act4.voiceHarmShort">和声</span>
+                </button>
+                <button type="button" class="bsg-vchip is-singing" data-bsg-voice="male" aria-pressed="false">
+                  <i class="bsg-vdot vdot-male" aria-hidden="true"></i>
+                  <span class="bsg-vname" data-i18n="hero.act4.voiceMaleShort">男声</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="act-4-center">
+              <div class="bsg-topbar">
+                <div class="bsg-topbar-row1">
+                  <div class="bsg-brand-lockup">
+                    <strong class="bsg-title" data-i18n="hero.act4.title">《壁上观》盛唐古音多轨合唱</strong>
+                    <span class="bsg-credit" data-i18n="hero.act4.credit">小六词 · 周明聪曲 · unt 盛唐平水韵拟音 · 井韶子编曲</span>
+                  </div>
+                  <div class="bsg-primary-ctrls" role="group" aria-label="壁上观盛唐古音舞台交互控制" data-i18n-attr="aria-label:hero.act4.controlsAria">
+                    <button type="button" class="pipa-chip bsg-play-primary" id="bsg-play-btn" aria-pressed="false" data-i18n="hero.act4.play">▶ 播放合唱</button>
+                    <div class="bsg-vol-wrap" id="bsg-vol-wrap">
+                      <button type="button" class="pipa-chip bsg-vol-btn" id="bsg-vol-btn" aria-expanded="false" aria-controls="bsg-vol-pop" title="分别调节人声与BGM音量" data-i18n-attr="title:hero.act4.mixerTitle">
+                        <svg class="bsg-vol-ico" viewBox="0 0 18 18" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M2.5 7h2.8l3.7-3.2v10.4L5.3 11H2.5z"/>
+                          <path d="M12.2 6.2a3.8 3.8 0 0 1 0 5.6"/>
+                          <path d="M14.5 4.2a6.6 6.6 0 0 1 0 9.6"/>
+                        </svg>
+                        <span data-i18n="hero.act4.mixerBtn">音量</span>
+                      </button>
+                      <div class="bsg-vol-pop" id="bsg-vol-pop" role="dialog" aria-label="人声与BGM音量调节" data-i18n-attr="aria-label:hero.act4.mixerAria" hidden>
+                        <div class="bsg-vol-head">
+                          <span data-i18n="hero.act4.mixerHead">轨道音量</span>
+                          <button type="button" class="bsg-vol-reset" id="bsg-vol-reset" data-i18n="hero.act4.mixerReset">重置</button>
+                        </div>
+                        <label class="bsg-vol-row">
+                          <span class="bsg-vol-lbl"><i class="bsg-vol-dot is-vocal" aria-hidden="true"></i><span data-i18n="hero.act4.mixerVocal">人声</span></span>
+                          <input type="range" class="bsg-vol-slider is-vocal" id="bsg-vol-vocal" min="0" max="200" step="5" value="100">
+                          <span class="mono bsg-vol-val" id="bsg-vol-vocal-val">100%</span>
+                        </label>
+                        <label class="bsg-vol-row">
+                          <span class="bsg-vol-lbl"><i class="bsg-vol-dot is-bgm" aria-hidden="true"></i><span data-i18n="hero.act4.mixerBgm">BGM</span></span>
+                          <input type="range" class="bsg-vol-slider is-bgm" id="bsg-vol-bgm" min="0" max="200" step="5" value="100">
+                          <span class="mono bsg-vol-val" id="bsg-vol-bgm-val">100%</span>
+                        </label>
+                      </div>
+                    </div>
+                    <span class="pipa-ctrl-sep" aria-hidden="true"></span>
+                    <button type="button" class="pipa-chip bsg-key-chip" data-bsg-key="note" aria-pressed="true" data-i18n="hero.act4.keyNote">音名 C4</button>
+                    <button type="button" class="pipa-chip bsg-key-chip" data-bsg-key="jianpu" aria-pressed="false" data-i18n="hero.act4.keyJianpu">简谱 1 2 3</button>
+                    <button type="button" class="pipa-chip bsg-key-chip" data-bsg-key="hz" aria-pressed="false" data-i18n="hero.act4.keyHz">频率 Hz</button>
+                  </div>
+                </div>
+                <div class="bsg-track-bar" role="group" aria-label="壁上观盛唐古音舞台交互控制" data-i18n-attr="aria-label:hero.act4.controlsAria">
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="chorus" aria-pressed="true" data-i18n="hero.act4.trackChorus">三部合唱</button>
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="female" aria-pressed="false" data-i18n="hero.act4.trackFemale">女声</button>
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="male" aria-pressed="false" data-i18n="hero.act4.trackMale">男声</button>
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="harm" aria-pressed="false" data-i18n="hero.act4.trackHarm">和声</button>
+                  <span class="pipa-ctrl-sep" aria-hidden="true"></span>
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="solo" aria-pressed="false">
+                    <span data-i18n="hero.act4.trackSolo">管弦</span><small class="bsg-subtag" id="bsg-solo-sub">二胡</small>
+                  </button>
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="plucked" aria-pressed="false">
+                    <span data-i18n="hero.act4.trackPlucked">弹拨</span><small class="bsg-subtag" id="bsg-plucked-sub">古筝</small>
+                  </button>
+                  <button type="button" class="pipa-chip bsg-chip" data-bsg-track="piano" aria-pressed="false" data-i18n="hero.act4.trackPiano">钢琴</button>
+                </div>
+              </div>
+
+              <div class="pipa-canvas-shell bsg-canvas-shell">
+                <canvas id="bsg-roll-canvas" class="pipa-canvas" role="img" aria-label="壁上观盛唐古音多轨实时钢琴卷帘" data-i18n-attr="aria-label:hero.act4.rollAria"></canvas>
+              </div>
+
+              <div class="bsg-lyric-bar">
+                <div class="bsg-lyric-main">
+                  <span class="pipa-char-big bsg-char-big" id="bsg-char">壁</span>
+                  <span class="bsg-char-ipa-wrap">
+                    <span class="pipa-char-ipa ipa" id="bsg-ipa">[pek̚˦]</span>
+                    <small class="bsg-phon-badge" data-i18n="hero.act4.phonTag">盛唐平水韵 · unt 拟音</small>
+                  </span>
+                  <span class="pipa-line-sub bsg-line-sub" id="bsg-phrase">却醒来做壁上观</span>
+                </div>
+                <div class="bsg-ensemble-pill" id="bsg-ensemble" data-texture="trio">
+                  <span class="bsg-texture-lbl" id="bsg-texture-lbl" data-i18n="hero.act4.texTrio">三部合唱</span>
+                  <span class="bsg-vp vp-female is-on"><i data-i18n="hero.act4.badgeFemale">女</i><b class="mono" id="bsg-vp-f">G♯4</b></span>
+                  <span class="bsg-vp vp-harm is-on"><i data-i18n="hero.act4.badgeHarm">和</i><b class="mono" id="bsg-vp-h">F4</b></span>
+                  <span class="bsg-vp vp-male is-on"><i data-i18n="hero.act4.badgeMale">男</i><b class="mono" id="bsg-vp-m">G♯3</b></span>
+                </div>
+              </div>
+
+              <div class="pipa-overview-wrap bsg-overview-wrap" title="点击或拖动全曲多轨基频曲线与合唱色带跳转任意位置" data-i18n-attr="title:hero.act4.overviewTitle">
+                <canvas id="bsg-overview-canvas" class="pipa-overview-canvas bsg-overview-canvas" role="slider" aria-label="拖动《壁上观》全曲多轨基频进度条" data-i18n-attr="aria-label:hero.act4.overviewAria" aria-valuemin="0" aria-valuemax="214" aria-valuenow="192"></canvas>
+                <div class="pipa-overview-times bsg-overview-times">
+                  <span class="mono pipa-time-lbl" id="bsg-time-cur">3:11</span>
+                  <div class="bsg-jump-row">
+                    <button type="button" class="bsg-jump-btn bsg-jump-secondary" data-bsg-jump="3.3" data-i18n="hero.act4.jumpFemale">女独 0:03</button>
+                    <button type="button" class="bsg-jump-btn" data-bsg-jump="59.25" data-i18n="hero.act4.jumpMale">男独 0:59</button>
+                    <button type="button" class="bsg-jump-btn bsg-jump-secondary" data-bsg-jump="79.87" data-i18n="hero.act4.jumpChorus1">三部初合 1:20</button>
+                    <button type="button" class="bsg-jump-btn is-gold" data-bsg-jump="187.40" data-i18n="hero.act4.jumpFinale">升调终章 3:07</button>
+                  </div>
+                  <span class="mono pipa-time-lbl" id="bsg-time-end">3:34</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="act-3-moon-col act-4-sun-col" aria-hidden="true">
+              <svg class="moon-svg bsg-sun-svg" viewBox="0 0 260 600">
+                <defs>
+                  <radialGradient id="bsg-sun-grad" cx="46%" cy="42%" r="58%">
+                    <stop offset="0%" stop-color="#f7dfa8"/>
+                    <stop offset="58%" stop-color="#e39d48"/>
+                    <stop offset="100%" stop-color="#c95430"/>
+                  </radialGradient>
+                  <clipPath id="bsg-sun-clip"><circle cx="130" cy="170" r="104"/></clipPath>
+                </defs>
+                <g fill="none" stroke="rgba(243, 211, 152, 0.20)" stroke-width="1.15">
+                  <rect x="34" y="74" width="192" height="192" rx="4"/>
+                  <rect x="34" y="74" width="192" height="192" rx="4" transform="rotate(45 130 170)"/>
+                </g>
+                <circle cx="130" cy="170" r="113" fill="none" stroke="rgba(243, 211, 152, 0.52)" stroke-width="1.2"/>
+                <circle cx="130" cy="170" r="122" fill="none" stroke="#ebb952" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.5 23.45" opacity="0.78"/>
+                <circle cx="130" cy="170" r="104" fill="url(#bsg-sun-grad)"/>
+                <g fill="#f4ead8" font-family='"FZQingKeBenYueSongS-R-GB","方正清刻本悦宋简体","VoxDisplay","Noto Serif SC",serif' font-weight="900" font-size="136" text-anchor="middle" dominant-baseline="central">
+                  <text x="130" y="166">壁</text>
+                  <text x="130" y="316">上</text>
+                  <text x="130" y="466">观</text>
+                </g>
+                <g clip-path="url(#bsg-sun-clip)" fill="#1b1210" font-family='"FZQingKeBenYueSongS-R-GB","方正清刻本悦宋简体","VoxDisplay","Noto Serif SC",serif' font-weight="900" font-size="136" text-anchor="middle" dominant-baseline="central">
+                  <text x="130" y="166">壁</text>
+                  <text x="130" y="316">上</text>
+                  <text x="130" y="466">观</text>
+                </g>
+                <g transform="translate(111 540)">
+                  <rect width="38" height="38" rx="5" fill="#c94326"/>
+                  <rect x="2.5" y="2.5" width="33" height="33" rx="3" fill="none" stroke="rgba(244,234,216,0.55)" stroke-width="1"/>
+                  <text x="19" y="13.5" fill="#f4ead8" font-family='"VoxDisplay","Noto Serif SC",serif' font-weight="700" font-size="12" text-anchor="middle" dominant-baseline="central">盛</text>
+                  <text x="19" y="26" fill="#f4ead8" font-family='"VoxDisplay","Noto Serif SC",serif' font-weight="700" font-size="12" text-anchor="middle" dominant-baseline="central">唐</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+
         <!-- Bottom Sticky Act Switcher -->
         <div class="story-dock" role="navigation" aria-label="首屏章节切换" data-i18n-attr="aria-label:hero.dockAria">
           <button type="button" class="dock-btn is-active" data-jump="act1" data-i18n="hero.dock.01">01 声音的形状</button>
           <button type="button" class="dock-btn" data-jump="act2" data-i18n="hero.dock.02">02 舌位分叉</button>
           <button type="button" class="dock-btn" data-jump="act3" data-i18n="hero.dock.03">03 琵琶行舞台</button>
+          <button type="button" class="dock-btn" data-jump="act4" data-i18n="hero.dock.04">04 壁上观舞台</button>
         </div>
       </div>
     </section>
@@ -295,7 +454,7 @@
     <section id="explore-live" class="poster-split-section" data-tone="bone">
       <div class="zh-poster-left">
         <div class="zh-left-inner reveal">
-          <p class="eyebrow" data-i18n="ch04.eyebrow">04 · 多格式文献阅读 · M33 NEURAL IPA READER</p>
+          <p class="eyebrow" data-i18n="ch04.eyebrow">05 · 多格式文献阅读 · M33 NEURAL IPA READER</p>
           <h2 class="poster-sec-title" data-i18n-html="ch04.title">读到一串音标，<br><em>听见整句声道协同。</em></h2>
           <p class="poster-sec-lead" data-i18n="ch04.lead">支持导入 PDF、Word、Excel 或检索维基词典，自动把文中音标与划选裸音标转为可点按钮；点击即可弹窗看声道动画并微调音素时长与 F0 曲线。</p>
 
@@ -348,7 +507,7 @@
       <div class="wrap">
         <div class="poster-head reveal">
           <div>
-            <p class="eyebrow eyebrow-light" data-i18n="ch05.eyebrow">05 · 真人声学实证 · REAL-HUMAN CORPUS</p>
+            <p class="eyebrow eyebrow-light" data-i18n="ch05.eyebrow">06 · 真人声学实证 · REAL-HUMAN CORPUS</p>
             <h2 class="poster-sec-title light" data-i18n-html="ch05.title">29 真人元音、五格连续统<br><em>与全 261 国际音标实录。</em></h2>
           </div>
           <div class="poster-head-right">
@@ -505,7 +664,7 @@
       <div class="wrap">
         <div class="poster-head reveal">
           <div>
-            <p class="eyebrow eyebrow-light" data-i18n="ch06.eyebrow">06 · 发声态语谱 × 声门解剖仿真 · VoQS</p>
+            <p class="eyebrow eyebrow-light" data-i18n="ch06.eyebrow">07 · 发声态语谱 × 声门解剖仿真 · VoQS</p>
             <h2 class="poster-sec-title light" data-i18n-html="ch06.title">14 组实录语谱，<br><em>随实录声门参数实频振动。</em></h2>
           </div>
           <p class="poster-sec-lead light" data-i18n="example.ch06.lead">左侧呈现 9 种真人 VoQS 发声态与 5 组同句「春江潮水连海平」自然朗读调音的 0–8 kHz 实测语谱；右侧声门解剖图在待机时保持静息，播放后随当前音轨的真实 25 Hz 声门参数按实际基频同步振动。</p>
@@ -558,7 +717,7 @@
       <div class="wrap">
         <div class="poster-head reveal">
           <div>
-            <p class="eyebrow eyebrow-light" data-i18n="ch07.eyebrow">07 · CORE 2.2 M33 · 端侧九模引擎</p>
+            <p class="eyebrow eyebrow-light" data-i18n="ch07.eyebrow">08 · CORE 2.2 M33 · 端侧九模引擎</p>
             <h2 class="poster-sec-title light" data-i18n-html="ch07.title">物理声管 × 9 模端侧引擎，<br><em>告别数 GB 黑盒大模型。</em></h2>
           </div>
           <p class="poster-sec-lead light" data-i18n="ch07.lead">点击拓扑中的任意模型节点，或切换合成 / 真实语音声道重建 / 第三方开源前置链路，实时查看参数规模、体积与实测指标。浏览器与桌面共享同源 24 kHz 权重，零 PyTorch 依赖。</p>
@@ -698,7 +857,7 @@
       <div class="wrap">
         <div class="poster-head reveal">
           <div>
-            <p class="eyebrow eyebrow-ink" data-i18n="ch08.eyebrow">08 · 立即开始 · OPEN WEB, DESKTOP &amp; ANDROID</p>
+            <p class="eyebrow eyebrow-ink" data-i18n="ch08.eyebrow">09 · 立即开始 · OPEN WEB, DESKTOP &amp; ANDROID</p>
             <h2 class="poster-sec-title vermilion-title" data-i18n-html="ch08.title">网页免装直算，<br><em>桌面与安卓满血离线。</em></h2>
           </div>
           <p class="poster-sec-lead vermilion-lead" data-i18n="ch08.lead">国内高速镜像与 GitHub Pages 自动同步最新代码，Windows 桌面版与 Android 客户端均可直接下载离线使用，全部开源透明。</p>
@@ -716,10 +875,10 @@
 
           <div class="dl-col">
             <span class="dl-badge" data-i18n="ch08.win.badge">WINDOWS X64 · TAURI 2 单文件 EXE</span>
-            <h3 data-i18n="ch08.win.title">Windows 本地桌面版 v1.1.3</h3>
+            <h3 data-i18n="ch08.win.title">Windows 本地桌面版 v1.1.4</h3>
             <p data-i18n="ch08.win.desc">内置 Core 2.2 M33 全 9 槽纯 CPU ONNX、原生 VTL 2.4 C++ 引擎池、按需离线 SenseVoice-Small 与本地 FFmpeg 1080p 成片导出。</p>
             <div class="dl-actions">
-              <a class="btn btn-ink btn-sm" href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.3-win-x64-cpu-api-local.exe" download data-i18n="ch08.win.cta">下载单文件桌面版 ↓</a>
+              <a class="btn btn-ink btn-sm" href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.4-win-x64-cpu-api-local.exe" download data-i18n="ch08.win.cta">下载单文件桌面版 ↓</a>
               <a class="btn btn-ghost-dark btn-xs" href="https://github.com/Nephelium/VoxFigura/releases" target="_blank" rel="noopener" data-i18n="ch08.win.releases">Releases ↗</a>
             </div>
           </div>
@@ -774,7 +933,7 @@
           </details>
           <details>
             <summary><span data-i18n="faq.q5">本页展示的音频、共振峰与声道轮廓分别来自实录还是合成？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-            <p data-i18n="example.faq.a5">页面严格区分两类来源：「算 → swan」五格连续统、29 个真人元音 F1–F2 对数空间、全 261 项国际音标实录与 14 组 VoQS 语谱均来自真人实录与 Praat Burg 实测；《琵琶行》全曲演唱与长句探索示例由 VoxFigura Core 2.2 M33 神经引擎直接合成。</p>
+            <p data-i18n="example.faq.a5">页面严格区分两类来源：「算 → swan」五格连续统、29 个真人元音 F1–F2 对数空间、全 261 项国际音标实录与 14 组 VoQS 语谱均来自真人实录与 Praat Burg 实测；《琵琶行》全曲演唱、《壁上观》盛唐古音多轨合唱与第 05 章长句探索示例均由 VoxFigura Core 2.2 M33 神经引擎直接合成。</p>
           </details>
           <details>
             <summary><span data-i18n="faq.q6">为什么 24 kHz 神经合成只需要 80–89 MiB？网页版与桌面版有何区别？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>

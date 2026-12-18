@@ -65,10 +65,12 @@ function pushPointOutsideDentalArch(p,arch,clearance=.022){
     }
   }
   if(!bestProj||!bestNormal)return;
-  if(y<bestYLo-.025||y>bestYHi+.025)return;
+  if(y<bestYLo-.085||y>bestYHi+.085)return;
+  const wy=smoothUnit((y-(bestYLo-.085))/.075)*(1-smoothUnit((y-(bestYHi+.01))/.075));
+  if(wy<=0)return;
   const signed=(x-bestProj[0])*bestNormal[0]+(z-bestProj[1])*bestNormal[1];
   if(signed<clearance){
-    const push=clearance-signed;
+    const push=(clearance-signed)*wy;
     p[0]+=push*bestNormal[0];
     p[2]+=push*bestNormal[1];
   }
@@ -83,20 +85,21 @@ const smoothUnit=t=>{const u=Math.max(0,Math.min(1,t));return u*u*(3-2*u);};
 export function clipTongueToLipAperture(pts,uH,lH){
   if(!uH||!lH)return pts;
   const gap=uH[1]-lH[1],seamX=Math.min(uH[0],lH[0]);
-  if(gap>LIP_PASS_GAP){
-    const lo=lH[1]+.02,hi=uH[1]-.02;
-    return pts.map(([x,y])=>{
-      const w=smoothUnit((x-(seamX-.22))/.22)*(1-smoothUnit((x-seamX)/.9));
-      if(w<=0)return [x,y];
-      const clamped=Math.max(lo,Math.min(hi,y));
-      return [x,y+(clamped-y)*w];
-    });
-  }
+  const openBlend=smoothUnit((gap-.18)/(LIP_PASS_GAP+.06-.18));
+  const closeLimitX=(seamX-.12)+.10*smoothUnit((gap-.04)/.10);
+  const gapClampW=smoothUnit((gap-.05)/.08);
+  const lo=lH[1]+.02,hi=uH[1]-.02;
+  const hasOpening=hi>lo;
   return pts.map(([x,y])=>{
     if(x<=seamX-.35)return [x,y];
-    if(gap<=.06)return [Math.min(x,seamX-.12),y];
-    const cx=Math.min(x,seamX-.02);
-    return [cx,cx>seamX-.22?Math.max(lH[1]+.02,Math.min(uH[1]-.02,y)):y];
+    const closedX=Math.min(x,closeLimitX);
+    const nx=closedX+(x-closedX)*openBlend;
+    if(!hasOpening||gapClampW<=0)return [nx,y];
+    const xWeight=smoothUnit((nx-(seamX-.28))/.14)*(1-openBlend*smoothUnit((nx-seamX)/.9));
+    const yWeight=xWeight*gapClampW;
+    if(yWeight<=0)return [nx,y];
+    const clamped=Math.max(lo,Math.min(hi,y));
+    return [nx,y+(clamped-y)*yWeight];
   });
 }
 

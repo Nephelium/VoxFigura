@@ -1,12 +1,14 @@
 import http from 'node:http';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { studioEncoding } from './studio-encoding.mjs';
 import { handlePortableCacheRequest, isJsonContentType } from './portable-cache.mjs';
+import { handleUserDataRequest } from './user-data-store.mjs';
 import { fetchPublicExplorePage, pinnedFetch, verifyPublicHostDns } from './explore-fetch.mjs';
 import {
   consumeHostedTurnToken,
@@ -137,6 +139,7 @@ function isJsonWriteRoute(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   if (pathname === '/api/portable/locale' || pathname.startsWith('/api/portable/cache/')) return true;
   if (pathname === '/api/ai/chat' || pathname === '/api/explore/fetch-url') return true;
+  if (pathname.startsWith('/api/user-data/')) return true;
   if (/^\/api\/(vtl|m27|models|lexicons)\//.test(pathname)) {
     return !BINARY_ENGINE_ROUTES.has(pathname);
   }
@@ -1180,6 +1183,39 @@ async function handleAnnouncementsCheck(req, res) {
   }
 }
 
+let cachedDownloadsDirPromise = null;
+
+export function resolveUserDownloadsDir() {
+  if (!cachedDownloadsDirPromise) {
+    cachedDownloadsDirPromise = new Promise((resolve) => {
+      const fallback = join(homedir(), 'Downloads');
+      if (process.platform !== 'win32') {
+        resolve(fallback);
+        return;
+      }
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path",
+        ],
+        { windowsHide: true, timeout: 3000, encoding: 'utf8' },
+        (err, stdout) => {
+          const detected = !err && typeof stdout === 'string' ? stdout.trim() : '';
+          if (detected && existsSync(detected)) {
+            resolve(detected);
+            return;
+          }
+          resolve(fallback);
+        },
+      );
+    });
+  }
+  return cachedDownloadsDirPromise;
+}
+
 export function createProxyServer(extension, { expectedOrigin, serveStatic, listenPort } = {}) {
   const server = http.createServer(async (req, res) => {
     try {
@@ -1196,10 +1232,15 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
       }
       if (serveStatic && !path.startsWith('/api/')) return await serveStatic(req, res, url);
       if (path === '/api/health') return sendJson(res, 200, { ok: true, service: 'vocalcut-node-proxy', engine_url: getEngineBaseUrl() });
+      if (req.method === 'GET' && path === '/api/system/downloads-dir') {
+        const downloadsDir = await resolveUserDownloadsDir();
+        return sendJson(res, 200, { ok: true, downloadsDir });
+      }
       if (req.method === 'GET' && path === '/api/app/update-check') return await handleUpdateCheck(req, res, url);
       if (req.method === 'GET' && path === '/api/app/announcements') return await handleAnnouncementsCheck(req, res);
       if ((path === '/api/portable/locale' || path.startsWith('/api/portable/cache')) && await handlePortableCacheRequest(req, res, url)) return;
       if (path.startsWith('/api/studio/')) return await studioEncoding(req, res, url);
+      if (path.startsWith('/api/user-data/') && await handleUserDataRequest(req, res, url)) return;
       if (req.method === 'GET' && path === '/api/ai/status') return await handleAiStatus(req, res);
       if (req.method === 'POST' && path === '/api/ai/chat') return await handleAiChat(req, res);
       if (req.method === 'POST' && path === '/api/explore/fetch-url') {
@@ -1251,6 +1292,7 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
   });
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 70_000;
+  server.requestTimeout = 0;
   return server;
 }
 

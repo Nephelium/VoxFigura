@@ -27,9 +27,18 @@ interface Controls {
   trxTryLh50: [number, number, number][];
 }
 
+export interface BrowserVisualTractTrack {
+  tract19?: number[][];
+  larynxHeight?: number[];
+  manualRoot?: boolean[];
+}
+
 export interface BrowserSynthesisResult {
   buffer: AudioBuffer;
   rows: number[][];
+  visualTract19?: number[][];
+  visualLarynxHeight?: number[];
+  visualManualRoot?: boolean[];
   modelMs: number;
   customSpeaker: boolean;
   articulation?: BrowserArticulation['metadata'];
@@ -437,7 +446,7 @@ export async function synthesizeBrowserDense(
   ctx: Pick<AudioContext, 'createBuffer'>,
   signal?: AbortSignal,
   onStreamChunk?: (chunk: BrowserSynthesisChunk) => void,
-  onTractRows?: (rows: number[][]) => void,
+  onTractRows?: (rows: number[][], visual?: BrowserVisualTractTrack) => void,
 ): Promise<BrowserSynthesisResult> {
   return await trackForegroundModelAction('Tract2Vox 语音合成', async () => {
   signal?.throwIfAborted();
@@ -458,7 +467,14 @@ export async function synthesizeBrowserDense(
   ]);
   signal?.throwIfAborted();
   const rows = articulation?.rows ?? controls.rows;
-  onTractRows?.(rows);
+  const visualTrack: BrowserVisualTractTrack | undefined = articulation?.visualTract19
+    ? {
+        tract19: articulation.visualTract19,
+        larynxHeight: articulation.visualLarynxHeight,
+        manualRoot: articulation.visualManualRoot,
+      }
+    : undefined;
+  onTractRows?.(rows, visualTrack);
   if (articulation) controls.pressure = articulation.pressure;
   const edge = (row: number[]) => Array.from({ length: EDGE_FRAMES }, () => row.map((value, i) => i === 18 ? 0 : value));
   const spans = articulation?.articulationSpans
@@ -492,7 +508,11 @@ export async function synthesizeBrowserDense(
   signal?.throwIfAborted();
   if (payload.audio_gain !== 'original') applyPeakAudioGain(buffer);
   return {
-    buffer, rows, modelMs: Math.round(performance.now() - started),
+    buffer, rows,
+    visualTract19: articulation?.visualTract19,
+    visualLarynxHeight: articulation?.visualLarynxHeight,
+    visualManualRoot: articulation?.visualManualRoot,
+    modelMs: Math.round(performance.now() - started),
     customSpeaker,
     articulation: articulation?.metadata,
     ignoredGeometryFields,

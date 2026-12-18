@@ -3,7 +3,7 @@ import { defaultVtlTransport, type VtlBatchContoursResponse } from '@vocalcut/mo
 import { interpolateTrackFrame } from '@/components/research/annotation-edit';
 import { splitM27TractParts } from '@/components/research/m27-hd-renderers';
 import { extractSegmentExtras, getFullPoseForIpa } from '@/components/research/research-utils';
-import { DEFAULT_TRACT_EXTRAS, preloadPtbIpaPresets } from '@/data/ptb-ipa-presets';
+import { cloneTractExtras, DEFAULT_TRACT_EXTRAS, preloadPtbIpaPresets } from '@/data/ptb-ipa-presets';
 import { paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-geometry';
 import { getCachedVtlPose, prefetchVtlPoseBatch, resolveVtlPose, vtlPoseKey, type PoseRequest } from '@/data/vtl-pose-client';
 import { currentLocale, t } from '@/i18n';
@@ -13,7 +13,7 @@ import { readVisualLaneHidden, stageAudioSettings, stageLayer, type NleClip } fr
 import { visualSynthesisMotion } from './stage-audio';
 import { renderStageTract3DSnapshot, type StageTract3DViewAngle } from './stage-tract-3d';
 import { readStageCinemaConfig } from './stage-fx';
-import { figuraRollNotes, paintFiguraTract, FIGURA_2D_VIEWBOX, FIGURA_SPEECH_2D_VIEWBOX } from './stage-figura';
+import { figuraRollNotes, paintFiguraTract, FIGURA_2D_VIEWBOX, FIGURA_SPEECH_2D_VIEWBOX, type FiguraTongueOverlay } from './stage-figura';
 import { hasSpokenSyllables } from './stage-figura-speech';
 
 export type StageTractDimension = '2d' | '3d';
@@ -173,6 +173,14 @@ export interface StageAnatomy2DOptions {
   figuraSpeech?: boolean;
   /** Figura speech mode: show velopharyngeal open/closed status badge in the lower-left neck. */
   velumBadge?: boolean;
+  /** Multi-voice Figura chorus: primary voice tongue accent / tint / edge colors. */
+  tongueAccent?: string;
+  tongueTint?: string;
+  tongueEdge?: string;
+  /** Multi-voice Figura chorus: secondary co-singing tongues rendered inside the same head. */
+  overlayTongues?: readonly FiguraTongueOverlay[];
+  /** Extra cache-key discriminator when chorus voice colors or overlay frames vary. */
+  chorusCacheKey?: string;
 }
 
 export function stageAnatomy(
@@ -195,6 +203,7 @@ export function stageAnatomy(
     showHead ? 'head' : 'none',
     bustBase ? 'bust' : 'raw',
     rasterWidth,
+    opts.chorusCacheKey ?? '',
   ]);
   const targetCache = opts.monitor ? cache : export2dCache;
   const maxEntries = opts.monitor ? MAX_2D_CACHE_ENTRIES : MAX_EXPORT_2D_CACHE_ENTRIES;
@@ -210,6 +219,10 @@ export function stageAnatomy(
     if (figura) {
       paintFiguraTract(svg, resolved, figuraSpeech ? FIGURA_SPEECH_2D_VIEWBOX : FIGURA_2D_VIEWBOX, {
         showVelumBadge: velumBadge,
+        tongueAccent: opts.tongueAccent,
+        tongueTint: opts.tongueTint,
+        tongueEdge: opts.tongueEdge,
+        overlayTongues: opts.overlayTongues,
       });
     } else {
       const viewBox = showHead ? STAGE_HEAD_2D_VIEWBOX : STAGE_ORAL_2D_VIEWBOX;
@@ -282,11 +295,25 @@ function resolveClipPoseAt(
   const useExplicit = Boolean(explicit && !motion);
   const params = (editing ? draft.params : undefined) ?? (useExplicit ? explicit : undefined) ?? frame?.params
     ?? explicit ?? preset.params19;
+  const frameActive = Boolean(frame && !editing && !useExplicit);
+  const resolvedExtras = cloneTractExtras(
+    frameActive
+      ? DEFAULT_TRACT_EXTRAS
+      : segment ? extractSegmentExtras(segment, speaker) : preset.extras,
+  );
+  if (frameActive && frame) {
+    if (typeof frame.larynx_height === 'number' && Number.isFinite(frame.larynx_height)) {
+      resolvedExtras.larynx_height = frame.larynx_height;
+    }
+    if (typeof frame.manual_root === 'boolean') {
+      resolvedExtras.manual_root = frame.manual_root;
+    }
+  }
   const input: PoseRequest = {
     speaker,
     section_count: 65,
     params,
-    ...(frame && !editing && !useExplicit ? DEFAULT_TRACT_EXTRAS : segment ? extractSegmentExtras(segment, speaker) : preset.extras),
+    ...resolvedExtras,
   };
   return {
     pose: { input, local, poseKey: vtlPoseKey(input), speaker },
@@ -668,4 +695,85 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
       throw new Error(t('studio.tract.errNoContourForClip', { label: clip.label, detail }));
     }
   }, style, 'contour/' + poseKey, { showHead, bustBase: true, monitor: false, figura, figuraSpeech, velumBadge });
+}
+
+export interface StageChorusVoiceContourSpec {
+  clip: NleClip;
+  accent: string;
+  tint: string;
+  edge: string;
+  opacity?: number;
+}
+
+/**
+ * Multi-voice Figura Chorus anatomy renderer: resolves the primary active voice's full head
+ * silhouette and overlays every co-singing voice's dorsal tongue ribbon in its own voice color
+ * inside the same oral cavity (clipped cleanly outside the teeth).
+ */
+export async function stageChorusClipAnatomy(
+  project: VcProject,
+  primary: StageChorusVoiceContourSpec,
+  overlays: readonly StageChorusVoiceContourSpec[],
+  clips: readonly NleClip[],
+  sample: number,
+  style: TractRenderStyle,
+  draft?: { segmentId: string; params: number[] },
+  phraseFallback?: string,
+  monitor = false,
+  signal?: AbortSignal,
+): Promise<StageAnatomy> {
+  const allSpecs = [primary, ...overlays];
+  const resolvedList = await Promise.all(allSpecs.map(async spec => {
+    const initial = resolveClipPoseAt(project, spec.clip, clips, sample, draft, phraseFallback);
+    if (initial.needsPresetPreload) {
+      await preloadPtbIpaPresets(initial.pose.speaker);
+    }
+    const pose = initial.needsPresetPreload
+      ? resolveClipPoseAt(project, spec.clip, clips, sample, draft, phraseFallback).pose
+      : initial.pose;
+    if (monitor) {
+      if (!monitorContourCache.has(pose.poseKey) && !monitorContourInflight.has(pose.poseKey)) {
+        void prefetchMonitorWindow(project, spec.clip, clips, sample, style, true, draft, phraseFallback, false, true, false, false);
+      } else {
+        const lookaheadSample = sample + MONITOR_LOOKAHEAD_TRIGGER * MONITOR_STEP_SMP;
+        if (lookaheadSample < spec.clip.endSmp) {
+          const ahead = resolveClipPoseAt(project, spec.clip, clips, lookaheadSample, draft, phraseFallback).pose;
+          if (!monitorContourCache.has(ahead.poseKey) && !monitorContourInflight.has(ahead.poseKey)) {
+            void prefetchMonitorWindow(project, spec.clip, clips, lookaheadSample, style, true, draft, phraseFallback, false, true, false, false);
+          }
+        }
+      }
+    }
+    const frame = await monitorContour(pose.input, pose.local, pose.poseKey, {
+      signal,
+      timeoutMs: monitor ? 15_000 : 25_000,
+      maxAttempts: monitor ? 3 : 4,
+    });
+    return { spec, pose, frame };
+  }));
+
+  const primaryItem = resolvedList[0];
+  const overlayTongues: FiguraTongueOverlay[] = resolvedList.slice(1).map(item => ({
+    frame: item.frame,
+    color: item.spec.accent,
+    opacity: item.spec.opacity ?? 0.88,
+  }));
+  const chorusCacheKey = [
+    primaryItem.spec.accent,
+    ...resolvedList.slice(1).map(item => `${item.spec.accent}:${item.pose.poseKey}`),
+  ].join('|');
+
+  return stageAnatomy(primaryItem.frame, style, 'chorus/' + primaryItem.pose.poseKey, {
+    showHead: true,
+    bustBase: true,
+    monitor,
+    figura: true,
+    figuraSpeech: false,
+    velumBadge: false,
+    tongueAccent: primaryItem.spec.accent,
+    tongueTint: primaryItem.spec.tint,
+    tongueEdge: primaryItem.spec.edge,
+    overlayTongues,
+    chorusCacheKey,
+  });
 }

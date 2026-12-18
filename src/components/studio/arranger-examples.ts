@@ -44,6 +44,8 @@ export interface ArrangerExampleSpec {
   interludeInstrument?: Instrument;
   /** Optional relative file under `public/examples/` (e.g. `'琵琶行.mid'`). */
   midiFile?: string;
+  /** Optional relative `.vcproj` file under `public/examples/` (e.g. `'guanshanjiu.vcproj'`). */
+  vcprojFile?: string;
   /** When true, load all MIDI tracks directly from `midiFile` without score compilation. */
   midiOnly?: boolean;
   /** Optional 0-based vocal syllable index -> Mandarin pinyin/tone override (e.g. `{ 19: 'zhang3' }`). */
@@ -109,6 +111,53 @@ export const melodyAndChordsExample: ArrangerExampleSpec = {
   score: '',
 };
 
+export const guanShanJiuExample: ArrangerExampleSpec = {
+  id: 'guanshanjiu',
+  get title() { return t('arranger.example.guanShanJiuTitle'); },
+  get badge() { return t('arranger.example.guanShanJiuBadge'); },
+  get group() { return t('arranger.example.groupProject'); },
+  get credit() { return t('arranger.example.guanShanJiuCredit'); },
+  notation: 'je',
+  lyrics: '',
+  tonic: 'C3',
+  bpm: 84,
+  beatsPerMeasure: 4,
+  vcprojFile: 'guanshanjiu.vcproj',
+  score: '',
+};
+
+export const biShangGuanExample: ArrangerExampleSpec = {
+  id: 'bishangguan',
+  get title() { return t('arranger.example.biShangGuanTitle'); },
+  get badge() { return t('arranger.example.biShangGuanBadge'); },
+  get group() { return t('arranger.example.groupProject'); },
+  get credit() { return t('arranger.example.biShangGuanCredit'); },
+  notation: 'je',
+  lyrics: '',
+  tonic: 'F3',
+  bpm: 68,
+  beatsPerMeasure: 4,
+  vcprojFile: 'bishangguan.vcproj',
+  score: '',
+};
+
+/** Extract the v2 arranger state payload from a parsed `.vcproj` project JSON object. */
+export function extractArrangementStateFromVcproj(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const arrangements = (raw as { arrangements?: unknown }).arrangements;
+  if (!arrangements || typeof arrangements !== 'object' || Array.isArray(arrangements)) return null;
+  for (const record of Object.values(arrangements as Record<string, unknown>)) {
+    if (!record || typeof record !== 'object') continue;
+    const rec = record as { version?: unknown; state?: unknown };
+    if (rec.version !== 2 || !rec.state || typeof rec.state !== 'object') continue;
+    const state = rec.state as Record<string, unknown>;
+    if (Array.isArray(state.parts) && state.parts.length > 0 && Number.isFinite(state.bpm)) {
+      return state;
+    }
+  }
+  return null;
+}
+
 export { pipaXingExample };
 
 export const DEFAULT_ARRANGER_EXAMPLE: ArrangerExampleSpec = pipaXingExample;
@@ -117,6 +166,8 @@ export const DEFAULT_ARRANGER_EXAMPLE: ArrangerExampleSpec = pipaXingExample;
 export const ARRANGER_EXAMPLES: readonly ArrangerExampleSpec[] = [
   pipaXingExample,
   everlastingRegretExample,
+  guanShanJiuExample,
+  biShangGuanExample,
   melodyAndChordsExample,
 ];
 

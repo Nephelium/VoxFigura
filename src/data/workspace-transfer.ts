@@ -225,22 +225,115 @@ export function buildClipTextGridForHandoff(clip: Clip, durationSmp: number): Te
   };
 }
 
-export function audioBufferFile(buffer: AudioBuffer, name: string): File {
-  const channels = buffer.numberOfChannels;
-  const data = new ArrayBuffer(44 + buffer.length * channels * 2);
-  const view = new DataView(data);
-  const text = (offset: number, word: string) => [...word].forEach((ch, i) => view.setUint8(offset + i, ch.charCodeAt(0)));
-  text(0, 'RIFF'); view.setUint32(4, data.byteLength - 8, true); text(8, 'WAVE'); text(12, 'fmt ');
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, channels, true);
-  view.setUint32(24, buffer.sampleRate, true); view.setUint32(28, buffer.sampleRate * channels * 2, true);
-  view.setUint16(32, channels * 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, data.byteLength - 44, true);
-  for (let ch = 0; ch < channels; ch++) {
-    const samples = buffer.getChannelData(ch);
-    for (let i = 0; i < samples.length; i++) {
-      const v = Math.max(-1, Math.min(1, samples[i]));
+const TRANSFER_IS_LITTLE_ENDIAN = new Uint16Array(new Uint8Array([1, 0]).buffer)[0] === 1;
+
+function writeWavHeader(view: DataView, channels: number, sampleRate: number, dataBytes: number): void {
+  const text = (offset: number, word: string) => {
+    for (let i = 0; i < word.length; i++) view.setUint8(offset + i, word.charCodeAt(i));
+  };
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * channels * 2, true);
+  view.setUint16(32, channels * 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, dataBytes, true);
+}
+
+function encodeWavSlice(
+  view: DataView,
+  pcm: Int16Array | null,
+  channelData: readonly Float32Array[],
+  startFrame: number,
+  endFrame: number,
+): void {
+  const channels = channelData.length;
+  if (pcm) {
+    if (channels === 1) {
+      const ch0 = channelData[0];
+      for (let i = startFrame; i < endFrame; i++) {
+        const v = ch0[i];
+        pcm[i] = v <= -1 ? -32768 : v >= 1 ? 32767 : Math.round(v * (v < 0 ? 32768 : 32767));
+      }
+      return;
+    }
+    if (channels === 2) {
+      const ch0 = channelData[0];
+      const ch1 = channelData[1];
+      for (let i = startFrame, o = startFrame * 2; i < endFrame; i++, o += 2) {
+        const v0 = ch0[i];
+        const v1 = ch1[i];
+        pcm[o] = v0 <= -1 ? -32768 : v0 >= 1 ? 32767 : Math.round(v0 * (v0 < 0 ? 32768 : 32767));
+        pcm[o + 1] = v1 <= -1 ? -32768 : v1 >= 1 ? 32767 : Math.round(v1 * (v1 < 0 ? 32768 : 32767));
+      }
+      return;
+    }
+    let o = startFrame * channels;
+    for (let i = startFrame; i < endFrame; i++) {
+      for (let ch = 0; ch < channels; ch++) {
+        const v = channelData[ch][i];
+        pcm[o++] = v <= -1 ? -32768 : v >= 1 ? 32767 : Math.round(v * (v < 0 ? 32768 : 32767));
+      }
+    }
+    return;
+  }
+  for (let i = startFrame; i < endFrame; i++) {
+    for (let ch = 0; ch < channels; ch++) {
+      const v = Math.max(-1, Math.min(1, channelData[ch][i]));
       view.setInt16(44 + (i * channels + ch) * 2, Math.round(v * (v < 0 ? 32768 : 32767)), true);
     }
   }
+}
+
+export function audioBufferFile(buffer: AudioBuffer, name: string): File {
+  const channels = buffer.numberOfChannels;
+  const frames = buffer.length;
+  const dataBytes = frames * channels * 2;
+  const data = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(data);
+  writeWavHeader(view, channels, buffer.sampleRate, dataBytes);
+  const channelData = Array.from({ length: channels }, (_, ch) => buffer.getChannelData(ch));
+  const pcm = TRANSFER_IS_LITTLE_ENDIAN ? new Int16Array(data, 44, frames * channels) : null;
+  encodeWavSlice(view, pcm, channelData, 0, frames);
+  return new File([data], name.replace(/\.wav$/i, '') + '.wav', { type: 'audio/wav' });
+}
+
+/** Non-blocking chunked WAV encoder for multi-track long-song stage transfers with progress & abort support. */
+export async function audioBufferFileAsync(
+  buffer: AudioBuffer,
+  name: string,
+  signal?: AbortSignal,
+  onProgress?: (fraction: number) => void,
+): Promise<File> {
+  signal?.throwIfAborted();
+  const channels = buffer.numberOfChannels;
+  const frames = buffer.length;
+  const dataBytes = frames * channels * 2;
+  const data = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(data);
+  writeWavHeader(view, channels, buffer.sampleRate, dataBytes);
+  const channelData = Array.from({ length: channels }, (_, ch) => buffer.getChannelData(ch));
+  const pcm = TRANSFER_IS_LITTLE_ENDIAN ? new Int16Array(data, 44, frames * channels) : null;
+  const chunkFrames = 524_288;
+  let lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
+  for (let start = 0; start < frames; start += chunkFrames) {
+    signal?.throwIfAborted();
+    const end = Math.min(frames, start + chunkFrames);
+    encodeWavSlice(view, pcm, channelData, start, end);
+    onProgress?.(frames > 0 ? end / frames : 1);
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (end < frames && now - lastYield >= 14) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYield = typeof performance !== 'undefined' ? performance.now() : 0;
+    }
+  }
+  onProgress?.(1);
   return new File([data], name.replace(/\.wav$/i, '') + '.wav', { type: 'audio/wav' });
 }
 

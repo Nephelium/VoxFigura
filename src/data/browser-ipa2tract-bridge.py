@@ -277,6 +277,21 @@ def browser_annotation(request, include_physical_controls=False):
             result["m33F0"] = np.asarray(m33_f0, dtype=np.float32).reshape(-1).tolist()
         if m33_voiced is not None:
             result["m33Voiced"] = np.asarray(m33_voiced, dtype=np.float32).reshape(-1).tolist()
+    visual_tract = payload.get("_visual_tract19_50hz")
+    if visual_tract is not None:
+        vt_arr = np.asarray(visual_tract, dtype=np.float64)
+        if vt_arr.ndim == 2 and vt_arr.shape[1] == 19 and len(vt_arr) == len(rows):
+            result["visualTract19"] = np.round(vt_arr, 6).tolist()
+            vlh = payload.get("_visual_larynx_height_50hz")
+            if vlh is not None:
+                vlh_arr = np.asarray(vlh, dtype=np.float64).reshape(-1)
+                if len(vlh_arr) == len(rows) and float(np.max(np.abs(vlh_arr))) > 1e-3:
+                    result["visualLarynxHeight"] = np.round(vlh_arr, 6).tolist()
+            vmr = payload.get("_visual_manual_root_50hz")
+            if vmr is not None:
+                vmr_arr = np.asarray(vmr, dtype=bool).reshape(-1)
+                if len(vmr_arr) == len(rows) and bool(np.any(vmr_arr)):
+                    result["visualManualRoot"] = [bool(v) for v in vmr_arr]
     if include_physical_controls:
         # Send the desktop's completed 200 Hz VTL payload. The 50 Hz M27
         # rows alone lack the original tongue root and per-frame transitions.

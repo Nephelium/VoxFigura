@@ -48,7 +48,7 @@ const store = useWorkbenchStore();
   display: flex;
   flex-direction: column;
   gap: 7px;
-  max-width: 360px;
+  max-width: min(480px, calc(100vw - 32px));
   pointer-events: none;
 }
 
@@ -83,6 +83,7 @@ const store = useWorkbenchStore();
   min-width: 0;
   line-height: 1.45;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .vc-toast-close {

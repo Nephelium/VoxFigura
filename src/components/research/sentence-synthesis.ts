@@ -11,7 +11,7 @@ import {
   type SynthesizeRangeOptions,
   type WorkbenchStore,
 } from '@/stores/workbench';
-import type { AnnotationTractFrame } from './annotation-edit';
+import { appendBlendedWindowTractFrames, type AnnotationTractFrame } from './annotation-edit';
 import { t } from '@/i18n';
 
 const FRAME_50HZ_SMP = 960; // 20 ms @ 48 kHz
@@ -192,13 +192,15 @@ export async function synthesizeClipBySentences(
             .filter((span) => span.end_smp > win.coreStartSmp - fromSmp && span.start_smp < win.coreEndSmp - fromSmp),
         );
       }
-      info.tractFrames?.forEach((frame) => {
-        const globalSmp = win.startSmp + frame.u * audio.length;
-        if (globalSmp >= win.coreStartSmp && globalSmp < win.coreEndSmp) {
-          const u = Math.max(0, Math.min(1, (globalSmp - fromSmp) / totalDurationSmp));
-          mergedTractFrames.push({ ...frame, u });
-        }
-      });
+      appendBlendedWindowTractFrames(
+        mergedTractFrames,
+        info.tractFrames,
+        win.startSmp,
+        win.endSmp,
+        previousEndSmp,
+        fromSmp,
+        totalDurationSmp,
+      );
       info.m27RowsPa?.forEach((row, rowIdx) => {
         const globalSmp = win.startSmp + (rowIdx + 0.5) * FRAME_50HZ_SMP;
         if (globalSmp >= win.coreStartSmp && globalSmp < win.coreEndSmp) {

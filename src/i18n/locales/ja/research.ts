@@ -3845,7 +3845,7 @@ const research: Record<ResearchMessageKey, string> = {
   "research.main.ui.colon": "：",
   "research.pbatch.btn": "音素一括処理",
   "research.pbatch.btnSelection": "音素一括・選択",
-  "research.pbatch.btnTitle": "音声学実験向け一括処理：音節頭子音の削除・置換、音節全体置換、主母音抽出、韻尾操作、無音化を一括実行",
+  "research.pbatch.btnTitle": "音声学実験向け一括処理：音節頭子音の削除・置換、韻母置換、主母音抽出、韻尾操作、音節全体置換、無音化を一括実行",
   "research.pbatch.scopeLabel": "対象範囲",
   "research.pbatch.scopeSelection": "選択範囲 ({count} 音節)",
   "research.pbatch.scopeAll": "トラック全体 ({count} 音節)",

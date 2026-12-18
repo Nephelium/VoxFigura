@@ -106,13 +106,31 @@ def _build_neural_geometry_frames(
     step_hz = int(pred_payload.get("step_hz", 200))
     factor = max(1, step_hz // 50)
     tract_frames_200 = pred_payload["tract_frames"]
+    vis_tract_50 = pred_payload.get("_visual_tract19_50hz")
+    vis_lh_50 = pred_payload.get("_visual_larynx_height_50hz")
+    vis_mr_50 = pred_payload.get("_visual_manual_root_50hz")
     n_50 = len(m27_50hz_pa)
+    has_vis = vis_tract_50 is not None and len(vis_tract_50) == n_50
+    has_lh = vis_lh_50 is not None and len(vis_lh_50) == n_50
+    has_mr = vis_mr_50 is not None and len(vis_mr_50) == n_50
     geometry_frames: List[Dict[str, Any]] = []
     with manager.lease("JD2") as eng:
+        last_mr: bool | None = None
         for k in range(n_50):
-            i200 = min(len(tract_frames_200) - 1, k * factor + factor // 2)
-            p_vec = eng.validated(tract_frames_200[i200])
-            tube = eng.prepare_tube(p_vec, 1.0, 0.0, None, None)
+            if has_vis:
+                pose_raw = vis_tract_50[k]
+                lh_val = float(vis_lh_50[k]) if has_lh else 0.0
+                mr_val = bool(vis_mr_50[k]) if has_mr else False
+            else:
+                i200 = min(len(tract_frames_200) - 1, k * factor + factor // 2)
+                pose_raw = tract_frames_200[i200]
+                lh_val = 0.0
+                mr_val = False
+            if last_mr is not mr_val:
+                eng.set_manual_root(mr_val)
+                last_mr = mr_val
+            p_vec = eng.validated(pose_raw)
+            tube = eng.prepare_tube(p_vec, 1.0, lh_val, None, None)
             with eng.geometry_lock:
                 contours = eng._current_contours()
                 _, _, nasal_port = eng._current_nasal()
@@ -150,30 +168,41 @@ def _save_neural_case(
     case_id: str,
     title: str,
     payload: Dict[str, Any],
+    *,
+    geometry_only: bool = False,
 ) -> Dict[str, Any]:
     pred_payload, predicted_rows, _articulation = apply_annotation_trajectory(payload)
-    res = bridge.synthesize_dense_neural(pred_payload, predicted_rows)
-    if not res.get("ok") or not res.get("wav_base64") or not res.get("m27_control_50hz_pa"):
-        raise RuntimeError(f"Neural prewarm case {case_id} failed: {res}")
+    if geometry_only:
+        rows_50_pa = np.asarray(predicted_rows, dtype=np.float64).copy()
+        rows_50_pa[:, 18] /= 10.0
+        m27_50hz_pa = rows_50_pa.tolist()
+        existing_path = PREWARM_DIR / f"{case_id}.json"
+        existing = json.loads(existing_path.read_text(encoding="utf-8")) if existing_path.is_file() else {}
+        dur_s = round(float(existing.get("duration_s", len(pred_payload["f0_hz"]) / float(pred_payload.get("step_hz", 200)))), 4)
+    else:
+        res = bridge.synthesize_dense_neural(pred_payload, predicted_rows)
+        if not res.get("ok") or not res.get("wav_base64") or not res.get("m27_control_50hz_pa"):
+            raise RuntimeError(f"Neural prewarm case {case_id} failed: {res}")
 
-    wav_bytes = base64.b64decode(res["wav_base64"])
-    ffmpeg = shutil.which(os.environ.get("VOCALCUT_FFMPEG", "ffmpeg"))
-    if ffmpeg is None:
-        raise RuntimeError("FFmpeg with libmp3lame is needed to regenerate prewarm audio")
-    from scripts.portable.encode_references import encode_mp3
+        wav_bytes = base64.b64decode(res["wav_base64"])
+        ffmpeg = shutil.which(os.environ.get("VOCALCUT_FFMPEG", "ffmpeg"))
+        if ffmpeg is None:
+            raise RuntimeError("FFmpeg with libmp3lame is needed to regenerate prewarm audio")
+        from scripts.portable.encode_references import encode_mp3
 
-    wav_path = SOURCE_AUDIO_DIR / f"{case_id}.wav"
-    SOURCE_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".encode-", dir=SOURCE_AUDIO_DIR) as directory:
-        source = Path(directory) / wav_path.name
-        source.write_bytes(wav_bytes)
-        encoded = source.with_suffix(".mp3")
-        encode_mp3(source, encoded, Path(ffmpeg))
-        source.replace(wav_path)
-        encoded.replace(PREWARM_DIR / encoded.name)
+        wav_path = SOURCE_AUDIO_DIR / f"{case_id}.wav"
+        SOURCE_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=".encode-", dir=SOURCE_AUDIO_DIR) as directory:
+            source = Path(directory) / wav_path.name
+            source.write_bytes(wav_bytes)
+            encoded = source.with_suffix(".mp3")
+            encode_mp3(source, encoded, Path(ffmpeg))
+            source.replace(wav_path)
+            encoded.replace(PREWARM_DIR / encoded.name)
+        m27_50hz_pa = res["m27_control_50hz_pa"]
+        dur_s = round(float(res["duration_s"]), 4)
 
-    geometry_frames = _build_neural_geometry_frames(manager, pred_payload, res["m27_control_50hz_pa"])
-    dur_s = round(float(res["duration_s"]), 4)
+    geometry_frames = _build_neural_geometry_frames(manager, pred_payload, m27_50hz_pa)
     json_payload = {
         "ok": True,
         "speaker": "JD2",
@@ -199,7 +228,7 @@ def _save_neural_case(
     }
 
 
-def main_neural_plans(plans_path: Path) -> None:
+def main_neural_plans(plans_path: Path, *, geometry_only: bool = False) -> None:
     PREWARM_DIR.mkdir(parents=True, exist_ok=True)
     plans = json.loads(plans_path.read_text(encoding="utf-8"))
     if not isinstance(plans, list) or not plans:
@@ -211,9 +240,9 @@ def main_neural_plans(plans_path: Path) -> None:
     for item in plans:
         cid = str(item["case_id"])
         title = str(item["title"])
-        entry = _save_neural_case(manager, bridge, cid, title, item["payload"])
+        entry = _save_neural_case(manager, bridge, cid, title, item["payload"], geometry_only=geometry_only)
         updated_by_id[cid] = entry
-        print(f"Generated neural prewarm {cid}: dur={entry['duration_s']}s", flush=True)
+        print(f"Generated neural prewarm {cid}: dur={entry['duration_s']}s (geometry_only={geometry_only})", flush=True)
 
     index_path = PREWARM_DIR / "index.json"
     index_data = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {"schema": "vocalcut/prewarm-index", "version": 1, "cases": []}
@@ -530,7 +559,7 @@ if __name__ == "__main__":
     if "--neural-plans" in sys.argv[1:]:
         idx = sys.argv.index("--neural-plans")
         if idx + 1 >= len(sys.argv):
-            raise SystemExit("Usage: generate_prewarm.py --neural-plans <json_path>")
-        main_neural_plans(Path(sys.argv[idx + 1]))
+            raise SystemExit("Usage: generate_prewarm.py --neural-plans <json_path> [--geometry-only]")
+        main_neural_plans(Path(sys.argv[idx + 1]), geometry_only="--geometry-only" in sys.argv[1:])
     else:
         main(glottis_only="--glottis-only" in sys.argv[1:])

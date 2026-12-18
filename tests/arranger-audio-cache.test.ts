@@ -636,4 +636,49 @@ describe('arranger long-song synthesis optimization & range windowing', () => {
     );
     expect(receivedAnchors).toEqual([undefined]);
   });
+
+  it('skips silent interlude windows even with returnControlTrack=true and reports progress per window', async () => {
+    const clip = makeLongClip();
+    const { store, synthMock } = createFakeStore(({ startSmp = 0, endSmp = 0 }) => {
+      const buf = new MockAudioBuffer({
+        numberOfChannels: 1,
+        sampleRate: SAMPLE_RATE_HZ,
+        length: endSmp - startSmp,
+      });
+      buf.getChannelData(0).fill(0.15);
+      return buf as unknown as AudioBuffer;
+    });
+    const progressEvents: Array<{ completed: number; total: number; fromCache: boolean }> = [];
+    const res = await synthesizeArrangement(
+      store,
+      clip,
+      {
+        mode: 'neural',
+        audioGain: 'original',
+        startSmp: 52 * SAMPLE_RATE_HZ,
+        endSmp: 84 * SAMPLE_RATE_HZ,
+        returnControlTrack: true,
+      },
+      () => true,
+      {
+        firstWindowSeconds: 8,
+        maxWindowSeconds: 12,
+        onProgress: (p) => {
+          progressEvents.push({ completed: p.completedWindows, total: p.totalWindows, fromCache: p.fromCache });
+        },
+      },
+    );
+    expect(res?.audio.length).toBe(32 * SAMPLE_RATE_HZ);
+    const totalWindows = progressEvents[0]?.total ?? 0;
+    expect(totalWindows).toBeGreaterThanOrEqual(3);
+    // Silent interlude windows [52s..60s) and [60s..72s) are skipped; only voiced tail windows hit engine
+    expect(synthMock.mock.calls.length).toBeLessThan(totalWindows);
+    expect(synthMock.mock.calls.length).toBeGreaterThanOrEqual(1);
+    // Neutral resting tract frames are populated across skipped silent windows
+    expect((res?.frames?.length ?? 0)).toBeGreaterThan(10);
+    // Progress starts at 0 and advances monotonically to totalWindows
+    expect(progressEvents[0]?.completed).toBe(0);
+    expect(progressEvents.at(-1)?.completed).toBe(totalWindows);
+    expect(progressEvents.slice(1).filter((e) => e.fromCache).length).toBeGreaterThanOrEqual(2);
+  });
 });

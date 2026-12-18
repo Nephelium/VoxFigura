@@ -17,6 +17,9 @@ export interface BrowserArticulation {
   m33Phys?: number[][];
   m33F0?: number[];
   m33Voiced?: number[];
+  visualTract19?: number[][];
+  visualLarynxHeight?: number[];
+  visualManualRoot?: boolean[];
   pressure: number[];
   articulationSpans: BrowserArticulationSpan[];
   physicalControls?: Record<string, unknown>;
@@ -27,6 +30,7 @@ export interface BrowserArticulation {
     missing_recorded_articulation?: string[];
     recorded_articulation?: SynthesisInfo['recordedArticulation'];
     protected_ipa_poses?: string[];
+    visual_retargeting_applied?: boolean;
   };
 }
 

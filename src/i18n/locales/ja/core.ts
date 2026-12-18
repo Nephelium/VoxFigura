@@ -24,6 +24,8 @@ const core: Record<CoreMessageKey, string> = {
   'app.openGithubFailed': 'GitHub を開けませんでした。右クリックでリポジトリ URL をコピーしてください。',
   'app.openExternalFailed': '外部リンクを開けませんでした。右クリックで URL をコピーしてください。',
   'app.downloadRequested': 'ダウンロードを開始しました · {label}',
+  'app.downloadSavedToDir': '「{label}」を {dir} フォルダーに書き出しました',
+  'app.downloadSavedDefault': '「{label}」をブラウザーの既定ダウンロードフォルダーに書き出しました',
   'app.downloadDefaultFile': 'ファイル',
   'app.staleChunkDetected': '新しい Web 版が公開されました。画面や機能が読み込めない場合はページを再読み込みしてください。',
   'app.speakerRestoreFailed': 'ローカル話者声紋を復元できなかったため、既定の話者を使用します。',

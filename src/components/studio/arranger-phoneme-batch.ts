@@ -50,6 +50,12 @@ export type PhonemeBatchOperation =
       preserveEqualLengthBoundaries?: boolean;
     }
   | { kind: 'replace_syllable'; replacementIpa: string }
+  | {
+      kind: 'replace_rime';
+      replacementIpa: string;
+      /** Keep medials / glides (韵头) and replace only nucleus + coda (韵腹 + 韵尾). */
+      keepMedial: boolean;
+    }
   | { kind: 'keep_nucleus_only'; splitMergedDiphthong?: boolean }
   | { kind: 'delete_coda'; splitMergedDiphthong?: boolean }
   | { kind: 'replace_coda'; replacementIpa: string; splitMergedDiphthong?: boolean }
@@ -98,11 +104,13 @@ export interface CompiledSyllableTimingHint {
   segments: readonly SegmentAnchor[];
 }
 
+export type PhonemeBatchTab = 'onset' | 'rime' | 'syllable';
+
 export interface PhonemeBatchPreset {
   id: string;
   label: string;
   title: string;
-  tab: 'onset' | 'syllable';
+  tab: PhonemeBatchTab;
   operation: PhonemeBatchOperation;
 }
 
@@ -136,6 +144,13 @@ export const PHONEME_BATCH_PRESETS: readonly PhonemeBatchPreset[] = [
     operation: { kind: 'replace_onset', replacementIpa: 'p', boundary: 'consonant_only', includeZeroOnset: true },
   },
   {
+    id: 'rime-a',
+    get label() { return t('studio.pbatch.preset.rimeA.label'); },
+    get title() { return t('studio.pbatch.preset.rimeA.title'); },
+    tab: 'rime',
+    operation: { kind: 'replace_rime', replacementIpa: 'a', keepMedial: false },
+  },
+  {
     id: 'delex-a',
     get label() { return t('studio.pbatch.preset.delexA.label'); },
     get title() { return t('studio.pbatch.preset.delexA.title'); },
@@ -146,7 +161,7 @@ export const PHONEME_BATCH_PRESETS: readonly PhonemeBatchPreset[] = [
     id: 'nucleus-only',
     get label() { return t('studio.pbatch.preset.nucleusOnly.label'); },
     get title() { return t('studio.pbatch.preset.nucleusOnly.title'); },
-    tab: 'syllable',
+    tab: 'rime',
     operation: { kind: 'keep_nucleus_only', splitMergedDiphthong: true },
   },
 ];
@@ -166,6 +181,7 @@ export const STOP_RIGID_MIN_MS = STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.
 export const BATCH_ONSET_CHIPS = ['m', 'l', 'p', 'pʰ', 'b', 't', 's', 'k'] as const;
 export const BATCH_SYLLABLE_CHIPS = ['a', 'ə', 'i', 'u', 'm̩', 'ma', 'ba', 'la'] as const;
 export const BATCH_CODA_CHIPS = ['n', 'ŋ', 't̚', 'k̚'] as const;
+export const BATCH_RIME_CHIPS = ['a', 'ə', 'i', 'u', 'y', 'an', 'aŋ', 'ai̯'] as const;
 
 /** Split leading stress/step and trailing tone/sandhi/liaison envelope from an IPA string. */
 export function splitIpaEnvelope(rawIpa: string): IpaEnvelope {
@@ -220,7 +236,7 @@ export function analyzeSyllableStructure(rawIpa: string): SyllableStructure | nu
 /** Validate user replacement IPA input strictly (reject empty or pure tone/punctuation inputs). */
 export function validateReplacementIpaInput(
   raw: string,
-  kind: 'onset' | 'syllable' | 'coda',
+  kind: 'onset' | 'syllable' | 'coda' | 'rime',
 ): { ok: true; clean: string; phones: string[] } | { ok: false; error: string } {
   const stripped = String(raw ?? '')
     .trim()
@@ -230,7 +246,9 @@ export function validateReplacementIpaInput(
     ? t('studio.pbatch.kind.onset')
     : kind === 'coda'
       ? t('studio.pbatch.kind.coda')
-      : t('studio.pbatch.kind.syllable');
+      : kind === 'rime'
+        ? t('studio.pbatch.kind.rime')
+        : t('studio.pbatch.kind.syllable');
   if (!stripped) {
     return { ok: false, error: t('studio.pbatch.errEmptyIpa', { kind: label }) };
   }
@@ -275,6 +293,41 @@ export function extractCoreNucleus(phone: string, splitMergedDiphthong: boolean)
   const pool = syllabic.length > 0 ? syllabic : parts;
   const nucIdx = findSyllableNucleusIndex(pool);
   return pool[nucIdx] ?? pool[0] ?? phone;
+}
+
+/** Split leading non-syllabic onglide parts (e.g. `u̯` in a merged `u̯a` token) off a merged nucleus token. */
+export function splitLeadingDiphthongOnglide(phone: string): { onglide: string; rest: string } {
+  const parts = splitDiphthongParts(phone);
+  if (parts.length <= 1) return { onglide: '', rest: phone };
+  let start = 0;
+  while (start < parts.length - 1 && isNonSyllabicPart(parts[start])) {
+    start++;
+  }
+  return start > 0
+    ? { onglide: parts.slice(0, start).join(''), rest: parts.slice(start).join('') }
+    : { onglide: '', rest: phone };
+}
+
+/**
+ * Rime (韵母) replacement: keep the consonantal onset (and optionally medials / merged onglides),
+ * then append the replacement phones. Tone envelopes are handled by the caller.
+ * `keptCount` = number of original phones kept verbatim (excludes a split-off merged onglide).
+ */
+export function computeRimeReplacement(
+  phones: readonly string[],
+  consonantOnsetEnd: number,
+  nucleusIndex: number,
+  replacementPhones: readonly string[],
+  keepMedial: boolean,
+): { phones: string[]; keptCount: number } {
+  const rimeStart = keepMedial ? nucleusIndex : consonantOnsetEnd;
+  const head = phones.slice(0, rimeStart);
+  const keptCount = head.length;
+  if (keepMedial && phones[nucleusIndex] !== undefined) {
+    const { onglide } = splitLeadingDiphthongOnglide(phones[nucleusIndex]);
+    if (onglide) head.push(onglide);
+  }
+  return { phones: [...head, ...replacementPhones], keptCount };
 }
 
 export function stripTrailingDiphthongOffglide(phone: string, splitMergedDiphthong: boolean): { head: string; hadOffglide: boolean } {
@@ -325,6 +378,16 @@ export function selectRepresentativePreviews(all: readonly BatchTransformPreview
   return picked;
 }
 
+/** Map a replacement operation to the validation label category used in error messages. */
+export function replacementKindForOperation(
+  kind: 'replace_onset' | 'replace_syllable' | 'replace_coda' | 'replace_rime',
+): 'onset' | 'syllable' | 'coda' | 'rime' {
+  if (kind === 'replace_onset') return 'onset';
+  if (kind === 'replace_coda') return 'coda';
+  if (kind === 'replace_rime') return 'rime';
+  return 'syllable';
+}
+
 function nextChoicesForIpa(row: LyricRow, nextIpa: string): string[] {
   const list = [nextIpa, ...(row.choices ?? []).filter((c) => c && c !== nextIpa)];
   return list.slice(0, 8);
@@ -344,9 +407,8 @@ export function planPhonemeBatchTransform(
 ): BatchTransformPlan {
   let validatedPhones: string[] = [];
   let validatedClean = '';
-  if (op.kind === 'replace_onset' || op.kind === 'replace_syllable' || op.kind === 'replace_coda') {
-    const valKind = op.kind === 'replace_onset' ? 'onset' : op.kind === 'replace_coda' ? 'coda' : 'syllable';
-    const v = validateReplacementIpaInput(op.replacementIpa, valKind);
+  if (op.kind === 'replace_onset' || op.kind === 'replace_syllable' || op.kind === 'replace_coda' || op.kind === 'replace_rime') {
+    const v = validateReplacementIpaInput(op.replacementIpa, replacementKindForOperation(op.kind));
     if (!v.ok) return v;
     validatedPhones = v.phones;
     validatedClean = v.clean;
@@ -482,6 +544,8 @@ export function planPhonemeBatchTransform(
       }
     } else if (op.kind === 'replace_syllable') {
       nextPhones = [...validatedPhones];
+    } else if (op.kind === 'replace_rime') {
+      nextPhones = computeRimeReplacement(phones, consonantOnsetEnd, nucleusIndex, validatedPhones, op.keepMedial).phones;
     } else if (op.kind === 'keep_nucleus_only') {
       const core = extractCoreNucleus(phones[nucleusIndex], op.splitMergedDiphthong !== false);
       nextPhones = [core];

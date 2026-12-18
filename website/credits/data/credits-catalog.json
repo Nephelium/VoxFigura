@@ -1,5 +1,5 @@
 {
-  "version": "1.1.3",
+  "version": "1.1.4",
   "updated": "2026-12-18",
   "ui": {
     "zh-CN": {
@@ -1643,10 +1643,6 @@
           "url": "https://zenodo.org/records/10206204"
         },
         {
-          "kind": "homepage",
-          "url": "https://phesoca.com/wang/"
-        },
-        {
           "kind": "license",
           "url": "https://creativecommons.org/licenses/by/4.0/"
         }
@@ -1853,9 +1849,9 @@
         "ja": "新老派普通話の簡略・精密音声表記（児化韻を含む）"
       },
       "authors": {
-        "zh-CN": "王天恒（UntPhesoca）",
-        "en": "Tianheng Wang (UntPhesoca)",
-        "ja": "王天恒（UntPhesoca）"
+        "zh-CN": "UntPhesoca",
+        "en": "UntPhesoca",
+        "ja": "UntPhesoca"
       },
       "license": "Personal Scholarly Note (Non-Peer-Reviewed)",
       "licenseGroups": [
@@ -1868,7 +1864,7 @@
       },
       "citation": "UntPhesoca. 新老派普通话的宽严式记音（含儿化韵）[EB/OL]. (2019-04-22 / rev. 2024-10-11). https://phesoca.com/aws/268/.",
       "bibtexKey": "untphesoca2019mandarin",
-      "bibtex": "@misc{untphesoca2019mandarin,\n  author       = {Wang, Tianheng},\n  title        = {现代标准汉语的音系和音值 (Phonology and Phonetic Values of Modern Standard Chinese)},\n  howpublished = {Personal web note (phesoca.com); not peer-reviewed},\n  year         = {2019},\n  note         = {Updated 2024; accessed 2026-12-18},\n  url          = {https://phesoca.com/aws/268/}\n}",
+      "bibtex": "@misc{untphesoca2019mandarin,\n  author       = {UntPhesoca},\n  title        = {现代标准汉语的音系和音值 (Phonology and Phonetic Values of Modern Standard Chinese)},\n  howpublished = {Personal web note (phesoca.com); not peer-reviewed},\n  year         = {2019},\n  note         = {Updated 2024; accessed 2026-12-18},\n  url          = {https://phesoca.com/aws/268/}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2167,9 +2163,9 @@
         "ja": "Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese"
       },
       "authors": {
-        "zh-CN": "王天恒（Tianheng Wang / unt）、龚勋（Xun Gong）",
-        "en": "Tianheng Wang (unt), Xun Gong",
-        "ja": "王天恒（Tianheng Wang / unt）・龔勲（Xun Gong）"
+        "zh-CN": "unt、龚勋（Xun Gong）",
+        "en": "unt, Xun Gong",
+        "ja": "unt・龔勲（Xun Gong）"
       },
       "license": "Academic Paper",
       "licenseGroups": [
@@ -2182,7 +2178,7 @@
       },
       "citation": "WANG T, GONG X. Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese[J]. Diachronica, 2026, 43(4): 505–553. DOI: 10.1075/dia.25018.wan.",
       "bibtexKey": "wang2026qieyun",
-      "bibtex": "@article{wang2026qieyun,\n  author  = {Wang, Tianheng and Gong, Xun},\n  title   = {Reconstructing pharyngealized vowels for {Qieyun} {Division II} in {Middle Chinese}},\n  journal = {Diachronica},\n  year    = {2026},\n  volume  = {43},\n  number  = {4},\n  pages   = {505--553},\n  doi     = {10.1075/dia.25018.wan}\n}",
+      "bibtex": "@article{wang2026qieyun,\n  author  = {Wang, T. and Gong, X.},\n  title   = {Reconstructing pharyngealized vowels for {Qieyun} {Division II} in {Middle Chinese}},\n  journal = {Diachronica},\n  year    = {2026},\n  volume  = {43},\n  number  = {4},\n  pages   = {505--553},\n  doi     = {10.1075/dia.25018.wan}\n}",
       "links": [
         {
           "kind": "doi",
@@ -2205,9 +2201,9 @@
         "ja": "unt 盛唐平水韻・中唐韻図・北宋声音唱和図の切韻導出研究"
       },
       "authors": {
-        "zh-CN": "王天恒（Tianheng Wang / unt）",
-        "en": "Tianheng Wang (unt)",
-        "ja": "王天恒（Tianheng Wang / unt）"
+        "zh-CN": "unt",
+        "en": "unt",
+        "ja": "unt"
       },
       "license": "Community Derivation (Non-Peer-Reviewed)",
       "licenseGroups": [
@@ -2219,9 +2215,9 @@
         "en": "Community phonological derivation studies bridging Qieyun categories to High Tang, Mid-Tang rhyme tables, and Northern Song Shao Yong sound-harmony tables.",
         "ja": "『切韻』の音韻地位に基づき盛唐平水韻・中唐韻図・北宋『声音唱和図』を導出する研究であり、唐宋期の三つの擬音系統を支えています。"
       },
-      "citation": "王天恒 (unt). 盛唐平水韵、中唐韵图与北宋声音唱和图推导专题[EB/OL]. 2022–2024[2026-12-18]. https://phesoca.com/aws/351/; https://zhuanlan.zhihu.com/p/681190661; https://phesoca.com/linguistics/mid-tang.png; https://zhuanlan.zhihu.com/p/498778513.",
-      "bibtexKey": "wang2026postqieyun",
-      "bibtex": "@misc{wang2024postqieyun,\n  author       = {Wang, Tianheng},\n  title        = {盛唐平水韵、中唐韵图与北宋声音唱和图推导专题 (High Tang, Mid-Tang, and Northern Song Phonological Derivations)},\n  howpublished = {Personal site, Zhihu columns, and MIT derivation scripts; not peer-reviewed},\n  year         = {2024},\n  url          = {https://phesoca.com/aws/351/}\n}",
+      "citation": "unt. 盛唐平水韵、中唐韵图与北宋声音唱和图推导专题[EB/OL]. 2022–2024[2026-12-18]. https://phesoca.com/aws/351/; https://zhuanlan.zhihu.com/p/681190661; https://phesoca.com/linguistics/mid-tang.png; https://zhuanlan.zhihu.com/p/498778513.",
+      "bibtexKey": "unt2024postqieyun",
+      "bibtex": "@misc{unt2024postqieyun,\n  author       = {unt},\n  title        = {盛唐平水韵、中唐韵图与北宋声音唱和图推导专题 (High Tang, Mid-Tang, and Northern Song Phonological Derivations)},\n  howpublished = {Personal site, Zhihu columns, and MIT derivation scripts; not peer-reviewed},\n  year         = {2024},\n  url          = {https://phesoca.com/aws/351/}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -2582,7 +2578,7 @@
       },
       "citation": "杨耐思. 中原音韵音系[M]. 北京: 中国社会科学出版社, 1981.\n宁继福. 中原音韵表稿[M]. 长春: 吉林文史出版社, 1985.\n薛凤生. 中原音韵音位系统[M]. 鲁国尧, 侍建国, 译. 北京: 北京语言学院出版社, 1990.\nUNT. 中原音韵推导说明[EB/OL]. 2021[2026-12-18]. https://zhuanlan.zhihu.com/p/353713058.",
       "bibtexKey": "yang1981zhongyuan",
-      "bibtex": "@book{yang1981zhongyuan,\n  author    = {Yang, Naisi},\n  title     = {中原音韵音系 (Zhongyuan Yinyun Yinxi)},\n  publisher = {China Social Sciences Press},\n  address   = {Beijing},\n  year      = {1981}\n}\n\n@book{ning1985zhongyuan,\n  author    = {Ning, Jifu},\n  title     = {中原音韵表稿 (Zhongyuan Yinyun Biaogao)},\n  publisher = {Jilin Literature and History Press},\n  address   = {Changchun},\n  year      = {1985}\n}\n\n@book{hsueh1990zhongyuan,\n  author     = {Hsueh, Feng-sheng},\n  translator = {Lu, Guoyao and Shi, Jianguo},\n  title      = {中原音韵音位系统 (Phonology of Old Mandarin)},\n  publisher  = {Beijing Language Institute Press},\n  address    = {Beijing},\n  year       = {1990}\n}\n\n@misc{unt2021zhongyuan,\n  author       = {Wang, Tianheng},\n  title        = {中原音韵推导说明 (Zhongyuan Yinyun Derivation Notes)},\n  howpublished = {Community derivation script and web essay; not peer-reviewed},\n  year         = {2021},\n  url          = {https://zhuanlan.zhihu.com/p/353713058}\n}",
+      "bibtex": "@book{yang1981zhongyuan,\n  author    = {Yang, Naisi},\n  title     = {中原音韵音系 (Zhongyuan Yinyun Yinxi)},\n  publisher = {China Social Sciences Press},\n  address   = {Beijing},\n  year      = {1981}\n}\n\n@book{ning1985zhongyuan,\n  author    = {Ning, Jifu},\n  title     = {中原音韵表稿 (Zhongyuan Yinyun Biaogao)},\n  publisher = {Jilin Literature and History Press},\n  address   = {Changchun},\n  year      = {1985}\n}\n\n@book{hsueh1990zhongyuan,\n  author     = {Hsueh, Feng-sheng},\n  translator = {Lu, Guoyao and Shi, Jianguo},\n  title      = {中原音韵音位系统 (Phonology of Old Mandarin)},\n  publisher  = {Beijing Language Institute Press},\n  address    = {Beijing},\n  year       = {1990}\n}\n\n@misc{unt2021zhongyuan,\n  author       = {unt},\n  title        = {中原音韵推导说明 (Zhongyuan Yinyun Derivation Notes)},\n  howpublished = {Community derivation script and web essay; not peer-reviewed},\n  year         = {2021},\n  url          = {https://zhuanlan.zhihu.com/p/353713058}\n}",
       "links": [
         {
           "kind": "docs",
@@ -2620,7 +2616,7 @@
       },
       "citation": "照那斯图, 杨耐思. 蒙古字韵校本[M]. 北京: 民族出版社, 1987.\nCOBLIN W S. A Handbook of ’Phags-pa Chinese[M]. Honolulu: University of Hawaiʻi Press, 2007. DOI: 10.1515/9780824861261.\nUNT. 蒙古字韵推导说明[EB/OL]. 2023[2026-12-18]. https://zhuanlan.zhihu.com/p/597563597.",
       "bibtexKey": "coblin2007phagspa",
-      "bibtex": "@book{junast1987menggu,\n  author    = {Junast and Yang, Naisi},\n  title     = {蒙古字韵校本 (Menggu Ziyun Jiaoben)},\n  publisher = {Minzu Publishing House},\n  address   = {Beijing},\n  year      = {1987}\n}\n\n@book{coblin2007phagspa,\n  author    = {Coblin, W. South},\n  title     = {A Handbook of 'Phags-pa Chinese},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2007},\n  isbn      = {978-0-8248-3000-7},\n  doi       = {10.1515/9780824861261}\n}\n\n@misc{unt2023mongol,\n  author       = {Wang, Tianheng},\n  title        = {蒙古字韵推导说明 (Menggu Ziyun Derivation Notes)},\n  howpublished = {Community derivation script and web essay; not peer-reviewed},\n  year         = {2023},\n  url          = {https://zhuanlan.zhihu.com/p/597563597}\n}",
+      "bibtex": "@book{junast1987menggu,\n  author    = {Junast and Yang, Naisi},\n  title     = {蒙古字韵校本 (Menggu Ziyun Jiaoben)},\n  publisher = {Minzu Publishing House},\n  address   = {Beijing},\n  year      = {1987}\n}\n\n@book{coblin2007phagspa,\n  author    = {Coblin, W. South},\n  title     = {A Handbook of 'Phags-pa Chinese},\n  publisher = {University of Hawai'i Press},\n  address   = {Honolulu},\n  year      = {2007},\n  isbn      = {978-0-8248-3000-7},\n  doi       = {10.1515/9780824861261}\n}\n\n@misc{unt2023mongol,\n  author       = {unt},\n  title        = {蒙古字韵推导说明 (Menggu Ziyun Derivation Notes)},\n  howpublished = {Community derivation script and web essay; not peer-reviewed},\n  year         = {2023},\n  url          = {https://zhuanlan.zhihu.com/p/597563597}\n}",
       "links": [
         {
           "kind": "doi",

@@ -24,6 +24,10 @@ async function startWorkbench() {
     if (await reloadForBrowserSynthesis()) return;
   }
   await initI18n();
+  if (!__APP_STATIC_WEB__) {
+    // Mirror user-built lexicons to the local proxy so they survive port / origin changes.
+    void import('./data/user-lexicon-backup').then(module => module.startUserLexiconBackup()).catch(() => {});
+  }
   createApp(App).mount('#app');
   if (typeof window !== 'undefined' && window.location?.hostname === 'nephelium.github.io') {
     void fetch('https://www.phonetictoolbox.com/voxfigura/stats/gh-view', {

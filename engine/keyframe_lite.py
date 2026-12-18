@@ -807,6 +807,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             keep_ref_200 = None
     articulation_targets: List[ArticulatorTarget] = []
     lateral_frames = np.zeros(size, dtype=bool)
+    visual_allow_spans: List[bool] = []
+    custom_span_200 = np.zeros(size, dtype=bool)
     secondary_runs: List[Dict[str, Any]] = []
     short_phase_targets = {}
     recorded_phases = {}
@@ -961,6 +963,15 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             kf26_target[:17] = authored_mid[:17]
             w26_mask[:17] = 1.0
         span_uses_custom = use_custom_pose and ("pose_target_19" in span or not has_pose_targets)
+        if span_uses_custom and a < b:
+            custom_span_200[a:b] = True
+        visual_allow_spans.append(
+            (not silent)
+            and (not span_uses_custom)
+            and (not pose_locked)
+            and (not pose_protected)
+            and (not is_ref_anchor)
+        )
         prev_lateral_hold = (
             span_idx > 0
             and canonicalize_affricate_ipa(str(spans[span_idx - 1].get("ipa", ""))) == canon_symbol
@@ -2205,6 +2216,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     # T-21: Raised-cosine bell window superposition on 200 Hz & 50 Hz trajectories
     transient_locks = locks[sample] > 0
     transient_locks[np.ix_(lateral_50, _LATERAL_TRACT_COLS)] = True
+    pre_bell_rows_200_17 = rows_200[:, :17].copy() if bell_overlays else None
+    bell_applied_delta_17 = np.zeros((size, 17), dtype=np.float64)
     if bell_overlays:
         from kf_ipa_synth.m27_contract import M27_MAX, M27_MIN
 
@@ -2259,6 +2272,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_50 = np.clip(rows_50 + delta_full_200[sample], clip_min, clip_max)
         rows_200[zero_pr_200, 18] = 0.0
         rows_50[zero_pr_50, 18] = 0.0
+        if pre_bell_rows_200_17 is not None:
+            bell_applied_delta_17 = rows_200[:, :17] - pre_bell_rows_200_17
 
     skip_v4_model_transient_overwrite = (
         ipa_cond_dim == 108
@@ -2279,11 +2294,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if np.any(prot_50):
             rows_50[prot_50, :17] = rows_200[sample[prot_50], :17]
     # T-22: Physiological trill modulation on 200 Hz physical & 50 Hz neural control tracks
+    trill_applied_delta_17 = np.zeros((size, 17), dtype=np.float64)
     if trill_spans:
+        pre_trill_17 = rows_200[:, :17].copy()
         rows_200 = apply_trill_to_m27(rows_200, trill_spans, float(hz), modulate_aerodynamics_50hz=False)
         rows_50 = apply_trill_to_m27(rows_50, trill_spans, 50.0, modulate_aerodynamics_50hz=True)
         rows_200[zero_pr_200, 18] = 0.0
         rows_50[zero_pr_50, 18] = 0.0
+        trill_applied_delta_17 = rows_200[:, :17] - pre_trill_17
 
     if references:
         apply_reference_trajectories(
@@ -2351,17 +2369,22 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
     result = tract_arr.copy()
     result[:, indices] = rows_200[:, :17]
+    bell_root_200 = np.zeros(size, dtype=bool)
+    bell_root_delta_14_15 = np.zeros((size, 2), dtype=np.float64)
     for a, b, u0, parsed_edit, _ in bell_overlays:
         if 14 in parsed_edit["t19_target"] or 15 in parsed_edit["t19_target"] or 14 in parsed_edit["t19_delta"] or 15 in parsed_edit["t19_delta"]:
             bell = raised_cosine_bell(b - a, u0)
             peak_abs = a + int(np.argmax(bell))
-            for r_col in (14, 15):
+            bell_root_200[a:b] = True
+            for r_i, r_col in enumerate((14, 15)):
                 d_root = 0.0
                 if r_col in parsed_edit["t19_target"]:
                     d_root = parsed_edit["t19_target"][r_col] - float(result[peak_abs, r_col])
                 if r_col in parsed_edit["t19_delta"]:
                     d_root += parsed_edit["t19_delta"][r_col]
-                result[a:b, r_col] = np.clip(result[a:b, r_col] + bell * d_root, TRACT19_JD2_MIN[r_col], TRACT19_JD2_MAX[r_col])
+                prev_col = result[a:b, r_col].copy()
+                result[a:b, r_col] = np.clip(prev_col + bell * d_root, TRACT19_JD2_MIN[r_col], TRACT19_JD2_MAX[r_col])
+                bell_root_delta_14_15[a:b, r_i] += result[a:b, r_col] - prev_col
 
     m33_extras: Dict[str, Any] = {}
     if m33_gen_phys is not None:
@@ -2483,6 +2506,100 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             "_m33_50hz_voiced": voiced_50_final,
         }
 
+    # Acoustic-visual decoupled anatomical retargeting for neural mode (AGENTS.md §6 compliant):
+    # Acoustic tracks (`m33_final`, `rows_50`, `result`) remain bit-identical for Tract2Vox-Lite.
+    visual_extras: Dict[str, Any] = {}
+    visual_retargeting_applied = False
+    if payload.get("synth_mode", "physical") == "neural":
+        try:
+            from visual_tract_retarget import (
+                downsample_visual_tract_200_to_50,
+                retarget_visual_tract_200hz,
+            )
+
+            vis_base_200 = result.copy()
+            if bell_overlays or trill_spans:
+                # Strip pre-applied acoustic bell/trill deltas on non-reference frames so visual retargeting
+                # re-applies bell overlays cleanly after calibration and uses C² quintic trill envelopes.
+                non_ref_200 = ~reference_covered_200
+                if reference_inpaint and keep_ref_200 is not None:
+                    non_ref_200 &= keep_ref_200 < 0.99
+                strip_17 = np.where(non_ref_200[:, None], bell_applied_delta_17 + trill_applied_delta_17, 0.0)
+                vis_base_200[:, indices] = np.clip(
+                    vis_base_200[:, indices] - strip_17,
+                    TRACT19_JD2_MIN[indices],
+                    TRACT19_JD2_MAX[indices],
+                )
+                if bell_overlays and np.any(bell_root_200):
+                    vis_base_200[:, 14:16] = np.clip(
+                        vis_base_200[:, 14:16] - np.where(non_ref_200[:, None], bell_root_delta_14_15, 0.0),
+                        TRACT19_JD2_MIN[14:16],
+                        TRACT19_JD2_MAX[14:16],
+                    )
+
+            free_mask_19 = np.ones((size, 19), dtype=np.float64)
+            free_mask_19[:, indices] *= (1.0 - np.clip(locks[:, :17], 0.0, 1.0))
+            if protected_ipa:
+                free_mask_19 *= (1.0 - np.clip(protected_weights, 0.0, 1.0))[:, None]
+            if np.any(reference_covered_200):
+                free_mask_19 *= (~reference_covered_200).astype(np.float64)[:, None]
+            if np.any(lateral_frames):
+                free_mask_19 *= (~lateral_frames).astype(np.float64)[:, None]
+            if np.any(custom_span_200):
+                custom_w = _feather_boolean_locks(custom_span_200, ramp_frames=3)
+                free_mask_19 *= (1.0 - custom_w)[:, None]
+            if reference_inpaint and keep_ref_200 is not None:
+                free_mask_19 *= (1.0 - np.clip(keep_ref_200, 0.0, 1.0))[:, None]
+
+            voqs_hy_200: Optional[np.ndarray] = None
+            if m33_gen_phys is not None and voqs_hy_delta_50 is not None and np.any(np.abs(voqs_hy_delta_50) > 1e-4):
+                t_200_idx = np.arange(size, dtype=np.float64)
+                voqs_hy_200 = np.interp(t_200_idx, sample.astype(np.float64), voqs_hy_delta_50.astype(np.float64))
+                voqs_hy_200 = np.where(~zero_pr_200, voqs_hy_200, 0.0)
+
+            vis_200, visual_retargeting_applied = retarget_visual_tract_200hz(
+                vis_base_200,
+                spans,
+                free_mask_19_200=free_mask_19,
+                allow_span_flags=visual_allow_spans,
+                bell_overlays=bell_overlays if bell_overlays else None,
+                voqs_hy_delta_200=voqs_hy_200,
+                trill_spans=trill_spans if trill_spans else None,
+                step_hz=int(hz),
+            )
+            if reference_inpaint and keep_ref_200 is not None:
+                # Guarantee untouched real-human Vox2Tract-Lite frames stay verbatim
+                w_ref_200 = np.clip(keep_ref_200, 0.0, 1.0)[:, None]
+                vis_200 = vis_200 * (1.0 - w_ref_200) + result * w_ref_200
+
+            vis_t19_50 = downsample_visual_tract_200_to_50(vis_200, sample)
+            lh_in_50 = np.clip(lh_frames_200[sample].astype(np.float32), -1.0, 1.0)
+            if m33_gen_phys is not None:
+                vis_lh_50 = m33_final[:, 19].astype(np.float32).copy()
+                if np.any(np.abs(lh_in_50) > 1e-4):
+                    vis_lh_50 = np.where(np.abs(lh_in_50) > 1e-4, lh_in_50, vis_lh_50).astype(np.float32)
+            else:
+                vis_lh_50 = lh_in_50.copy()
+            vis_mr_50 = (manual_root_200[sample] | bell_root_200[sample]).astype(bool)
+            if reference_inpaint and keep_ref_200 is not None and ref_m33_phys_50 is not None:
+                # Preserve native real-human TRX/TRY on untouched reference-inpaint frames
+                ref_keep_50 = keep_ref_200[sample] >= 0.99
+                if np.any(ref_keep_50):
+                    vis_t19_50[ref_keep_50, 14:16] = np.clip(
+                        ref_m33_phys_50[ref_keep_50, 17:19],
+                        TRACT19_JD2_MIN[14:16],
+                        TRACT19_JD2_MAX[14:16],
+                    )
+                    vis_mr_50[ref_keep_50] = True
+            visual_extras = {
+                "_visual_tract19_50hz": vis_t19_50,
+                "_visual_larynx_height_50hz": vis_lh_50,
+                "_visual_manual_root_50hz": vis_mr_50,
+            }
+        except Exception:
+            visual_extras = {}
+            visual_retargeting_applied = False
+
     if (references or protected_ipa) and not bell_overlays:
         f0_out = f0_arr.tolist()
     elif references or protected_ipa:
@@ -2511,6 +2628,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         "trill_modulated": bool(trill_spans or references),
         **({"trill_spans": [[s, e, pl] for s, e, pl in trill_spans]} if trill_spans else {}),
         **m33_extras,
+        **visual_extras,
     }
     return result_payload, rows_50, {
         **({"protected_ipa_poses": sorted(protected_ipa)} if protected_ipa else {}),
@@ -2520,5 +2638,6 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         "articulation_device": "cpu",
         "articulation_frames_50hz": len(rows_50),
         "articulation_model_dims": 33 if m33_gen_phys is not None else 26,
+        "visual_retargeting_applied": bool(visual_retargeting_applied),
         "articulation_ms": round((time.perf_counter() - started) * 1000),
     }

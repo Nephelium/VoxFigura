@@ -1273,6 +1273,8 @@ export function stopPhaseBoundaries(phone: SegmentAnchor) {
 export interface AnnotationTractFrame {
   u: number;
   params: number[];
+  larynx_height?: number;
+  manual_root?: boolean;
 }
 
 export function withImportedTractFrames(clip: Clip, track: readonly AnnotationTractFrame[]): Clip {
@@ -1301,6 +1303,13 @@ export function interpolateTrackFrame(track: readonly AnnotationTractFrame[], u:
   return frameInTrack(track, u, true);
 }
 
+function pchipTangent(dPrev: number, hPrev: number, dNext: number, hNext: number): number {
+  if (dPrev * dNext <= 0) return 0;
+  const w1 = 2 * hNext + hPrev;
+  const w2 = hNext + 2 * hPrev;
+  return (w1 + w2) / (w1 / dPrev + w2 / dNext);
+}
+
 function frameInTrack(track: readonly AnnotationTractFrame[], u: number, interpolate: boolean): AnnotationTractFrame | undefined {
   let low = 0;
   let high = track.length;
@@ -1309,12 +1318,146 @@ function frameInTrack(track: readonly AnnotationTractFrame[], u: number, interpo
     if (track[middle].u < u) low = middle + 1;
     else high = middle;
   }
-  const a = track[low - 1];
-  const b = track[low];
+  const idxA = low - 1;
+  const idxB = low;
+  const a = track[idxA];
+  const b = track[idxB];
   if (!a || !b) return a ?? b;
   if (!interpolate || b.u <= a.u) return u - a.u <= b.u - u ? a : b;
-  const f = (u - a.u) / (b.u - a.u);
-  return { u, params: a.params.map((value, index) => value + (b.params[index] - value) * f) };
+  if (u <= a.u) return a;
+  if (u >= b.u) return b;
+
+  const h1 = b.u - a.u;
+  const t = (u - a.u) / h1;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = t3 - 2 * t2 + t;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = t3 - t2;
+
+  const prev = idxA > 0 ? track[idxA - 1] : undefined;
+  const next = idxB + 1 < track.length ? track[idxB + 1] : undefined;
+  const h0 = prev && a.u > prev.u ? a.u - prev.u : 0;
+  const h2 = next && next.u > b.u ? next.u - b.u : 0;
+
+  const dimCount = a.params.length;
+  const params = new Array<number>(dimCount);
+  for (let d = 0; d < dimCount; d++) {
+    const ya = a.params[d];
+    const yb = b.params[d];
+    const d1 = (yb - ya) / h1;
+    const m0 = h0 > 0 && prev && d < prev.params.length
+      ? pchipTangent((ya - prev.params[d]) / h0, h0, d1, h1)
+      : d1;
+    const m1 = h2 > 0 && next && d < next.params.length
+      ? pchipTangent(d1, h1, (next.params[d] - yb) / h2, h2)
+      : d1;
+    params[d] = h00 * ya + h10 * h1 * m0 + h01 * yb + h11 * h1 * m1;
+  }
+
+  const out: AnnotationTractFrame = { u, params };
+  if (typeof a.larynx_height === 'number' || typeof b.larynx_height === 'number') {
+    const la = typeof a.larynx_height === 'number' && Number.isFinite(a.larynx_height) ? a.larynx_height : 0;
+    const lb = typeof b.larynx_height === 'number' && Number.isFinite(b.larynx_height) ? b.larynx_height : 0;
+    out.larynx_height = la + (lb - la) * t;
+  }
+  if (a.manual_root !== undefined || b.manual_root !== undefined) {
+    out.manual_root = Boolean(a.manual_root && b.manual_root);
+  }
+  return out;
+}
+
+function quinticSmoothstep01(x: number): number {
+  const c = x <= 0 ? 0 : x >= 1 ? 1 : x;
+  return c * c * c * (10 + c * (-15 + 6 * c));
+}
+
+function formatTrackFrame(frame: AnnotationTractFrame, uVal: number, roundDecimals?: number): AnnotationTractFrame {
+  const u = Math.max(0, Math.min(1, roundDecimals !== undefined ? Math.round(uVal * 1e6) / 1e6 : uVal));
+  const scale = roundDecimals !== undefined ? 10 ** roundDecimals : 0;
+  const params = scale > 0
+    ? frame.params.map((v) => Math.round(v * scale) / scale)
+    : [...frame.params];
+  const out: AnnotationTractFrame = { u, params };
+  if (typeof frame.larynx_height === 'number' && Number.isFinite(frame.larynx_height)) {
+    out.larynx_height = scale > 0 ? Math.round(frame.larynx_height * scale) / scale : frame.larynx_height;
+  }
+  if (typeof frame.manual_root === 'boolean') {
+    out.manual_root = frame.manual_root;
+  }
+  return out;
+}
+
+/**
+ * Append one synthesized window's visual tract frames into a multi-window track.
+ * Overlaps (`prevEndSmp > winStartSmp`) are quintic-smoothstep crossfaded instead of hard-cut.
+ */
+export function appendBlendedWindowTractFrames(
+  merged: AnnotationTractFrame[],
+  winFrames: readonly AnnotationTractFrame[] | undefined,
+  winStartSmp: number,
+  winEndSmp: number,
+  prevEndSmp: number,
+  fromSmp: number,
+  totalDurationSmp: number,
+  options?: { roundDecimals?: number; entryFeatherSmp?: number; entryFromParams?: readonly number[] },
+): void {
+  if (!winFrames?.length) return;
+  const winDurSmp = Math.max(1, winEndSmp - winStartSmp);
+  const safeTotal = Math.max(1, totalDurationSmp);
+  const overlapSmp = Math.max(0, prevEndSmp - winStartSmp);
+  const roundDecimals = options?.roundDecimals;
+
+  if (overlapSmp > 0 && merged.length > 0) {
+    for (let i = merged.length - 1; i >= 0; i--) {
+      const existing = merged[i];
+      const sample = fromSmp + existing.u * safeTotal;
+      if (sample < winStartSmp) break;
+      if (sample >= prevEndSmp) continue;
+      const uWin = Math.max(0, Math.min(1, (sample - winStartSmp) / winDurSmp));
+      const incoming = interpolateTrackFrame(winFrames, uWin);
+      if (!incoming) continue;
+      const w = quinticSmoothstep01((sample - winStartSmp) / overlapSmp);
+      const blendedParams = existing.params.map((val, d) =>
+        val + ((incoming.params[d] ?? val) - val) * w,
+      );
+      const blended: AnnotationTractFrame = { u: existing.u, params: blendedParams };
+      if (typeof existing.larynx_height === 'number' || typeof incoming.larynx_height === 'number') {
+        const la = typeof existing.larynx_height === 'number' && Number.isFinite(existing.larynx_height) ? existing.larynx_height : 0;
+        const lb = typeof incoming.larynx_height === 'number' && Number.isFinite(incoming.larynx_height) ? incoming.larynx_height : 0;
+        blended.larynx_height = la + (lb - la) * w;
+      }
+      if (existing.manual_root !== undefined || incoming.manual_root !== undefined) {
+        blended.manual_root = Boolean(existing.manual_root && incoming.manual_root);
+      }
+      merged[i] = formatTrackFrame(blended, existing.u, roundDecimals);
+    }
+  }
+
+  const cutStartSmp = overlapSmp > 0 && merged.length > 0 ? prevEndSmp : winStartSmp;
+  const featherSmp = overlapSmp === 0 && options?.entryFeatherSmp && options.entryFromParams?.length
+    ? Math.max(0, options.entryFeatherSmp)
+    : 0;
+  const entryFrom = options?.entryFromParams;
+  const totalEndSmp = fromSmp + safeTotal;
+
+  for (const frame of winFrames) {
+    const sample = winStartSmp + frame.u * winDurSmp;
+    if (sample < cutStartSmp || sample >= winEndSmp || sample < fromSmp || sample >= totalEndSmp) continue;
+    let nextFrame = frame;
+    if (featherSmp > 0 && entryFrom && sample - winStartSmp < featherSmp) {
+      const w = quinticSmoothstep01((sample - winStartSmp) / featherSmp);
+      nextFrame = {
+        ...frame,
+        params: frame.params.map((val, d) => {
+          const base = entryFrom[d] ?? val;
+          return base + (val - base) * w;
+        }),
+      };
+    }
+    merged.push(formatTrackFrame(nextFrame, (sample - fromSmp) / safeTotal, roundDecimals));
+  }
 }
 
 export function waveSampleRate(bytes: ArrayBuffer): number | undefined {

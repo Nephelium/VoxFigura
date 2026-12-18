@@ -92,23 +92,28 @@ export function constrainTongueByLips(mesh,upperLip,lowerLip){
   const lInner=loPt(0),lSeam=loPt(Math.min(3,lowerLip.points-1));
   const seamX=Math.min(uSeam[0],lSeam[0]),innerX=Math.min(uInner[0],lInner[0]);
   const gap=uSeam[1]-lSeam[1];
+  const smoothUnit=t=>{const u=Math.max(0,Math.min(1,t));return u*u*(3-2*u);};
+  const openT=smoothUnit((gap-.04)/.12);
+  const maxX=(innerX-.02)+(seamX-innerX)*openT;
   const vertices=[...mesh.vertices];
   for(let i=0;i<vertices.length;i+=3){
     const x=vertices[i],y=vertices[i+1];
     if(x<=innerX-.15)continue;
-    if(gap<=.06){
-      vertices[i]=Math.min(x,innerX-.02);
-      continue;
-    }
-    if(x>seamX-.02)vertices[i]=seamX-.02;
-    const t=Math.max(0,Math.min(1,(vertices[i]-innerX)/Math.max(.15,seamX-innerX)));
+    let cx=Math.min(x,maxX);
+    const t=Math.max(0,Math.min(1,(cx-innerX)/Math.max(.15,seamX-innerX)));
     const yCeil=uInner[1]*(1-t)+uSeam[1]*t-.02;
     const yFloor=lInner[1]*(1-t)+lSeam[1]*t+.02;
-    if(yCeil>yFloor){
-      vertices[i+1]=Math.max(yFloor,Math.min(yCeil,y));
-    }else{
-      vertices[i]=Math.min(vertices[i],innerX-.02);
+    const xActive=smoothUnit((cx-(innerX-.15))/.15);
+    const apertureOpen=smoothUnit((yCeil-yFloor)/.06);
+    if(yCeil>yFloor&&openT>0){
+      const clampedY=Math.max(yFloor,Math.min(yCeil,y));
+      vertices[i+1]=y+(clampedY-y)*(openT*xActive*apertureOpen);
     }
+    if(apertureOpen<1){
+      const retreatX=Math.min(cx,innerX-.02);
+      cx=retreatX+(cx-retreatX)*apertureOpen;
+    }
+    vertices[i]=cx;
   }
   return {...mesh,vertices};
 }

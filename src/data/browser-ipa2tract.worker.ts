@@ -21,6 +21,7 @@ import ipaReferenceLibrary from '../../engine/ipa_reference_library.py?raw';
 import ipaReferenceTrajectory from '../../engine/ipa_reference_trajectory.py?raw';
 import trills from '../../engine/trills.py?raw';
 import validation from '../../engine/validation.py?raw';
+import visualTractRetarget from '../../engine/visual_tract_retarget.py?raw';
 import baseline from '../../engine/model_bundle/packages/kf_ipa_synth/kf_ipa_synth/baseline.py?raw';
 import contract from '../../engine/model_bundle/packages/kf_ipa_synth/kf_ipa_synth/m27_contract.py?raw';
 import phonetics from '../../engine/model_bundle/packages/kf_ipa_synth/kf_ipa_synth/phonetics.py?raw';
@@ -124,10 +125,11 @@ def browser_default_poses(request):
 async function initializeTrajectory(): Promise<PythonRuntime> {
   const python = posesRuntime('scipy');
   const catalog = await browserModelCatalog();
-  const [py, references, refBankPacked] = await Promise.all([
+  const [py, references, refBankPacked, recordedPoses] = await Promise.all([
     python,
     catalog['ipa-reference-evidence'] ? browserModelBytes('ipa-reference-evidence') : undefined,
     catalog['ref-dynamic-m33-bank'] ? browserModelBytes('ref-dynamic-m33-bank') : undefined,
+    catalog['ipa-recorded-poses'] ? browserModelBytes('ipa-recorded-poses') : undefined,
     browserSession('IPA2Tract-Lite'),
     callArea({ prepare: true }),
   ]);
@@ -146,6 +148,7 @@ async function initializeTrajectory(): Promise<PythonRuntime> {
     ipa_reference_trajectory: ipaReferenceTrajectory,
     trills,
     validation,
+    visual_tract_retarget: visualTractRetarget,
   })) {
     py.FS.writeFile(engine + '/' + name + '.py', source);
   }
@@ -153,6 +156,10 @@ async function initializeTrajectory(): Promise<PythonRuntime> {
   if (refBankPacked) {
     py.FS.mkdirTree(m33ModelsDir);
     py.FS.writeFile(m33ModelsDir + '/ref_dynamic_m33_bank.json', gunzipSync(refBankPacked));
+  }
+  if (recordedPoses) {
+    py.FS.mkdirTree(engine + '/reference_library');
+    py.FS.writeFile(engine + '/reference_library/poses.json', recordedPoses);
   }
   py.registerJsModule('browser_inference', { run_model: runModel });
   py.runPython(bridge);

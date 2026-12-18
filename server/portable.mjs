@@ -102,6 +102,10 @@ async function main() {
     || (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'VoxFigura', 'ASR') : join(root, '.cache', 'asr'));
   const lexiconCacheBase = process.env.VOCALCUT_LEXICON_CACHE_DIR
     || (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'VoxFigura', 'ExternalLexicons', 'mcpdict') : join(root, '.cache', 'external-lexicons', 'mcpdict'));
+  // User-built lexicon backups live outside the versioned bundle cache and outside the
+  // port-partitioned WebView2 storage, so they survive version upgrades and port changes.
+  const userDataBase = process.env.VOCALCUT_USER_DATA_DIR
+    || (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'VoxFigura', 'UserData') : join(root, '.cache', 'user-data'));
   Object.assign(engineEnv, {
     Path: join(root, 'runtime', 'media'),
     ENGINE_HOST: host,
@@ -167,6 +171,7 @@ async function main() {
       VOCALCUT_ENGINE_TOKEN: engineToken,
       VOCALCUT_FFMPEG: ffmpeg,
       VOCALCUT_CPU_ONLY: '1',
+      VOCALCUT_USER_DATA_DIR: userDataBase,
     });
     const { createProxyServer } = await import('./proxy.mjs');
     const { handleCardRequest } = await import('./card-encoding.mjs');

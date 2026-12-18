@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261217v112';
+  const ASSET_VER = '20261218v114';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -102,6 +102,44 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     return { ctx, w, h };
+  }
+
+  const fastCanvasSizeMap = new WeakMap();
+  const fastCanvasRO = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(entries => {
+        for (const e of entries) {
+          const r = e.contentRect;
+          if (r.width > 0 && r.height > 0) {
+            fastCanvasSizeMap.set(e.target, { w: Math.round(r.width), h: Math.round(r.height) });
+          }
+        }
+      })
+    : null;
+  function setupCanvasFast(canvas) {
+    if (!canvas) return null;
+    let sz = fastCanvasSizeMap.get(canvas);
+    if (!sz) {
+      const rect = canvas.getBoundingClientRect();
+      const w0 = Math.max(1, Math.round(rect.width));
+      const h0 = Math.max(1, Math.round(rect.height));
+      sz = { w: w0, h: h0 };
+      if (rect.width > 1 && rect.height > 1) {
+        fastCanvasSizeMap.set(canvas, sz);
+        if (fastCanvasRO) fastCanvasRO.observe(canvas);
+      }
+    }
+    const { w, h } = sz;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx, w, h, dpr };
   }
 
   function drawMiniWave(canvas, peaks, color) {
@@ -208,24 +246,43 @@
     const skin = headAtlas.outline.map(p => carrySkin(p, ja ?? -3, jx ?? 0));
     const chin = skin[headMarks.chin], nose = skin[headMarks.nose];
     const upper = c.upper_lip, lower = c.lower_lip, wall = c.lower_cover.slice(0, 5), hyoid = wall[4] || wall[wall.length - 1];
+    const upperLim = nose[1] - 0.3, lowerLim = chin[1] + 0.35;
     let upperEnd = upper.length - 1, lowerEnd = lower.length - 1;
-    while (upperEnd > 4 && upper[upperEnd][1] > nose[1] - 0.3) upperEnd--;
-    while (lowerEnd > 4 && lower[lowerEnd][1] < chin[1] + 0.35) lowerEnd--;
-    const front = Math.max(...wall.map(p => p[0])) + 1.2;
+    while (upperEnd > 4 && upper[upperEnd][1] > upperLim) upperEnd--;
+    while (lowerEnd > 4 && lower[lowerEnd][1] < lowerLim) lowerEnd--;
+    let upperCut = upper[upperEnd], upperSeg = upper.slice(0, upperEnd + 1), upperTan = unitVec(upper[upperEnd - 1], upper[upperEnd]);
+    if (upperEnd < upper.length - 1 && upper[upperEnd][1] <= upperLim && upper[upperEnd + 1][1] > upperLim) {
+      const a = upper[upperEnd], b = upper[upperEnd + 1], dy = b[1] - a[1];
+      const f = dy > 1e-6 ? clamp((upperLim - a[1]) / dy, 0, 1) : 0;
+      if (f > 1e-3) { upperCut = [a[0] + (b[0] - a[0]) * f, a[1] + dy * f]; upperSeg = [...upperSeg, upperCut]; upperTan = unitVec(a, b); }
+    }
+    let lowerCut = lower[lowerEnd], lowerSeg = lower.slice(0, lowerEnd + 1), lowerTan = unitVec(lower[lowerEnd], lower[lowerEnd - 1]);
+    if (lowerEnd < lower.length - 1 && lower[lowerEnd][1] >= lowerLim && lower[lowerEnd + 1][1] < lowerLim) {
+      const a = lower[lowerEnd], b = lower[lowerEnd + 1], dy = b[1] - a[1];
+      const f = Math.abs(dy) > 1e-6 ? clamp((lowerLim - a[1]) / dy, 0, 1) : 0;
+      if (f > 1e-3) { lowerCut = [a[0] + (b[0] - a[0]) * f, a[1] + dy * f]; lowerSeg = [...lowerSeg, lowerCut]; lowerTan = unitVec(b, a); }
+    }
+    const front = Math.max(...wall.map(p => p[0])) + 1.2, underX = front + 1.5;
     let under = headMarks.chin;
-    while (under > 1 && skin[under - 1][0] > front + 1.5) under--;
-    const throat = [front, Math.min(hyoid[1] - 0.9, skin[under][1] - 0.6)];
+    while (under > 1 && skin[under - 1][0] > underX) under--;
+    let underPt = skin[under], underTail = skin.slice(under, headMarks.chin + 1);
+    if (under > 0 && skin[under - 1][0] <= underX && skin[under][0] >= underX) {
+      const a = skin[under - 1], b = skin[under], dx = b[0] - a[0];
+      const f = dx > 1e-6 ? clamp((underX - a[0]) / dx, 0, 1) : 1;
+      if (f < 0.999) { underPt = [a[0] + dx * f, a[1] + (b[1] - a[1]) * f]; underTail = [underPt, ...underTail]; }
+    }
+    const throat = [front, Math.min(hyoid[1] - 0.9, underPt[1] - 0.6)];
     const nape = skin[skin.length - 1], back = [nape[0] + 0.3, nape[1] - 3];
     const below = [
       [front, -24], throat,
-      ...joinCurve(throat, [0, 1], skin[under], unitVec(skin[under - 1], skin[under])),
-      ...skin.slice(under, headMarks.chin + 1),
-      ...joinCurve(chin, unitVec(skin[headMarks.chin - 1], chin), lower[lowerEnd], unitVec(lower[lowerEnd], lower[lowerEnd - 1])),
-      ...lower.slice(0, lowerEnd + 1).slice().reverse(),
+      ...joinCurve(throat, [0, 1], underPt, unitVec(skin[under - 1], skin[under])),
+      ...underTail,
+      ...joinCurve(chin, unitVec(skin[headMarks.chin - 1], chin), lowerCut, lowerTan),
+      ...lowerSeg.slice().reverse(),
     ];
     const above = [
-      ...upper.slice(0, upperEnd + 1),
-      ...joinCurve(upper[upperEnd], unitVec(upper[upperEnd - 1], upper[upperEnd]), nose, unitVec(nose, skin[headMarks.nose + 1])),
+      ...upperSeg,
+      ...joinCurve(upperCut, upperTan, nose, unitVec(nose, skin[headMarks.nose + 1])),
       ...skin.slice(headMarks.nose),
       ...joinCurve(nape, unitVec(skin[skin.length - 2], nape), back, [0, -1]),
       back, [back[0], -24],
@@ -263,6 +320,39 @@
     return { ja: lerp(a.ja ?? -3, b.ja ?? -3, t), jx: lerp(a.jx ?? 0, b.jx ?? 0, t), contours };
   }
 
+  function pchip1(y0, y1, y2, y3, u) {
+    const d1 = y2 - y1;
+    const d0 = y1 - y0;
+    const d2 = y3 - y2;
+    const m0 = d0 * d1 > 0 ? (2 * d0 * d1) / (d0 + d1) : 0;
+    const m1 = d1 * d2 > 0 ? (2 * d1 * d2) / (d1 + d2) : 0;
+    const u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * y1 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * y2 + (u3 - u2) * m1;
+  }
+
+  function pchipPose(f0, f1, f2, f3, u) {
+    if (!f1) return f2;
+    if (!f2 || u <= 0) return f1;
+    if (u >= 1) return f2;
+    const p0 = f0 || f1, p3 = f3 || f2;
+    const contours = {};
+    for (const key of Object.keys(f1.contours)) {
+      const c1 = f1.contours[key], c2 = f2.contours[key];
+      if (!c2 || c1.length !== c2.length) { contours[key] = c1; continue; }
+      const c0 = p0.contours?.[key]?.length === c1.length ? p0.contours[key] : c1;
+      const c3 = p3.contours?.[key]?.length === c1.length ? p3.contours[key] : c2;
+      contours[key] = c1.map((pt, i) => [
+        pchip1(c0[i][0], pt[0], c2[i][0], c3[i][0], u),
+        pchip1(c0[i][1], pt[1], c2[i][1], c3[i][1], u),
+      ]);
+    }
+    return {
+      ja: pchip1(p0.ja ?? -3, f1.ja ?? -3, f2.ja ?? -3, p3.ja ?? -3, u),
+      jx: pchip1(p0.jx ?? 0, f1.jx ?? 0, f2.jx ?? 0, p3.jx ?? 0, u),
+      contours,
+    };
+  }
+
   function sampleAnimAtFrac(anim, frac) {
     if (!anim?.frames?.length) return null;
     const n = anim.frames.length;
@@ -272,7 +362,11 @@
     const i1 = Math.min(n - 1, i0 + 1);
     const u = pos - i0;
     if (u < 1e-4) return extractAnimFrame(anim, i0);
-    return lerpPose(extractAnimFrame(anim, i0), extractAnimFrame(anim, i1), u);
+    const f0 = i0 > 0 ? extractAnimFrame(anim, i0 - 1) : null;
+    const f1 = extractAnimFrame(anim, i0);
+    const f2 = extractAnimFrame(anim, i1);
+    const f3 = i1 + 1 < n ? extractAnimFrame(anim, i1 + 1) : null;
+    return pchipPose(f0, f1, f2, f3, u);
   }
 
   function paintFiguraHead(svg, pose, opts = {}) {
@@ -333,7 +427,7 @@
   }
 
   /* ==========================================================================
-   * 1. HERO 3-ACT APPLE SCROLLYTELLING ENGINE (#top)
+   * 1. HERO 4-ACT APPLE SCROLLYTELLING ENGINE (#top)
    * ========================================================================== */
   const storyTrack = document.querySelector('#top');
   const headerEl = document.querySelector('#site-header');
@@ -341,20 +435,26 @@
   const bgVerm = document.querySelector('#bg-vermilion');
   const bgBone = document.querySelector('#bg-bone');
   const bgIndigo = document.querySelector('#bg-indigo');
+  const bgDunhuang = document.querySelector('#bg-dunhuang');
   const headWrap = document.querySelector('#story-head-wrap');
   const headSvg = document.querySelector('#story-head-svg');
   const mobileHead1 = document.querySelector('#mobile-head-act1');
   const mobileHead2 = document.querySelector('#mobile-head-act2');
   const mobileHead3 = document.querySelector('#mobile-head-act3');
+  const mobileHead4 = document.querySelector('#mobile-head-act4');
   const act1El = document.querySelector('#story-act-1');
   const act2El = document.querySelector('#story-act-2');
   const act3El = document.querySelector('#story-act-3');
+  const act4El = document.querySelector('#story-act-4');
   const dockBtns = [...document.querySelectorAll('.dock-btn')];
   const railDots = [...document.querySelectorAll('.chapter-dot')];
   const parallaxHeads = [...document.querySelectorAll('.parallax-head')];
+  const prefersReducedMotion = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
   let pipaStage = null;
   let pipaTractBin = null; // Int16Array full-song 20 fps real VTL 2.4 contours
+  let bsgStage = null;
+  let bsgTractBin = null; // Int16Array sparse-segment 25 fps 3-voice VTL 2.4 contours
   let expAtlas = null;
   let currentStoryAct = 1;
   let act1Cardinal = 'all';
@@ -368,6 +468,17 @@
   let pipaPlaying = false;
   let pipaSeeking = false;
   let pipaRaf = 0;
+
+  let bsgTime = 191.50;
+  let bsgKeyMode = 'note';
+  let bsgTrack = 'chorus'; // 'chorus' | 'female' | 'male' | 'harm' | 'solo' | 'plucked' | 'piano'
+  let bsgPlaying = false;
+  let bsgSeeking = false;
+  let bsgRaf = 0;
+  let bsgCamCentre = 64;
+  let bsgCamRows = 22;
+  let bsgCamInited = false;
+  let bsgLastFrameTs = 0;
 
   // Act I audio
   const act1Audio = new Audio();
@@ -396,6 +507,194 @@
   }
   registerAudio('act3-pipa', stopPipaPlayback);
   pipaAudio.addEventListener('ended', stopPipaPlayback);
+
+  // Act IV: Pre-rendered Full-Song 《壁上观》 Dual-Stem Synchronized Audio (Vocal + BGM with live mixer)
+  const bsgAudio = new Audio();
+  const bsgBgmAudio = new Audio();
+  bsgAudio.preload = 'none';
+  bsgBgmAudio.preload = 'none';
+  let bsgPlayToken = 0;
+  let bsgVocalPct = 100;
+  let bsgBgmPct = 100;
+  let bsgAudioCtx = null;
+  let bsgVocalGain = null;
+  let bsgBgmGain = null;
+  let bsgGraphReady = false;
+  let bsgGraphFailed = false;
+
+  function makeSoftClipCurve(n = 4096) {
+    const curve = new Float32Array(n);
+    const knee = 0.92;
+    const head = 1.0 - knee;
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / (n - 1) - 1;
+      const ax = Math.abs(x);
+      if (ax <= knee) {
+        curve[i] = x;
+      } else {
+        const y = knee + head * Math.tanh((ax - knee) / head);
+        curve[i] = x < 0 ? -y : y;
+      }
+    }
+    return curve;
+  }
+
+  function ensureBsgAudioGraph() {
+    if (bsgGraphReady || bsgGraphFailed) return bsgGraphReady;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) { bsgGraphFailed = true; return false; }
+    try {
+      bsgAudioCtx = new Ctx();
+      const vocSrc = bsgAudioCtx.createMediaElementSource(bsgAudio);
+      const bgmSrc = bsgAudioCtx.createMediaElementSource(bsgBgmAudio);
+      bsgVocalGain = bsgAudioCtx.createGain();
+      bsgBgmGain = bsgAudioCtx.createGain();
+      // Transparent unity-gain soft-ceiling (exact 0 dB loss below 0.92 peak, zero compressor ducking)
+      const shaper = bsgAudioCtx.createWaveShaper();
+      shaper.curve = makeSoftClipCurve(4096);
+      shaper.oversample = '2x';
+      vocSrc.connect(bsgVocalGain);
+      bgmSrc.connect(bsgBgmGain);
+      bsgVocalGain.connect(shaper);
+      bsgBgmGain.connect(shaper);
+      shaper.connect(bsgAudioCtx.destination);
+      bsgGraphReady = true;
+      applyBsgMixerGains(true);
+      return true;
+    } catch {
+      bsgGraphFailed = true;
+      return false;
+    }
+  }
+
+  function applyBsgMixerGains(immediate = false) {
+    const vGain = clamp(bsgVocalPct / 100, 0, 2);
+    const bGain = clamp(bsgBgmPct / 100, 0, 2);
+    if (bsgGraphReady && bsgAudioCtx && bsgVocalGain && bsgBgmGain) {
+      const now = bsgAudioCtx.currentTime;
+      if (immediate) {
+        bsgVocalGain.gain.setValueAtTime(vGain, now);
+        bsgBgmGain.gain.setValueAtTime(bGain, now);
+      } else {
+        bsgVocalGain.gain.setTargetAtTime(vGain, now, 0.015);
+        bsgBgmGain.gain.setTargetAtTime(bGain, now, 0.015);
+      }
+      bsgAudio.volume = 1;
+      bsgBgmAudio.volume = 1;
+    } else {
+      bsgAudio.volume = clamp(vGain, 0, 1);
+      bsgBgmAudio.volume = clamp(bGain, 0, 1);
+    }
+    const vLbl = document.querySelector('#bsg-vol-vocal-val');
+    const bLbl = document.querySelector('#bsg-vol-bgm-val');
+    const vBtn = document.querySelector('#bsg-vol-btn');
+    if (vLbl) vLbl.textContent = `${Math.round(bsgVocalPct)}%`;
+    if (bLbl) bLbl.textContent = `${Math.round(bsgBgmPct)}%`;
+    if (vBtn) vBtn.classList.toggle('is-custom', bsgVocalPct !== 100 || bsgBgmPct !== 100);
+  }
+
+  function stopBsgPlayback() {
+    bsgPlayToken += 1;
+    bsgPlaying = false;
+    cancelAnimationFrame(bsgRaf);
+    bsgAudio.pause();
+    bsgBgmAudio.pause();
+    bsgBgmAudio.playbackRate = 1.0;
+    const btn = document.querySelector('#bsg-play-btn');
+    if (btn) { btn.setAttribute('aria-pressed', 'false'); btn.textContent = t('hero.act4.play', null, '▶ 播放合唱'); }
+  }
+  registerAudio('act4-bsg', stopBsgPlayback);
+  bsgAudio.addEventListener('ended', stopBsgPlayback);
+  bsgBgmAudio.addEventListener('ended', () => { if (bsgAudio.ended) stopBsgPlayback(); });
+
+  function readBsgBinFrame(globalIdx) {
+    const tm = bsgStage?.tract;
+    if (!bsgTractBin || !tm) return null;
+    const base = globalIdx * tm.stride;
+    if (base < 0 || base + tm.stride > bsgTractBin.length) return null;
+    const sc = tm.scale || 100;
+    const contours = {};
+    for (const [k, v] of Object.entries(tm.staticParts || {})) contours[k] = v;
+    let o = base + 3;
+    for (let p = 0; p < tm.parts.length; p++) {
+      const cnt = tm.sizes[p];
+      const arr = new Array(cnt);
+      for (let k = 0; k < cnt; k++) {
+        arr[k] = [bsgTractBin[o + k * 2] / sc, bsgTractBin[o + k * 2 + 1] / sc];
+      }
+      contours[tm.parts[p]] = arr;
+      o += cnt * 2;
+    }
+    return { ja: bsgTractBin[base] / sc, jx: bsgTractBin[base + 1] / sc, contours };
+  }
+
+  function sampleBsgVoicePose(voiceId, sec) {
+    const tm = bsgStage?.tract;
+    if (!tm) return null;
+    const segs = tm.tracks?.[voiceId];
+    if (bsgTractBin && segs?.length) {
+      const fPos = sec * (tm.fps || 25);
+      for (let s = 0; s < segs.length; s++) {
+        const seg = segs[s];
+        if (fPos >= seg.f0 && fPos <= seg.f0 + seg.count - 1) {
+          const local = fPos - seg.f0;
+          const i0 = Math.floor(local);
+          const i1 = Math.min(seg.count - 1, i0 + 1);
+          const u = local - i0;
+          if (u < 1e-3 || i0 === i1) return readBsgBinFrame(seg.offset + i0);
+          const f0 = i0 > 0 ? readBsgBinFrame(seg.offset + i0 - 1) : null;
+          const f1 = readBsgBinFrame(seg.offset + i0);
+          const f2 = readBsgBinFrame(seg.offset + i1);
+          const f3 = i1 + 1 < seg.count ? readBsgBinFrame(seg.offset + i1 + 1) : null;
+          return pchipPose(f0, f1, f2, f3, u);
+        }
+      }
+    }
+    if (!bsgTractBin && pipaStage?.poses && bsgStage?.vocals?.[voiceId]) {
+      const notes = bsgStage.vocals[voiceId];
+      const cur = notes.find(n => sec >= n[0] && sec < n[1]);
+      if (cur) return pipaStage.poses[cur[4]] || tm.restPose || pipaStage.poses.v_a;
+    }
+    return tm.restPose || null;
+  }
+
+  function meanCurveDist(a, b) {
+    if (!a?.length || !b?.length || a.length !== b.length) return 99;
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += Math.hypot(a[i][0] - b[i][0], a[i][1] - b[i][1]);
+    return sum / a.length;
+  }
+
+  function offsetPolylineNormal(pts, delta) {
+    if (!pts?.length || Math.abs(delta) < 1e-4) return pts;
+    const n = pts.length;
+    return pts.map((p, i) => {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(n - 1, i + 1)];
+      const dx = next[0] - prev[0], dy = next[1] - prev[1];
+      const len = Math.hypot(dx, dy) || 1;
+      return [p[0] + (-dy / len) * delta, p[1] + (dx / len) * delta];
+    });
+  }
+
+  function breathePose(pose, sec) {
+    if (!pose || prefersReducedMotion()) return pose;
+    const wave = Math.sin(sec * 0.35 * Math.PI * 2);
+    const dy = wave * 0.05;
+    const contours = { ...pose.contours };
+    if (contours.tongue) contours.tongue = contours.tongue.map(([x, y]) => [x, y + dy]);
+    return { ja: (pose.ja ?? -4.5) + wave * 0.18, jx: pose.jx ?? 0, contours };
+  }
+
+  function bsgActiveNote(voiceId, sec, grace = 0) {
+    const notes = bsgStage?.vocals?.[voiceId];
+    if (!notes?.length) return null;
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      if (sec >= n[0] - grace * 0.4 && sec < n[1] + grace) return n;
+    }
+    return null;
+  }
 
   function renderHeroHeadForAct(act) {
     if (!headAtlas) return;
@@ -465,7 +764,15 @@
         const i0 = Math.floor(pos);
         const i1 = Math.min(tm.frames - 1, i0 + 1);
         const frac = pos - i0;
-        pose = frac < 1e-3 ? readBinFrame(i0) : lerpPose(readBinFrame(i0), readBinFrame(i1), frac);
+        if (frac < 1e-3) {
+          pose = readBinFrame(i0);
+        } else {
+          const f0 = i0 > 0 ? readBinFrame(i0 - 1) : null;
+          const f1 = readBinFrame(i0);
+          const f2 = readBinFrame(i1);
+          const f3 = i1 + 1 < tm.frames ? readBinFrame(i1 + 1) : null;
+          pose = pchipPose(f0, f1, f2, f3, frac);
+        }
       }
       if (!pose) {
         const notes = pipaStage.vocal;
@@ -490,13 +797,83 @@
           headOpacity: 0.94,
           tongues: [{ pts: pose.contours.tongue, color: '#e5482b', width: 0.34 }],
         });
-      }
-      if (mobileHead3) {
+      } else if (isNarrow && mobileHead3) {
         paintFiguraHead(mobileHead3, pose, {
           viewBox: STAGE_HEAD_VB,
           headFill: '#f4ead8',
           headOpacity: 0.96,
           tongues: [{ pts: pose.contours.tongue, color: '#e5482b', width: 0.34 }],
+        });
+      }
+    } else if (act === 4 && bsgStage) {
+      const headKey = `${Math.round(bsgTime * 30)}|${bsgTrack}|${isNarrow ? 1 : 0}`;
+      if (headKey === bsgLastHeadKey && bsgPlaying) return;
+      bsgLastHeadKey = headKey;
+      const restPose = bsgStage.tract?.restPose || pipaStage?.poses?.v_ə || pipaStage?.poses?.v_a;
+      if (!restPose) return;
+      const nF = bsgActiveNote('female', bsgTime, 0.08);
+      const nM = bsgActiveNote('male', bsgTime, 0.08);
+      const nH = bsgActiveNote('harm', bsgTime, 0.08);
+      const focusedVoice = (bsgTrack === 'female' || bsgTrack === 'male' || bsgTrack === 'harm') ? bsgTrack : null;
+
+      const poseF = nF ? (sampleBsgVoicePose('female', bsgTime) || restPose) : null;
+      const poseM = nM ? (sampleBsgVoicePose('male', bsgTime) || restPose) : null;
+      const poseH = nH ? (sampleBsgVoicePose('harm', bsgTime) || restPose) : null;
+
+      let basePose = null;
+      if (focusedVoice) {
+        basePose = (focusedVoice === 'female' ? poseF : focusedVoice === 'male' ? poseM : poseH) || breathePose(restPose, bsgTime);
+      } else {
+        basePose = poseF || poseM || poseH || breathePose(restPose, bsgTime);
+      }
+
+      let tF = poseF?.contours?.tongue || null;
+      let tM = poseM?.contours?.tongue || null;
+      let tH = poseH?.contours?.tongue || null;
+      if (tF && tH && meanCurveDist(tF, tH) < 0.14) tH = offsetPolylineNormal(tH, 0.10);
+      if (tF && tM && meanCurveDist(tF, tM) < 0.14) tM = offsetPolylineNormal(tM, -0.10);
+      else if (!tF && tM && tH && meanCurveDist(tM, tH) < 0.14) tH = offsetPolylineNormal(tH, 0.10);
+
+      const tongues = [];
+      if (focusedVoice) {
+        const ghost = (pts, col) => pts && tongues.push({ pts, color: col, width: 0.20, opacity: 0.18 });
+        if (focusedVoice !== 'harm') ghost(tH, '#d99526');
+        if (focusedVoice !== 'male') ghost(tM, '#1d6fa5');
+        if (focusedVoice !== 'female') ghost(tF, '#d94326');
+        const mainPts = focusedVoice === 'female' ? tF : focusedVoice === 'male' ? tM : tH;
+        if (mainPts) {
+          if (focusedVoice === 'harm') {
+            tongues.push({ pts: mainPts, color: '#d99526', width: 0.48, opacity: 0.36 });
+            tongues.push({ pts: mainPts, color: '#a6630d', width: 0.30, dash: '0.45 0.20', opacity: 1 });
+          } else {
+            tongues.push({ pts: mainPts, color: focusedVoice === 'female' ? '#d94326' : '#1d6fa5', width: 0.36, opacity: 1 });
+          }
+        } else if (basePose?.contours?.tongue) {
+          tongues.push({ pts: basePose.contours.tongue, color: '#7a6a5e', width: 0.20, opacity: 0.32 });
+        }
+      } else if (tF || tM || tH) {
+        if (tH) {
+          tongues.push({ pts: tH, color: '#d99526', width: 0.46, opacity: 0.34 });
+          tongues.push({ pts: tH, color: '#a6630d', width: 0.24, dash: '0.42 0.22', opacity: 0.96 });
+        }
+        if (tM) tongues.push({ pts: tM, color: '#1d6fa5', width: 0.34, opacity: 0.94 });
+        if (tF) tongues.push({ pts: tF, color: '#d94326', width: 0.30, opacity: 1 });
+      } else if (basePose?.contours?.tongue) {
+        tongues.push({ pts: basePose.contours.tongue, color: '#7a6a5e', width: 0.20, opacity: 0.32 });
+      }
+
+      if (!isNarrow && headSvg) {
+        paintFiguraHead(headSvg, basePose, {
+          headFill: '#f4ead8',
+          headOpacity: 0.95,
+          tongues,
+        });
+      } else if (isNarrow && mobileHead4) {
+        paintFiguraHead(mobileHead4, basePose, {
+          viewBox: STAGE_HEAD_VB,
+          headFill: '#f4ead8',
+          headOpacity: 0.96,
+          tongues,
         });
       }
     }
@@ -859,6 +1236,1044 @@
     }
   }
 
+  /* ---- Act IV Interactive 《壁上观》 High-Tang Multi-Track Chorus Stage ---- */
+  function bsgTonicAt(sec) {
+    const ch = bsgStage?.tonicChanges;
+    if (!ch?.length) return bsgStage?.tonicMidi ?? 53;
+    let tonic = ch[0][1];
+    for (let i = 0; i < ch.length; i++) {
+      if (sec >= ch[i][0] - 0.02) tonic = ch[i][1];
+    }
+    return tonic;
+  }
+
+  function bsgKeyText(midi, sec = bsgTime) {
+    if (bsgKeyMode === 'note') return { text: NOTE_NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1), dots: 0 };
+    if (bsgKeyMode === 'hz') return { text: String(Math.round(440 * 2 ** ((midi - 69) / 12))), dots: 0 };
+    const tonic = bsgTonicAt(sec) + 12;
+    const rel = midi - tonic;
+    const pc = ((rel % 12) + 12) % 12;
+    return { text: JIANPU_DEG[pc] ?? ('♯' + JIANPU_DEG[pc - 1]), dots: Math.floor(rel / 12) };
+  }
+
+  function bsgRegionAt(trackName, sec) {
+    const regs = bsgStage?.instrumentRegions?.[trackName];
+    if (!regs?.length) return null;
+    for (let i = 0; i < regs.length; i++) {
+      if (sec >= regs[i][0] && sec < regs[i][1]) return regs[i][2];
+    }
+    return sec < regs[0][0] ? regs[0][2] : regs[regs.length - 1][2];
+  }
+
+  function bsgInstShortLabel(id) {
+    if (id === 'xiao') return t('hero.act4.instBadgeXiao', null, '箫');
+    if (id === 'dizi') return t('hero.act4.instBadgeDizi', null, '笛');
+    if (id === 'erhu') return t('hero.act4.instBadgeErhu', null, '胡');
+    if (id === 'guzheng') return t('hero.act4.instBadgeGuzheng', null, '筝');
+    if (id === 'pipa') return t('hero.act4.instBadgePipa', null, '琵');
+    return '';
+  }
+
+  function bsgInstFullLabel(id) {
+    if (id === 'xiao') return t('hero.act4.instXiao', null, '洞箫');
+    if (id === 'dizi') return t('hero.act4.instDizi', null, '竹笛');
+    if (id === 'erhu') return t('hero.act4.instErhu', null, '二胡');
+    if (id === 'guzheng') return t('hero.act4.instGuzheng', null, '古筝');
+    if (id === 'pipa') return t('hero.act4.instPipa', null, '琵琶');
+    return '';
+  }
+
+  function resolveBsgNoteChar(notes, note) {
+    if (!note) return '';
+    if (note[3]) return note[3];
+    const idx = notes.indexOf(note);
+    for (let i = idx; i >= 0; i--) {
+      if (notes[i][3]) return notes[i][3];
+    }
+    return '';
+  }
+
+  function setHighlightedPhrase(el, phraseText, targetChar, occIdx) {
+    if (!el) return;
+    el.replaceChildren();
+    if (!phraseText) return;
+    if (!targetChar) {
+      el.textContent = phraseText;
+      return;
+    }
+    let pos = -1;
+    let seen = 0;
+    for (let i = 0; i < phraseText.length; i++) {
+      if (phraseText[i] === targetChar) {
+        pos = i;
+        if (seen === occIdx) break;
+        seen++;
+      }
+    }
+    if (pos < 0) {
+      el.textContent = phraseText;
+      return;
+    }
+    if (pos > 0) el.appendChild(document.createTextNode(phraseText.slice(0, pos)));
+    const mk = document.createElement('mark');
+    mk.textContent = phraseText[pos];
+    el.appendChild(mk);
+    if (pos + 1 < phraseText.length) el.appendChild(document.createTextNode(phraseText.slice(pos + 1)));
+  }
+
+  let bsgLastHeadKey = '';
+  let bsgDom = null;
+  let bsgLastDom = {};
+  let bsgOvCache = null;
+
+  function getBsgDom() {
+    if (bsgDom) return bsgDom;
+    const ensEl = document.querySelector('#bsg-ensemble');
+    bsgDom = {
+      rollCanvas: document.querySelector('#bsg-roll-canvas'),
+      ovCanvas: document.querySelector('#bsg-overview-canvas'),
+      vFemale: document.querySelector('[data-bsg-voice="female"]'),
+      vHarm: document.querySelector('[data-bsg-voice="harm"]'),
+      vMale: document.querySelector('[data-bsg-voice="male"]'),
+      soloSub: document.querySelector('#bsg-solo-sub'),
+      pluckedSub: document.querySelector('#bsg-plucked-sub'),
+      chEl: document.querySelector('#bsg-char'),
+      ipaEl: document.querySelector('#bsg-ipa'),
+      phEl: document.querySelector('#bsg-phrase'),
+      ensEl,
+      texLbl: document.querySelector('#bsg-texture-lbl'),
+      ensVpF: ensEl?.querySelector('.vp-female') || null,
+      ensVpH: ensEl?.querySelector('.vp-harm') || null,
+      ensVpM: ensEl?.querySelector('.vp-male') || null,
+      vpF: document.querySelector('#bsg-vp-f'),
+      vpH: document.querySelector('#bsg-vp-h'),
+      vpM: document.querySelector('#bsg-vp-m'),
+      curLbl: document.querySelector('#bsg-time-cur'),
+      endLbl: document.querySelector('#bsg-time-end'),
+    };
+    return bsgDom;
+  }
+
+  function bsgVisibleSlice(arr, t0, t1) {
+    const n = arr.length;
+    if (!n) return [];
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (arr[mid][0] < t1) lo = mid + 1;
+      else hi = mid;
+    }
+    const endIdx = lo;
+    // Scan backwards from endIdx until note starts too early (max note duration < 14s)
+    const out = [];
+    for (let i = endIdx - 1; i >= 0; i--) {
+      const item = arr[i];
+      if (item[1] > t0) out.push(item);
+      else if (t0 - item[0] > 14) break;
+    }
+    out.reverse();
+    return out;
+  }
+
+  function ensureBsgOvCache(ow, oh, dpr, st0, st1, modT) {
+    const key = `${ow}x${oh}@${dpr}|${st0}|${st1}`;
+    if (bsgOvCache && bsgOvCache.key === key && bsgOvCache.stage === bsgStage) return bsgOvCache;
+    const makeLayer = (isPlayed) => {
+      const c = document.createElement('canvas');
+      c.width = Math.round(ow * dpr);
+      c.height = Math.round(oh * dpr);
+      const octx = c.getContext('2d');
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const ox = sec => 6 + ((sec - st0) / Math.max(1, st1 - st0)) * (ow - 12);
+      const loM = 44, hiM = 79;
+      const bandH = 8;
+      const oy = m => (oh - 7) - ((m - loM) / Math.max(1, hiM - loM)) * (oh - bandH - 12);
+
+      if (!isPlayed) {
+        const secs = bsgStage.sections || [];
+        for (const [ss, se, kind] of secs) {
+          const xA = ox(ss), xB = ox(se), sw = Math.max(1.5, xB - xA);
+          if (kind === 'trio') {
+            octx.fillStyle = 'rgba(235, 185, 82, 0.14)';
+            octx.fillRect(xA, bandH + 2, sw, oh - bandH - 6);
+            octx.fillStyle = '#ffe399'; octx.fillRect(xA, 2, sw, 2.5);
+            octx.fillStyle = '#ef5a3c'; octx.fillRect(xA, 4.5, sw, 3);
+            octx.fillStyle = '#4cb3dc'; octx.fillRect(xA, 7.5, sw, 2.5);
+          } else if (kind === 'duet') {
+            octx.fillStyle = 'rgba(239, 90, 60, 0.80)'; octx.fillRect(xA, 2, sw, 4);
+            octx.fillStyle = 'rgba(76, 179, 220, 0.80)'; octx.fillRect(xA, 6, sw, 4);
+          } else if (kind === 'female') {
+            octx.fillStyle = 'rgba(239, 90, 60, 0.72)'; octx.fillRect(xA, 2, sw, bandH);
+          } else if (kind === 'male') {
+            octx.fillStyle = 'rgba(76, 179, 220, 0.72)'; octx.fillRect(xA, 2, sw, bandH);
+          } else {
+            octx.fillStyle = 'rgba(244, 234, 216, 0.10)'; octx.fillRect(xA, 3, sw, bandH - 2);
+          }
+        }
+        if (modT) {
+          const mx = ox(modT);
+          octx.strokeStyle = 'rgba(235, 185, 82, 0.55)';
+          octx.lineWidth = 1;
+          octx.beginPath(); octx.moveTo(mx, bandH + 2); octx.lineTo(mx, oh - 5); octx.stroke();
+        }
+        octx.strokeStyle = 'rgba(244, 234, 216, 0.14)';
+        octx.lineWidth = 2; octx.lineCap = 'round';
+        octx.beginPath(); octx.moveTo(6, oh - 4); octx.lineTo(ow - 6, oh - 4); octx.stroke();
+      } else {
+        octx.strokeStyle = 'rgba(235, 185, 82, 0.82)';
+        octx.lineWidth = 2; octx.lineCap = 'round';
+        octx.beginPath(); octx.moveTo(6, oh - 4); octx.lineTo(ow - 6, oh - 4); octx.stroke();
+      }
+
+      const traceCurve = (pts, col, lw) => {
+        if (!pts?.length) return;
+        octx.strokeStyle = col;
+        octx.lineWidth = lw;
+        octx.lineJoin = 'round';
+        octx.beginPath();
+        let pen = false, prevT = -999;
+        for (let i = 0; i < pts.length; i++) {
+          const [pt, m] = pts[i];
+          if (m === null || !Number.isFinite(m) || pt - prevT > 0.55) {
+            pen = false;
+            if (m === null || !Number.isFinite(m)) continue;
+          }
+          const x = ox(pt), y = oy(m);
+          if (!pen) { octx.moveTo(x, y); pen = true; }
+          else octx.lineTo(x, y);
+          prevT = pt;
+        }
+        octx.stroke();
+      };
+      if (!isPlayed) {
+        traceCurve(bsgStage.overview?.male, 'rgba(76, 179, 220, 0.44)', 1.25);
+        traceCurve(bsgStage.overview?.harm, 'rgba(235, 185, 82, 0.50)', 1.25);
+        traceCurve(bsgStage.overview?.female, 'rgba(244, 234, 216, 0.48)', 1.4);
+      } else {
+        traceCurve(bsgStage.overview?.male, '#6dd3f5', 1.6);
+        traceCurve(bsgStage.overview?.harm, '#ffe399', 1.6);
+        traceCurve(bsgStage.overview?.female, '#ef5a3c', 1.75);
+      }
+      return c;
+    };
+    bsgOvCache = { key, stage: bsgStage, unplayed: makeLayer(false), played: makeLayer(true) };
+    return bsgOvCache;
+  }
+
+  function drawBsgStage() {
+    if (!bsgStage) return;
+    const dom = getBsgDom();
+    const rollCanvas = dom.rollCanvas;
+    const ovCanvas = dom.ovCanvas;
+    const s = setupCanvasFast(rollCanvas);
+    if (!s) return;
+    const { ctx, w, h } = s;
+
+    const span = w < 520 ? 3.8 : 6.0;
+    const t0 = bsgTime - span * 0.34;
+    const t1 = t0 + span;
+
+    const fNotes = bsgStage.vocals?.female || [];
+    const mNotes = bsgStage.vocals?.male || [];
+    const hNotes = bsgStage.vocals?.harm || [];
+    const soloNotes = bsgStage.instruments?.solo || [];
+    const pluckedNotes = bsgStage.instruments?.plucked || [];
+    const pianoNotes = bsgStage.instruments?.piano || [];
+
+    const visF = bsgVisibleSlice(fNotes, t0, t1);
+    const visM = bsgVisibleSlice(mNotes, t0, t1);
+    const visH = bsgVisibleSlice(hNotes, t0, t1);
+    const visSolo = bsgVisibleSlice(soloNotes, t0, t1);
+    const visPlucked = bsgVisibleSlice(pluckedNotes, t0, t1);
+    const visPiano = bsgVisibleSlice(pianoNotes, t0, t1);
+
+    // Dynamic adaptive camera (centre & pitch span)
+    const nowTs = performance.now();
+    let targetCentre = bsgCamCentre;
+    let targetRows = 16;
+    const fitRange = (arr, minRows, maxRows, pad = 4.5, fallbackCentre = 64) => {
+      if (!arr.length) return { c: fallbackCentre, r: minRows };
+      let lo = 999, hi = -999;
+      for (let i = 0; i < arr.length; i++) {
+        const m = arr[i][2];
+        if (m < lo) lo = m;
+        if (m > hi) hi = m;
+      }
+      return { c: (lo + hi) * 0.5, r: clamp(hi - lo + pad, minRows, maxRows) };
+    };
+
+    if (bsgTrack === 'chorus') {
+      const voiceBuckets = [visF, visM, visH].filter(b => b.length > 0);
+      if (voiceBuckets.length >= 2) {
+        const merged = [...visF, ...visM, ...visH];
+        const maxR = h < 320 ? 22 : 26;
+        const fr = fitRange(merged, 16, maxR, 5.2, 64);
+        targetCentre = fr.c;
+        targetRows = fr.r;
+      } else if (voiceBuckets.length === 1) {
+        const fr = fitRange(voiceBuckets[0], 15, 18, 4.5, 64);
+        targetCentre = fr.c;
+        targetRows = fr.r;
+      } else {
+        const fb = visSolo.length ? visSolo : (visPlucked.length ? visPlucked : visPiano);
+        const fr = fitRange(fb, 16, 22, 4.5, 65);
+        targetCentre = fr.c;
+        targetRows = fr.r;
+      }
+    } else if (bsgTrack === 'piano') {
+      const fr = fitRange(visPiano, 24, h < 320 ? 28 : 34, 4.0, 58);
+      targetCentre = fr.c;
+      targetRows = fr.r;
+    } else {
+      const mapTrack = {
+        female: visF,
+        male: visM,
+        harm: visH,
+        solo: visSolo,
+        plucked: visPlucked,
+      };
+      const focusVis = mapTrack[bsgTrack] || visF;
+      const fallback = bsgTrack === 'male' ? 55 : bsgTrack === 'harm' ? 65 : 68;
+      const fr = fitRange(focusVis, 15, 22, 4.5, fallback);
+      targetCentre = fr.c;
+      targetRows = fr.r;
+    }
+
+    if (!bsgCamInited || bsgSeeking || !bsgPlaying || prefersReducedMotion()) {
+      bsgCamCentre = targetCentre;
+      bsgCamRows = targetRows;
+      bsgCamInited = true;
+    } else {
+      const dt = clamp((nowTs - (bsgLastFrameTs || nowTs)) / 1000, 0.008, 0.1);
+      const alpha = 1 - Math.exp(-dt * 7.5);
+      bsgCamCentre = lerp(bsgCamCentre, targetCentre, alpha);
+      bsgCamRows = lerp(bsgCamRows, targetRows, alpha);
+    }
+    bsgLastFrameTs = nowTs;
+
+    const rulerH = (bsgTrack === 'solo' || bsgTrack === 'plucked') ? 22 : 0;
+    const rollTop = rulerH;
+    const rollH = Math.max(40, h - rulerH);
+    const rows = bsgCamRows;
+    const top = Math.round(bsgCamCentre) + rows / 2 - 0.5;
+    const keyW = Math.round(clamp(w * 0.115, 52, 86));
+    const blackW = Math.round(keyW * 0.72);
+    const gx0 = keyW + 6, gx1 = w;
+    const rowH = rollH / rows;
+    const gx = sec => gx0 + ((sec - t0) / span) * (gx1 - gx0);
+    const gy = midi => rollTop + (top - midi - 0.5) * rowH;
+    const isBlack = midi => [1, 3, 6, 8, 10].includes(((midi % 12) + 12) % 12);
+    const kLo = Math.floor(top - rows - 1), kHi = Math.ceil(top + 1);
+
+    // Active vocal notes right at playhead
+    const actF = visF.find(n => n[0] <= bsgTime && bsgTime < n[1]) || null;
+    const actM = visM.find(n => n[0] <= bsgTime && bsgTime < n[1]) || null;
+    const actH = visH.find(n => n[0] <= bsgTime && bsgTime < n[1]) || null;
+
+    // Background zebra rows & grid
+    ctx.save();
+    ctx.beginPath(); ctx.rect(gx0, rollTop, gx1 - gx0, rollH); ctx.clip();
+    for (let k = kLo; k <= kHi; k++) {
+      if (isBlack(k)) {
+        ctx.fillStyle = 'rgba(18, 12, 10, 0.52)';
+        ctx.fillRect(gx0, gy(k), gx1 - gx0, rowH);
+      }
+    }
+    ctx.strokeStyle = 'rgba(244, 234, 216, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let k = kLo; k <= kHi; k++) { ctx.moveTo(gx0, gy(k)); ctx.lineTo(gx1, gy(k)); }
+    for (let sec = Math.ceil(t0 * 2) / 2; sec < t1; sec += 0.5) {
+      ctx.moveTo(gx(sec), rollTop); ctx.lineTo(gx(sec), h);
+    }
+    ctx.stroke();
+
+    // Key modulation marker at 169.82s (1=F3 -> 1=F#3)
+    const modT = bsgStage.tonicChanges?.[1]?.[0];
+    if (modT && modT > t0 && modT < t1) {
+      const mx = gx(modT);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(235, 185, 82, 0.65)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(mx, rollTop); ctx.lineTo(mx, h); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(235, 185, 82, 0.92)';
+      ctx.font = `700 10px VoxMono,${canvasSansFont()}`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText('♯ 1=F♯', mx + 5, rollTop + 5);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // Top instrument-region ruler bar when focused on solo / plucked
+    if (rulerH > 0) {
+      const regs = bsgStage.instrumentRegions?.[bsgTrack] || [];
+      const regColors = {
+        xiao: { bg: 'rgba(66, 181, 168, 0.24)', bd: 'rgba(66, 181, 168, 0.72)', tx: '#8bf0e4' },
+        dizi: { bg: 'rgba(122, 212, 137, 0.24)', bd: 'rgba(122, 212, 137, 0.72)', tx: '#b6f5c0' },
+        erhu: { bg: 'rgba(222, 122, 152, 0.24)', bd: 'rgba(222, 122, 152, 0.72)', tx: '#ffc0d3' },
+        guzheng: { bg: 'rgba(230, 163, 76, 0.24)', bd: 'rgba(230, 163, 76, 0.72)', tx: '#ffe399' },
+        pipa: { bg: 'rgba(224, 112, 69, 0.24)', bd: 'rgba(224, 112, 69, 0.72)', tx: '#ffbc9e' },
+      };
+      ctx.fillStyle = 'rgba(20, 13, 11, 0.78)';
+      ctx.fillRect(0, 0, w, rulerH);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(gx0, 0, gx1 - gx0, rulerH); ctx.clip();
+      for (const [rs, re, rid] of regs) {
+        if (re <= t0 || rs >= t1) continue;
+        const xA = Math.max(gx0, gx(rs));
+        const xB = Math.min(gx1, gx(re));
+        const sty = regColors[rid] || regColors.guzheng;
+        ctx.fillStyle = sty.bg;
+        ctx.fillRect(xA + 1, 2, Math.max(2, xB - xA - 2), rulerH - 4);
+        ctx.strokeStyle = sty.bd;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(xA + 1.5, 2.5, Math.max(1, xB - xA - 3), rulerH - 5);
+        if (xB - xA >= 36) {
+          ctx.fillStyle = sty.tx;
+          ctx.font = `700 11px ${canvasSansFont()}`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(bsgInstFullLabel(rid), xA + 7, rulerH * 0.5 + 0.5, xB - xA - 10);
+        }
+      }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(243, 211, 152, 0.16)';
+      ctx.beginPath(); ctx.moveTo(0, rulerH - 0.5); ctx.lineTo(w, rulerH - 0.5); ctx.stroke();
+    }
+
+    // Piano keys on left (clipped to rollTop..h)
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, rollTop, keyW + 4, rollH); ctx.clip();
+    for (let k = kLo; k <= kHi; k++) {
+      if (isBlack(k)) continue;
+      ctx.fillStyle = 'rgba(244, 234, 216, 0.92)';
+      ctx.fillRect(0, gy(k) + 0.5, keyW, rowH - 1);
+    }
+    for (let k = kLo; k <= kHi; k++) {
+      if (!isBlack(k)) continue;
+      ctx.fillStyle = '#1c1210';
+      ctx.fillRect(0, gy(k) + 1, blackW, Math.max(2, rowH - 2));
+    }
+
+    const curTonicPc = ((bsgTonicAt(bsgTime) % 12) + 12) % 12;
+    const activeMidis = new Set([actF?.[2], actM?.[2], actH?.[2]].filter(v => v !== undefined));
+    const denseKeys = rowH < 15;
+    const baseSize = Math.round(clamp(rowH * 0.56, 9, 14));
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    let lastLabeledY = -999;
+    for (let k = kHi; k >= kLo; k--) {
+      const yMid = gy(k) + rowH / 2;
+      if (yMid < rollTop + 4 || yMid > h - 4) continue;
+      const pc = ((k % 12) + 12) % 12;
+      const isPriority = pc === 0 || pc === curTonicPc || pc === 9 || activeMidis.has(k);
+      if (denseKeys) {
+        if (!isPriority && Math.abs(yMid - lastLabeledY) < 13) continue;
+        if (Math.abs(yMid - lastLabeledY) < 10.5) continue;
+      }
+      const { text, dots } = bsgKeyText(k, bsgTime);
+      const bk = isBlack(k);
+      const sz = dots ? Math.round(baseSize * 0.86) : baseSize;
+      ctx.font = `700 ${sz}px ${bsgKeyMode === 'hz' ? 'VoxMono,monospace' : canvasSansFont()}`;
+      ctx.fillStyle = bk ? 'rgba(244, 234, 216, 0.94)' : '#1c1210';
+      const x = bk ? blackW - 4 : keyW - 11;
+      const y = yMid + (dots > 0 ? rowH * 0.07 : dots < 0 ? -rowH * 0.07 : 0);
+      ctx.fillText(text, x, y, bk ? blackW - 7 : keyW - 14);
+      if (dots && rowH >= 13) {
+        const dw = ctx.measureText(text.replace(/^♯/, '')).width;
+        const r = clamp(rowH * 0.075, 1.2, 2.0);
+        for (let i = 0; i < Math.abs(dots); i++) {
+          const dy = dots > 0 ? y - sz * 0.48 - r - i * r * 2.1 : y + sz * 0.48 + r + i * r * 2.1;
+          ctx.beginPath(); ctx.arc(x - dw / 2, dy, r, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      lastLabeledY = yMid;
+    }
+
+    // Live sounding voice dots on right edge of piano keys
+    const keyDots = [
+      { note: actM, col: '#4cb3dc' },
+      { note: actH, col: '#ebb952' },
+      { note: actF, col: '#ef5a3c' },
+    ];
+    for (const kd of keyDots) {
+      if (!kd.note) continue;
+      const y = gy(kd.note[2]) + rowH / 2;
+      const r = clamp(rowH * 0.20, 1.9, 2.9);
+      ctx.fillStyle = kd.col;
+      ctx.beginPath(); ctx.arc(keyW - 4.2, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+
+    // Main Roll Notes Clip Region
+    ctx.save();
+    ctx.beginPath(); ctx.rect(gx0, rollTop, gx1 - gx0, rollH); ctx.clip();
+
+    const drawGhost = (list, fill) => {
+      ctx.fillStyle = fill;
+      const bh = Math.max(3, rowH - 5);
+      for (const n of list) {
+        if (n[1] <= t0 || n[0] >= t1) continue;
+        ctx.fillRect(gx(n[0]) + 1, gy(n[2]) + (rowH - bh) * 0.5, Math.max(3, gx(n[1]) - gx(n[0]) - 2), bh);
+      }
+    };
+
+    const drawVoiceLayer = (visList, idleCol, activeCol, ribbonCol, ribbonW, alphaMul = 1) => {
+      const padY = clamp(rowH * 0.12, 1.2, 2.5);
+      const bh = Math.max(4, rowH - padY * 2);
+      const rad = Math.min(5, bh * 0.32);
+      for (const n of visList) {
+        const active = n[0] <= bsgTime && bsgTime < n[1];
+        const x = gx(n[0]) + 1.2, wn = Math.max(5, gx(n[1]) - gx(n[0]) - 2.4);
+        ctx.fillStyle = active ? activeCol : idleCol;
+        ctx.globalAlpha = (n[1] <= bsgTime ? 0.56 : 0.96) * alphaMul;
+        ctx.beginPath();
+        ctx.roundRect(x, gy(n[2]) + padY, wn, bh, rad);
+        ctx.fill();
+        if (active && alphaMul > 0.5) {
+          ctx.strokeStyle = 'rgba(255, 248, 232, 0.85)';
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = alphaMul;
+      // Smooth F0 ribbon connecting notes within phrase breaks (<= 0.9s gap)
+      let segPts = [];
+      const flushRibbon = () => {
+        if (segPts.length < 2) { segPts = []; return; }
+        const sm = chaikin(segPts, 2);
+        ctx.strokeStyle = ribbonCol;
+        ctx.lineWidth = ribbonW;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        sm.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.stroke();
+        segPts = [];
+      };
+      let prevEnd = -999;
+      for (const n of visList) {
+        if (n[0] - prevEnd > 0.85) flushRibbon();
+        const yc = gy(n[2]) + rowH / 2;
+        segPts.push([gx(n[0]) + 2.5, yc], [gx(n[1]) - 2.5, yc]);
+        prevEnd = n[1];
+      }
+      flushRibbon();
+      ctx.globalAlpha = 1;
+    };
+
+    const drawLyricsList = (items) => {
+      if (!items.length) return;
+      const fSize = Math.round(clamp(rowH * 0.82, 12, 19));
+      ctx.font = `700 ${fSize}px "FZQingKeBenYueSongS-R-GB","VoxDisplay","Noto Serif SC",serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      items.sort((a, b) => a.x - b.x);
+      let prevX = -999, prevY = -999;
+      for (const it of items) {
+        let y = it.y;
+        if (Math.abs(it.x - prevX) < fSize * 1.15 && Math.abs(y - prevY) < fSize * 1.05) {
+          y = Math.min(y, prevY) - fSize * 0.96;
+        }
+        y = Math.max(rollTop + fSize + 2, y);
+        ctx.fillStyle = it.color || '#f4ead8';
+        ctx.globalAlpha = it.played ? 0.56 : 1;
+        ctx.fillText(it.ch, it.x, y);
+        prevX = it.x;
+        prevY = y;
+      }
+      ctx.globalAlpha = 1;
+    };
+
+    if (bsgTrack === 'chorus') {
+      drawGhost(visPiano, 'rgba(214, 203, 184, 0.07)');
+      drawGhost(visPlucked, 'rgba(230, 163, 76, 0.11)');
+      drawGhost(visSolo, 'rgba(66, 181, 168, 0.13)');
+
+      drawVoiceLayer(visH, '#ebb952', '#ffe399', '#f6d07a', 1.85, 0.95);
+      drawVoiceLayer(visM, '#4cb3dc', '#8be0ff', '#6dd3f5', 2.05, 0.96);
+      drawVoiceLayer(visF, '#f4e7d2', '#ef5a3c', '#f26040', 2.45, 1.0);
+
+      // Show lyrics on every active chorus track (female cream, harmony gold, male azure)
+      // with smart collision avoidance when harmony sits very close beneath female
+      const drawTrackLyrics = (notes, color, checkUpperNotes) => {
+        const lyrItems = [];
+        for (const n of notes) {
+          if (!n[3]) continue;
+          const nx = (gx(n[0]) + gx(n[1])) * 0.5;
+          const noteTop = gy(n[2]);
+          let y = noteTop - 4;
+          if (checkUpperNotes) {
+            const closeAbove = checkUpperNotes.some(
+              un => Math.abs(un[0] - n[0]) < 0.35 && un[2] >= n[2] && (un[2] - n[2]) <= 3
+            );
+            if (closeAbove) {
+              // Place neatly just below this track's note bar to avoid colliding with the upper track's bar/label
+              y = Math.min(h - 4, noteTop + rowH + Math.max(12, Math.min(16, rowH * 0.72)));
+            }
+          }
+          lyrItems.push({ ch: n[3], x: nx, y, played: n[1] <= bsgTime, color });
+        }
+        drawLyricsList(lyrItems);
+      };
+      drawTrackLyrics(visF, '#f7eee0', null);
+      drawTrackLyrics(visH, '#ffe399', visF);
+      drawTrackLyrics(visM, '#bfefff', visH.length ? visH : visF);
+    } else if (bsgTrack === 'female' || bsgTrack === 'male' || bsgTrack === 'harm') {
+      drawGhost(visSolo, 'rgba(66, 181, 168, 0.10)');
+      drawGhost(visPlucked, 'rgba(230, 163, 76, 0.08)');
+      if (bsgTrack !== 'harm') drawGhost(visH, 'rgba(235, 185, 82, 0.22)');
+      if (bsgTrack !== 'male') drawGhost(visM, 'rgba(76, 179, 220, 0.22)');
+      if (bsgTrack !== 'female') drawGhost(visF, 'rgba(244, 231, 210, 0.20)');
+
+      const focusCfg = bsgTrack === 'female'
+        ? { list: visF, idle: '#f4e7d2', act: '#ef5a3c', rib: '#f26040', lyr: '#f7eee0' }
+        : bsgTrack === 'male'
+          ? { list: visM, idle: '#4cb3dc', act: '#8be0ff', rib: '#6dd3f5', lyr: '#c8f2ff' }
+          : { list: visH, idle: '#ebb952', act: '#ffe399', rib: '#f6d07a', lyr: '#ffe9aa' };
+      drawVoiceLayer(focusCfg.list, focusCfg.idle, focusCfg.act, focusCfg.rib, 2.4, 1.0);
+      drawLyricsList(
+        focusCfg.list.filter(n => n[3]).map(n => ({
+          ch: n[3],
+          x: (gx(n[0]) + gx(n[1])) * 0.5,
+          y: gy(n[2]) - 4,
+          played: n[1] <= bsgTime,
+          color: focusCfg.lyr,
+        }))
+      );
+    } else if (bsgTrack === 'solo') {
+      drawGhost(visF, 'rgba(244, 231, 210, 0.13)');
+      drawGhost(visM, 'rgba(76, 179, 220, 0.12)');
+      drawGhost(visPlucked, 'rgba(230, 163, 76, 0.11)');
+      const sCol = {
+        xiao: ['#42b5a8', '#8bf0e4'],
+        dizi: ['#7ad489', '#b6f5c0'],
+        erhu: ['#de7a98', '#ffc0d3'],
+      };
+      const padY = clamp(rowH * 0.12, 1.4, 2.5);
+      const bh = Math.max(4, rowH - padY * 2);
+      const ribPts = [];
+      let prevEnd = -999;
+      for (const n of visSolo) {
+        const rid = bsgRegionAt('solo', (n[0] + n[1]) * 0.5) || 'erhu';
+        const [idle, act] = sCol[rid] || sCol.erhu;
+        const active = n[0] <= bsgTime && bsgTime < n[1];
+        const x = gx(n[0]) + 1.2, wn = Math.max(5, gx(n[1]) - gx(n[0]) - 2.4);
+        ctx.fillStyle = active ? act : idle;
+        ctx.globalAlpha = n[1] <= bsgTime ? 0.50 : 0.94;
+        ctx.beginPath();
+        ctx.roundRect(x, gy(n[2]) + padY, wn, bh, Math.min(5, bh * 0.32));
+        ctx.fill();
+        if (n[0] - prevEnd > 0.75 && ribPts.length > 1) {
+          const sm = chaikin(ribPts, 2);
+          ctx.globalAlpha = 0.85;
+          ctx.strokeStyle = '#d9f7f2';
+          ctx.lineWidth = 1.9;
+          ctx.beginPath();
+          sm.forEach(([rx, ry], i) => (i ? ctx.lineTo(rx, ry) : ctx.moveTo(rx, ry)));
+          ctx.stroke();
+          ribPts.length = 0;
+        }
+        const yc = gy(n[2]) + rowH * 0.5;
+        ribPts.push([gx(n[0]) + 2.5, yc], [gx(n[1]) - 2.5, yc]);
+        prevEnd = n[1];
+      }
+      if (ribPts.length > 1) {
+        const sm = chaikin(ribPts, 2);
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = '#d9f7f2';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        sm.forEach(([rx, ry], i) => (i ? ctx.lineTo(rx, ry) : ctx.moveTo(rx, ry)));
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    } else if (bsgTrack === 'plucked') {
+      drawGhost(visF, 'rgba(244, 231, 210, 0.13)');
+      drawGhost(visSolo, 'rgba(66, 181, 168, 0.12)');
+      const padY = clamp(rowH * 0.14, 1.4, 2.6);
+      const bh = Math.max(4, rowH - padY * 2);
+      for (const n of visPlucked) {
+        const rid = bsgRegionAt('plucked', (n[0] + n[1]) * 0.5) || 'guzheng';
+        const isTrem = n[3] === 1;
+        const active = n[0] <= bsgTime && bsgTime < n[1];
+        const x = gx(n[0]) + 1.2, wn = Math.max(5, gx(n[1]) - gx(n[0]) - 2.4);
+        const y = gy(n[2]) + padY;
+        const fill = rid === 'pipa'
+          ? (active ? '#ffc2a3' : '#e07045')
+          : (active ? '#fff0bd' : '#e6a34c');
+        if (isTrem) {
+          ctx.save();
+          ctx.globalAlpha = n[1] <= bsgTime ? 0.42 : 0.92;
+          ctx.fillStyle = 'rgba(255, 227, 153, 0.30)';
+          ctx.beginPath();
+          ctx.roundRect(x - 2, y - 2, wn + 4, bh + 4, Math.min(6, (bh + 4) * 0.36));
+          ctx.fill();
+          ctx.restore();
+        }
+        ctx.fillStyle = fill;
+        ctx.globalAlpha = n[1] <= bsgTime ? 0.50 : 0.96;
+        ctx.beginPath();
+        ctx.roundRect(x, y, wn, bh, Math.min(4.5, bh * 0.28));
+        ctx.fill();
+        if (isTrem) {
+          // Crisp golden tremolo ripple waveform inside 轮指 / 摇指 note bar
+          ctx.save();
+          ctx.strokeStyle = active ? '#1c1210' : '#fff4cf';
+          ctx.lineWidth = 1.25;
+          ctx.globalAlpha = n[1] <= bsgTime ? 0.55 : 0.95;
+          const yc = y + bh * 0.5;
+          const amp = Math.min(2.6, bh * 0.24);
+          ctx.beginPath();
+          const step = 4.5;
+          for (let rx = x + 3; rx <= x + wn - 3; rx += step) {
+            const phase = ((rx - x) / step) * Math.PI;
+            const py = yc + Math.sin(phase) * amp;
+            if (rx === x + 3) ctx.moveTo(rx, py);
+            else ctx.lineTo(rx, py);
+          }
+          ctx.stroke();
+          ctx.strokeStyle = '#ffe399';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect(x, y, wn, bh, Math.min(4.5, bh * 0.28));
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      ctx.globalAlpha = 1;
+    } else {
+      // piano focus: right hand (>= C4/60) warm cream, left hand (< 60) slate-indigo
+      drawGhost(visF, 'rgba(239, 90, 60, 0.14)');
+      drawGhost(visM, 'rgba(76, 179, 220, 0.14)');
+      const padY = clamp(rowH * 0.14, 1.0, 2.2);
+      const bh = Math.max(3.5, rowH - padY * 2);
+      for (const n of visPiano) {
+        const active = n[0] <= bsgTime && bsgTime < n[1];
+        const rh = n[2] >= 60;
+        ctx.fillStyle = rh ? (active ? '#fff3dc' : '#d6cbb8') : (active ? '#c4d2eb' : '#8a95ad');
+        ctx.globalAlpha = n[1] <= bsgTime ? 0.44 : 0.90;
+        const x = gx(n[0]) + 1, wn = Math.max(4, gx(n[1]) - gx(n[0]) - 2);
+        ctx.beginPath();
+        ctx.roundRect(x, gy(n[2]) + padY, wn, bh, Math.min(3.5, bh * 0.28));
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Playhead needle
+    const px = gx(bsgTime);
+    ctx.strokeStyle = bsgTrack === 'male'
+      ? 'rgba(109, 211, 245, 0.90)'
+      : bsgTrack === 'harm'
+        ? 'rgba(255, 227, 153, 0.92)'
+        : bsgTrack === 'solo'
+          ? 'rgba(139, 240, 228, 0.90)'
+          : bsgTrack === 'plucked'
+            ? 'rgba(255, 227, 153, 0.92)'
+            : 'rgba(239, 90, 60, 0.88)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(px, rollTop); ctx.lineTo(px, h); ctx.stroke();
+
+    // Vertical chord resonance filament when >= 2 voices sing simultaneously in chorus mode
+    if (bsgTrack === 'chorus') {
+      const sounding = [];
+      if (actF) sounding.push({ y: gy(actF[2]) + rowH * 0.5, col: '#ef5a3c' });
+      if (actH) sounding.push({ y: gy(actH[2]) + rowH * 0.5, col: '#ebb952' });
+      if (actM) sounding.push({ y: gy(actM[2]) + rowH * 0.5, col: '#4cb3dc' });
+      if (sounding.length >= 2) {
+        sounding.sort((a, b) => a.y - b.y);
+        const yTop = sounding[0].y, yBot = sounding[sounding.length - 1].y;
+        const grad = ctx.createLinearGradient(px, yTop, px, yBot);
+        sounding.forEach((pt, idx) => grad.addColorStop(idx / Math.max(1, sounding.length - 1), pt.col));
+        ctx.save();
+        ctx.strokeStyle = grad;
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = 8.5;
+        ctx.beginPath(); ctx.moveTo(px, yTop); ctx.lineTo(px, yBot); ctx.stroke();
+        ctx.globalAlpha = 0.96;
+        ctx.lineWidth = 2.8;
+        ctx.beginPath(); ctx.moveTo(px, yTop); ctx.lineTo(px, yBot); ctx.stroke();
+        for (const pt of sounding) {
+          ctx.fillStyle = '#fff9ee';
+          ctx.strokeStyle = pt.col;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(px, pt.y, 4.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    // Dirty-checked DOM helpers (zero redundant layout/reparse work during 60-144 Hz playback)
+    const setTxt = (key, el, val) => {
+      if (!el || bsgLastDom[key] === val) return;
+      bsgLastDom[key] = val;
+      el.textContent = val;
+    };
+
+    // Update left vocal-tract voice HUD chips
+    const hudMap = [
+      { key: 'vf', vid: 'female', el: dom.vFemale, on: Boolean(actF) },
+      { key: 'vh', vid: 'harm', el: dom.vHarm, on: Boolean(actH) },
+      { key: 'vm', vid: 'male', el: dom.vMale, on: Boolean(actM) },
+    ];
+    for (const hm of hudMap) {
+      if (!hm.el) continue;
+      const sig = `${hm.on ? 1 : 0}|${bsgTrack === hm.vid ? 1 : 0}`;
+      if (bsgLastDom[hm.key] !== sig) {
+        bsgLastDom[hm.key] = sig;
+        hm.el.classList.toggle('is-singing', hm.on);
+        hm.el.setAttribute('aria-pressed', String(bsgTrack === hm.vid));
+      }
+    }
+
+    // Update dynamic sub-instrument badges on topbar (full instrument name at current time)
+    const curSoloId = bsgRegionAt('solo', bsgTime) || 'erhu';
+    const curPluckedId = bsgRegionAt('plucked', bsgTime) || 'guzheng';
+    setTxt('soloSub', dom.soloSub, bsgInstFullLabel(curSoloId));
+    setTxt('pluckedSub', dom.pluckedSub, bsgInstFullLabel(curPluckedId));
+
+    const buildActiveInterludeLine = () => {
+      const names = [];
+      const hasNoteNear = (list) => list.some(n => bsgTime >= n[0] - 0.6 && bsgTime <= n[1] + 0.6);
+      if (hasNoteNear(visPlucked)) names.push(bsgInstFullLabel(curPluckedId));
+      if (hasNoteNear(visSolo)) names.push(bsgInstFullLabel(curSoloId));
+      if (hasNoteNear(visPiano)) names.push(t('hero.act4.instPiano', null, '钢琴'));
+      const suffix = t('hero.act4.texInst', null, '器乐间奏');
+      if (!names.length) return suffix;
+      return `${names.join(' · ')} · ${suffix}`;
+    };
+
+    // Update live lyric bar + IPA + phrase highlight (dirty-checked so innerHTML/DOM only mutates on syllable changes)
+    const chEl = dom.chEl;
+    const ipaEl = dom.ipaEl;
+    const phEl = dom.phEl;
+    const phrasesList = bsgStage.phrases || [];
+    const curPhrase =
+      phrasesList.find(p => bsgTime >= p[0] && bsgTime < p[1]) ||
+      phrasesList.find(p => bsgTime >= p[0] - 0.25 && bsgTime <= p[1] + 0.35) ||
+      null;
+
+    if (bsgTrack === 'solo' || bsgTrack === 'plucked' || bsgTrack === 'piano') {
+      const instList = bsgTrack === 'solo' ? visSolo : bsgTrack === 'plucked' ? visPlucked : visPiano;
+      const instNote = instList.find(n => n[0] <= bsgTime && bsgTime < n[1]);
+      const interShort = t('hero.act4.interludeShort', null, '器乐间奏');
+      if (bsgTrack === 'solo') {
+        const rid = bsgRegionAt('solo', bsgTime) || 'erhu';
+        setTxt('ch', chEl, bsgInstShortLabel(rid) || '胡');
+        setTxt('ipa', ipaEl, instNote ? bsgKeyText(instNote[2], bsgTime).text : '♪');
+        const full = bsgInstFullLabel(rid);
+        setTxt('ph', phEl, curPhrase ? `${full} · ${curPhrase[2]}` : `${full} · ${interShort}`);
+      } else if (bsgTrack === 'plucked') {
+        const rid = bsgRegionAt('plucked', bsgTime) || 'guzheng';
+        setTxt('ch', chEl, bsgInstShortLabel(rid) || '筝');
+        const tremMark = instNote?.[3] === 1 ? ' ≈' : '';
+        setTxt('ipa', ipaEl, instNote ? (bsgKeyText(instNote[2], bsgTime).text + tremMark) : '♪');
+        const full = bsgInstFullLabel(rid);
+        const tremTag = instNote?.[3] === 1 ? ` · ${t('hero.act4.tremTag', null, '轮指 / 摇指')}` : '';
+        setTxt('ph', phEl, curPhrase ? `${full}${tremTag} · ${curPhrase[2]}` : `${full}${tremTag} · ${interShort}`);
+      } else {
+        setTxt('ch', chEl, t('hero.act4.instBadgePiano', null, '琴'));
+        setTxt('ipa', ipaEl, instNote ? bsgKeyText(instNote[2], bsgTime).text : '♪');
+        const tag = t('hero.act4.instPiano', null, '钢琴');
+        setTxt('ph', phEl, curPhrase ? `${tag} · ${curPhrase[2]}` : `${tag} · ${interShort}`);
+      }
+    } else {
+      let leadSrc = fNotes, leadNote = actF;
+      if (bsgTrack === 'male') { leadSrc = mNotes; leadNote = actM; }
+      else if (bsgTrack === 'harm') { leadSrc = hNotes; leadNote = actH; }
+      else if (!leadNote) {
+        if (actM) { leadSrc = mNotes; leadNote = actM; }
+        else if (actH) { leadSrc = hNotes; leadNote = actH; }
+      }
+      if (leadNote) {
+        const dChar = resolveBsgNoteChar(leadSrc, leadNote);
+        if (dChar) setTxt('ch', chEl, dChar);
+        setTxt('ipa', ipaEl, leadNote[5] ? `[${leadNote[5]}]` : '');
+        if (phEl && curPhrase) {
+          let occ = 0;
+          if (dChar) {
+            const pStart = curPhrase[0] - 0.1;
+            const nIdx = leadSrc.indexOf(leadNote);
+            for (let i = 0; i < nIdx; i++) {
+              if (leadSrc[i][0] >= pStart && leadSrc[i][3] === dChar) occ++;
+            }
+          }
+          const phKey = `H|${curPhrase[2]}|${dChar || ''}|${occ}`;
+          if (bsgLastDom.ph !== phKey) {
+            bsgLastDom.ph = phKey;
+            setHighlightedPhrase(phEl, curPhrase[2], dChar, occ);
+          }
+        } else if (phEl) {
+          setTxt('ph', phEl, buildActiveInterludeLine());
+        }
+      } else {
+        setTxt('ch', chEl, '♪');
+        setTxt('ipa', ipaEl, t('hero.act4.interludeShort', null, '间奏'));
+        setTxt('ph', phEl, curPhrase ? curPhrase[2] : buildActiveInterludeLine());
+      }
+    }
+
+    // Update Chorus Ensemble Pill
+    const ensEl = dom.ensEl;
+    const activeCnt = (actF ? 1 : 0) + (actM ? 1 : 0) + (actH ? 1 : 0);
+    const tex = activeCnt >= 3 ? 'trio' : activeCnt === 2 ? 'duet' : actF ? 'female' : actM ? 'male' : actH ? 'duet' : 'inst';
+    const ensSig = `${tex}|${actF ? 1 : 0}${actH ? 1 : 0}${actM ? 1 : 0}`;
+    if (ensEl && bsgLastDom.ens !== ensSig) {
+      bsgLastDom.ens = ensSig;
+      ensEl.dataset.texture = tex;
+      dom.ensVpF?.classList.toggle('is-on', Boolean(actF));
+      dom.ensVpH?.classList.toggle('is-on', Boolean(actH));
+      dom.ensVpM?.classList.toggle('is-on', Boolean(actM));
+    }
+    const texKey = tex === 'trio'
+      ? ['hero.act4.texTrio', '三部合唱']
+      : tex === 'duet'
+        ? ['hero.act4.texDuet', '男女重唱']
+        : tex === 'female'
+          ? ['hero.act4.texFemale', '女声独唱']
+          : tex === 'male'
+            ? ['hero.act4.texMale', '男声独唱']
+            : ['hero.act4.texInst', '器乐间奏'];
+    setTxt('texLbl', dom.texLbl, t(texKey[0], null, texKey[1]));
+    setTxt('vpF', dom.vpF, actF ? bsgKeyText(actF[2], bsgTime).text : '—');
+    setTxt('vpH', dom.vpH, actH ? bsgKeyText(actH[2], bsgTime).text : '—');
+    setTxt('vpM', dom.vpM, actM ? bsgKeyText(actM[2], bsgTime).text : '—');
+
+    // Bottom 58px Overview Timeline (Cached Static Layers + 2 GPU Blits + Playhead)
+    const st0 = bsgStage.songStart ?? 0, st1 = bsgStage.songEnd ?? 213.44;
+    const fmt = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+    setTxt('curLbl', dom.curLbl, fmt(bsgTime));
+    setTxt('endLbl', dom.endLbl, fmt(st1));
+    const secRounded = Math.round(bsgTime);
+    if (ovCanvas && bsgLastDom.ariaNow !== secRounded) {
+      bsgLastDom.ariaNow = secRounded;
+      ovCanvas.setAttribute('aria-valuenow', String(secRounded));
+    }
+
+    const ov = setupCanvasFast(ovCanvas);
+    if (ov) {
+      const { ctx: octx, w: ow, h: oh, dpr } = ov;
+      const ox = sec => 6 + ((sec - st0) / Math.max(1, st1 - st0)) * (ow - 12);
+      const pxNow = ox(bsgTime);
+
+      const cache = ensureBsgOvCache(ow, oh, dpr, st0, st1, modT);
+      octx.drawImage(cache.unplayed, 0, 0, ow, oh);
+      if (pxNow > 0) {
+        octx.save();
+        octx.beginPath(); octx.rect(0, 0, pxNow, oh); octx.clip();
+        octx.drawImage(cache.played, 0, 0, ow, oh);
+        octx.restore();
+      }
+
+      // Draggable viewport box
+      const wx = clamp(ox(t0), 2, ow - 10);
+      const wr = clamp(ox(t1), wx + 8, ow - 2);
+      octx.fillStyle = bsgSeeking ? 'rgba(235, 185, 82, 0.28)' : 'rgba(235, 185, 82, 0.16)';
+      octx.strokeStyle = bsgSeeking ? '#ffe399' : 'rgba(239, 90, 60, 0.94)';
+      octx.lineWidth = bsgSeeking ? 1.8 : 1.3;
+      octx.beginPath(); octx.roundRect(wx, 1.5, wr - wx, oh - 5.5, 4); octx.fill(); octx.stroke();
+
+      // Playhead needle & thumb
+      octx.strokeStyle = '#f4ead8';
+      octx.lineWidth = 1.5;
+      octx.beginPath(); octx.moveTo(pxNow, 2); octx.lineTo(pxNow, oh - 4); octx.stroke();
+      octx.fillStyle = '#f4ead8';
+      octx.strokeStyle = '#ef5a3c';
+      octx.lineWidth = 2;
+      octx.beginPath(); octx.arc(pxNow, oh - 4, bsgSeeking ? 4.5 : 3.6, 0, Math.PI * 2); octx.fill(); octx.stroke();
+    }
+  }
+
+  function tickBsg() {
+    if (!bsgPlaying || !bsgStage) return;
+    if (!bsgSeeking && !bsgAudio.paused && Number.isFinite(bsgAudio.currentTime)) {
+      const curT = bsgAudio.currentTime;
+      bsgTime = clamp(curT, bsgStage.songStart ?? 0, bsgStage.songEnd ?? 213.44);
+      // Lockstep drift & buffer-stall guard between vocal (master) and BGM (follower)
+      if (bsgAudio.readyState < 3 && !bsgBgmAudio.paused) {
+        bsgBgmAudio.pause();
+      } else if (bsgAudio.readyState >= 3 && bsgBgmAudio.paused && !bsgAudio.ended && bsgBgmAudio.readyState >= 2) {
+        try { bsgBgmAudio.currentTime = curT; } catch { /* noop */ }
+        bsgBgmAudio.playbackRate = 1.0;
+        bsgBgmAudio.play().catch(() => {});
+      } else if (!bsgBgmAudio.paused && bsgBgmAudio.readyState >= 2 && Number.isFinite(bsgBgmAudio.currentTime)) {
+        const drift = bsgBgmAudio.currentTime - curT;
+        if (Math.abs(drift) > 0.08) {
+          try { bsgBgmAudio.currentTime = curT; } catch { /* noop */ }
+          bsgBgmAudio.playbackRate = 1.0;
+        } else if (Math.abs(drift) > 0.015) {
+          bsgBgmAudio.playbackRate = drift > 0 ? 0.985 : 1.015;
+        } else if (bsgBgmAudio.playbackRate !== 1.0) {
+          bsgBgmAudio.playbackRate = 1.0;
+        }
+      }
+    }
+    drawBsgStage();
+    if (currentStoryAct === 4 || window.innerWidth <= 1080) renderHeroHeadForAct(4);
+    bsgRaf = requestAnimationFrame(tickBsg);
+  }
+
+  function waitAudioReady(el) {
+    if (el.readyState >= 2) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const onOk = () => { cleanup(); resolve(); };
+      const onErr = () => { cleanup(); reject(new Error('audio load failed')); };
+      const cleanup = () => {
+        el.removeEventListener('canplay', onOk);
+        el.removeEventListener('loadeddata', onOk);
+        el.removeEventListener('error', onErr);
+      };
+      el.addEventListener('canplay', onOk, { once: true });
+      el.addEventListener('loadeddata', onOk, { once: true });
+      el.addEventListener('error', onErr, { once: true });
+    });
+  }
+
+  function toggleBsgPlay() {
+    if (!bsgStage) return;
+    if (bsgPlaying) { stopBsgPlayback(); return; }
+    stopAllAudio('act4-bsg');
+    bsgPlaying = true;
+    const token = ++bsgPlayToken;
+    const btn = document.querySelector('#bsg-play-btn');
+    if (btn) { btn.setAttribute('aria-pressed', 'true'); btn.textContent = t('hero.act4.pause', null, '❚❚ 暂停合唱'); }
+
+    ensureBsgAudioGraph();
+    if (bsgAudioCtx && bsgAudioCtx.state === 'suspended') {
+      bsgAudioCtx.resume().catch(() => {});
+    }
+    applyBsgMixerGains(true);
+
+    const vocRel = bsgStage.audioVocal || 'media/examples/bishangguan-vocal.mp3';
+    const bgmRel = bsgStage.audioBgm || 'media/examples/bishangguan-bgm.mp3';
+    const vocTarget = withVer(vocRel);
+    const bgmTarget = withVer(bgmRel);
+    const needVoc = !bsgAudio.src || !bsgAudio.src.includes(vocRel);
+    const needBgm = !bsgBgmAudio.src || !bsgBgmAudio.src.includes(bgmRel);
+    if (needVoc) { bsgAudio.src = vocTarget; bsgAudio.load(); }
+    if (needBgm) { bsgBgmAudio.src = bgmTarget; bsgBgmAudio.load(); }
+
+    Promise.all([waitAudioReady(bsgAudio), waitAudioReady(bsgBgmAudio)]).then(() => {
+      if (!bsgPlaying || token !== bsgPlayToken) return;
+      const maxT = Number.isFinite(bsgAudio.duration) && bsgAudio.duration > 1
+        ? bsgAudio.duration - 0.1
+        : (bsgStage.songEnd ?? 213.44);
+      const tSeek = clamp(bsgTime, 0, maxT);
+      try { bsgAudio.currentTime = tSeek; } catch { /* noop */ }
+      try { bsgBgmAudio.currentTime = tSeek; } catch { /* noop */ }
+      bsgBgmAudio.playbackRate = 1.0;
+      return Promise.all([bsgAudio.play(), bsgBgmAudio.play()]);
+    }).then(() => {
+      if (!bsgPlaying || token !== bsgPlayToken) return;
+      bsgRaf = requestAnimationFrame(tickBsg);
+    }).catch(stopBsgPlayback);
+  }
+
   /* ---- Scroll Choreography Loop + Global Parallax ---- */
   let scrollRaf = 0;
   function updateStoryScroll() {
@@ -883,6 +2298,7 @@
         ['#story-act-1', 'vermilion'],
         ['#story-act-2', 'light'],
         ['#story-act-3', 'dark'],
+        ['#story-act-4', 'dark'],
         ['#explore-live', 'light'],
         ['#lab', 'dark'],
         ['#voice', 'dark'],
@@ -902,11 +2318,13 @@
     const runway = Math.max(1, storyTrack.offsetHeight - vh);
     const p = clamp(-rect.top / runway, 0, 1);
 
-    const t12 = smoothstep(0.24, 0.40, p);
-    const t23 = smoothstep(0.58, 0.74, p);
+    const t12 = smoothstep(0.17, 0.27, p);
+    const t23 = smoothstep(0.42, 0.52, p);
+    const t34 = smoothstep(0.68, 0.78, p);
     if (bgVerm) bgVerm.style.opacity = String((1 - t12).toFixed(3));
     if (bgBone) bgBone.style.opacity = String((t12 * (1 - t23)).toFixed(3));
-    if (bgIndigo) bgIndigo.style.opacity = String(t23.toFixed(3));
+    if (bgIndigo) bgIndigo.style.opacity = String((t23 * (1 - t34)).toFixed(3));
+    if (bgDunhuang) bgDunhuang.style.opacity = String(t34.toFixed(3));
 
     const txVw = lerp(lerp(22, -23, t12), -23.5, t23);
     const tyVh = lerp(lerp(2, 1, t12), 2, t23);
@@ -916,9 +2334,10 @@
     headWrap.style.transform = `translate(calc(-50% + ${txVw.toFixed(2)}vw), calc(-50% + ${tyVh.toFixed(2)}vh)) scale(${(sc * flipX).toFixed(3)}, ${sc.toFixed(3)})`;
     headWrap.style.opacity = '1';
 
-    const op1 = 1 - smoothstep(0.20, 0.34, p);
-    const op2 = smoothstep(0.28, 0.42, p) * (1 - smoothstep(0.56, 0.68, p));
-    const op3 = smoothstep(0.64, 0.78, p);
+    const op1 = 1 - smoothstep(0.15, 0.24, p);
+    const op2 = smoothstep(0.20, 0.29, p) * (1 - smoothstep(0.41, 0.49, p));
+    const op3 = smoothstep(0.45, 0.54, p) * (1 - smoothstep(0.67, 0.75, p));
+    const op4 = smoothstep(0.71, 0.80, p);
     const setActStyle = (el, op, dy) => {
       if (!el) return;
       el.style.opacity = op.toFixed(3);
@@ -927,21 +2346,24 @@
       el.style.visibility = op < 0.02 ? 'hidden' : 'visible';
     };
     setActStyle(act1El, op1, -36 * (1 - op1));
-    setActStyle(act2El, op2, (1 - op2) * (p < 0.5 ? 36 : -36));
-    setActStyle(act3El, op3, (1 - op3) * 40);
+    setActStyle(act2El, op2, (1 - op2) * (p < 0.35 ? 36 : -36));
+    setActStyle(act3El, op3, (1 - op3) * (p < 0.60 ? 36 : -36));
+    setActStyle(act4El, op4, (1 - op4) * 40);
 
-    const nextAct = p < 0.33 ? 1 : p < 0.66 ? 2 : 3;
+    const nextAct = p < 0.22 ? 1 : p < 0.47 ? 2 : p < 0.73 ? 3 : 4;
     if (nextAct !== currentStoryAct) {
       currentStoryAct = nextAct;
+      bsgLastHeadKey = '';
       renderHeroHeadForAct(currentStoryAct);
       if (currentStoryAct === 3) drawPipaStage();
+      if (currentStoryAct === 4) drawBsgStage();
     }
     dockBtns.forEach((b, i) => b.classList.toggle('is-active', i + 1 === nextAct));
 
-    // Adaptive floating header tone across all 8 full-bleed poster chapters
+    // Adaptive floating header tone across all 9 full-bleed poster chapters
     let tone = 'light';
     if (rect.bottom > 80) {
-      tone = p < 0.32 ? 'vermilion' : p < 0.65 ? 'light' : 'dark';
+      tone = p < 0.22 ? 'vermilion' : p < 0.47 ? 'light' : 'dark';
     } else {
       for (const sel of ['#lab', '#voice', '#engine']) {
         const el = document.querySelector(sel);
@@ -952,8 +2374,8 @@
     }
     if (headerEl) headerEl.dataset.tone = tone;
 
-    // Right 8-chapter rail highlight
-    let activeRail = nextAct === 1 ? 'act1' : nextAct === 2 ? 'act2' : 'act3';
+    // Right 9-chapter rail highlight
+    let activeRail = nextAct === 1 ? 'act1' : nextAct === 2 ? 'act2' : nextAct === 3 ? 'act3' : 'act4';
     if (rect.bottom <= vh * 0.45) {
       for (const id of ['#explore-live', '#lab', '#voice', '#engine', '#access']) {
         const el = document.querySelector(id);
@@ -968,14 +2390,20 @@
   window.addEventListener('resize', () => {
     queueScroll();
     renderHeroHeadForAct(currentStoryAct);
-    if (window.innerWidth <= 1080) { renderHeroHeadForAct(1); renderHeroHeadForAct(2); renderHeroHeadForAct(3); }
+    if (window.innerWidth <= 1080) {
+      renderHeroHeadForAct(1);
+      renderHeroHeadForAct(2);
+      renderHeroHeadForAct(3);
+      renderHeroHeadForAct(4);
+    }
     drawPipaStage();
+    drawBsgStage();
   });
 
   function jumpToTarget(target) {
-    if (target === 'act1' || target === 'act2' || target === 'act3') {
+    if (target === 'act1' || target === 'act2' || target === 'act3' || target === 'act4') {
       const runway = Math.max(1, storyTrack.offsetHeight - window.innerHeight);
-      const frac = target === 'act1' ? 0 : target === 'act2' ? 0.48 : 0.88;
+      const frac = target === 'act1' ? 0 : target === 'act2' ? 0.35 : target === 'act3' ? 0.60 : 0.90;
       window.scrollTo({ top: storyTrack.offsetTop + runway * frac, behavior: 'smooth' });
       return;
     }
@@ -1177,6 +2605,159 @@
     }
   })();
 
+  // Act IV 《壁上观》 Stage Interactions
+  function setBsgTrack(nextTrack) {
+    bsgTrack = nextTrack || 'chorus';
+    document.querySelectorAll('[data-bsg-track]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.bsgTrack === bsgTrack)));
+    bsgCamInited = false;
+    drawBsgStage();
+    if (currentStoryAct === 4 || window.innerWidth <= 1080) renderHeroHeadForAct(4);
+  }
+
+  function seekBsgTo(sec, commitAudio = true) {
+    if (!bsgStage) return;
+    const st0 = bsgStage.songStart ?? 0, st1 = bsgStage.songEnd ?? 213.44;
+    bsgTime = clamp(sec, st0, st1 - 0.1);
+    if (commitAudio) {
+      const maxT = Number.isFinite(bsgAudio.duration) && bsgAudio.duration > 1 ? bsgAudio.duration - 0.1 : st1;
+      const tSeek = clamp(bsgTime, 0, maxT);
+      if (bsgAudio.readyState >= 1) {
+        try { bsgAudio.currentTime = tSeek; } catch { /* noop */ }
+      }
+      if (bsgBgmAudio.readyState >= 1) {
+        try { bsgBgmAudio.currentTime = tSeek; } catch { /* noop */ }
+        bsgBgmAudio.playbackRate = 1.0;
+      }
+    }
+    drawBsgStage();
+    if (currentStoryAct === 4 || window.innerWidth <= 1080) renderHeroHeadForAct(4);
+  }
+  window.__BSG_DEBUG_SEEK__ = sec => seekBsgTo(sec, false);
+
+  document.querySelector('#bsg-play-btn')?.addEventListener('click', toggleBsgPlay);
+  (() => {
+    const wrap = document.querySelector('#bsg-vol-wrap');
+    const btn = document.querySelector('#bsg-vol-btn');
+    const pop = document.querySelector('#bsg-vol-pop');
+    const slVoc = document.querySelector('#bsg-vol-vocal');
+    const slBgm = document.querySelector('#bsg-vol-bgm');
+    const rst = document.querySelector('#bsg-vol-reset');
+    if (!wrap || !btn || !pop) return;
+    const setOpen = open => {
+      pop.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+    };
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
+      setOpen(pop.hidden);
+    });
+    pop.addEventListener('click', e => e.stopPropagation());
+    document.addEventListener('click', e => {
+      if (!pop.hidden && !wrap.contains(e.target)) setOpen(false);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !pop.hidden) setOpen(false);
+    });
+    slVoc?.addEventListener('input', () => {
+      bsgVocalPct = clamp(Number(slVoc.value) || 0, 0, 200);
+      applyBsgMixerGains(false);
+    });
+    slBgm?.addEventListener('input', () => {
+      bsgBgmPct = clamp(Number(slBgm.value) || 0, 0, 200);
+      applyBsgMixerGains(false);
+    });
+    rst?.addEventListener('click', () => {
+      bsgVocalPct = 100;
+      bsgBgmPct = 100;
+      if (slVoc) slVoc.value = '100';
+      if (slBgm) slBgm.value = '100';
+      applyBsgMixerGains(false);
+    });
+    applyBsgMixerGains(true);
+  })();
+  document.querySelectorAll('[data-bsg-track]').forEach(btn => {
+    btn.addEventListener('click', () => setBsgTrack(btn.dataset.bsgTrack || 'chorus'));
+  });
+  document.querySelectorAll('[data-bsg-voice]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const vid = btn.dataset.bsgVoice;
+      if (!vid) return;
+      setBsgTrack(bsgTrack === vid ? 'chorus' : vid);
+    });
+  });
+  document.querySelectorAll('[data-bsg-key]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      bsgKeyMode = btn.dataset.bsgKey || 'note';
+      document.querySelectorAll('[data-bsg-key]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      drawBsgStage();
+    });
+  });
+  document.querySelectorAll('[data-bsg-jump]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const targetSec = Number(btn.dataset.bsgJump);
+      if (Number.isFinite(targetSec)) {
+        bsgCamInited = false;
+        seekBsgTo(targetSec, true);
+      }
+    });
+  });
+
+  (() => {
+    const rc = document.querySelector('#bsg-roll-canvas');
+    if (rc) {
+      let dragging = false, startX = 0, startT = 0;
+      rc.addEventListener('pointerdown', e => {
+        if (!bsgStage) return;
+        dragging = true; bsgSeeking = true; startX = e.clientX; startT = bsgTime;
+        rc.setPointerCapture?.(e.pointerId);
+      });
+      rc.addEventListener('pointermove', e => {
+        if (!dragging || !bsgStage) return;
+        const dx = e.clientX - startX;
+        const span = rc.clientWidth < 520 ? 3.8 : 6.0;
+        seekBsgTo(startT - (dx / Math.max(1, rc.clientWidth)) * span, false);
+      });
+      const finishRoll = () => {
+        if (!dragging) return;
+        dragging = false; bsgSeeking = false;
+        seekBsgTo(bsgTime, true);
+      };
+      rc.addEventListener('pointerup', finishRoll);
+      rc.addEventListener('pointercancel', finishRoll);
+    }
+
+    const ov = document.querySelector('#bsg-overview-canvas');
+    if (ov) {
+      let draggingOv = false;
+      const seekFromOv = (e, commit) => {
+        if (!bsgStage) return;
+        const r = ov.getBoundingClientRect();
+        const pad = 6;
+        const frac = clamp((e.clientX - r.left - pad) / Math.max(1, r.width - pad * 2), 0, 1);
+        seekBsgTo(lerp(bsgStage.songStart ?? 0, bsgStage.songEnd ?? 213.44, frac), commit);
+      };
+      ov.addEventListener('pointerdown', e => {
+        draggingOv = true; bsgSeeking = true;
+        ov.classList.add('is-dragging');
+        ov.setPointerCapture?.(e.pointerId);
+        seekFromOv(e, false);
+      });
+      ov.addEventListener('pointermove', e => { if (draggingOv) seekFromOv(e, false); });
+      const finishOv = e => {
+        if (!draggingOv) return;
+        draggingOv = false; bsgSeeking = false;
+        ov.classList.remove('is-dragging');
+        seekFromOv(e, true);
+      };
+      ov.addEventListener('pointerup', finishOv);
+      ov.addEventListener('pointercancel', () => {
+        draggingOv = false; bsgSeeking = false;
+        ov.classList.remove('is-dragging');
+        seekBsgTo(bsgTime, true);
+      });
+    }
+  })();
+
   window.addEventListener('voxfigura:lang-change', () => {
     refreshAct1Status();
     refreshDualStaticText();
@@ -1186,6 +2767,12 @@
       ? t('hero.act3.pause', null, '❚❚ 暂停演唱')
       : t('hero.act3.play', null, '▶ 播放演唱');
     drawPipaStage();
+    const bBtn = document.querySelector('#bsg-play-btn');
+    if (bBtn) bBtn.textContent = bsgPlaying
+      ? t('hero.act4.pause', null, '❚❚ 暂停合唱')
+      : t('hero.act4.play', null, '▶ 播放合唱');
+    bsgLastDom = {};
+    drawBsgStage();
   });
 
   Promise.all([
@@ -1193,23 +2780,36 @@
     headReady,
     loadJSON('media/examples/pipa-stage.json'),
     loadJSON('media/examples/experiment-atlas.json'),
-  ]).then(([, , pipa, exp]) => {
+    loadJSON('media/examples/bishangguan-stage.json').catch(() => null),
+  ]).then(([, , pipa, exp, bsg]) => {
     pipaStage = pipa;
     expAtlas = exp;
+    bsgStage = bsg;
     pipaTime = pipa.defaultTime || 62.75;
+    if (bsg) bsgTime = bsg.defaultTime || 191.50;
     updateStoryScroll();
     refreshAct1Status();
     refreshDualStaticText();
     renderHeroHeadForAct(1);
     renderHeroHeadForAct(2);
     renderHeroHeadForAct(3);
+    if (bsg) renderHeroHeadForAct(4);
     renderHeroHeadForAct(currentStoryAct);
     drawPipaStage();
+    if (bsg) drawBsgStage();
     if (pipa?.tract?.file) {
       fetch(withVer(pipa.tract.file)).then(r => (r.ok ? r.arrayBuffer() : null)).then(ab => {
         if (!ab) return;
         pipaTractBin = new Int16Array(ab);
         if (currentStoryAct === 3 || window.innerWidth <= 1080) renderHeroHeadForAct(3);
+      }).catch(() => {});
+    }
+    if (bsg?.tract?.file) {
+      fetch(withVer(bsg.tract.file)).then(r => (r.ok ? r.arrayBuffer() : null)).then(ab => {
+        if (!ab) return;
+        bsgTractBin = new Int16Array(ab);
+        bsgLastHeadKey = '';
+        if (currentStoryAct === 4 || window.innerWidth <= 1080) renderHeroHeadForAct(4);
       }).catch(() => {});
     }
   }).catch(() => {});

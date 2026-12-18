@@ -28,7 +28,7 @@ ipa_articulation ipa_glottis_movie ipa_library_bundle ipa_materials
 ipa_recording_edits ipa_reference_library ipa_reference_trajectory keyframe_lite m27_bridge
 m33_onnx_runtime m33_qta_baseline m33_voice_morph mcpdict_bridge
 model_registry_runtime onnx_frontends onnx_guided_alignment onnx_inference prosody_bridge prosody_timeline realtime_m27 server
-speech_to_text swift_pitch trills validation voice_morph_bridge voqs_creak voqs_reference vowel_response
+speech_to_text swift_pitch trills validation visual_tract_retarget voice_morph_bridge voqs_creak voqs_reference vowel_response
 """.split()
 MODEL_FILES = [
     "models/manifest.json",
@@ -66,6 +66,7 @@ ALLOWED_SERVER_FILES = frozenset({
     "server/portable-cache.mjs",
     "server/proxy.mjs",
     "server/studio-encoding.mjs",
+    "server/user-data-store.mjs",
 })
 FORBIDDEN_CONTEST_SERVER_FILES = frozenset({
     "server/contest-routes.mjs",

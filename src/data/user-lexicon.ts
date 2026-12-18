@@ -112,6 +112,8 @@ export interface UserLexiconBook {
   entryCount?: number;
   sourceMeta?: UserLexiconSourceMeta;
   storage?: 'local' | 'idb';
+  /** Last local modification time (ms since epoch), used for backup conflict resolution. */
+  updatedAt?: number;
   entries: Record<string, UserLexiconEntry>;
 }
 
@@ -271,6 +273,27 @@ export const userLexiconRevision = ref(0);
 export const userLexiconStorageError = ref<string | null>(null);
 let storageErrorHandler: ((message: string) => void) | null = null;
 
+export type UserLexiconPersistKind = 'books' | 'prefs';
+const persistListeners = new Set<(kind: UserLexiconPersistKind) => void>();
+
+/** Subscribe to successful lexicon / dictionary-preference writes (used by the on-disk backup). */
+export function onUserLexiconPersisted(listener: (kind: UserLexiconPersistKind) => void): () => void {
+  persistListeners.add(listener);
+  return () => {
+    persistListeners.delete(listener);
+  };
+}
+
+function emitUserLexiconPersisted(kind: UserLexiconPersistKind): void {
+  for (const listener of persistListeners) {
+    try {
+      listener(kind);
+    } catch {
+      // Listener failures must never break local persistence.
+    }
+  }
+}
+
 function sanitizeSourceMeta(raw: unknown): UserLexiconSourceMeta | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
@@ -358,6 +381,9 @@ function loadStoredBooks(): UserLexiconBook[] {
         const cleanMeta = sanitizeSourceMeta(b.sourceMeta);
         if (cleanMeta) b.sourceMeta = cleanMeta;
         else delete b.sourceMeta;
+      }
+      if (b.updatedAt !== undefined && (typeof b.updatedAt !== 'number' || !Number.isFinite(b.updatedAt) || b.updatedAt < 0)) {
+        delete b.updatedAt;
       }
       if (typeof b.entryCount !== 'number' || !Number.isFinite(b.entryCount)) {
         const live = Object.keys(b.entries).length;
@@ -652,11 +678,32 @@ function shouldForceIdbStorage(book: UserLexiconBook): boolean {
   return JSON.stringify(book.entries).length > IDB_OVERFLOW_JSON_CHARS;
 }
 
-function writeBooks(books: UserLexiconBook[], dirtyEntryBookIds?: ReadonlySet<string>): boolean {
+/**
+ * Stamp `updatedAt` on books whose object identity changed in this write. Callers update books
+ * immutably, so an unchanged reference means unchanged content. `preserveStampIds` keeps the
+ * incoming stamp (used when applying a restored backup copy).
+ */
+function stampChangedBooks(books: UserLexiconBook[], preserveStampIds?: ReadonlySet<string>): UserLexiconBook[] {
+  const prevById = new Map(userLexiconBooks.value.map((b) => [b.id, b] as const));
+  const now = Date.now();
+  return books.map((b) => {
+    const prev = prevById.get(b.id);
+    if (prev === b || preserveStampIds?.has(b.id)) return b;
+    const needsStamp = prev ? b.updatedAt === prev.updatedAt : typeof b.updatedAt !== 'number';
+    if (!needsStamp) return b;
+    return { ...b, updatedAt: Math.max(now, (prev?.updatedAt ?? 0) + 1) };
+  });
+}
+
+function writeBooks(
+  books: UserLexiconBook[],
+  dirtyEntryBookIds?: ReadonlySet<string>,
+  preserveStampIds?: ReadonlySet<string>,
+): boolean {
   const prevStorageById = new Map(userLexiconBooks.value.map((b) => [b.id, b.storage] as const));
   const dirtyIdbIds = new Set<string>(dirtyEntryBookIds ?? []);
 
-  let nextBooks: UserLexiconBook[] = books.map((b) => {
+  let nextBooks: UserLexiconBook[] = stampChangedBooks(books, preserveStampIds).map((b) => {
     const count = unhydratedIdbBookIds.has(b.id)
       ? userLexiconBookEntryCount(b)
       : Object.keys(b.entries).length;
@@ -728,15 +775,153 @@ function writeBooks(books: UserLexiconBook[], dirtyEntryBookIds?: ReadonlySet<st
   nextBooks = evictOverflowIdbBooks(nextBooks);
   userLexiconBooks.value = nextBooks;
   userLexiconRevision.value++;
+  emitUserLexiconPersisted('books');
   return true;
 }
 
 function persistDictPrefs(): void {
   try {
     localStorage.setItem(STORAGE_DICT_PREFS_KEY, JSON.stringify({ ...dictionaryPrefs.value, defaultVersion: 3 }));
+    emitUserLexiconPersisted('prefs');
   } catch {
     // ignore storage quota error
   }
+}
+
+/** Re-read dictionary preferences from localStorage (after a backup restore wrote the key). */
+export function reloadDictionaryPrefsFromStorage(): void {
+  dictionaryPrefs.value = loadDictPrefs(userLexiconBooks.value).prefs;
+  hydrateActiveIdbBooks();
+}
+
+/**
+ * Full entries of one book for the on-disk backup, without disturbing the hydration state machine:
+ * loaded books are read from memory, untouched IndexedDB books straight from IndexedDB, and books
+ * with edits queued before hydration are hydrated first so the queued edits are included.
+ * Returns null when the entries cannot be determined.
+ */
+export async function readUserLexiconBookEntriesForBackup(bookId: string): Promise<Record<string, UserLexiconEntry> | null> {
+  const book = userLexiconBooks.value.find((b) => b.id === bookId);
+  if (!book) return null;
+  if (book.storage !== 'idb' || !unhydratedIdbBookIds.has(bookId)) return book.entries;
+  if (preHydrationDirtyBookIds.has(bookId) || inFlightIdbLoads.has(bookId)) {
+    const loaded = await ensureUserLexiconBookLoaded(bookId);
+    const current = userLexiconBooks.value.find((b) => b.id === bookId);
+    if (loaded && current && !unhydratedIdbBookIds.has(bookId)) return current.entries;
+    if (!current || preHydrationDirtyBookIds.has(bookId)) return null;
+  }
+  if (!isIdbAvailable()) return null;
+  try {
+    const stored = await idbLoadBookEntries(bookId);
+    if (stored) return stored;
+    const current = userLexiconBooks.value.find((b) => b.id === bookId);
+    return current && userLexiconBookEntryCount(current) === 0 ? {} : null;
+  } catch {
+    return null;
+  }
+}
+
+function isLexiconBookContentEmpty(book: Pick<UserLexiconBook, 'entries' | 'entryCount' | 'storage' | 'customOcRules'>): boolean {
+  return userLexiconBookEntryCount(book) === 0 && !book.customOcRules;
+}
+
+/**
+ * Conflict rule shared by restore and backup: the remote copy replaces the local one when it is
+ * strictly newer, or equally old while the local copy is empty. An empty copy never replaces a
+ * non-empty one.
+ */
+export function restoredBookShouldReplace(
+  local: Pick<UserLexiconBook, 'entries' | 'entryCount' | 'storage' | 'customOcRules' | 'updatedAt'> | undefined,
+  remote: Pick<UserLexiconBook, 'entries' | 'entryCount' | 'storage' | 'customOcRules' | 'updatedAt'>,
+): boolean {
+  if (!local) return true;
+  const remoteEmpty = isLexiconBookContentEmpty(remote);
+  const localEmpty = isLexiconBookContentEmpty(local);
+  if (remoteEmpty && !localEmpty) return false;
+  const localStamp = local.updatedAt ?? 0;
+  const remoteStamp = remote.updatedAt ?? 0;
+  if (remoteStamp > localStamp) return true;
+  return remoteStamp === localStamp && localEmpty && !remoteEmpty;
+}
+
+/**
+ * Apply one book restored from the on-disk backup through the regular `writeBooks` path.
+ * Local books that are newer (or non-empty while the backup is empty) are kept; books only present
+ * locally are never touched. Returns true when the local copy was replaced or added.
+ */
+export async function applyRestoredUserLexiconBook(remote: UserLexiconBook): Promise<boolean> {
+  if (!remote || typeof remote.id !== 'string' || !remote.id || typeof remote.name !== 'string') return false;
+  const entries = sanitizeUserLexiconEntriesRecord(remote.entries, true);
+  if (!entries) return false;
+  const inflight = inFlightIdbLoads.get(remote.id);
+  if (inflight) await inflight.catch(() => false);
+
+  const legacyLocal = userLexiconBooks.value.find((b) => b.id === remote.id);
+  if (legacyLocal && typeof legacyLocal.updatedAt !== 'number' && !isLexiconBookContentEmpty(legacyLocal)) {
+    // Books written before backups existed carry no timestamp, so neither side is provably newer.
+    // Merge per entry (newer entry `updatedAt` wins) instead of discarding either copy; the result
+    // is stamped now so the next backup push uploads the union.
+    if (unhydratedIdbBookIds.has(legacyLocal.id) && !(await ensureUserLexiconBookLoaded(legacyLocal.id))) return false;
+    const current = userLexiconBooks.value.find((b) => b.id === remote.id);
+    if (!current || typeof current.updatedAt === 'number') return false;
+    const merged: Record<string, UserLexiconEntry> = { ...entries };
+    for (const [key, entry] of Object.entries(current.entries)) {
+      const other = merged[key];
+      if (!other || (entry.updatedAt ?? 0) >= (other.updatedAt ?? 0)) merged[key] = entry;
+    }
+    const added = Object.keys(merged).length - Object.keys(current.entries).length;
+    const changedEntries = added > 0 || Object.keys(merged).some((key) => merged[key] !== current.entries[key]);
+    // Always write (and thereby stamp) so the legacy copy leaves the "unknown age" state and the
+    // union reaches the backup even when the local copy already contained every remote entry.
+    const written = writeBooks(
+      userLexiconBooks.value.map((b) => (b.id === current.id ? { ...current, entryCount: Object.keys(merged).length, entries: merged } : b)),
+      new Set([current.id]),
+    );
+    return written && changedEntries;
+  }
+
+  const local = userLexiconBooks.value.find((b) => b.id === remote.id);
+  const rules = remote.customOcRules !== undefined ? sanitizeCustomOcRuleProfile(remote.customOcRules) : undefined;
+  const sourceMeta = remote.sourceMeta !== undefined ? sanitizeSourceMeta(remote.sourceMeta) : undefined;
+  const entryCount = Object.keys(entries).length;
+  const stamp = typeof remote.updatedAt === 'number' && Number.isFinite(remote.updatedAt) && remote.updatedAt >= 0
+    ? remote.updatedAt
+    : 0;
+  const restored: UserLexiconBook = {
+    id: remote.id,
+    name: remote.name.trim() || remote.id,
+    ...(typeof remote.baseDictionaryId === 'string' ? { baseDictionaryId: remote.baseDictionaryId } : {}),
+    ...(Array.isArray(remote.callAliases) && remote.callAliases.every((a) => typeof a === 'string')
+      ? { callAliases: remote.callAliases.filter((a) => a.trim().length > 0) }
+      : {}),
+    ...(typeof remote.externalNotice === 'string' && remote.externalNotice.trim()
+      ? { externalNotice: remote.externalNotice.trim() }
+      : {}),
+    ...(rules ? { customOcRules: rules } : {}),
+    ...(sourceMeta ? { sourceMeta } : {}),
+    ...((remote.storage === 'idb' || local?.storage === 'idb') && isIdbAvailable() ? { storage: 'idb' as const } : {}),
+    updatedAt: stamp,
+    entryCount,
+    entries,
+  };
+  if (!restoredBookShouldReplace(local, restored)) return false;
+
+  let name = restored.name;
+  for (let i = 2; userLexiconBooks.value.some((b) => b.id !== restored.id && b.name === name); i++) {
+    name = `${restored.name} · ${i}`;
+  }
+  restored.name = name;
+
+  if (local && unhydratedIdbBookIds.has(local.id)) {
+    // The restored copy replaces the whole book, so pending pre-hydration state no longer applies.
+    unhydratedIdbBookIds.delete(local.id);
+    preHydrationRemovedKeys.delete(local.id);
+    preHydrationDirtyBookIds.delete(local.id);
+  }
+  const next = local
+    ? userLexiconBooks.value.map((b) => (b.id === restored.id ? restored : b))
+    : [...userLexiconBooks.value, restored];
+  return writeBooks(next, new Set([restored.id]), new Set([restored.id]));
 }
 
 export function updateDictionaryPrefs(patch: Partial<MultiLangDictionaryPrefs>): void {
@@ -1120,51 +1305,75 @@ export interface ImportUserLexiconBookInput {
   entries: Record<string, UserLexiconEntry>;
 }
 
+function sanitizeUserLexiconEntry(rawEntry: unknown): UserLexiconEntry | null {
+  const raw = rawEntry as UserLexiconEntry | null | undefined;
+  if (!raw || typeof raw !== 'object' || typeof raw.key !== 'string' || typeof raw.word !== 'string'
+    || !['zh', 'en', 'ja', 'ko', 'yue', 'ltc', 'es', 'ipa'].includes(raw.language) || typeof raw.ipaJoined !== 'string'
+    || !Array.isArray(raw.ipaPhones) || !raw.ipaPhones.every(phone => typeof phone === 'string')
+    || (raw.altIpas !== undefined && (!Array.isArray(raw.altIpas) || !raw.altIpas.every((s) => typeof s === 'string')))) return null;
+  const entry: UserLexiconEntry = { ...raw };
+  if (entry.f0Contour !== undefined) {
+    const clean = sanitizeF0Contour(entry.f0Contour);
+    if (!clean) return null;
+    entry.f0Contour = clean;
+  }
+  if (entry.pressure !== undefined) {
+    const clean = sanitizePressureEnvelope(entry.pressure);
+    if (!clean) return null;
+    entry.pressure = clean;
+  }
+  if (entry.phonation !== undefined) {
+    const clean = sanitizePhonationPoints(entry.phonation);
+    if (!clean) return null;
+    entry.phonation = clean;
+  }
+  if (entry.segmentPoses !== undefined) {
+    const clean = sanitizeSavedPhonePoses(entry.segmentPoses);
+    if (!clean) return null;
+    entry.segmentPoses = clean;
+  }
+  if (entry.entryProsody !== undefined) {
+    const clean = sanitizeSavedEntryProsody(entry.entryProsody);
+    if (!clean) return null;
+    entry.entryProsody = clean;
+  }
+  if (entry.f0RefHz !== undefined && (typeof entry.f0RefHz !== 'number' || !Number.isFinite(entry.f0RefHz) || entry.f0RefHz <= 0)) {
+    return null;
+  }
+  if (entry.preferredDurationMs !== undefined && (typeof entry.preferredDurationMs !== 'number' || !Number.isFinite(entry.preferredDurationMs) || entry.preferredDurationMs <= 0)) {
+    return null;
+  }
+  return entry;
+}
+
+/**
+ * Validate an entry record from an external source. Strict mode (file import) rejects the whole
+ * record on any invalid entry; lenient mode (backup restore) drops only the invalid entries.
+ */
+export function sanitizeUserLexiconEntriesRecord(raw: unknown, lenient = false): Record<string, UserLexiconEntry> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const sanitizedEntries: Record<string, UserLexiconEntry> = Object.create(null);
+  for (const [k, rawEntry] of Object.entries(raw as Record<string, unknown>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') {
+      if (lenient) continue;
+      return null;
+    }
+    const entry = sanitizeUserLexiconEntry(rawEntry);
+    if (!entry) {
+      if (lenient) continue;
+      return null;
+    }
+    sanitizedEntries[k] = entry;
+  }
+  return sanitizedEntries;
+}
+
 export function importUserLexiconBook(input: ImportUserLexiconBookInput): UserLexiconBook | null {
   try {
     const b = input as Partial<UserLexiconBook>;
     if (!b || typeof b.name !== 'string' || !b.name.trim() || !b.entries || typeof b.entries !== 'object' || Array.isArray(b.entries)) return null;
-    if (Object.values(b.entries).some(entry => !entry || typeof entry.key !== 'string' || typeof entry.word !== 'string'
-      || !['zh', 'en', 'ja', 'ko', 'yue', 'ltc', 'es', 'ipa'].includes(entry.language) || typeof entry.ipaJoined !== 'string'
-      || !Array.isArray(entry.ipaPhones) || !entry.ipaPhones.every(phone => typeof phone === 'string')
-      || (entry.altIpas !== undefined && (!Array.isArray(entry.altIpas) || !entry.altIpas.every((s) => typeof s === 'string'))))) return null;
-    const sanitizedEntries: Record<string, UserLexiconEntry> = Object.create(null);
-    for (const [k, rawEntry] of Object.entries(b.entries as Record<string, UserLexiconEntry>)) {
-      if (k === '__proto__' || k === 'constructor' || k === 'prototype') return null;
-      const entry: UserLexiconEntry = { ...rawEntry };
-      if (entry.f0Contour !== undefined) {
-        const clean = sanitizeF0Contour(entry.f0Contour);
-        if (!clean) return null;
-        entry.f0Contour = clean;
-      }
-      if (entry.pressure !== undefined) {
-        const clean = sanitizePressureEnvelope(entry.pressure);
-        if (!clean) return null;
-        entry.pressure = clean;
-      }
-      if (entry.phonation !== undefined) {
-        const clean = sanitizePhonationPoints(entry.phonation);
-        if (!clean) return null;
-        entry.phonation = clean;
-      }
-      if (entry.segmentPoses !== undefined) {
-        const clean = sanitizeSavedPhonePoses(entry.segmentPoses);
-        if (!clean) return null;
-        entry.segmentPoses = clean;
-      }
-      if (entry.entryProsody !== undefined) {
-        const clean = sanitizeSavedEntryProsody(entry.entryProsody);
-        if (!clean) return null;
-        entry.entryProsody = clean;
-      }
-      if (entry.f0RefHz !== undefined && (typeof entry.f0RefHz !== 'number' || !Number.isFinite(entry.f0RefHz) || entry.f0RefHz <= 0)) {
-        return null;
-      }
-      if (entry.preferredDurationMs !== undefined && (typeof entry.preferredDurationMs !== 'number' || !Number.isFinite(entry.preferredDurationMs) || entry.preferredDurationMs <= 0)) {
-        return null;
-      }
-      sanitizedEntries[k] = entry;
-    }
+    const sanitizedEntries = sanitizeUserLexiconEntriesRecord(b.entries);
+    if (!sanitizedEntries) return null;
     const sanitizedRules = b.customOcRules !== undefined ? sanitizeCustomOcRuleProfile(b.customOcRules) : undefined;
     if (b.customOcRules !== undefined && !sanitizedRules) return null;
     const sanitizedSourceMeta = b.sourceMeta !== undefined ? sanitizeSourceMeta(b.sourceMeta) : undefined;

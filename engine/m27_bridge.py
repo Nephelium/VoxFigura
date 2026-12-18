@@ -1052,6 +1052,19 @@ class M27Bridge:
             control_rows = rows_50.copy()
             control_rows[:, 18] /= 10.0
             result["m27_control_50hz_pa"] = control_rows.tolist()
+            vis_tract = payload.get("_visual_tract19_50hz")
+            if vis_tract is not None and len(vis_tract) == len(control_rows):
+                result["tract_control_50hz"] = np.round(np.asarray(vis_tract, dtype=np.float64), 6).tolist()
+            vis_lh = payload.get("_visual_larynx_height_50hz")
+            if vis_lh is not None and len(vis_lh) == len(control_rows):
+                lh_arr = np.asarray(vis_lh, dtype=np.float64).reshape(-1)
+                if float(np.max(np.abs(lh_arr))) > 1e-3:
+                    result["tract_larynx_height_50hz"] = np.round(lh_arr, 5).tolist()
+            vis_mr = payload.get("_visual_manual_root_50hz")
+            if vis_mr is not None and len(vis_mr) == len(control_rows):
+                mr_arr = np.asarray(vis_mr, dtype=bool).reshape(-1)
+                if bool(np.any(mr_arr)):
+                    result["tract_manual_root_50hz"] = [bool(v) for v in mr_arr]
         return result
 
     def synthesize_dense_neural_stream(self, payload: Dict[str, Any], predicted_rows: Optional[np.ndarray] = None):
@@ -1316,6 +1329,19 @@ class M27Bridge:
             control_rows = rows_50.copy()
             control_rows[:, 18] /= 10.0
             meta_base["m27_control_50hz_pa"] = control_rows.tolist()
+            vis_tract = payload.get("_visual_tract19_50hz")
+            if vis_tract is not None and len(vis_tract) == len(control_rows):
+                meta_base["tract_control_50hz"] = np.round(np.asarray(vis_tract, dtype=np.float64), 6).tolist()
+            vis_lh = payload.get("_visual_larynx_height_50hz")
+            if vis_lh is not None and len(vis_lh) == len(control_rows):
+                lh_arr = np.asarray(vis_lh, dtype=np.float64).reshape(-1)
+                if float(np.max(np.abs(lh_arr))) > 1e-3:
+                    meta_base["tract_larynx_height_50hz"] = np.round(lh_arr, 5).tolist()
+            vis_mr = payload.get("_visual_manual_root_50hz")
+            if vis_mr is not None and len(vis_mr) == len(control_rows):
+                mr_arr = np.asarray(vis_mr, dtype=bool).reshape(-1)
+                if bool(np.any(mr_arr)):
+                    meta_base["tract_manual_root_50hz"] = [bool(v) for v in mr_arr]
 
         sos_hpf = _high_pass(SAMPLE_RATE_48K)
         hpf_zi = np.zeros((sos_hpf.shape[0], 2), dtype=np.float64)

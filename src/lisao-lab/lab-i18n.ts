@@ -249,6 +249,7 @@ const MESSAGES = {
 
     miniOpenLab: '合成工作台',
     miniDownloadWav: '下载当前 WAV',
+    downloadSavedDefault: '已导出「{label}」至浏览器默认下载文件夹',
     miniBackPreset: '返回《离骚》',
     miniModels: '校验模型 {pct}%',
     miniWarmup: '预热并行引擎…',
@@ -421,6 +422,7 @@ const MESSAGES = {
 
     miniOpenLab: 'Synth Lab',
     miniDownloadWav: 'Save WAV',
+    downloadSavedDefault: 'Exported "{label}" to your browser\'s Downloads folder',
     miniBackPreset: 'Back to Li Sao',
     miniModels: 'Models {pct}%',
     miniWarmup: 'Warming up engine…',
@@ -591,6 +593,7 @@ const MESSAGES = {
 
     miniOpenLab: '合成パネル',
     miniDownloadWav: 'WAV保存',
+    downloadSavedDefault: '「{label}」をブラウザーの既定ダウンロードフォルダーに書き出しました',
     miniBackPreset: '『離騒』へ戻る',
     miniModels: 'モデル検証 {pct}%',
     miniWarmup: '並列エンジン起動中…',

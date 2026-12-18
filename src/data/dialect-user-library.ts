@@ -54,6 +54,38 @@ export function deleteDialect(id: string): boolean {
   return true;
 }
 
+function isRestorableDialect(value: unknown): value is SavedDialect {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const v = value as Partial<SavedDialect>;
+  return typeof v.id === 'string' && v.id.length > 0 && typeof v.name === 'string' && v.name.trim().length > 0
+    && typeof v.base === 'string' && Array.isArray(v.tones) && Array.isArray(v.sandhi) && Array.isArray(v.lexicon)
+    && (v.updatedAt === undefined || (typeof v.updatedAt === 'number' && Number.isFinite(v.updatedAt)));
+}
+
+/**
+ * Merge saved dialect packs restored from the on-disk backup: union by id, the newer `updatedAt`
+ * wins, packs only present locally are kept. Returns the number of added or replaced packs.
+ */
+export function mergeRestoredDialects(remote: unknown): number {
+  if (!Array.isArray(remote)) return 0;
+  const next = [...savedDialects.value];
+  let changed = 0;
+  for (const item of remote) {
+    if (!isRestorableDialect(item)) continue;
+    const idx = next.findIndex(pack => pack.id === item.id);
+    if (idx >= 0 && (next[idx].updatedAt ?? 0) >= (item.updatedAt ?? 0)) continue;
+    const baseName = item.name.trim();
+    let name = baseName;
+    for (let i = 2; next.some(pack => pack.id !== item.id && pack.name === name); i++) name = `${baseName} · ${i}`;
+    const restored: SavedDialect = { ...JSON.parse(JSON.stringify(item)), name };
+    if (idx >= 0) next[idx] = restored;
+    else next.push(restored);
+    changed++;
+  }
+  if (changed > 0) writeDialects(next);
+  return changed;
+}
+
 export function toneDigits(value: string): string {
   return value.trim().replace(/[˥˦˧˨˩]/gu, ch => String(5 - '˥˦˧˨˩'.indexOf(ch)))
     .replace(/[⁰¹²³⁴⁵]/gu, ch => String('⁰¹²³⁴⁵'.indexOf(ch)));

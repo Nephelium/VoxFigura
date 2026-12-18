@@ -249,20 +249,30 @@ export function tongueEnvelope(state,{surface=true}={}){
     }
     return ceil;
   };
+  const smoothUnit=t=>{const u=Math.max(0,Math.min(1,t));return u*u*(3-2*u);};
+  const smin=(a,b,k=.04)=>{const h=Math.max(k-Math.abs(a-b),0)/k;return Math.min(a,b)-h*h*k*.25;};
+  const smax=(a,b,k=.04)=>-smin(-a,-b,k);
   const yieldDorsal=(r,x,y,z)=>{
     if(r<=16&&Math.abs(z)<1.35){
-      x=Math.max(x,pharWallAtY(y)+.08);
+      const wz=1-smoothUnit((Math.abs(z)-1.10)/.25);
+      const xPhar=smax(x,pharWallAtY(y)+.08);
+      x=x+(xPhar-x)*wz;
       if(r<=10&&Math.abs(z)<.95){
+        const wz2=1-smoothUnit((Math.abs(z)-.75)/.20);
         const ef=epiFrontAtY(y);
-        if(Number.isFinite(ef))x=Math.max(x,ef+.025);
+        if(Number.isFinite(ef))x=x+(smax(x,ef+.025)-x)*wz2;
         const af=antPharFloorAtY(y);
-        if(Number.isFinite(af)&&r>=1)x=Math.min(x,af-.015);
+        if(Number.isFinite(af)&&r>=1)x=x+(smin(x,af-.015)-x)*wz2;
       }
     }
     if(r>=8&&r<=24&&x<=hardPalateRootX+.02){
+      const wx=1-smoothUnit((x-(hardPalateRootX-.18))/.20);
       const lateralAllowance=.06*z*z;
       const vc=velumCeilAtX(x);
-      if(Number.isFinite(vc))y=Math.min(y,vc-.012+lateralAllowance);
+      if(Number.isFinite(vc)&&wx>0){
+        const yYield=smin(y,vc-.012+lateralAllowance);
+        y=y+(yYield-y)*wx;
+      }
     }
     return [x,y,z];
   };

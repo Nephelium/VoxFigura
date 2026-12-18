@@ -25,7 +25,7 @@ import { textPoseSource } from '@/data/ipa-pose-source';
 import { m27Session } from '@/components/research/m27-session';
 import { synthesizeClipBySentences } from '@/components/research/sentence-synthesis';
 import { stageLayer } from '@/components/studio/nle-timeline';
-import { trackFrameAt } from '@/components/research/annotation-edit';
+import { interpolateTrackFrame, trackFrameAt } from '@/components/research/annotation-edit';
 import {
   VOQS_BUILTIN_PRESET_DEFAULTS,
   evalCurveAt,
@@ -531,7 +531,7 @@ function collectTimedTractTrail(opts: {
     }
     inRun = true;
     const u = Math.max(0, Math.min(1, timeToU(t_s)));
-    const tf = trackFrameAt(frames as Parameters<typeof trackFrameAt>[0], u);
+    const tf = interpolateTrackFrame(frames as Parameters<typeof interpolateTrackFrame>[0], u);
     if (!tf) continue;
     const m = computeAnalyticalMetrics(tractArray19ToRecord(tf.params));
     out.push({
@@ -736,7 +736,29 @@ export function evaluateDynamicCardState(opts: {
       return raw === 'sil' ? '' : raw;
     };
 
-    if (syn?.m27RowsPa?.length) {
+    if (syn?.tractFrames?.length) {
+      const fr = interpolateTrackFrame(syn.tractFrames, clipProgress01);
+      if (fr) {
+        paramsA = tractArray19ToRecord(fr.params);
+        if (typeof fr.larynx_height === 'number' && Number.isFinite(fr.larynx_height)) {
+          extrasA = { ...extrasA, larynx_height: fr.larynx_height };
+        }
+        if (typeof fr.manual_root === 'boolean') {
+          extrasA = { ...extrasA, manual_root: fr.manual_root };
+        }
+      }
+      if (syn.m27RowsPa?.length) {
+        const idx = Math.max(0, Math.min(syn.m27RowsPa.length - 1, Math.round(absTime_s * 50 - 0.5)));
+        const mapped = row27ToTractAndGlottis(syn.m27RowsPa[idx], baseParamsA, baseGlottis);
+        if (mapped.ok) glottis = mapped.value.glottis;
+      }
+      trailPoints = collectTimedTractTrail({
+        frames: syn.tractFrames,
+        absTime_s,
+        timeToU: (t_s) => (audioStartSmp + Math.floor(t_s * SAMPLE_RATE_HZ) - clipStartSmp) / totalSmp,
+        symbolAtTime: clipSymbolAtTime,
+      });
+    } else if (syn?.m27RowsPa?.length) {
       const idx = Math.max(0, Math.min(syn.m27RowsPa.length - 1, Math.round(absTime_s * 50 - 0.5)));
       const mapped = row27ToTractAndGlottis(syn.m27RowsPa[idx], baseParamsA, baseGlottis);
       if (mapped.ok) {
@@ -749,15 +771,6 @@ export function evaluateDynamicCardState(opts: {
         rows: syn.m27RowsPa,
         absTime_s,
         baseParams: baseParamsA,
-        symbolAtTime: clipSymbolAtTime,
-      });
-    } else if (syn?.tractFrames?.length) {
-      const fr = trackFrameAt(syn.tractFrames, clipProgress01);
-      if (fr) paramsA = tractArray19ToRecord(fr.params);
-      trailPoints = collectTimedTractTrail({
-        frames: syn.tractFrames,
-        absTime_s,
-        timeToU: (t_s) => (audioStartSmp + Math.floor(t_s * SAMPLE_RATE_HZ) - clipStartSmp) / totalSmp,
         symbolAtTime: clipSymbolAtTime,
       });
     } else {
@@ -857,7 +870,29 @@ export function evaluateDynamicCardState(opts: {
       vowelSymbolA = arr.phones.length ? hitPhone?.ipa ?? '' : activeSymbol;
     }
 
-    if (arr?.m27RowsPa?.length) {
+    if (arr?.poseFrames?.length) {
+      const fr = interpolateTrackFrame(arr.poseFrames, clipProgress01);
+      if (fr) {
+        paramsA = tractArray19ToRecord(fr.params);
+        if (typeof fr.larynx_height === 'number' && Number.isFinite(fr.larynx_height)) {
+          extrasA = { ...extrasA, larynx_height: fr.larynx_height };
+        }
+        if (typeof fr.manual_root === 'boolean') {
+          extrasA = { ...extrasA, manual_root: fr.manual_root };
+        }
+      }
+      if (arr.m27RowsPa?.length) {
+        const idx = Math.max(0, Math.min(arr.m27RowsPa.length - 1, Math.round(absTime_s * 50 - 0.5)));
+        const mapped = row27ToTractAndGlottis(arr.m27RowsPa[idx], baseParamsA, baseGlottis);
+        if (mapped.ok) glottis = mapped.value.glottis;
+      }
+      trailPoints = collectTimedTractTrail({
+        frames: arr.poseFrames,
+        absTime_s,
+        timeToU: (t_s) => t_s / Math.max(0.05, totalSec),
+        symbolAtTime: arrSymbolAtTime,
+      });
+    } else if (arr?.m27RowsPa?.length) {
       const idx = Math.max(0, Math.min(arr.m27RowsPa.length - 1, Math.round(absTime_s * 50 - 0.5)));
       const mapped = row27ToTractAndGlottis(arr.m27RowsPa[idx], baseParamsA, baseGlottis);
       if (mapped.ok) {
@@ -870,15 +905,6 @@ export function evaluateDynamicCardState(opts: {
         rows: arr.m27RowsPa,
         absTime_s,
         baseParams: baseParamsA,
-        symbolAtTime: arrSymbolAtTime,
-      });
-    } else if (arr?.poseFrames?.length) {
-      const fr = trackFrameAt(arr.poseFrames, clipProgress01);
-      if (fr) paramsA = tractArray19ToRecord(fr.params);
-      trailPoints = collectTimedTractTrail({
-        frames: arr.poseFrames,
-        absTime_s,
-        timeToU: (t_s) => t_s / Math.max(0.05, totalSec),
         symbolAtTime: arrSymbolAtTime,
       });
     } else if (activeSymbol) {

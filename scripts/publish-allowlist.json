@@ -56,11 +56,19 @@
   "allowedDocsImageDirs": [
     {
       "prefix": "docs/media/screenshots/",
-      "extensions": [".webp", ".png", ".jpg"]
+      "extensions": [
+        ".webp",
+        ".png",
+        ".jpg"
+      ]
     },
     {
       "prefix": "docs/screenshots/",
-      "extensions": [".png", ".webp", ".jpg"]
+      "extensions": [
+        ".png",
+        ".webp",
+        ".jpg"
+      ]
     }
   ],
   "htmlAllowlistExact": [
@@ -214,6 +222,9 @@
     "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json",
     "public/data/ipa-plus-catalog.json",
     "website/media/examples/pipa-xing-full.mp3",
-    "website/media/examples/pipa-tract.bin"
+    "website/media/examples/pipa-tract.bin",
+    "website/media/examples/bishangguan-bgm.mp3",
+    "website/media/examples/bishangguan-full.mp3",
+    "website/media/examples/bishangguan-vocal.mp3"
   ]
 }

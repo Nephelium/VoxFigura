@@ -93,6 +93,20 @@ class TestChunkedSynthesisAndStreaming(unittest.TestCase):
         chunks_stream = plan_control_chunks(m27_cont, max_frames=500, first_chunk_max_frames=250)
         self.assertLessEqual(chunks_stream[0].num_frames, 260)
 
+        # Case D: 13s singing phrase ending with an 8s sustained final vowel after a stop closure at 4.8s (frame 240)
+        # Must split cleanly at the stop closure instead of slicing mid-vowel via low_velocity.
+        m27_long_tail = _make_m27_dpa(650)
+        spans_tail = [
+            {"start_frame": 0, "end_frame": 944, "phase": "normal", "ipa": "a"},
+            {"start_frame": 944, "end_frame": 976, "phase": "closure", "ipa": "q"},
+            {"start_frame": 976, "end_frame": 2600, "phase": "normal", "ipa": "ɑ"},
+        ]
+        chunks_d = plan_control_chunks(m27_long_tail, articulation_spans=spans_tail, step_hz=200, max_frames=500)
+        self.assertEqual(len(chunks_d), 2)
+        self.assertEqual(chunks_d[0].cut_reason, "stop_closure")
+        self.assertTrue(236 <= chunks_d[0].end_frame <= 244)
+        self.assertEqual(chunks_d[-1].end_frame, 650)
+
     def test_03_vocoder_content_hash_cache_incremental_edit_and_parallel(self) -> None:
         # 12s two-sentence clip (600 frames) with silence pause at frames 290..310
         n_frames = 600

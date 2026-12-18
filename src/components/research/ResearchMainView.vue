@@ -121,6 +121,7 @@ import {
   type ClipBatchTransformPlan,
 } from './clip-phoneme-batch';
 import {
+  interpolateTrackFrame,
   syncSyllableTextFromSegments,
   trackFrameAt,
   waveSampleRate,
@@ -1618,10 +1619,12 @@ const activeTrajectoryIndex = computed<number>(() => {
   return frame ? frames.indexOf(frame) : -1;
 });
 const activeTrajectoryFrame = computed<AnnotationTractFrame | null>(() => {
-  const idx = activeTrajectoryIndex.value;
+  const clip = activeClip.value;
   const frames = displayedTractFrames.value;
-  if (idx < 0 || !frames || idx >= frames.length) return null;
-  return frames[idx];
+  if (!followingPlayheadTrajectory.value || !clip || !frames?.length) return null;
+  const duration = Math.max(1, clip.end_smp - clip.start_smp);
+  const u = (store.playheadSmp.value - clip.start_smp) / duration;
+  return interpolateTrackFrame(frames, u) ?? null;
 });
 const importedTractParams = computed(() => {
   const frame = activeTrajectoryFrame.value;
@@ -1686,14 +1689,18 @@ const scrubFallbackParams = computed<Record<TractParamName, number> | null>(() =
   const u = (t - seg.start_smp) / span;
   const prev = idx > 0 ? list[idx - 1].seg : undefined;
   const next = idx + 1 < list.length ? list[idx + 1].seg : undefined;
+  const smoothstep5 = (x: number): number => {
+    const c = x <= 0 ? 0 : x >= 1 ? 1 : x;
+    return c * c * c * (10 + c * (-15 + 6 * c));
+  };
   if (u < 0.25 && prev && prev.end_smp === seg.start_smp && prev.role !== 'rest' && prev.ipa !== 'sil') {
     const prevVec = vecFor(prev);
-    const alpha = 0.5 + 0.5 * (u / 0.25);
+    const alpha = smoothstep5((u + 0.25) / 0.5);
     return tractArray19ToRecord(curVec.map((v, i) => prevVec[i] + (v - prevVec[i]) * alpha));
   }
   if (u > 0.75 && next && next.start_smp === seg.end_smp && next.role !== 'rest' && next.ipa !== 'sil') {
     const nextVec = vecFor(next);
-    const alpha = 0.5 * ((u - 0.75) / 0.25);
+    const alpha = smoothstep5((u - 0.75) / 0.5);
     return tractArray19ToRecord(curVec.map((v, i) => v + (nextVec[i] - v) * alpha));
   }
   return tractArray19ToRecord(curVec);
@@ -4763,11 +4770,18 @@ let lastAppliedTrajectoryIdx = -1;
 
 function buildTrajectoryPoseRequest(frame: AnnotationTractFrame, spk = speakerModel.value): PoseRequest {
   const ex = pendingExtras.value ?? store.currentTractExtras.value;
+  const extras = cloneTractExtras(ex);
+  if (typeof frame.larynx_height === 'number' && Number.isFinite(frame.larynx_height)) {
+    extras.larynx_height = frame.larynx_height;
+  }
+  if (typeof frame.manual_root === 'boolean') {
+    extras.manual_root = frame.manual_root;
+  }
   return {
     speaker: spk,
     section_count: 65,
     params: frame.params,
-    ...cloneTractExtras(ex),
+    ...extras,
   };
 }
 
@@ -5788,6 +5802,7 @@ function describeClipPhonemeBatchOp(op: PhonemeBatchOperation): string {
     case 'delete_onset': return t('studio.arranger.pbatchOp.deleteOnset');
     case 'replace_onset': return t('studio.arranger.pbatchOp.replaceOnset');
     case 'replace_syllable': return t('studio.arranger.pbatchOp.replaceSyllable');
+    case 'replace_rime': return t('studio.arranger.pbatchOp.replaceRime');
     case 'keep_nucleus_only': return t('studio.arranger.pbatchOp.keepNucleus');
     case 'delete_coda': return t('studio.arranger.pbatchOp.deleteCoda');
     case 'replace_coda': return t('studio.arranger.pbatchOp.replaceCoda');
@@ -6097,6 +6112,26 @@ watchEffect((onCleanup) => {
   if (!button || !panel) return;
 
   const position = () => {
+    const rect = button.getBoundingClientRect();
+    const viewportWidth = window.innerWidth / scale;
+    const viewportHeight = window.innerHeight / scale;
+    const spaceAbove = rect.top / scale - 14;
+    const spaceBelow = viewportHeight - rect.bottom / scale - 14;
+    // On compact screens where the toolbar sits mid-screen and both above/below are < 520px,
+    // anchor below the global top bar so the full preview & Apply footer stay visible without clipping.
+    if (Math.max(spaceAbove, spaceBelow) < 520) {
+      const margin = 8;
+      const topOffset = 46;
+      const panelWidth = panel.offsetWidth || 376;
+      const left = Math.max(margin, Math.min(rect.right / scale - panelWidth, viewportWidth - panelWidth - margin));
+      batchPhoneMenuStyle.value = {
+        left: `${Math.round(left)}px`,
+        top: `${topOffset}px`,
+        bottom: undefined,
+        maxHeight: `${Math.max(240, Math.floor(viewportHeight - topOffset - margin))}px`,
+      };
+      return;
+    }
     batchPhoneMenuStyle.value = positionDictionaryPopover(button, panel, scale);
   };
   position();

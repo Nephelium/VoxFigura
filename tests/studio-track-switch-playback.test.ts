@@ -80,4 +80,42 @@ describe('Switching tracks preserves active playback across Studio views', () =>
     expect(restoreBody).toContain('lastRestoredRevision = store.revision.value;');
     expect(restoreBody).toContain('knownExternalStamp = clipSignatureStamp(store.project.value.clips[id]);');
   });
+
+  it('StudioArrangerView allows deleting all tracks down to zero and exposes inline track rename controls', () => {
+    const src = readRepo('src/components/studio/StudioArrangerView.vue');
+    const icons = readRepo('src/components/common/IconSvg.vue');
+
+    // IconSvg defines pencil/edit glyph for track rename button
+    expect(icons).toContain("name === 'pencil' || name === 'edit'");
+
+    // Per-track trash button is always rendered (not gated behind parts.length > 1)
+    const trashIdx = src.indexOf("@click.stop=\"removePart(row.part)\"");
+    expect(trashIdx).toBeGreaterThan(-1);
+    const trashWindow = src.slice(Math.max(0, trashIdx - 280), trashIdx + 80);
+    expect(trashWindow).not.toContain('v-if="parts.length > 1"');
+
+    // Clear-all tracks helper exists and respects locked tracks
+    expect(src).toContain('function removeAllParts()');
+    expect(src).toContain("t('studio.arranger.cmdClearTracks')");
+
+    // Track row provides an explicit pencil rename button plus confirm/cancel buttons
+    expect(src).toContain('@click.stop="beginRename(row.part)"');
+    expect(src).toContain('<IconSvg name="pencil"');
+    expect(src).toContain('class="track-rename-editor"');
+    expect(src).toContain('@click.stop="finishRename(row.part, true, true)"');
+    expect(src).toContain('@click.stop="finishRename(row.part, false, true)"');
+
+    // Renaming works on any unlocked track (even when another track is active/locked)
+    const finishRenameStart = src.indexOf('function finishRename(');
+    expect(finishRenameStart).toBeGreaterThan(-1);
+    const finishRenameBody = src.slice(finishRenameStart, finishRenameStart + 450);
+    expect(finishRenameBody).toContain('parts.value.includes(part) && !part.locked');
+    expect(finishRenameBody).not.toContain('part === active.value');
+
+    // Zero-track safety guards prevent mutating emptyView and allow reopening projects or loading examples
+    expect(src).toContain('function isAllowedWhenNoTracks(');
+    expect(src).toContain(':locked="!parts.length || active.locked"');
+    expect(src).toContain('if (!parts.value.length || !isEmptyPart(original) || original.referenceAssetId)');
+    expect(src).toContain('<div class="arranger-toolbar" data-tour="arranger-toolbar">');
+  });
 });

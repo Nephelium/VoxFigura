@@ -1,4 +1,4 @@
-import { SAMPLE_RATE_HZ, type Clip, type VcProject } from '@vocalcut/core';
+import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, type Clip, type VcProject } from '@vocalcut/core';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
 import { effectiveSpeakerBaseF0Hz, speakerReferenceAudio, speakerReferenceId, speakerReferenceRevision } from '@/data/synthesis-speaker';
 import { defaultTractParams, tractRecordToArray19, type WorkbenchStore } from '@/stores/workbench';
@@ -9,6 +9,7 @@ import { getFullPoseForIpa } from '@/components/research/research-utils';
 import { ipaPoseSetRevision, loadDefaultIpaPoses } from '@/data/ipa-pose-sets';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { preloadPtbIpaPresets } from '@/data/ptb-ipa-presets';
+import { synthesizeArrangement } from './arranger-audio';
 import { isStageAudioTrack, isStageVocalTrack, readTimeline, stageAudioSettings, type NleClip } from './nle-timeline';
 import { sessionMedia } from './studio-media';
 import { companionOf } from './stage-voice-clips';
@@ -102,8 +103,14 @@ function captureAudioState(store: WorkbenchStore, project: VcProject, activeClip
 }
 
 type StageAudioState = ReturnType<typeof captureAudioState>;
+interface SynthesizedPhraseResult {
+  audio: AudioBuffer;
+  tractFrames?: AnnotationTractFrame[];
+  m27RowsPa?: number[][];
+}
+
 interface SharedPhraseRenderEntry {
-  promise: Promise<AudioBuffer>;
+  promise: Promise<SynthesizedPhraseResult>;
   controller: AbortController;
   waiters: number;
   settled: boolean;
@@ -126,7 +133,7 @@ function stageControlReference(state: StageAudioState, clip: NleClip, phrase: Cl
   return frames?.length || m27RowsPa?.length ? { frames, m27RowsPa } : undefined;
 }
 
-async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: Clip, signal?: AbortSignal): Promise<AudioBuffer> {
+async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: Clip, signal?: AbortSignal): Promise<SynthesizedPhraseResult> {
   const { store, project, activeClipId, mode, audioGain, device } = state;
   const voiceId = stageAudioSettings(project).find(track => track.id === clip.track)?.voiceId
     ?? phrase.voice_id ?? store.activeVoiceId.value;
@@ -188,22 +195,38 @@ async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: C
   } else {
     const controller = new AbortController();
     const nextEntry: SharedPhraseRenderEntry = {
-      promise: undefined as unknown as Promise<AudioBuffer>,
+      promise: undefined as unknown as Promise<SynthesizedPhraseResult>,
       controller,
       waiters: 0,
       settled: false,
     };
-    nextEntry.promise = store.synthesizeRange({
+    const spanSmp = Math.max(0, scoped.end_smp - scoped.start_smp);
+    const needsWindowed = spanSmp > MAX_SEQUENCE_SECONDS * SAMPLE_RATE_HZ && !referenceTrack;
+    const synthOptions = {
       annotation: true, phrase: scoped, mode, audioGain, computeDevice: device, cacheWaveform: false,
       tractParams: fallbackTract, f0Hz: voice?.f0_ref_hz ?? 125, returnControlTrack: true, referenceTrack,
       ipaPoseSource: referenceTrack ? undefined : state.poseSource,
       speakerProfile: state.speakerId,
       speakerWavBase64: state.speakerWavBase64, signal: controller.signal,
-    }).then(audio => {
+    };
+    const renderTask = needsWindowed
+      ? synthesizeArrangement(
+          store,
+          scoped,
+          synthOptions,
+          () => !controller.signal.aborted,
+          { firstWindowSeconds: 8, maxWindowSeconds: 20 },
+        ).then(result => result ? ({ audio: result.audio, tractFrames: result.frames, m27RowsPa: result.m27RowsPa }) : null)
+      : store.synthesizeRange(synthOptions).then(audio => {
+          if (!audio) return null;
+          const details = store.synthesisInfo(audio);
+          return { audio, tractFrames: details?.tractFrames, m27RowsPa: details?.m27RowsPa };
+        });
+    nextEntry.promise = renderTask.then(result => {
       nextEntry.settled = true;
       if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException(t('studio.stageAudio.synthCancelled'), 'AbortError');
-      if (!audio) throw new Error(t('studio.stageAudio.synthIncomplete', { label: clip.label, mode: voiceRenderLabels[mode] }));
-      return audio;
+      if (!result) throw new Error(t('studio.stageAudio.synthIncomplete', { label: clip.label, mode: voiceRenderLabels[mode] }));
+      return result;
     }).catch(error => {
       nextEntry.settled = true;
       if (renderedPhrases.get(key) === nextEntry) renderedPhrases.delete(key);
@@ -261,12 +284,15 @@ async function resolveStageSound(
     : [];
   if (raw && !forceRender && !notes.length) return { buffer: raw, sourceOriginSmp: 0 };
   const poseSetRevision = ipaPoseSetRevision.value;
-  const buffer = await synthesizePhrase(state, clip, phrase, signal);
+  const synthesized = await synthesizePhrase(state, clip, phrase, signal);
+  const buffer = synthesized.audio;
   if (forceRender || !raw || !notes.length) {
     const sourceOriginSmp = committed || clip.sourceStartSmp < phrase.start_smp ? 0 : phrase.start_smp;
     const details = state.store.synthesisInfo(buffer);
-    const motion = details?.tractFrames?.length ? {
-      frames: details.tractFrames, m27RowsPa: details.m27RowsPa, mode: state.mode, poseSetRevision,
+    const tractFrames = synthesized.tractFrames ?? details?.tractFrames;
+    const m27RowsPa = synthesized.m27RowsPa ?? details?.m27RowsPa;
+    const motion = tractFrames?.length ? {
+      frames: tractFrames, m27RowsPa, mode: state.mode, poseSetRevision,
       poseSource: state.poseSource, sourceOriginSmp, sourceLengthSmp: Math.round(buffer.duration * SAMPLE_RATE_HZ),
     } : undefined;
     if (motion) {

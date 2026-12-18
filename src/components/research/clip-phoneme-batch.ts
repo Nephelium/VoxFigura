@@ -7,8 +7,10 @@ import {
 } from '@vocalcut/core';
 import {
   STOP_RIGID_MIN_MS,
+  computeRimeReplacement,
   extractCoreNucleus,
   isMedialOrGlidePhone,
+  replacementKindForOperation,
   selectRepresentativePreviews,
   stripRedundantHomorganicGlide,
   stripTrailingDiphthongOffglide,
@@ -253,9 +255,8 @@ export function planClipPhonemeBatchTransform(
   options: ClipPhonemeBatchOptions = {},
 ): ClipBatchTransformPlan {
   let validatedPhones: string[] = [];
-  if (op.kind === 'replace_onset' || op.kind === 'replace_syllable' || op.kind === 'replace_coda') {
-    const valKind = op.kind === 'replace_onset' ? 'onset' : op.kind === 'replace_coda' ? 'coda' : 'syllable';
-    const v = validateReplacementIpaInput(op.replacementIpa, valKind);
+  if (op.kind === 'replace_onset' || op.kind === 'replace_syllable' || op.kind === 'replace_coda' || op.kind === 'replace_rime') {
+    const v = validateReplacementIpaInput(op.replacementIpa, replacementKindForOperation(op.kind));
     if (!v.ok) return v;
     validatedPhones = v.phones;
   }
@@ -349,6 +350,7 @@ export function planClipPhonemeBatchTransform(
     let skipReason: BatchSkipReason | undefined;
     let useKeepSilenceGap = false;
     let deletedOnsetCount = 0;
+    let rimeKeptCount = 0;
     let preserveBounds = false;
 
     if (op.kind === 'delete_onset') {
@@ -394,6 +396,10 @@ export function planClipPhonemeBatchTransform(
       }
     } else if (op.kind === 'replace_syllable') {
       nextPhones = [...validatedPhones];
+    } else if (op.kind === 'replace_rime') {
+      const rime = computeRimeReplacement(phones, consonantOnsetEnd, nucleusIndex, validatedPhones, op.keepMedial);
+      nextPhones = rime.phones;
+      rimeKeptCount = rime.keptCount;
     } else if (op.kind === 'keep_nucleus_only') {
       const core = extractCoreNucleus(phones[nucleusIndex], op.splitMergedDiphthong !== false);
       nextPhones = [core];
@@ -524,6 +530,36 @@ export function planClipPhonemeBatchTransform(
         });
       });
       nextPoses = remapPoseOverrides(sourceSyl.overrides.poses, oldToNew, prevSegIds);
+    } else if (
+      op.kind === 'replace_rime'
+      && rimeKeptCount > 0
+      && !currentlyMuted
+      && leadingRest.length === 0
+      && rimeKeptCount < nextPhones.length
+    ) {
+      // Rime replacement keeps the onset's measured duration and tract poses; the new rime fills the rest of the syllable.
+      const keptSegs = speechSegs.slice(0, rimeKeptCount);
+      const keptWidths = keptSegs.map((s) => Math.max(1, s.end_smp - s.start_smp));
+      const keptSmp = keptWidths.reduce((a, b) => a + b, 0);
+      const remainSmp = Math.max(1, syl.end_smp - syl.start_smp) - keptSmp;
+      const rimeMs = speechPhoneDurations(nextPhones.slice(rimeKeptCount));
+      const rimeMsSum = rimeMs.reduce((a, b) => a + b, 0);
+      if (remainSmp > 0 && rimeMsSum > 0) {
+        nextSegments = buildSegmentsForSyllable(syl.id, nextPhones, syl.start_smp, syl.end_smp, speaker, undefined, {
+          segmentRatios: [...keptWidths, ...rimeMs.map((ms) => Math.max(1, (remainSmp * ms) / rimeMsSum))],
+          segmentPoses: keptSegs.map(extractSavedPose),
+        });
+        const oldToNew = new Map<number, { newIndex: number; newId: string }>();
+        keptSegs.forEach((_, idx) => {
+          oldToNew.set(idx, { newIndex: idx, newId: `${syl.id}_seg_${idx}` });
+        });
+        nextPoses = remapPoseOverrides(sourceSyl.overrides.poses, oldToNew, prevSegIds);
+      } else {
+        nextSegments = buildSegmentsForSyllable(syl.id, nextPhones, syl.start_smp, syl.end_smp, speaker, undefined, {
+          speechPhoneMs: speechPhoneDurations(nextPhones),
+        });
+        nextPoses = [];
+      }
     } else if (preserveBounds) {
       const oldToNew = new Map<number, { newIndex: number; newId: string }>();
       nextSegments = speechSegs.map((seg, idx) => {

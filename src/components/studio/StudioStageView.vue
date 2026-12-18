@@ -59,7 +59,7 @@ import {
 import {
   detectMoveCollision, findMagneticSnap, placementCollision, sameTimelineLane, splitTimelineClips, textSplitSamples, timelineGap,
 } from './nle-edit';
-import { companionGroupRootId, companionOf, companionPeersOf, copyStageAudio, cropStageFrames, cropStagePhrase, voiceCompanionClips } from './stage-voice-clips';
+import { companionGroupRootId, companionOf, companionPeersOf, copyStageAudio, cropStageFrames, cropStagePhrase, placeVisualCompanionsInProject, voiceCompanionClips } from './stage-voice-clips';
 import { openStageDirectory, STAGE_DIRECTORY_DRAG_TYPE, stageFolderFromFiles, supportsStageDirectoryPicker, type StageDirectoryFile, type StageDirectoryFolder } from './stage-directory';
 import { readTextGridFile, clipFromTextGrid } from '@/data/textgrid-alignment';
 import { denoiseFile } from '@/data/denoise';
@@ -1234,7 +1234,7 @@ let stageMounted = true;
 async function receiveWorkspaceAudio() {
   const transfer = takeWorkspaceAudio('studio');
   if (!transfer) return;
-  importingArrangement.value = !!transfer.arrangement;
+  importingArrangement.value = Boolean(transfer.arrangement || transfer.stems?.length);
   const wasEmpty = !nleClips.value.length;
   try {
     if (transfer.stems?.length) await applyArrangementStems(transfer.stems);
@@ -1272,7 +1272,12 @@ async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>
     const target=candidates.find(t=>!used.has(t) && (!stem.clip || t!=='a3') && !sequence.some(c=>c.track===t && c.startSmp<start+length && c.endSmp>start));
     if(!target) throw new Error(t('studio.stage.errNoFreeTrack'));
     used.add(target);
-    if (!tracks.some(t=>t.id===target)) tracks.push({id:target,name:stem.label.slice(0,60),gain:1,muted:false});
+    const existingTrack = tracks.find(t=>t.id===target);
+    if (!existingTrack) {
+      tracks.push({id:target,name:stem.label.slice(0,60),gain:1,muted:false});
+    } else if (!before.some(c=>c.track===target) && stem.label.trim()) {
+      existingTrack.name = stem.label.slice(0,60);
+    }
     if(!project.assets[asset.id]) project.asset_order.push(asset.id);
     project.assets[asset.id]=asset;
     const phrase=stem.clip ? withImportedTractFrames(stem.clip,stem.frames ?? []) : undefined;
@@ -1280,7 +1285,12 @@ async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>
     const placement:NleClip={id:crypto.randomUUID(),label:stem.label,track:target,assetId:asset.id,phraseId:phrase?.id,arranged:true,arrangerOrigin:{clipId:stem.sourceClipId,partId:stem.partId},sourceKind:stem.sourceKind,startSmp:start,endSmp:start+length,sourceStartSmp:0,sourceLength:length};
     sequence.push(placement);
     placements.push(placement);
-    sequence.push(...placeVisualCompanions(project,sequence,voiceCompanionClips(placement,phrase,stem.frames,undefined)));
+    sequence.push(...placeVisualCompanionsInProject(
+      project,
+      sequence,
+      voiceCompanionClips(placement, phrase, stem.frames, undefined),
+      { autoExpandLanes: true, dropOverflow: true },
+    ));
   }
   const collision=placementCollision(before,sequence);
   if(collision) {
@@ -1429,10 +1439,20 @@ async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
         poseFrames: frames.length ? frames : undefined, m27RowsPa: transfer.m27RowsPa, sourceLength: length };
     });
     const newCompanions = voiceCompanionClips(placement, phrase, frames, transfer.m27RowsPa);
-    final.push(...placeVisualCompanions(project, sequence, newCompanions.filter(clip => !companions.some(old => old.track === clip.track))));
+    final.push(...placeVisualCompanionsInProject(
+      project,
+      sequence,
+      newCompanions.filter(clip => !companions.some(old => old.track === clip.track)),
+      { autoExpandLanes: true, dropOverflow: true },
+    ));
   } else {
     final.push(placement);
-    final.push(...placeVisualCompanions(project, sequence, voiceCompanionClips(placement, phrase, frames, transfer.m27RowsPa)));
+    final.push(...placeVisualCompanionsInProject(
+      project,
+      sequence,
+      voiceCompanionClips(placement, phrase, frames, transfer.m27RowsPa),
+      { autoExpandLanes: true, dropOverflow: true },
+    ));
   }
   if (transfer.arrangement && oldAccompaniment) final = final.filter(clip => clip.id !== oldAccompaniment.id);
   if (accompaniment && accompanimentAsset?.duration_smp) {
@@ -1489,18 +1509,7 @@ function stageSyllables(clip: NleClip): Syllable[] {
   return phrase?.syllable_order.map((id) => phrase.syllables[id]).filter(Boolean) ?? [];
 }
 function placeVisualCompanions(project: VcProject, sequence: readonly NleClip[], companions: NleClip[]) {
-  for (const clip of companions) {
-    if (!isStageVisualTrack(clip.track)) continue;
-    const count = stageVisualLaneCount(project, clip.track);
-    for (let lane = 0; lane < count; lane++) {
-      if (!sequence.some(item => item.track === clip.track && (item.visualLane ?? 0) === lane &&
-        item.startSmp < clip.endSmp && item.endSmp > clip.startSmp)) {
-        clip.visualLane = lane || undefined;
-        break;
-      }
-    }
-  }
-  return companions;
+  return placeVisualCompanionsInProject(project, sequence, companions);
 }
 function makeMediaClip(asset: StudioAssetItem, at: number, target?: StageTargetId): NleClip {
   const validTarget = audioTrackSettings.value.some(t => t.id === assetAudioTarget.value)

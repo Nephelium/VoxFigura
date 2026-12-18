@@ -3845,7 +3845,7 @@ const research: Record<ResearchMessageKey, string> = {
   "research.main.ui.colon": ": ",
   "research.pbatch.btn": "Phoneme Batch",
   "research.pbatch.btnSelection": "Phoneme Batch · Sel",
-  "research.pbatch.btnTitle": "Phonetic experiment batch tool: strip or replace syllable-initial onsets, replace whole syllables, keep nucleus only, edit codas, or mute syllables",
+  "research.pbatch.btnTitle": "Phonetic experiment batch tool: strip or replace syllable-initial onsets, replace rimes, keep nucleus only, edit codas, replace whole syllables, or mute syllables",
   "research.pbatch.scopeLabel": "Scope",
   "research.pbatch.scopeSelection": "Selection ({count})",
   "research.pbatch.scopeAll": "Whole Track ({count})",

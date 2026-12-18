@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { handleDownloadLink } from '@/components/modals/download';
+import { getCachedDownloadDirectory, handleDownloadLink, preloadDownloadDirectory } from '@/components/modals/download';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { backdropArtworkUrl, computeDesktopViewportSize, getSkin, listBackdrops } from '@/styles/skin-registry';
 import { paletteShortName } from '@/styles/themes';
@@ -348,8 +348,20 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
 
 const bootReadyTasks = ref<Promise<unknown>>();
 
-function onDownloadRequested(event: Event) {
-  store.pushToast(t('app.downloadRequested', { label: (event as CustomEvent<string>).detail }), 'info', 2500);
+async function onDownloadRequested(event: Event) {
+  const label = (event as CustomEvent<string>).detail || t('app.downloadDefaultFile');
+  let dir = getCachedDownloadDirectory();
+  if (!dir) {
+    dir = await Promise.race([
+      preloadDownloadDirectory(),
+      new Promise<string>((resolve) => window.setTimeout(() => resolve(''), 350)),
+    ]);
+  }
+  if (dir) {
+    store.pushToast(t('app.downloadSavedToDir', { label, dir }), 'success', 4800);
+  } else {
+    store.pushToast(t('app.downloadSavedDefault', { label }), 'success', 4200);
+  }
 }
 
 function onStaleChunkDetected() {
@@ -388,6 +400,7 @@ onMounted(() => {
   document.addEventListener('click', handleExternalLink, true);
   window.addEventListener('vocalcut:download-requested', onDownloadRequested);
   window.addEventListener('vocalcut:stale-chunk', onStaleChunkDetected);
+  void preloadDownloadDirectory();
   const imagesReady = loadWorkspaceImages().catch(() => {});
   const speakerReady = initializeSpeakerReferences().catch(() => {
     store.pushToast(t('app.speakerRestoreFailed'), 'warning');

@@ -352,21 +352,22 @@ function clipTongueToLipAperture(pts: readonly Point2D[], uH: Point2D | undefine
   if (!uH || !lH) return pts.map(([x, y]) => [x, y]);
   const gap = uH[1] - lH[1];
   const seamX = Math.min(uH[0], lH[0]);
-  if (gap > LIP_PASS_GAP) {
-    const lo = lH[1] + 0.02;
-    const hi = uH[1] - 0.02;
-    return pts.map(([x, y]): Point2D => {
-      const w = smoothUnit((x - (seamX - 0.22)) / 0.22) * (1 - smoothUnit((x - seamX) / 0.9));
-      if (w <= 0) return [x, y];
-      const clampedY = clamp(y, lo, hi);
-      return [x, y + (clampedY - y) * w];
-    });
-  }
+  const openBlend = smoothUnit((gap - 0.18) / (LIP_PASS_GAP + 0.06 - 0.18));
+  const closeLimitX = seamX - 0.12 + 0.10 * smoothUnit((gap - 0.04) / 0.10);
+  const gapClampW = smoothUnit((gap - 0.05) / 0.08);
+  const lo = lH[1] + 0.02;
+  const hi = uH[1] - 0.02;
+  const hasOpening = hi > lo;
   return pts.map(([x, y]): Point2D => {
     if (x <= seamX - 0.35) return [x, y];
-    if (gap <= 0.06) return [Math.min(x, seamX - 0.12), y];
-    const cx = Math.min(x, seamX - 0.02);
-    return [cx, cx > seamX - 0.22 ? clamp(y, lH[1] + 0.02, uH[1] - 0.02) : y];
+    const closedX = Math.min(x, closeLimitX);
+    const nx = closedX + (x - closedX) * openBlend;
+    if (!hasOpening || gapClampW <= 0) return [nx, y];
+    const xWeight = smoothUnit((nx - (seamX - 0.28)) / 0.14) * (1 - openBlend * smoothUnit((nx - seamX) / 0.9));
+    const yWeight = xWeight * gapClampW;
+    if (yWeight <= 0) return [nx, y];
+    const clampedY = clamp(y, lo, hi);
+    return [nx, y + (clampedY - y) * yWeight];
   });
 }
 

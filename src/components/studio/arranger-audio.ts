@@ -1,9 +1,15 @@
 import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
-import { createStreamPlaybackChain, type SynthesizeRangeOptions, type WorkbenchStore } from '@/stores/workbench';
+import {
+  createStreamPlaybackChain,
+  defaultTractParams,
+  tractRecordToArray19,
+  type SynthesizeRangeOptions,
+  type WorkbenchStore,
+} from '@/stores/workbench';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { buildClipTimbreAnchor, timbreAnchorCacheKey } from '@/data/timbre-anchor';
 import { localModelsRevision } from '@/data/local-models';
-import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
+import { appendBlendedWindowTractFrames, type AnnotationTractFrame } from '@/components/research/annotation-edit';
 import type { ArrangerTimeRange } from './arranger-edit';
 import type { Instrument, InstrumentCue } from './instrument-voices';
 import { t } from '@/i18n';
@@ -163,6 +169,13 @@ export interface ArrangementStreamChunk {
   fromCache: boolean;
 }
 
+export interface ArrangementSynthProgress {
+  completedWindows: number;
+  totalWindows: number;
+  windowIndex: number;
+  fromCache: boolean;
+}
+
 export interface SynthesizeArrangementCallbacks {
   firstWindowSeconds?: number;
   maxWindowSeconds?: number;
@@ -170,6 +183,8 @@ export interface SynthesizeArrangementCallbacks {
   onWindowReady?: (window: ArrangementStreamWindow) => void | Promise<void>;
   /** Called immediately as each sub-window audio chunk arrives (for real-time multi-track streaming). */
   onChunkReady?: (chunk: ArrangementStreamChunk) => void | Promise<void>;
+  /** Called before the first window and after each window completes for progress bar reporting. */
+  onProgress?: (progress: ArrangementSynthProgress) => void;
 }
 
 interface CachedWindowEntry {
@@ -179,8 +194,8 @@ interface CachedWindowEntry {
   sampleCount: number;
 }
 
-const MAX_CACHED_WINDOW_ENTRIES = 48;
-const MAX_CACHED_WINDOW_SAMPLES = 360 * SAMPLE_RATE_HZ; // ~69 MiB mono 48 kHz upper bound
+const MAX_CACHED_WINDOW_ENTRIES = 96;
+const MAX_CACHED_WINDOW_SAMPLES = 480 * SAMPLE_RATE_HZ; // ~92 MiB mono 48 kHz upper bound
 const windowRenderCache = new Map<string, CachedWindowEntry>();
 let cachedWindowSamplesTotal = 0;
 
@@ -484,6 +499,28 @@ export async function synthesizeArrangement(
     ? createStreamPlaybackChain(duration, windows.length === 1)
     : undefined;
 
+  callbacks?.onProgress?.({
+    completedWindows: 0,
+    totalWindows: windows.length,
+    windowIndex: 0,
+    fromCache: false,
+  });
+
+  const roundFrame = (frame: AnnotationTractFrame, uVal: number): AnnotationTractFrame => {
+    const out: AnnotationTractFrame = {
+      u: Math.round(uVal * 1e6) / 1e6,
+      params: frame.params.map((v) => Math.round(v * 1e4) / 1e4),
+    };
+    if (typeof frame.larynx_height === 'number' && Number.isFinite(frame.larynx_height)) {
+      out.larynx_height = Math.round(frame.larynx_height * 1e4) / 1e4;
+    }
+    if (typeof frame.manual_root === 'boolean') {
+      out.manual_root = frame.manual_root;
+    }
+    return out;
+  };
+  let previousWasSilentSkip = false;
+
   for (let wi = 0; wi < windows.length; wi++) {
     const window = windows[wi];
     if (!isCurrent()) {
@@ -496,7 +533,6 @@ export async function synthesizeArrangement(
     const isSilentSkip = !useDirectStream
       && !cached
       && !options.referenceTrack
-      && !options.returnControlTrack
       && !windowHasVoiceContent(clip, window);
     const windowOverlapSmp = wi > 0 ? Math.max(0, previousEndSmp - window.startSmp) : 0;
     let audio: AudioBuffer | null;
@@ -509,11 +545,39 @@ export async function synthesizeArrangement(
       winFrames = cached.frames;
       winRows = cached.m27RowsPa;
     } else if (isSilentSkip) {
+      const winLen = Math.max(1, window.endSmp - window.startSmp);
       audio = new AudioBuffer({
         numberOfChannels: 1,
         sampleRate: SAMPLE_RATE_HZ,
-        length: window.endSmp - window.startSmp,
+        length: winLen,
       });
+      if (options.returnControlTrack) {
+        const neutral = tractRecordToArray19(defaultTractParams()).map((v) => Math.round(v * 1e4) / 1e4);
+        const prevParams = frames.length > 0 ? frames[frames.length - 1].params : undefined;
+        const easeSmp = Math.min(msToSamples(180), Math.floor(winLen / 2));
+        const coarseStepSmp = Math.max(frameSmp, Math.round(SAMPLE_RATE_HZ * 0.25));
+        const silentFrames: AnnotationTractFrame[] = [];
+        for (let off = 0; off < winLen;) {
+          const inEase = Boolean(prevParams && easeSmp > 0 && off < easeSmp);
+          let params: number[];
+          if (inEase && prevParams) {
+            const c = Math.max(0, Math.min(1, (off + 0.5 * frameSmp) / easeSmp));
+            const w = c * c * c * (10 + c * (-15 + 6 * c));
+            params = neutral.map((nv, d) => {
+              const pv = prevParams[d] ?? nv;
+              return Math.round((pv + (nv - pv) * w) * 1e4) / 1e4;
+            });
+          } else {
+            params = [...neutral];
+          }
+          silentFrames.push({
+            u: Math.round(((off + 0.5 * frameSmp) / winLen) * 1e6) / 1e6,
+            params,
+          });
+          off += inEase ? frameSmp : coarseStepSmp;
+        }
+        winFrames = silentFrames;
+      }
     } else {
       if (streamChain) {
         streamChain.windowOffsetSmp = window.startSmp - fromSmp;
@@ -610,7 +674,9 @@ export async function synthesizeArrangement(
     if (windows.length === 1) {
       combined = audio;
       combinedAliasesCache = Boolean(cached || canCacheWindows);
-      if (winFrames) frames.push(...winFrames);
+      if (winFrames) {
+        for (const frame of winFrames) frames.push(roundFrame(frame, frame.u));
+      }
       if (winRows) rows.push(...winRows);
     } else {
       combined ??= new AudioBuffer({ numberOfChannels: audio.numberOfChannels, sampleRate: SAMPLE_RATE_HZ, length: duration });
@@ -625,12 +691,20 @@ export async function synthesizeArrangement(
         }
         target.set(samples.subarray(overlap), offset + overlap);
       }
-      winFrames?.forEach(frame => {
-        const sample = window.startSmp + frame.u * audio!.length;
-        if (sample >= window.coreStartSmp && sample < window.coreEndSmp) {
-          frames.push({ ...frame, u: (sample - fromSmp) / duration });
-        }
-      });
+      appendBlendedWindowTractFrames(
+        frames,
+        winFrames,
+        window.startSmp,
+        window.endSmp,
+        previousEndSmp,
+        fromSmp,
+        duration,
+        {
+          roundDecimals: 4,
+          entryFeatherSmp: previousWasSilentSkip && !isSilentSkip ? msToSamples(100) : 0,
+          entryFromParams: previousWasSilentSkip && !isSilentSkip ? frames[frames.length - 1]?.params : undefined,
+        },
+      );
       winRows?.forEach((row, index) => {
         const sample = window.startSmp + (index + .5) * frameSmp;
         if (sample >= window.coreStartSmp && sample < window.coreEndSmp) {
@@ -638,7 +712,14 @@ export async function synthesizeArrangement(
         }
       });
     }
+    previousWasSilentSkip = isSilentSkip;
     previousEndSmp = window.endSmp;
+    callbacks?.onProgress?.({
+      completedWindows: wi + 1,
+      totalWindows: windows.length,
+      windowIndex: wi,
+      fromCache: Boolean(cached || isSilentSkip),
+    });
   }
   if (!combined) return;
   if (effectiveGain === 'peak') {

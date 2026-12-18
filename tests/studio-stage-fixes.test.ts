@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SAMPLE_RATE_HZ, type VcProject } from '@vocalcut/core';
 import { createInitialProject, useWorkbenchStore } from '@/stores/workbench';
-import { detectMoveCollision, findMagneticSnap } from '@/components/studio/nle-edit';
+import { detectMoveCollision, findMagneticSnap, placementCollision } from '@/components/studio/nle-edit';
 import {
   baseTransformKeyForLane,
   readTimeline,
@@ -10,11 +10,14 @@ import {
   resolveInitialSubtitleVisibility,
   stageAudioTrackKeys,
   stageLayer,
+  stageVisualLaneCount,
   timelineKeys,
   transformKeyForLane,
   visualLaneHiddenKeys,
   type NleClip,
 } from '@/components/studio/nle-timeline';
+import { placeVisualCompanionsInProject, voiceCompanionClips } from '@/components/studio/stage-voice-clips';
+import { getCachedDownloadDirectory, preloadDownloadDirectory, resetDownloadDirectoryCache } from '@/components/modals/download';
 import { defaultVtlTransport } from '@vocalcut/model-adapters';
 import { prefetchStageExportPoses } from '@/components/studio/stage-tract-renderer';
 import { clearVtlPoseClientCache, resolveVtlPose } from '@/data/vtl-pose-client';
@@ -31,7 +34,7 @@ import {
 import { drawStageCaption } from '@/components/studio/stage-caption';
 import { renderWithCanvasTransition } from '@/components/studio/stage-transitions';
 import { sessionMedia } from '@/components/studio/studio-media';
-import { sendWorkspaceAudio, takeWorkspaceAudio, workspaceTransferVersion } from '@/data/workspace-transfer';
+import { audioBufferFile, audioBufferFileAsync, sendWorkspaceAudio, takeWorkspaceAudio, workspaceTransferVersion } from '@/data/workspace-transfer';
 import { placeMedia } from '@/components/ai/project-tools';
 
 function makeClip(id: string, track: NleClip['track'], startSmp: number, endSmp: number, extra: Partial<NleClip> = {}): NleClip {
@@ -480,6 +483,99 @@ describe('Studio stage audit fixes & upgrades', () => {
     } finally {
       poseSpy.mockRestore();
       clearVtlPoseClientCache();
+    }
+  });
+
+  it('auto-expands V1/V3 sub-lanes for multi-vocal arrangement transfers without placement collision', () => {
+    const project = createInitialProject();
+    const baseClip = {
+      ...project.clips[project.clip_order[0]],
+      syllable_order: ['syl_1'],
+      syllables: {
+        syl_1: {
+          id: 'syl_1',
+          text: '天',
+          ipa: ['tʰ', 'j', 'ɛ', 'n'],
+          nucleus_index: 2,
+          start_smp: 0,
+          end_smp: SAMPLE_RATE_HZ,
+          anchor: { policy: 'nucleus_on_beat' as const, lead_ms: 0, bias_ms: 0 },
+          segments: [{ id: 's0', ipa: 'a', start_smp: 0, end_smp: SAMPLE_RATE_HZ, role: 'nucleus' as const, elastic: true, voiced: true }],
+          targets: [],
+          overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+        },
+      },
+    };
+    const duration = 211 * SAMPLE_RATE_HZ;
+    const sequence: NleClip[] = [];
+    const tracks = ['a1', 'a2', 'a4'] as const;
+
+    for (let i = 0; i < tracks.length; i++) {
+      const audio: NleClip = {
+        id: `vocal_${i}`,
+        track: tracks[i],
+        label: `Voice ${i + 1}`,
+        startSmp: 0,
+        endSmp: duration,
+        sourceStartSmp: 0,
+        sourceLength: duration,
+        phraseId: baseClip.id,
+      };
+      sequence.push(audio);
+      const companions = voiceCompanionClips(audio, baseClip, [{ u: 0, params: Array(19).fill(0) }]);
+      sequence.push(...placeVisualCompanionsInProject(project, sequence, companions, {
+        autoExpandLanes: true,
+        dropOverflow: true,
+      }));
+    }
+
+    expect(stageVisualLaneCount(project, 'v1')).toBe(3);
+    expect(stageVisualLaneCount(project, 'v3')).toBe(3);
+    expect(placementCollision([], sequence)).toBeUndefined();
+    const v1Lanes = sequence.filter(c => c.track === 'v1').map(c => c.visualLane ?? 0);
+    const v3Lanes = sequence.filter(c => c.track === 'v3').map(c => c.visualLane ?? 0);
+    expect(v1Lanes).toEqual([0, 1, 2]);
+    expect(v3Lanes).toEqual([0, 1, 2]);
+  });
+
+  it('encodes audioBufferFileAsync byte-identically to audioBufferFile and caches downloadsDir', async () => {
+    const fakeBuf = {
+      numberOfChannels: 2,
+      sampleRate: SAMPLE_RATE_HZ,
+      length: 2048,
+      duration: 2048 / SAMPLE_RATE_HZ,
+      getChannelData: (ch: number) => {
+        const arr = new Float32Array(2048);
+        for (let i = 0; i < arr.length; i++) arr[i] = Math.sin((i + ch * 17) * 0.05) * 0.6;
+        return arr;
+      },
+    } as unknown as AudioBuffer;
+
+    const syncFile = audioBufferFile(fakeBuf, 'test-stem');
+    const prog: number[] = [];
+    const asyncFile = await audioBufferFileAsync(fakeBuf, 'test-stem', undefined, (f) => prog.push(f));
+    expect(asyncFile.name).toBe('test-stem.wav');
+    expect(prog.at(-1)).toBe(1);
+    expect(new Uint8Array(await asyncFile.arrayBuffer())).toEqual(new Uint8Array(await syncFile.arrayBuffer()));
+
+    resetDownloadDirectoryCache();
+    const mockDownloadsDir = '/mock/downloads';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, downloadsDir: mockDownloadsDir }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    try {
+      const dir = await preloadDownloadDirectory();
+      expect(dir).toBe(mockDownloadsDir);
+      expect(getCachedDownloadDirectory()).toBe(mockDownloadsDir);
+      // Subsequent call hits cache without another fetch
+      expect(await preloadDownloadDirectory()).toBe(mockDownloadsDir);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+      resetDownloadDirectoryCache();
     }
   });
 });

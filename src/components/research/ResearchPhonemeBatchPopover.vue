@@ -5,12 +5,14 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import {
   BATCH_CODA_CHIPS,
   BATCH_ONSET_CHIPS,
+  BATCH_RIME_CHIPS,
   BATCH_SYLLABLE_CHIPS,
   PHONEME_BATCH_PRESETS,
   type OnsetBoundaryPolicy,
   type OnsetDeleteTimingMode,
   type PhonemeBatchOperation,
   type PhonemeBatchPreset,
+  type PhonemeBatchTab,
 } from '@/components/studio/arranger-phoneme-batch';
 import {
   countBatchableClipSyllables,
@@ -45,7 +47,7 @@ const rootEl = ref<HTMLDivElement | null>(null);
 defineExpose({ rootEl });
 
 const scope = ref<'selection' | 'all'>('all');
-const tab = ref<'onset' | 'syllable'>('onset');
+const tab = ref<PhonemeBatchTab>('onset');
 const onsetAction = ref<'delete' | 'replace'>('delete');
 const onsetBoundary = ref<OnsetBoundaryPolicy>('consonant_only');
 const onsetTimingMode = ref<OnsetDeleteTimingMode>('fill_note');
@@ -53,9 +55,13 @@ const onsetReplacement = ref('m');
 const includeZeroOnset = ref(true);
 const preserveManualBoundaries = ref(true);
 
-const syllableAction = ref<'replace_syllable' | 'keep_nucleus_only' | 'delete_coda' | 'replace_coda' | 'mute_syllable'>('replace_syllable');
-const syllableReplacement = ref('a');
+const rimeAction = ref<'replace_rime' | 'keep_nucleus_only' | 'delete_coda' | 'replace_coda'>('replace_rime');
+const rimeReplacement = ref('a');
+const rimeKeepMedial = ref(false);
 const codaReplacement = ref('n');
+
+const syllableAction = ref<'replace_syllable' | 'mute_syllable'>('replace_syllable');
+const syllableReplacement = ref('a');
 
 const totalBatchableCount = computed(() => countBatchableClipSyllables(props.clip, props.originalSnapshots));
 
@@ -118,17 +124,20 @@ const currentOperation = computed<PhonemeBatchOperation>(() => {
       preserveEqualLengthBoundaries: preserveManualBoundaries.value,
     };
   }
+  if (tab.value === 'rime') {
+    if (rimeAction.value === 'replace_rime') {
+      return { kind: 'replace_rime', replacementIpa: rimeReplacement.value, keepMedial: rimeKeepMedial.value };
+    }
+    if (rimeAction.value === 'keep_nucleus_only') {
+      return { kind: 'keep_nucleus_only', splitMergedDiphthong: true };
+    }
+    if (rimeAction.value === 'delete_coda') {
+      return { kind: 'delete_coda', splitMergedDiphthong: true };
+    }
+    return { kind: 'replace_coda', replacementIpa: codaReplacement.value, splitMergedDiphthong: true };
+  }
   if (syllableAction.value === 'replace_syllable') {
     return { kind: 'replace_syllable', replacementIpa: syllableReplacement.value };
-  }
-  if (syllableAction.value === 'keep_nucleus_only') {
-    return { kind: 'keep_nucleus_only', splitMergedDiphthong: true };
-  }
-  if (syllableAction.value === 'delete_coda') {
-    return { kind: 'delete_coda', splitMergedDiphthong: true };
-  }
-  if (syllableAction.value === 'replace_coda') {
-    return { kind: 'replace_coda', replacementIpa: codaReplacement.value, splitMergedDiphthong: true };
   }
   return { kind: 'mute_syllable' };
 });
@@ -170,12 +179,16 @@ function selectPreset(preset: PhonemeBatchPreset): void {
   } else if (op.kind === 'replace_syllable') {
     syllableAction.value = 'replace_syllable';
     syllableReplacement.value = op.replacementIpa;
+  } else if (op.kind === 'replace_rime') {
+    rimeAction.value = 'replace_rime';
+    rimeReplacement.value = op.replacementIpa;
+    rimeKeepMedial.value = op.keepMedial;
   } else if (op.kind === 'keep_nucleus_only') {
-    syllableAction.value = 'keep_nucleus_only';
+    rimeAction.value = 'keep_nucleus_only';
   } else if (op.kind === 'delete_coda') {
-    syllableAction.value = 'delete_coda';
+    rimeAction.value = 'delete_coda';
   } else if (op.kind === 'replace_coda') {
-    syllableAction.value = 'replace_coda';
+    rimeAction.value = 'replace_coda';
     codaReplacement.value = op.replacementIpa;
   } else if (op.kind === 'mute_syllable') {
     syllableAction.value = 'mute_syllable';
@@ -195,8 +208,24 @@ function isPresetActive(preset: PhonemeBatchPreset): boolean {
   if (cur.kind === 'replace_syllable' && op.kind === 'replace_syllable') {
     return cur.replacementIpa.trim() === op.replacementIpa;
   }
+  if (cur.kind === 'replace_rime' && op.kind === 'replace_rime') {
+    return cur.replacementIpa.trim() === op.replacementIpa && cur.keepMedial === op.keepMedial;
+  }
   return true;
 }
+
+const BATCH_TABS: ReadonlyArray<{ id: PhonemeBatchTab; label: () => string }> = [
+  { id: 'onset', label: () => t('studio.arranger.pb.tabOnset') },
+  { id: 'rime', label: () => t('studio.arranger.pb.tabRime') },
+  { id: 'syllable', label: () => t('studio.arranger.pb.tabSyllable') },
+];
+
+const RIME_ACTIONS: ReadonlyArray<{ id: typeof rimeAction.value; label: () => string }> = [
+  { id: 'replace_rime', label: () => t('studio.arranger.pb.replaceRime') },
+  { id: 'keep_nucleus_only', label: () => t('studio.arranger.pb.nucleusOnly') },
+  { id: 'delete_coda', label: () => t('studio.arranger.pb.deleteCoda') },
+  { id: 'replace_coda', label: () => t('studio.arranger.pb.replaceCoda') },
+];
 
 function onApply(): void {
   const plan = previewPlan.value;
@@ -238,6 +267,7 @@ function onRestore(): void {
       </button>
     </div>
 
+    <div class="rm-pbatch-body">
     <div class="rm-pbatch-section">
       <span class="rm-pbatch-sec-label">{{ t('research.pbatch.scopeLabel') }}</span>
       <div
@@ -266,38 +296,34 @@ function onRestore(): void {
       </div>
     </div>
 
-    <div class="rm-pbatch-preset-row" role="group" :aria-label="t('studio.arranger.pb.presetsAria')">
-      <button
-        v-for="preset in PHONEME_BATCH_PRESETS"
-        :key="preset.id"
-        type="button"
-        class="btn xs"
-        :class="{ active: isPresetActive(preset) }"
-        :title="preset.title"
-        @click="selectPreset(preset)"
-      >
-        {{ preset.label }}
-      </button>
+    <div class="rm-pbatch-section">
+      <span class="rm-pbatch-sec-label">{{ t('studio.arranger.pb.presetsAria') }}</span>
+      <div class="rm-pbatch-preset-row" role="group" :aria-label="t('studio.arranger.pb.presetsAria')">
+        <button
+          v-for="preset in PHONEME_BATCH_PRESETS"
+          :key="preset.id"
+          type="button"
+          class="btn xs"
+          :class="{ active: isPresetActive(preset) }"
+          :title="preset.title"
+          @click="selectPreset(preset)"
+        >
+          {{ preset.label }}
+        </button>
+      </div>
     </div>
 
-    <div class="seg control-seg" role="tablist" :aria-label="t('studio.arranger.pb.tabsAria')">
+    <div class="seg control-seg rm-pbatch-tabs" role="tablist" :aria-label="t('studio.arranger.pb.tabsAria')">
       <button
+        v-for="item in BATCH_TABS"
+        :key="item.id"
         type="button"
         role="tab"
-        :aria-selected="tab === 'onset'"
-        :class="{ active: tab === 'onset' }"
-        @click="tab = 'onset'"
+        :aria-selected="tab === item.id"
+        :class="{ active: tab === item.id }"
+        @click="tab = item.id"
       >
-        {{ t('studio.arranger.pb.tabOnset') }}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        :aria-selected="tab === 'syllable'"
-        :class="{ active: tab === 'syllable' }"
-        @click="tab = 'syllable'"
-      >
-        {{ t('studio.arranger.pb.tabSyllable') }}
+        {{ item.label() }}
       </button>
     </div>
 
@@ -387,7 +413,83 @@ function onRestore(): void {
       </div>
     </template>
 
-    <!-- Tab 2: Whole Syllable / Nucleus / Coda / Mute -->
+    <!-- Tab 2: Rime (medial + nucleus + coda) -->
+    <template v-else-if="tab === 'rime'">
+      <div class="seg control-seg rm-pbatch-syl-seg" role="group" :aria-label="t('studio.arranger.pb.rimeModeAria')">
+        <button
+          v-for="item in RIME_ACTIONS"
+          :key="item.id"
+          type="button"
+          :class="{ active: rimeAction === item.id }"
+          @click="rimeAction = item.id"
+        >
+          {{ item.label() }}
+        </button>
+      </div>
+
+      <template v-if="rimeAction === 'replace_rime'">
+        <div class="rm-pbatch-input-block">
+          <div class="rm-pbatch-inp-row">
+            <span class="rm-pbatch-sec-label">{{ t('studio.arranger.pb.targetRime') }}</span>
+            <input
+              v-model="rimeReplacement"
+              type="text"
+              class="inp ipa rm-pbatch-ipa-inp notranslate"
+              translate="no"
+              :placeholder="t('studio.arranger.pb.targetRimePlaceholder')"
+              :aria-label="t('studio.arranger.pb.targetRime')"
+            />
+          </div>
+          <div class="rm-pbatch-chips">
+            <button
+              v-for="sym in BATCH_RIME_CHIPS"
+              :key="sym"
+              type="button"
+              class="btn xs ipa rm-pbatch-chip notranslate"
+              translate="no"
+              :class="{ active: rimeReplacement.trim() === sym }"
+              @click="rimeReplacement = sym"
+            >
+              {{ sym }}
+            </button>
+          </div>
+        </div>
+        <label class="rm-pbatch-check">
+          <input v-model="rimeKeepMedial" type="checkbox" />
+          <span>{{ t('studio.arranger.pb.keepMedialRime') }}</span>
+        </label>
+        <p class="rm-pbatch-hint">{{ t('studio.arranger.pb.rimeHint') }}</p>
+      </template>
+
+      <div v-else-if="rimeAction === 'replace_coda'" class="rm-pbatch-input-block">
+        <div class="rm-pbatch-inp-row">
+          <span class="rm-pbatch-sec-label">{{ t('studio.arranger.pb.targetCoda') }}</span>
+          <input
+            v-model="codaReplacement"
+            type="text"
+            class="inp ipa rm-pbatch-ipa-inp notranslate"
+            translate="no"
+            :placeholder="t('studio.arranger.pb.targetCodaPlaceholder')"
+            :aria-label="t('studio.arranger.pb.targetCoda')"
+          />
+        </div>
+        <div class="rm-pbatch-chips">
+          <button
+            v-for="sym in BATCH_CODA_CHIPS"
+            :key="sym"
+            type="button"
+            class="btn xs ipa rm-pbatch-chip notranslate"
+            translate="no"
+            :class="{ active: codaReplacement.trim() === sym }"
+            @click="codaReplacement = sym"
+          >
+            {{ sym }}
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <!-- Tab 3: Whole Syllable / Mute -->
     <template v-else>
       <div class="seg control-seg rm-pbatch-syl-seg" role="group" :aria-label="t('studio.arranger.pb.sylModeAria')">
         <button
@@ -396,27 +498,6 @@ function onRestore(): void {
           @click="syllableAction = 'replace_syllable'"
         >
           {{ t('studio.arranger.pb.replaceSyl') }}
-        </button>
-        <button
-          type="button"
-          :class="{ active: syllableAction === 'keep_nucleus_only' }"
-          @click="syllableAction = 'keep_nucleus_only'"
-        >
-          {{ t('studio.arranger.pb.nucleusOnly') }}
-        </button>
-        <button
-          type="button"
-          :class="{ active: syllableAction === 'delete_coda' }"
-          @click="syllableAction = 'delete_coda'"
-        >
-          {{ t('studio.arranger.pb.deleteCoda') }}
-        </button>
-        <button
-          type="button"
-          :class="{ active: syllableAction === 'replace_coda' }"
-          @click="syllableAction = 'replace_coda'"
-        >
-          {{ t('studio.arranger.pb.replaceCoda') }}
         </button>
         <button
           type="button"
@@ -454,34 +535,7 @@ function onRestore(): void {
         </div>
       </div>
 
-      <div v-else-if="syllableAction === 'replace_coda'" class="rm-pbatch-input-block">
-        <div class="rm-pbatch-inp-row">
-          <span class="rm-pbatch-sec-label">{{ t('studio.arranger.pb.targetCoda') }}</span>
-          <input
-            v-model="codaReplacement"
-            type="text"
-            class="inp ipa rm-pbatch-ipa-inp notranslate"
-            translate="no"
-            :placeholder="t('studio.arranger.pb.targetCodaPlaceholder')"
-            :aria-label="t('studio.arranger.pb.targetCoda')"
-          />
-        </div>
-        <div class="rm-pbatch-chips">
-          <button
-            v-for="sym in BATCH_CODA_CHIPS"
-            :key="sym"
-            type="button"
-            class="btn xs ipa rm-pbatch-chip notranslate"
-            translate="no"
-            :class="{ active: codaReplacement.trim() === sym }"
-            @click="codaReplacement = sym"
-          >
-            {{ sym }}
-          </button>
-        </div>
-      </div>
-
-      <p v-else-if="syllableAction === 'mute_syllable'" class="rm-pbatch-hint">
+      <p v-else class="rm-pbatch-hint">
         {{ t('research.pbatch.muteDesc') }}
       </p>
     </template>
@@ -511,6 +565,7 @@ function onRestore(): void {
     <p v-if="hasTimingConstraintHint" class="rm-pbatch-note">
       {{ t('research.pbatch.timingPolicyHint') }}
     </p>
+    </div>
 
     <div class="rm-pbatch-actions">
       <button
@@ -540,21 +595,22 @@ function onRestore(): void {
   position: fixed;
   z-index: var(--z-popover);
   zoom: var(--page-scale);
-  width: min(368px, calc(100vw / var(--page-scale) - 16px));
-  overflow-y: auto;
+  width: min(376px, calc(100vw / var(--page-scale) - 16px));
+  overflow: hidden;
   padding: 10px 12px;
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
   background: var(--popover-bg);
   border: var(--border-w) solid var(--panel-border);
   border-radius: var(--r-panel);
   box-shadow: var(--popover-shadow);
   backdrop-filter: var(--glass-backdrop);
   color: var(--text);
-  scrollbar-width: thin;
 }
 
 .rm-pbatch-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -562,6 +618,16 @@ function onRestore(): void {
   font-size: var(--control-font-size-sm);
   padding-bottom: 5px;
   border-bottom: 1px solid var(--border);
+}
+
+.rm-pbatch-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  gap: 7px;
+  align-content: start;
+  scrollbar-width: thin;
 }
 
 .rm-pbatch-section {
@@ -588,8 +654,9 @@ function onRestore(): void {
 }
 
 .rm-pbatch-chip {
-  padding: 1px 6px;
-  min-height: 22px;
+  padding: 2px 6px;
+  min-height: 23px;
+  line-height: 1.25;
 }
 
 .rm-pbatch-input-block {
@@ -628,6 +695,10 @@ function onRestore(): void {
 .rm-pbatch-syl-seg {
   display: flex;
   flex-wrap: wrap;
+}
+
+.rm-pbatch-tabs > button {
+  flex: 1 1 0;
 }
 
 .rm-pbatch-hint {
@@ -708,11 +779,13 @@ function onRestore(): void {
 }
 
 .rm-pbatch-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
 }
 
 .rm-pbatch-apply {

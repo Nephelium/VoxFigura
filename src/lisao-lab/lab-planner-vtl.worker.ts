@@ -53,6 +53,7 @@ import ipaReferenceLibrary from '../../engine/ipa_reference_library.py?raw';
 import ipaReferenceTrajectory from '../../engine/ipa_reference_trajectory.py?raw';
 import trills from '../../engine/trills.py?raw';
 import validation from '../../engine/validation.py?raw';
+import visualTractRetarget from '../../engine/visual_tract_retarget.py?raw';
 import baseline from '../../engine/model_bundle/packages/kf_ipa_synth/kf_ipa_synth/baseline.py?raw';
 import contract from '../../engine/model_bundle/packages/kf_ipa_synth/kf_ipa_synth/m27_contract.py?raw';
 import phonetics from '../../engine/model_bundle/packages/kf_ipa_synth/kf_ipa_synth/phonetics.py?raw';
@@ -161,6 +162,9 @@ interface AnnotationJsonResult {
   readonly m33Phys?: number[][];
   readonly m33F0?: number[];
   readonly m33Voiced?: number[];
+  readonly visualTract19?: number[][];
+  readonly visualLarynxHeight?: number[];
+  readonly visualManualRoot?: boolean[];
 }
 
 interface InitializedRuntime {
@@ -240,11 +244,42 @@ def browser_qta_fallback(payload_json):
     phys = np.clip(phys, M33_MIN, M33_MAX).astype(np.float32)
     f0_out = np.clip(f0_50, 20.0, 3200.0).astype(np.float32)
 
-    return json.dumps({
+    out_payload = {
         "m33Phys": phys.tolist(),
         "m33F0": f0_out.tolist(),
         "m33Voiced": voiced_out.tolist(),
-    }, allow_nan=False)
+    }
+    try:
+        from m33_onnx_runtime import M33_TO_VTL19
+        from visual_tract_retarget import (
+            downsample_visual_tract_200_to_50,
+            retarget_visual_tract_200hz,
+        )
+        n200 = max(1, int(round(sample_count * 200.0 / 48000.0)))
+        t200 = (np.arange(n200, dtype=np.float64) + 0.5) / 200.0
+        base19_50 = phys[:, M33_TO_VTL19].astype(np.float64)
+        base19_200 = np.empty((n200, 19), dtype=np.float64)
+        for _d in range(19):
+            base19_200[:, _d] = np.interp(t200, t_50, base19_50[:, _d]) if n50 > 1 else base19_50[0, _d]
+        spans_200 = []
+        span_scale = 200.0 / step_hz
+        for sp in (req.get("articulation_spans") or []):
+            s2 = max(0, min(n200, int(round(float(sp.get("start_frame", 0)) * span_scale))))
+            e2 = max(0, min(n200, int(round(float(sp.get("end_frame", 0)) * span_scale))))
+            if e2 > s2:
+                spans_200.append({**sp, "start_frame": s2, "end_frame": e2})
+        vis19_200, _vis_ok = retarget_visual_tract_200hz(base19_200, spans_200)
+        if _vis_ok:
+            _idx_50 = np.minimum(n200 - 1, np.arange(n50, dtype=np.int64) * 4 + 1)
+            vis19_50 = downsample_visual_tract_200_to_50(vis19_200, _idx_50)
+            out_payload["visualTract19"] = np.round(vis19_50.astype(np.float64), 6).tolist()
+            lh_50 = phys[:, 19].astype(np.float64)
+            if float(np.max(np.abs(lh_50))) > 1e-3:
+                out_payload["visualLarynxHeight"] = np.round(lh_50, 6).tolist()
+    except Exception:
+        pass
+
+    return json.dumps(out_payload, allow_nan=False)
 `;
 
 function supportsWebAssemblyJspi(): boolean {
@@ -398,6 +433,11 @@ async function initializeRuntime(rawAppBase?: string): Promise<InitializedRuntim
   const vtlPackPromise = fetchVerifiedVtlNativePack(runtimeBaseUrl);
   const manifestPromise = loadLabAssetManifest(appBase);
   const canonicalPosesPromise = loadLabAssetBytes('canonical-m33-poses-narrow', { appBase });
+  const recordedPosesPromise = manifestPromise.then((manifest) =>
+    manifest['ipa-recorded-poses']
+      ? loadLabAssetBytes('ipa-recorded-poses', { appBase })
+      : Promise.resolve(undefined),
+  );
 
   const sessions = new Map<string, InferenceSession>();
   const neuralPrepPromise = jspi
@@ -424,10 +464,11 @@ async function initializeRuntime(rawAppBase?: string): Promise<InitializedRuntim
       })()
     : Promise.resolve({ refEvidenceBytes: undefined, refBankPacked: undefined });
 
-  const [py, vtlArchive, canonicalPosesBytes, neuralExtras] = await Promise.all([
+  const [py, vtlArchive, canonicalPosesBytes, recordedPosesBytes, neuralExtras] = await Promise.all([
     pyodideBoot,
     vtlPackPromise,
     canonicalPosesPromise,
+    recordedPosesPromise,
     neuralPrepPromise,
   ]);
 
@@ -492,11 +533,16 @@ async function initializeRuntime(rawAppBase?: string): Promise<InitializedRuntim
     ipa_reference_trajectory: ipaReferenceTrajectory,
     trills,
     validation,
+    visual_tract_retarget: visualTractRetarget,
   })) {
     py.FS.writeFile(`${ENGINE_DIR}/${name}.py`, source);
   }
 
   py.FS.writeFile(`${M33_MODELS_DIR}/canonical_m33_poses_narrow.json`, canonicalPosesBytes);
+  if (recordedPosesBytes) {
+    py.FS.mkdirTree(`${ENGINE_DIR}/reference_library`);
+    py.FS.writeFile(`${ENGINE_DIR}/reference_library/poses.json`, recordedPosesBytes);
+  }
 
   if (jspi) {
     if (neuralExtras.refEvidenceBytes) {
@@ -596,7 +642,14 @@ function sampleTract19AtFps(
   m33PhysFlat: Float32Array,
   nFrames50: number,
   fps: number,
-): number[][] {
+  visualTract19?: readonly (readonly number[])[],
+  visualLarynxHeight?: readonly number[],
+  visualManualRoot?: readonly boolean[],
+): {
+  readonly poses: number[][];
+  readonly larynxHeightFrames?: number[];
+  readonly manualRootFrames?: boolean[];
+} {
   const safeFps = Number.isFinite(fps) && fps > 0 ? fps : DEFAULT_FPS;
   const indices: number[] = [];
   if (Math.abs(safeFps - 25) < 1e-6) {
@@ -612,37 +665,58 @@ function sampleTract19AtFps(
   }
   if (indices.length === 0) indices.push(0);
 
+  const hasVisual = Array.isArray(visualTract19) && visualTract19.length === nFrames50;
+  const hasLh = Array.isArray(visualLarynxHeight) && visualLarynxHeight.length === nFrames50;
+  const hasMr = Array.isArray(visualManualRoot) && visualManualRoot.length === nFrames50;
+
   const poses: number[][] = new Array(indices.length);
+  const larynxHeightFrames: number[] | undefined = hasLh ? new Array(indices.length) : undefined;
+  const manualRootFrames: boolean[] | undefined = hasMr ? new Array(indices.length) : undefined;
   for (let i = 0; i < indices.length; i++) {
-    const base = indices[i] * M33_WIDTH;
+    const k = indices[i];
+    const base = k * M33_WIDTH;
     const pose = new Array<number>(19);
+    const visRow = hasVisual ? visualTract19![k] : undefined;
     for (let d = 0; d < 19; d++) {
-      const raw = m33PhysFlat[base + M33_TO_VTL19[d]];
+      const raw = visRow && visRow.length === 19 ? Number(visRow[d]) : m33PhysFlat[base + M33_TO_VTL19[d]];
       const [lo, hi] = TRACT_PARAM_LIMITS[TRACT19_NAMES[d]];
-      const bounded = raw < lo ? lo : raw > hi ? hi : raw;
+      const bounded = !Number.isFinite(raw) ? lo : raw < lo ? lo : raw > hi ? hi : raw;
       pose[d] = Math.round(bounded * 1e6) / 1e6;
     }
     poses[i] = pose;
+    if (larynxHeightFrames) {
+      const lh = Number(visualLarynxHeight![k]);
+      larynxHeightFrames[i] = Number.isFinite(lh) ? Math.max(-1, Math.min(1, lh)) : 0;
+    }
+    if (manualRootFrames) {
+      manualRootFrames[i] = Boolean(visualManualRoot![k]);
+    }
   }
-  return poses;
+  return { poses, larynxHeightFrames, manualRootFrames };
 }
 
 function packStageFramesViaVtl(
   py: PyodideRuntime,
   tract19Frames: readonly (readonly number[])[],
   fps: number,
+  larynxHeightFrames?: readonly number[],
+  manualRootFrames?: readonly boolean[],
 ): PackedStageFrame[] {
   const allFrames: PackedStageFrame[] = [];
   for (let offset = 0; offset < tract19Frames.length; offset += VTL_BATCH_MAX_POSES) {
     const chunk = tract19Frames.slice(offset, offset + VTL_BATCH_MAX_POSES);
-    py.globals.set(
-      '_lab_vtl_body',
-      JSON.stringify({
-        speaker: 'JD2',
-        poses: chunk,
-        with_resonances: false,
-      }),
-    );
+    const reqBody: Record<string, unknown> = {
+      speaker: 'JD2',
+      poses: chunk,
+      with_resonances: false,
+    };
+    if (larynxHeightFrames) {
+      reqBody.larynx_height_frames = larynxHeightFrames.slice(offset, offset + VTL_BATCH_MAX_POSES);
+    }
+    if (manualRootFrames) {
+      reqBody.manual_root_frames = manualRootFrames.slice(offset, offset + VTL_BATCH_MAX_POSES);
+    }
+    py.globals.set('_lab_vtl_body', JSON.stringify(reqBody));
     let rawJson: string;
     try {
       rawJson = String(py.runPython('_lab_vtl_dispatch("batch-contours", _lab_vtl_body)'));
@@ -691,8 +765,21 @@ async function handlePlan(
 
   const parsed = JSON.parse(annotationJson) as AnnotationJsonResult;
   const { nFrames50, m33PhysFlat, m33F0, m33Voiced } = extractM33Arrays(parsed);
-  const tract19Frames = sampleTract19AtFps(m33PhysFlat, nFrames50, fps);
-  const frames25fps = packStageFramesViaVtl(runtime.py, tract19Frames, fps);
+  const sampled = sampleTract19AtFps(
+    m33PhysFlat,
+    nFrames50,
+    fps,
+    parsed.visualTract19,
+    parsed.visualLarynxHeight,
+    parsed.visualManualRoot,
+  );
+  const frames25fps = packStageFramesViaVtl(
+    runtime.py,
+    sampled.poses,
+    fps,
+    sampled.larynxHeightFrames,
+    sampled.manualRootFrames,
+  );
 
   return {
     mode: runtime.mode,

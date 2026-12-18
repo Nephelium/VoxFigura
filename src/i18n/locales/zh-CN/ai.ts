@@ -103,7 +103,7 @@ const ai = {
   'ai.tool.phonationActiveClipOnly': '发声态属于当前标注片段，请先切换到对应片段再操作',
   'ai.tool.phonemeNotInClip': '指定音素不在目标片段中，请先查询音素 ID',
   'ai.tool.multiplePhonemesSelected': '选中了多个音素，请通过音素 ID 指定一个',
-  'ai.tool.selectOrSpecifyPhoneme': '请在标注页选中音素，或通过音素 ID 指定一个',
+  'ai.tool.selectOrSpecifyPhoneme': '请在语音合成页面选中音素，或通过音素 ID 指定一个',
   'ai.tool.voqsNoTakes': '该 VoQS 符号没有可用实录',
   'ai.tool.voqsNoTakesCheck': '该 VoQS 符号没有可用实录，请先查询实录库',
   'ai.tool.voqsTakeMismatch': '指定录音 ID 不属于这个 VoQS 符号',

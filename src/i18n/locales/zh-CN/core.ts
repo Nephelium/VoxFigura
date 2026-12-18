@@ -22,6 +22,8 @@ const core = {
   'app.openGithubFailed': '无法打开 GitHub，可右键复制仓库链接。',
   'app.openExternalFailed': '无法打开外部链接，可右键复制网址。',
   'app.downloadRequested': '已请求下载 · {label}',
+  'app.downloadSavedToDir': '已导出「{label}」至 {dir} 文件夹',
+  'app.downloadSavedDefault': '已导出「{label}」至浏览器默认下载文件夹',
   'app.downloadDefaultFile': '文件',
   'app.staleChunkDetected': '检测到网页已发布新版本，如遇页面或功能无法加载请刷新页面。',
   'app.speakerRestoreFailed': '无法恢复本机声纹，已使用默认声纹',

@@ -295,9 +295,23 @@ function el(tag: string, attrs: Record<string, string | number>, parent: Element
   return node;
 }
 
+export interface FiguraTongueOverlay {
+  frame: PaintableTractFrame;
+  color: string;
+  opacity?: number;
+}
+
 export interface PaintFiguraTractOptions {
   /** Show subtle velopharyngeal open/closed status badge in the lower-left neck (speech mode). */
   showVelumBadge?: boolean;
+  /** Override primary tongue dorsal accent color (used in multi-voice chorus mode). */
+  tongueAccent?: string;
+  /** Override primary tongue internal wash tint color. */
+  tongueTint?: string;
+  /** Override primary tongue rim edge color. */
+  tongueEdge?: string;
+  /** Co-singing secondary voices rendered as crisp colored tongue ribbons inside the same oral cavity. */
+  overlayTongues?: readonly FiguraTongueOverlay[];
 }
 
 /**
@@ -331,7 +345,21 @@ export function paintFiguraTract(
     const nasalG = el('g', { fill: 'none', stroke: FIGURA_COLORS.ink, 'stroke-opacity': .24, 'stroke-width': .032 }, root);
     for (const p of NASAL_LOOPS) el('path', { d: svgPath(p, true) }, nasalG);
     if (c.tongue?.length) {
-      el('path', { d: svgPath(chaikin(c.tongue, 3)), fill: 'none', stroke: FIGURA_COLORS.accent, 'stroke-width': .3 }, root);
+      el('path', { d: svgPath(chaikin(c.tongue, 3)), fill: 'none', stroke: options.tongueAccent ?? FIGURA_COLORS.accent, 'stroke-width': .3 }, root);
+    }
+    if (options.overlayTongues?.length) {
+      for (const ov of options.overlayTongues) {
+        const ovPts = (ov.frame.contours as Record<string, Pt[]>).tongue;
+        if (ovPts?.length) {
+          el('path', {
+            d: svgPath(chaikin(ovPts, 3)),
+            fill: 'none',
+            stroke: ov.color,
+            'stroke-width': .20,
+            opacity: ov.opacity ?? 0.88,
+          }, root);
+        }
+      }
     }
     return;
   }
@@ -465,7 +493,10 @@ export function paintFiguraTract(
     }
   };
 
-  // 6. Silky vermilion tongue
+  // 6. Silky primary tongue (+ optional multi-voice chorus tongue ribbons clipped outside teeth)
+  const primaryTint = options.tongueTint ?? FIGURA_COLORS.tongueTint;
+  const primaryEdge = options.tongueEdge ?? FIGURA_COLORS.tongueEdge;
+  const primaryAccent = options.tongueAccent ?? FIGURA_COLORS.accent;
   if (tongueOutlineD) {
     const tongueClip = el('clipPath', { id: idTongueClip, clipPathUnits: 'userSpaceOnUse' }, defs);
     el('path', { d: tongueOutlineD }, tongueClip);
@@ -478,7 +509,7 @@ export function paintFiguraTract(
       el('path', {
         d: dorsalD,
         fill: 'none',
-        stroke: FIGURA_COLORS.tongueTint,
+        stroke: primaryTint,
         'stroke-width': (3.2 * Math.pow(1 - step / tSteps, 1.5) + 0.16).toFixed(3),
         opacity: 0.054,
         'clip-path': `url(#${idTongueClip})`,
@@ -487,8 +518,19 @@ export function paintFiguraTract(
     if (lc.length >= 11) {
       rooted(tongueLayer, svgPath([lc[4], ...lc.slice(8, 11)], false), 0.95, `url(#${idTongueClip})`);
     }
-    el('path', { d: contourD, fill: 'none', stroke: FIGURA_COLORS.tongueEdge, 'stroke-width': 0.11, opacity: 0.96 }, tongueLayer);
-    el('path', { d: dorsalD, fill: 'none', stroke: FIGURA_COLORS.accent, 'stroke-width': 0.20, opacity: 0.96 }, tongueLayer);
+    if (options.overlayTongues?.length) {
+      for (const ov of options.overlayTongues) {
+        const ovContours = ov.frame.contours as Record<string, Pt[]>;
+        const ovBuilt = buildFiguraTongue(ovContours, ov.frame.params);
+        if (ovBuilt.dorsal.length < 3) continue;
+        const ovD = svgCurve(ovBuilt.dorsal, false);
+        const ovOp = ov.opacity ?? 0.88;
+        el('path', { d: ovD, fill: 'none', stroke: ov.color, 'stroke-width': 0.34, opacity: +(ovOp * 0.22).toFixed(3) }, tongueLayer);
+        el('path', { d: ovD, fill: 'none', stroke: ov.color, 'stroke-width': 0.155, opacity: +ovOp.toFixed(3) }, tongueLayer);
+      }
+    }
+    el('path', { d: contourD, fill: 'none', stroke: primaryEdge, 'stroke-width': 0.11, opacity: 0.96 }, tongueLayer);
+    el('path', { d: dorsalD, fill: 'none', stroke: primaryAccent, 'stroke-width': 0.20, opacity: 0.96 }, tongueLayer);
   }
 
   // 7. Rigid dental cut + crisp incisors

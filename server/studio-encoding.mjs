@@ -13,10 +13,11 @@ const activeAudioChildren = new Set();
 let pendingMovies = 0;
 let activeAudioJobs = 0;
 const MAX_ACTIVE_AUDIO_JOBS = 4;
-const MAX_JOB_FRAMES = 36_000;
-const MAX_JOB_BYTES = 2 * 1024 * 1024 * 1024;
-const MAX_JOB_LIFETIME_MS = 30 * 60 * 1000;
-const FINISH_TIMEOUT_MS = 300_000;
+const MAX_JOB_FRAMES = 54_000;
+const MAX_JOB_BYTES = 16 * 1024 * 1024 * 1024;
+const MAX_JOB_LIFETIME_MS = 60 * 60 * 1000;
+const IDLE_JOB_TIMEOUT_MS = 300_000;
+const FINISH_TIMEOUT_MS = 600_000;
 const softwareEncoder = {
   name: 'libx264', label: 'CPU · H.264', options: ['-threads', '4', '-preset', 'veryfast', '-crf', '17'],
 };
@@ -248,7 +249,7 @@ function renew(id,job) {
     void dispose(id, job).catch(() => {});
     return;
   }
-  const delay = Math.min(120000, MAX_JOB_LIFETIME_MS - elapsed);
+  const delay = Math.min(IDLE_JOB_TIMEOUT_MS, MAX_JOB_LIFETIME_MS - elapsed);
   job.timer=setTimeout(()=>{
     if (job.busy && jobs.get(id) === job && (Date.now() - job.createdAt) < MAX_JOB_LIFETIME_MS) {
       renew(id, job);

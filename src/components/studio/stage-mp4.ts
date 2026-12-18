@@ -242,7 +242,7 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
         base + '/frames?first=' + first + '&count=' + count + '&sha256=' + digest,
         signal,
         payload,
-        30000,
+        60000,
         async response => {
           const ack = await response.json();
           if (ack.next !== expected) throw new ExportResponseError(t('studio.mp4.errWrongFrameIndex'), false);
@@ -258,7 +258,7 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
       progress(.97 * acked / frames);
     }
     const digest = mix ? '&sha256=' + await sha256(mix) : '';
-    const result=await retryUpload(base+'/finish?frames='+frames+'&sound='+(mix?'1':'0')+digest,signal,mix,180000,async response => {
+    const result=await retryUpload(base+'/finish?frames='+frames+'&sound='+(mix?'1':'0')+digest,signal,mix,480000,async response => {
       const blob = await response.blob();
       if (!blob.size || !blob.type.startsWith('video/mp4')) throw new ExportResponseError(t('studio.mp4.errNoMp4Returned'), false);
       return blob;

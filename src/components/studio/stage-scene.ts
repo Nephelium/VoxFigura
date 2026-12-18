@@ -11,7 +11,7 @@ import { mediaUrl, onSessionMediaUrlReleased, sessionMedia } from './studio-medi
 import { duetScenes } from './legacy-duet';
 import { drawDuetScene, prepareDuetScene } from './duet-scene';
 import { drawStageCaption, stageLyricTokens, type StageCaptionBounds } from './stage-caption';
-import { stageClipAnatomy, stagePhraseId } from './stage-tract-renderer';
+import { readStageTractViewConfig, stageChorusClipAnatomy, stageClipAnatomy, stagePhraseId, type StageChorusVoiceContourSpec } from './stage-tract-renderer';
 import { visualSynthesisMotion } from './stage-audio';
 import { parseKeyframeEasing, resolveEasing } from './stage-motion';
 import { readStageBeatGrid } from './stage-beat-sync';
@@ -29,6 +29,14 @@ import {
   renderWithCanvasTransition,
 } from './stage-transitions';
 import { drawFiguraOverview, drawFiguraPianoRoll, drawFiguraTitle, figuraKeyColumnWidth, figuraRollNotes, figuraTitleFor, FIGURA_2D_VIEWBOX, FIGURA_NOSE_X, type FiguraRollNote } from './stage-figura';
+import {
+  collectFiguraChorusVoices,
+  drawFiguraChorusHud,
+  drawFiguraChorusLyrics,
+  drawFiguraChorusOverview,
+  drawFiguraChorusPianoRoll,
+  resolveChorusLyricState,
+} from './stage-figura-chorus';
 import { drawFiguraSpeechStage, resolveFiguraStageMode } from './stage-figura-speech';
 import { resolveStageSpeechDisplay } from './stage-speech-label';
 import { t as tr } from '@/i18n';
@@ -395,12 +403,79 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     }
   };
 
-  const [tissue, spriteImages, offlineVideo] = await Promise.all([
-    v1Clips.length ? Promise.all(v1Clips.map(async clip => ({
+  const cinema = options.cinemaOverride ?? readStageCinemaConfig(project);
+  const firstChorusPhrase = clips
+    .filter(c => c.track === 'v1' || c.track === 'v3')
+    .map(c => {
+      const pid = stagePhraseId(c, clips, clipId);
+      return pid ? project.clips[pid] : undefined;
+    })
+    .find(p => p?.source?.score_tonic);
+  const chorusTonicKey = firstChorusPhrase?.source?.score_tonic;
+  const chorusTonicMidi = chorusTonicKey && chorusTonicKey in TONIC_MIDI
+    ? TONIC_MIDI[chorusTonicKey as keyof typeof TONIC_MIDI]
+    : TONIC_MIDI.C3;
+  const chorusVoices = !options.overlay && cinema.look === 'figura' && cinema.pianoRoll && !v0VideoUrl
+    ? collectFiguraChorusVoices(project, clips, clipId, t, {
+      v1Hidden: hiddenMap.v1,
+      v3Hidden: hiddenMap.v3,
+      v1Visible: Boolean(tract?.visible),
+      v3Visible: Boolean(sub?.visible),
+      keyLabel: cinema.rollKeyLabel,
+      tonicMidi: chorusTonicMidi,
+    })
+    : [];
+  const isFiguraChorus = chorusVoices.length >= 2;
+  const v1ViewCfg = readStageTractViewConfig(tract);
+  const hasCustomV1ChorusLane = Boolean(
+    tract && chorusVoices.some(v => {
+      const lane = v.activeV1Clip?.visualLane ?? 0;
+      return lane > 0 && (hasLaneTransformOverride(tract, lane) || Boolean(options.laneOverrides?.v1?.[lane]));
+    }),
+  );
+  const useLayeredChorusTract = Boolean(
+    isFiguraChorus && tract?.visible && v1ViewCfg.dimension !== '3d' && !hasCustomV1ChorusLane && v1Clips.length > 0,
+  );
+
+  const loadV1Tissue = async () => {
+    if (!v1Clips.length || !tract) return [];
+    if (useLayeredChorusTract) {
+      const voicesWithV1 = chorusVoices.filter(v => Boolean(v.activeV1Clip));
+      if (voicesWithV1.length) {
+        const activeSinging = voicesWithV1.filter(v => v.isSinging);
+        const primaryVoice = activeSinging[0] ?? voicesWithV1[0];
+        const secondaryVoices = activeSinging.slice(1);
+        const toSpec = (v: typeof primaryVoice, opacity = 0.9): StageChorusVoiceContourSpec => ({
+          clip: v.activeV1Clip!,
+          accent: v.color.accent,
+          tint: v.color.tint,
+          edge: v.color.edge,
+          opacity,
+        });
+        const art = await stageChorusClipAnatomy(
+          project,
+          toSpec(primaryVoice, 0.96),
+          secondaryVoices.map(v => toSpec(v, 0.88)),
+          clips,
+          t,
+          tract.tract_render_style ?? 'natural',
+          options.tractDraft,
+          clipId,
+          options.monitor,
+          options.signal,
+        );
+        return [{ clip: primaryVoice.activeV1Clip!, art }];
+      }
+    }
+    return Promise.all(v1Clips.map(async clip => ({
       clip,
       art: await stageClipAnatomy(project, clip, clips, t,
-        tract!.tract_render_style ?? 'natural', options.tractDraft, clipId, options.monitor, options.signal),
-    }))) : [],
+        tract.tract_render_style ?? 'natural', options.tractDraft, clipId, options.monitor, options.signal),
+    })));
+  };
+
+  const [tissue, spriteImages, offlineVideo] = await Promise.all([
+    loadV1Tissue(),
     v2Entries.length ? Promise.all(v2Entries.map(async entry => ({
       clip: entry.clip,
       img: await spriteImage(entry.url),
@@ -416,7 +491,6 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, w, h);
 
-  const cinema = options.cinemaOverride ?? readStageCinemaConfig(project);
   const lookSpec = getStageLookSpec(cinema.look);
   const beatGrid = readStageBeatGrid(project);
   const totalSec = Math.max(0.5, ...clips.map(c => c.endSmp)) / SAMPLE_RATE_HZ;
@@ -572,8 +646,41 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   }
   ctx.restore(); // End global camera group (keeps V3 subtitles anchored cleanly inside safe margin)
 
-  // Figura look: automatic middle band — piano roll for sung phrases, five-level tone/F0 & IPA poster for speech
-  if (!options.overlay && activeFiguraSource && activeFiguraPhrase) {
+  // Figura look: automatic middle band — multi-voice chorus stage, solo piano roll, or speech poster
+  let handledChorusSubtitles = false;
+  if (!options.overlay && isFiguraChorus) {
+    const noseFrac = (FIGURA_NOSE_X - FIGURA_2D_VIEWBOX.x) / FIGURA_2D_VIEWBOX.w;
+    const faceRight = tractBounds.length
+      ? Math.max(...tractBounds.map(b => b.left + (b.right - b.left) * noseFrac)) * w
+      : w * .28;
+    const right = w * .885 - h * .19 - 24;
+    const left = Math.min(right - 560, Math.max(w * .18, faceRight + 24));
+    const rollW = right - left;
+    const chorusPitch = { keyLabel: cinema.rollKeyLabel, tonicMidi: chorusTonicMidi };
+    drawFiguraChorusPianoRoll(ctx, chorusVoices, t, SAMPLE_RATE_HZ, { x: left, y: h * .05, w: rollW, h: h * .53 }, 6, chorusPitch);
+
+    const hasCustomV3ChorusLane = Boolean(
+      sub && playing('v3').some(c => {
+        const lane = c.visualLane ?? 0;
+        return lane > 0 && (hasLaneTransformOverride(sub, lane) || Boolean(options.laneOverrides?.v3?.[lane]));
+      }),
+    );
+    if (!hasCustomV3ChorusLane) {
+      const lyricState = resolveChorusLyricState(chorusVoices);
+      drawFiguraChorusLyrics(
+        ctx,
+        lyricState,
+        chorusVoices,
+        { x: left, y: h * .615, w: rollW, h: h * .255 },
+        Boolean(sub?.visible),
+      );
+      handledChorusSubtitles = true;
+    }
+
+    const keyCol = figuraKeyColumnWidth(rollW, chorusPitch) + 6;
+    drawFiguraChorusOverview(ctx, chorusVoices, t, SAMPLE_RATE_HZ, { x: left + keyCol, y: h * .902, w: rollW - keyCol, h: h * .052 }, 6);
+    drawFiguraChorusHud(ctx, chorusVoices, w, h);
+  } else if (!options.overlay && activeFiguraSource && activeFiguraPhrase) {
     if (figuraMode === 'singing' && activeFiguraNotes.length > 1) {
       // Start the band just in front of the face (nose tip), wherever the head has been moved.
       const noseFrac = (FIGURA_NOSE_X - FIGURA_2D_VIEWBOX.x) / FIGURA_2D_VIEWBOX.w;
@@ -621,7 +728,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   const v3TransCfg = readLayerTransition(sub);
   const captionFx = readSubtitleCaptionFx(sub);
   const subtitles: StageCaptionBounds[] = [];
-  if (sub?.visible) {
+  if (sub?.visible && !handledChorusSubtitles) {
     const rawStyle = sub.style;
     const size = rawStyle?.font_size_px ?? 34;
     // Automatically adapt default subtitle polarity on light stage backdrops (paper/porcelain/sand)

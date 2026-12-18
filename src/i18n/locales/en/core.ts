@@ -24,6 +24,8 @@ const core: Record<CoreMessageKey, string> = {
   'app.openGithubFailed': 'Could not open GitHub. Right-click to copy the repository link.',
   'app.openExternalFailed': 'Could not open external link. Right-click to copy the URL.',
   'app.downloadRequested': 'Download started · {label}',
+  'app.downloadSavedToDir': 'Exported "{label}" to {dir}',
+  'app.downloadSavedDefault': 'Exported "{label}" to your browser\'s Downloads folder',
   'app.downloadDefaultFile': 'file',
   'app.staleChunkDetected': 'A newer web version has been published. Refresh the page if any view fails to load.',
   'app.speakerRestoreFailed': 'Could not restore local speaker reference; using default voice.',

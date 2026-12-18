@@ -1045,6 +1045,15 @@ body.is-recording-mode .lisao-lab-popover {
 .lisao-lab-mini-pill[hidden] {
   display: none;
 }
+.lisao-lab-download-toast {
+  bottom: 24px;
+  pointer-events: none;
+  max-width: min(520px, calc(100vw - 32px));
+}
+.lisao-lab-download-toast .lisao-lab-mini-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .lisao-lab-mini-dot {
   width: 8px;
   height: 8px;
@@ -1273,6 +1282,8 @@ export class LisaoLabController {
   private subtitleEl: HTMLSpanElement | null = null;
   private closeBtnEl: HTMLButtonElement | null = null;
   private miniPillEl: HTMLDivElement | null = null;
+  private downloadToastEl: HTMLDivElement | null = null;
+  private downloadToastTimer: ReturnType<typeof setTimeout> | null = null;
   private popoverEl: HTMLDivElement | null = null;
   private textInputEl: HTMLInputElement | null = null;
   private charCounterEl: HTMLSpanElement | null = null;
@@ -1380,9 +1391,15 @@ export class LisaoLabController {
     this.backdropEl?.remove();
     this.overlayEl?.remove();
     this.miniPillEl?.remove();
+    if (this.downloadToastTimer !== null) {
+      clearTimeout(this.downloadToastTimer);
+      this.downloadToastTimer = null;
+    }
+    this.downloadToastEl?.remove();
     this.backdropEl = null;
     this.overlayEl = null;
     this.miniPillEl = null;
+    this.downloadToastEl = null;
     this.kindTabEls.clear();
     this.mountParent = null;
     this.mounted = false;
@@ -1574,12 +1591,44 @@ export class LisaoLabController {
     a.href = url;
     const sentPart = sanitizeFilenamePart(target.sentenceText);
     const titlePart = sanitizeFilenamePart(target.title);
-    a.download = `VoxFigura_${titlePart}_${sentPart}_${target.voice}.wav`;
+    const filename = `VoxFigura_${titlePart}_${sentPart}_${target.voice}.wav`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
+    this.showDownloadToast(filename);
     return true;
+  }
+
+  private showDownloadToast(label: string): void {
+    if (typeof document === 'undefined') return;
+    if (this.downloadToastTimer !== null) {
+      clearTimeout(this.downloadToastTimer);
+      this.downloadToastTimer = null;
+    }
+    if (!this.downloadToastEl) {
+      const toast = document.createElement('div');
+      toast.className = 'lisao-lab-mini-pill lisao-lab-download-toast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      const dot = document.createElement('span');
+      dot.className = 'lisao-lab-mini-dot is-done';
+      const text = document.createElement('span');
+      text.className = 'lisao-lab-mini-text';
+      toast.append(dot, text);
+      (this.mountParent ?? document.body).appendChild(toast);
+      this.downloadToastEl = toast;
+    }
+    const textEl = this.downloadToastEl.querySelector('.lisao-lab-mini-text');
+    if (textEl) {
+      textEl.textContent = labT('downloadSavedDefault', { label }, this.lang);
+    }
+    this.downloadToastEl.hidden = false;
+    this.downloadToastTimer = setTimeout(() => {
+      if (this.downloadToastEl) this.downloadToastEl.hidden = true;
+      this.downloadToastTimer = null;
+    }, 4200);
   }
 
   /* ── Style & DOM Construction ────────────────────────────────────────── */

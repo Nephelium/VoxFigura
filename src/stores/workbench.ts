@@ -310,12 +310,29 @@ export interface SynthesisInfo {
 }
 
 function synthesisTractFrames(
-  tract: number[][] | undefined, rows: number[][] | undefined, durationSmp: number,
+  tract: number[][] | undefined,
+  rows: number[][] | undefined,
+  durationSmp: number,
+  larynxHeight?: number[],
+  manualRoot?: boolean[],
 ): AnnotationTractFrame[] | undefined {
   const poses = tract ?? rows?.map(row => [...row.slice(0, 14), 0, 0, ...row.slice(14, 17)]);
-  return poses?.map((params, i) => ({
-    params, u: Math.min(durationSmp - 1, (i + .5) * (SAMPLE_RATE_HZ / 50)) / durationSmp,
-  }));
+  if (!poses) return undefined;
+  const hasLh = Array.isArray(larynxHeight) && larynxHeight.length === poses.length;
+  const hasMr = Array.isArray(manualRoot) && manualRoot.length === poses.length;
+  return poses.map((params, i) => {
+    const frame: AnnotationTractFrame = {
+      params,
+      u: Math.min(durationSmp - 1, (i + .5) * (SAMPLE_RATE_HZ / 50)) / durationSmp,
+    };
+    if (hasLh && typeof larynxHeight[i] === 'number' && Number.isFinite(larynxHeight[i])) {
+      frame.larynx_height = larynxHeight[i];
+    }
+    if (hasMr) {
+      frame.manual_root = Boolean(manualRoot[i]);
+    }
+    return frame;
+  });
 }
 
 export interface PlayAudioOptions {
@@ -3162,9 +3179,11 @@ function createWorkbenchStore(): WorkbenchStore {
               playback?.append(samples, SAMPLE_RATE_HZ, startSample, overlapLeftSamples);
               opts.onStreamChunk?.({ samples, sampleRate: SAMPLE_RATE_HZ, startSample, overlapLeftSamples });
             } : undefined,
-            (playback || wantsChunkStream) && opts.onStreamTractFrames && typeof sampleCount === 'number' ? rows => {
+            (playback || wantsChunkStream) && opts.onStreamTractFrames && typeof sampleCount === 'number' ? (rows, visual) => {
               if (isCurrent()) {
-                const frames = synthesisTractFrames(undefined, rows, sampleCount);
+                const frames = synthesisTractFrames(
+                  visual?.tract19, rows, sampleCount, visual?.larynxHeight, visual?.manualRoot,
+                );
                 if (frames?.length) opts.onStreamTractFrames?.(frames);
               }
             } : undefined,
@@ -3194,7 +3213,11 @@ function createWorkbenchStore(): WorkbenchStore {
             chunkStats: rendered.chunkStats,
             ...(opts.annotation ? { articulationSource: body.articulation_source === 'reference' ? 'reference' : 'annotation' } as const : {}),
             ...(typeof body.sample_count === 'number'
-              ? { tractFrames: synthesisTractFrames(undefined, rows, body.sample_count) }
+              ? {
+                  tractFrames: synthesisTractFrames(
+                    rendered.visualTract19, rows, body.sample_count, rendered.visualLarynxHeight, rendered.visualManualRoot,
+                  ),
+                }
               : {}),
           });
           playback?.finish();
@@ -3240,6 +3263,8 @@ function createWorkbenchStore(): WorkbenchStore {
                 if (playback && !opts.streamChain) playback.state.totalSamples = totalSamples;
                 const m27Rows = Array.isArray(evt.m27_control_50hz_pa) ? (evt.m27_control_50hz_pa as number[][]) : undefined;
                 const tractRows = Array.isArray(evt.tract_control_50hz) ? (evt.tract_control_50hz as number[][]) : undefined;
+                const tractLh = Array.isArray(evt.tract_larynx_height_50hz) ? (evt.tract_larynx_height_50hz as number[]) : undefined;
+                const tractMr = Array.isArray(evt.tract_manual_root_50hz) ? (evt.tract_manual_root_50hz as boolean[]) : undefined;
                 const resolvedMode: VoiceRenderMode = evt.synth_mode === 'physical' ? 'physical' : mode;
                 details = {
                   mode: resolvedMode,
@@ -3253,7 +3278,7 @@ function createWorkbenchStore(): WorkbenchStore {
                   ignoredGeometryFields: Array.isArray(evt.ignored_geometry_fields) ? (evt.ignored_geometry_fields as string[]) : undefined,
                   articulationSource: body.articulation_source === 'reference' ? 'reference' : opts.annotation ? 'annotation' : undefined,
                   m27RowsPa: m27Rows,
-                  tractFrames: synthesisTractFrames(tractRows, m27Rows, totalSamples),
+                  tractFrames: synthesisTractFrames(tractRows, m27Rows, totalSamples, tractLh, tractMr),
                 };
                 if (details.tractFrames?.length) {
                   opts.onStreamTractFrames?.(details.tractFrames);
@@ -3392,7 +3417,8 @@ function createWorkbenchStore(): WorkbenchStore {
               recorded_articulation?: RecordedArticulationSpan[]; missing_recorded_articulation?: string[];
               protected_ipa_poses?: string[];
               chunk_stats?: { total_chunks: number; cache_hits: number; parallel_workers: number; wall_ms?: number };
-              m27_control_50hz_pa?: number[][]; tract_control_50hz?: number[][] };
+              m27_control_50hz_pa?: number[][]; tract_control_50hz?: number[][];
+              tract_larynx_height_50hz?: number[]; tract_manual_root_50hz?: boolean[] };
             if (json.synth_mode && json.synth_mode !== mode) {
               pushToast(t('workbench.synthSourceMismatch'), 'warning');
               return null;
@@ -3409,7 +3435,11 @@ function createWorkbenchStore(): WorkbenchStore {
               articulationSource: body.articulation_source === 'reference' ? 'reference' : opts.annotation ? 'annotation' : undefined,
               m27RowsPa: json.m27_control_50hz_pa,
               tractFrames: typeof body.sample_count === 'number'
-                ? synthesisTractFrames(json.tract_control_50hz, json.m27_control_50hz_pa, body.sample_count) : undefined,
+                ? synthesisTractFrames(
+                    json.tract_control_50hz, json.m27_control_50hz_pa, body.sample_count,
+                    json.tract_larynx_height_50hz, json.tract_manual_root_50hz,
+                  )
+                : undefined,
               chunkStats: json.chunk_stats,
             };
             if (json.missing_recorded_articulation?.length) {

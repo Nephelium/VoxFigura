@@ -1,6 +1,13 @@
-import { SAMPLE_RATE_HZ, msToSamples, type AnnotationControls, type Clip, type Syllable } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, msToSamples, type AnnotationControls, type Clip, type Syllable, type VcProject } from '@vocalcut/core';
 import { trackFrameAt, type AnnotationTractFrame } from '@/components/research/annotation-edit';
-import { isStageVocalTrack, type NleClip } from './nle-timeline';
+import {
+  MAX_VISUAL_LANES,
+  isStageVisualTrack,
+  isStageVocalTrack,
+  stageLayer,
+  stageVisualLaneCount,
+  type NleClip,
+} from './nle-timeline';
 import { cropArrangerPitchPin } from './arranger-pitch';
 import { t } from '@/i18n';
 
@@ -148,4 +155,53 @@ export function companionPeersOf(clip: NleClip, allClips: readonly NleClip[]): N
   const rootId = companionGroupRootId(clip, allClips);
   if (!rootId) return [];
   return allClips.filter(item => item.id !== clip.id && companionGroupRootId(item, allClips) === rootId);
+}
+
+/**
+ * Assign non-overlapping visual sub-lanes to companion clips (V1/V3).
+ * When `autoExpandLanes` is enabled on a mutable project draft, expands the layer's `nle_lanes`
+ * up to `MAX_VISUAL_LANES` so multi-vocal arrangement stems never collide on lane 0.
+ */
+export function placeVisualCompanionsInProject(
+  project: VcProject,
+  sequence: readonly NleClip[],
+  companions: NleClip[],
+  options: { autoExpandLanes?: boolean; dropOverflow?: boolean } = {},
+): NleClip[] {
+  const placed: NleClip[] = [];
+  for (const clip of companions) {
+    if (!isStageVisualTrack(clip.track)) {
+      placed.push(clip);
+      continue;
+    }
+    const count = stageVisualLaneCount(project, clip.track);
+    let targetLane = -1;
+    for (let lane = 0; lane < count; lane++) {
+      if (!sequence.some(item => item.track === clip.track && (item.visualLane ?? 0) === lane &&
+        item.startSmp < clip.endSmp && item.endSmp > clip.startSmp)) {
+        targetLane = lane;
+        break;
+      }
+    }
+    if (targetLane < 0 && options.autoExpandLanes && count < MAX_VISUAL_LANES) {
+      const layer = stageLayer(project, clip.track);
+      if (layer) {
+        targetLane = count;
+        project.layers[layer.id] = {
+          ...layer,
+          keys: {
+            ...(layer.keys ?? {}),
+            nle_lanes: [{ t_smp: 0, frame: String(count + 1) }],
+          },
+        };
+      }
+    }
+    if (targetLane >= 0) {
+      clip.visualLane = targetLane || undefined;
+      placed.push(clip);
+    } else if (!options.dropOverflow) {
+      placed.push(clip);
+    }
+  }
+  return placed;
 }

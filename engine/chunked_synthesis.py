@@ -325,7 +325,8 @@ def plan_control_chunks(
             chunks.append(ChunkSpec(len(chunks), pos, n_frames, prev_is_sil, True, "tail"))
             break
 
-        # Priority 2: stop closure span in [win_lo, win_hi]
+        # Priority 2: stop closure span in [win_lo, win_hi], falling back to [wide_lo, win_lo)
+        # so long sustained notes (>4 s) split cleanly at the preceding stop closure rather than mid-vowel.
         if chosen_cut is None:
             cl_cands = [
                 (a + b) // 2
@@ -336,14 +337,30 @@ def plan_control_chunks(
                 chosen_cut = min(cl_cands, key=lambda c: float(energy_score[c]) + abs(c - pref) * 0.001)
                 chosen_sil = bool(pr_dpa[chosen_cut] <= SILENCE_PR_DPA_THRESHOLD)
                 chosen_reason = "stop_closure"
+            else:
+                cl_wide = [
+                    (a + b) // 2
+                    for a, b in closure_spans
+                    if wide_lo <= (a + b) // 2 < win_lo
+                ]
+                if cl_wide:
+                    chosen_cut = min(cl_wide, key=lambda c: float(energy_score[c]) + (win_lo - c) * 0.002)
+                    chosen_sil = bool(pr_dpa[chosen_cut] <= SILENCE_PR_DPA_THRESHOLD)
+                    chosen_reason = "stop_closure"
 
-        # Priority 3: articulation phone/syllable boundary in [win_lo, win_hi]
+        # Priority 3: articulation phone/syllable boundary in [win_lo, win_hi], falling back to [wide_lo, win_lo)
         if chosen_cut is None:
             bnd_cands = [c for c in boundaries if win_lo <= c <= win_hi]
             if bnd_cands:
                 chosen_cut = min(bnd_cands, key=lambda c: float(energy_score[c]) + abs(c - pref) * 0.001)
                 chosen_sil = bool(pr_dpa[chosen_cut] <= SILENCE_PR_DPA_THRESHOLD)
                 chosen_reason = "phone_boundary"
+            else:
+                bnd_wide = [c for c in boundaries if wide_lo <= c < win_lo]
+                if bnd_wide:
+                    chosen_cut = min(bnd_wide, key=lambda c: float(energy_score[c]) + (win_lo - c) * 0.002)
+                    chosen_sil = bool(pr_dpa[chosen_cut] <= SILENCE_PR_DPA_THRESHOLD)
+                    chosen_reason = "phone_boundary"
 
         # Priority 4: lowest tract velocity + PR frame in [win_lo, win_hi]
         if chosen_cut is None:

@@ -175,6 +175,7 @@ import {
   arrangerStageTarget,
   arrangerStageOrigin,
   audioBufferFile,
+  audioBufferFileAsync,
   openPronunciationDictionaryManager,
   sendWorkspaceAudio,
   takeWorkspaceAudio,
@@ -182,6 +183,10 @@ import {
   type WorkspaceAudio,
 } from '@/data/workspace-transfer';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
+import ArrangerSendProgressModal, {
+  type ArrangerSendProgressState,
+  type ArrangerSendTrackProgress,
+} from './ArrangerSendProgressModal.vue';
 import { clipFromTextGrid } from '@/data/textgrid-alignment';
 import {
   activeUserEntryCount,
@@ -278,6 +283,7 @@ import {
 import {
   ARRANGER_EXAMPLES,
   DEFAULT_ARRANGER_EXAMPLE,
+  extractArrangementStateFromVcproj,
   getArrangerExample,
   type ArrangerAccompanimentRegion,
 } from './arranger-examples';
@@ -288,16 +294,7 @@ import {
   equalizeSyllableSegments,
   type EqualizePhoneExcludeOptions,
 } from './arranger-phone-timing';
-import {
-  PHONEME_BATCH_PRESETS,
-  planPhonemeBatchTransform,
-  planRestoreExperimentIpa,
-  type CompiledSyllableTimingHint,
-  type OnsetBoundaryPolicy,
-  type OnsetDeleteTimingMode,
-  type PhonemeBatchOperation,
-  type PhonemeBatchPreset,
-} from './arranger-phoneme-batch';
+import { planRestoreExperimentIpa } from './arranger-phoneme-batch';
 import {
   applyMissingIpaFix,
   collectMissingIpaSummary,
@@ -312,6 +309,7 @@ import {
   cropVoicePreview,
   fadeVoicePreview,
   synthesizeArrangement,
+  type ArrangementSynthProgress,
 } from './arranger-audio';
 import {
   PORTAMENTO_RATE,
@@ -359,17 +357,17 @@ interface VoiceRenderJob {
   controller: AbortController;
   task: Promise<RenderedVoice | undefined>;
   ready?: RenderedVoice;
+  progressListeners?: Set<(progress: ArrangementSynthProgress) => void>;
+  lastProgress?: ArrangementSynthProgress;
 }
+
+const ARRANGER_VOICE_WINDOW_OPTIONS = { firstWindowSeconds: 4, maxWindowSeconds: 16 } as const;
 
 const store = useWorkbenchStore();
 const { t, locale: currentLocale } = useI18n();
 const instrumentOptions = computed(() => {
   void currentLocale.value;
   return instruments.map((opt) => ({ value: opt.value, label: opt.label }));
-});
-const phonemeBatchPresets = computed(() => {
-  void currentLocale.value;
-  return PHONEME_BATCH_PRESETS.map((p) => ({ ...p, label: p.label, title: p.title }));
 });
 const consonantFloorModeOptions = computed(() => [
   { value: 'off' as const, label: t('studio.arranger.ui.consFloorOff'), badge: t('studio.arranger.ui.consFloorDefault') },
@@ -1037,8 +1035,14 @@ const renamingId = ref('');
 const nameDraft = ref('');
 
 function beginRename(part: VoiceDraft) {
-  if (part.locked) return;
-  selectPart(part);
+  if (part.locked) {
+    store.pushToast(t('studio.arranger.toastUnlockFirst'), 'info');
+    return;
+  }
+  if (renamingId.value && renamingId.value !== part.id) {
+    const prev = parts.value.find((item) => item.id === renamingId.value);
+    if (prev) finishRename(prev, true);
+  }
   renamingId.value = part.id;
   nameDraft.value = part.midiTrackName || part.name;
   void nextTick(() => {
@@ -1052,7 +1056,7 @@ function finishRename(part: VoiceDraft, save: boolean, returnFocus = false) {
   if (renamingId.value !== part.id) return;
   renamingId.value = '';
   const name = nameDraft.value.trim();
-  if (save && part === active.value && !part.locked && name && name !== (part.midiTrackName || part.name)) {
+  if (save && parts.value.includes(part) && !part.locked && name && name !== (part.midiTrackName || part.name)) {
     editArranger(t('studio.arranger.cmdRenameTrack'), () => {
       if (!part.exampleId) {
         const matchedExample = ARRANGER_EXAMPLES.find((item) => item.title === part.name);
@@ -1065,7 +1069,12 @@ function finishRename(part: VoiceDraft, save: boolean, returnFocus = false) {
     });
   }
   if (returnFocus) {
-    void nextTick(() => trackList.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true }));
+    void nextTick(() => {
+      const idx = parts.value.indexOf(part);
+      const buttons = trackList.value?.querySelectorAll<HTMLButtonElement>('.track-select-area');
+      const targetBtn = idx >= 0 ? buttons?.[idx] : trackList.value?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
+      targetBtn?.focus({ preventScroll: true });
+    });
   }
 }
 
@@ -1100,25 +1109,6 @@ const equalizeMenuOpen = ref(false);
 const equalizeMenuPos = ref({ left: '12px', top: '120px' });
 const equalizeScope = ref<'range' | 'all'>('all');
 const equalizeExclude = ref<EqualizePhoneExcludeOptions>({ ...DEFAULT_EQUALIZE_PHONE_EXCLUDE });
-const batchPhoneTriggerRef = ref<HTMLElement | null>(null);
-const batchPhoneAnchorEl = ref<HTMLElement | null>(null);
-const batchPhonePopoverRef = ref<HTMLElement | null>(null);
-const batchPhoneMenuOpen = ref(false);
-const batchPhoneMenuPos = ref({ left: '12px', top: '120px' });
-const batchPhoneScope = ref<'range' | 'all'>('all');
-const batchPhoneTab = ref<'onset' | 'syllable'>('onset');
-const batchOnsetAction = ref<'delete_onset' | 'replace_onset'>('delete_onset');
-const batchOnsetReplacement = ref('m');
-const batchOnsetBoundary = ref<OnsetBoundaryPolicy>('consonant_only');
-const batchOnsetIncludeZero = ref(true);
-const batchOnsetDeleteTiming = ref<OnsetDeleteTimingMode>('fill_note');
-const batchOnsetPreserveBounds = ref(false);
-const batchSyllableAction = ref<'replace_syllable' | 'keep_nucleus_only' | 'delete_coda' | 'replace_coda' | 'mute_syllable'>('replace_syllable');
-const batchSyllableReplacement = ref('a');
-const batchCodaReplacement = ref('ŋ');
-const BATCH_ONSET_CHIPS = ['m', 'l', 'p', 'pʰ', 'b', 't', 's', 'k'] as const;
-const BATCH_SYLLABLE_CHIPS = ['a', 'ə', 'i', 'u', 'm̩', 'ma', 'ba', 'la'] as const;
-const BATCH_CODA_CHIPS = ['n', 'ŋ', 't̚', 'k̚'] as const;
 const dictTriggerRef = ref<HTMLElement | null>(null);
 const dictPopoverRef = ref<HTMLElement | null>(null);
 const dictMenuOpen = ref(false);
@@ -1750,9 +1740,25 @@ function mirrorPrimaryPartToProjectClip() {
   const part = voiceRowsFor(active.value).length > 0
     ? active.value
     : parts.value.find((p) => voiceRowsFor(p).length > 0 || p.rows.length > 0) ?? parts.value[0];
-  if (!part) return;
   const targetClip = store.project.value.clips[clipId.value];
   if (!targetClip) return;
+  if (!part) {
+    store.project.value.clips[clipId.value] = {
+      ...targetClip,
+      start_smp: 0,
+      end_smp: 0,
+      syllable_order: [],
+      syllables: {},
+      source: {
+        score_notation: notation.value,
+        score_tonic: tonic.value,
+        score_bpm: bpm.value,
+        transcription: 'jianpu-arranger',
+      },
+    };
+    knownExternalStamp = clipSignatureStamp(store.project.value.clips[clipId.value]);
+    return;
+  }
 
   const partTimeline = part === active.value ? timing.value : timingForPart(part);
   const formatted = formatEventsAsNotation(part.events, part.rows, tonic.value, bpm.value, notation.value, leadingSmp, part.beatMap);
@@ -1949,6 +1955,9 @@ function isUnlockedOperation(label: string): boolean {
   return label === t('studio.arranger.cmdToggleLock')
     || label === t('studio.arranger.cmdToggleHidden')
     || label === t('studio.arranger.cmdDuplicateTrack')
+    || label === t('studio.arranger.cmdRemoveTrack')
+    || label === t('studio.arranger.cmdClearTracks')
+    || label === t('studio.arranger.cmdRenameTrack')
     || label === t('studio.arranger.cmdToggleMute')
     || label === t('studio.arranger.cmdToggleSolo')
     || label === t('studio.arranger.cmdAdjustGain')
@@ -1960,7 +1969,19 @@ function isUnlockedOperation(label: string): boolean {
     || label === t('studio.arranger.cmdLoadExample');
 }
 
+function isAllowedWhenNoTracks(label: string): boolean {
+  return label === t('studio.arranger.cmdImportMidi')
+    || label === t('studio.arranger.cmdImportSinging', { format: 'SVP' })
+    || label === t('studio.arranger.cmdImportSinging', { format: 'VSQX' })
+    || label === t('studio.arranger.cmdNewInstTrack')
+    || label === t('studio.arranger.cmdNewVocalTrack')
+    || label === t('studio.arranger.cmdLoadExample');
+}
+
 function editArranger(label: string, edit: () => void, appliedEditor?: 'lyrics' | 'score') {
+  if (!parts.value.length && !isAllowedWhenNoTracks(label)) {
+    return false;
+  }
   if (active.value.locked && !isUnlockedOperation(label)) {
     store.pushToast(t('studio.arranger.toastUnlockFirst'), 'info');
     return false;
@@ -2159,14 +2180,6 @@ function onWindowPointerDown(e: PointerEvent) {
   ) {
     equalizeMenuOpen.value = false;
   }
-  if (
-    batchPhoneMenuOpen.value
-    && !batchPhonePopoverRef.value?.contains(targetEl)
-    && !batchPhoneAnchorEl.value?.contains(targetEl)
-    && !batchPhoneTriggerRef.value?.contains(targetEl)
-  ) {
-    batchPhoneMenuOpen.value = false;
-  }
 }
 
 function toggleSpaceTransport() {
@@ -2223,11 +2236,6 @@ function onArrangerKeyDown(event: KeyboardEvent) {
       event.preventDefault();
       return;
     }
-    if (batchPhoneMenuOpen.value) {
-      batchPhoneMenuOpen.value = false;
-      event.preventDefault();
-      return;
-    }
     if (rollMoreOpen.value) {
       rollMoreOpen.value = false;
       event.preventDefault();
@@ -2266,7 +2274,7 @@ function onArrangerKeyDown(event: KeyboardEvent) {
     return;
   }
   if (store.activeOverlay.value !== 'none' || store.exportModalWorkspace.value || store.referencesModalOpen.value
-    || store.styleLabOpen.value || dictMenuOpen.value || equalizeMenuOpen.value || batchPhoneMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
+    || store.styleLabOpen.value || dictMenuOpen.value || equalizeMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
     return;
   }
   const focus = event.target;
@@ -2304,7 +2312,8 @@ async function handleArrangerTourAction(e: Event) {
       lyricsOpen.value = true;
       if (!hasUnboundLyrics.value || !nextLyric.value) {
         const canReuseEmptyVocal =
-          isVocalTrack.value
+          parts.value.length > 0
+          && isVocalTrack.value
           && !active.value.locked
           && !active.value.rows.length
           && !active.value.events.length
@@ -3468,6 +3477,53 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
   try {
     const exampleStandard = standard.value;
 
+    // Built-in full multi-track .vcproj arrangement example (e.g. guanshanjiu.vcproj, bishangguan.vcproj)
+    if (song.vcprojFile) {
+      const resp = await fetch(`${import.meta.env.BASE_URL}examples/${encodeURIComponent(song.vcprojFile)}`);
+      if (!resp.ok) throw new Error(t('studio.arranger.errReadExampleProject', { file: song.vcprojFile }));
+      const parsed = await resp.json() as unknown;
+      const rawState = extractArrangementStateFromVcproj(parsed) as StoredArrangerDraft | null;
+      if (!rawState) throw new Error(t('studio.arranger.errReadExampleProject', { file: song.vcprojFile }));
+      const validParts = rawState.parts.every((p) =>
+        p && typeof p.id === 'string' && typeof p.lyrics === 'string' && typeof p.scoreEditor === 'string'
+        && Array.isArray(p.rows) && p.rows.every((r) => r && Array.isArray(r.choices))
+        && (!p.events || (Array.isArray(p.events) && p.events.every((n) =>
+          Number.isInteger(n.midi) && n.midi >= 0 && n.midi <= 127
+          && Number.isSafeInteger(n.startSmp) && Number.isSafeInteger(n.endSmp) && n.endSmp > n.startSmp))),
+      );
+      if (!validParts) throw new Error(t('studio.arranger.errReadExampleProject', { file: song.vcprojFile }));
+      if (!alive || request !== pronunciationRequest || active.value !== original) return;
+      const normalized = normalizeStoredDraft(rawState);
+      for (const part of normalized.parts) {
+        part.exampleId = song.id;
+      }
+      const primary = normalized.parts.find((p) => p.trackKind === 'vocal') ?? normalized.parts[0];
+      editArranger(t('studio.arranger.cmdLoadExample'), () => {
+        stopInstrumentPreview();
+        stopVoicePreview(true);
+        for (const existing of parts.value) invalidatePartVoiceCache(existing);
+        renderedVoice.value = undefined;
+        scoreDraft.value = null;
+        selectedRange.value = undefined;
+        parts.value = normalized.parts;
+        tonic.value = normalized.tonic;
+        bpm.value = normalized.bpm;
+        notation.value = normalized.notation;
+        standard.value = normalized.standard;
+        if (normalized.gridDivision !== undefined) gridDivision.value = normalized.gridDivision;
+        referencePartId.value = normalized.referencePartId ?? '';
+        selectPart(primary, { stopPlayback: true });
+        allTracks.value = true;
+        activeRowId.value = primary.rows[0]?.id ?? null;
+        activeNoteIndex.value = 0;
+        setPlaybackCursor(0);
+        mirrorPrimaryPartToProjectClip();
+      });
+      void nextTick(() => roll.value?.centerPitch());
+      store.pushToast(t('studio.arranger.toastLoadedProjectExample', { title: song.title, count: normalized.parts.length }), 'success', 2400);
+      return;
+    }
+
     // Pure multi-track MIDI example (e.g. 逐字旋律与和弦.mid)
     if (song.midiOnly && song.midiFile) {
       const resp = await fetch(`${import.meta.env.BASE_URL}examples/${song.midiFile}`);
@@ -3552,7 +3608,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
       const offset = (n: EventNote): EventNote => ({ ...n, startSmp: n.startSmp + leadingSmp, endSmp: n.endSmp + leadingSmp });
       const beatMap = midiResult.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
       editArranger(t('studio.arranger.cmdLoadExample'), () => {
-        if (!isEmptyPart(original) || original.referenceAssetId) {
+        if (!parts.value.length || !isEmptyPart(original) || original.referenceAssetId) {
           const fresh = newEventPart(song.title, 'vocal');
           parts.value.push(fresh);
           selectPart(fresh, { stopPlayback: true });
@@ -3645,7 +3701,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         return res.ok ? [{ acc, events: res.events }] : [];
       });
       editArranger(t('studio.arranger.cmdLoadExample'), () => {
-        if (!isEmptyPart(original) || original.referenceAssetId) {
+        if (!parts.value.length || !isEmptyPart(original) || original.referenceAssetId) {
           const fresh = newEventPart(song.title, instrumentalOnly ? 'instrument' : 'vocal');
           parts.value.push(fresh);
           selectPart(fresh, { stopPlayback: true });
@@ -3718,10 +3774,38 @@ function removePart(partToRemove: VoiceDraft = active.value) {
   editArranger(t('studio.arranger.cmdRemoveTrack'), () => {
     if (active.value.id === partToRemove.id) selectPart(nextPart ?? emptyView, { stopPlayback: true });
     if (referencePartId.value === partToRemove.id) referencePartId.value = '';
+    if (renamingId.value === partToRemove.id) renamingId.value = '';
     parts.value = parts.value.filter((part) => part.id !== partToRemove.id);
+    if (!parts.value.length) {
+      voicePopupAnchor.value = undefined;
+      phonationPopupAnchor.value = undefined;
+    }
     renderedVoice.value = undefined;
     mirrorPrimaryPartToProjectClip();
   });
+}
+
+function removeAllParts() {
+  if (!parts.value.length) return;
+  const remaining = parts.value.filter((part) => part.locked);
+  if (remaining.length === parts.value.length) {
+    store.pushToast(t('studio.arranger.toastUnlockFirst'), 'info');
+    return;
+  }
+  editArranger(t('studio.arranger.cmdClearTracks'), () => {
+    const remainingIds = new Set(remaining.map((part) => part.id));
+    if (!remainingIds.has(active.value.id)) selectPart(remaining[0] ?? emptyView, { stopPlayback: true });
+    if (referencePartId.value && !remainingIds.has(referencePartId.value)) referencePartId.value = '';
+    if (renamingId.value && !remainingIds.has(renamingId.value)) renamingId.value = '';
+    parts.value = remaining;
+    voicePopupAnchor.value = undefined;
+    phonationPopupAnchor.value = undefined;
+    renderedVoice.value = undefined;
+    mirrorPrimaryPartToProjectClip();
+  });
+  if (remaining.length > 0) {
+    store.pushToast(t('studio.arranger.toastClearKeptLocked', { count: remaining.length }), 'info', 2800);
+  }
 }
 
 async function applyLyrics(): Promise<boolean> {
@@ -4518,185 +4602,23 @@ const allEqualizableVocalCount = computed(() =>
   compiledVocalRows.value.filter((row) => !row.breath && !row.mutedSilence && row.ipa.trim()).length,
 );
 
-const allBatchableVocalCount = computed(() =>
-  active.value.rows.filter((row) => !row.instrumental && !row.breath && !row.clClosure && (row.ipa.trim() || row.mutedSilence)).length,
-);
-
-const effectiveBatchPhoneScope = computed<'range' | 'all'>(() =>
-  rangeVocalRowIds.value.size > 0 ? batchPhoneScope.value : 'all',
-);
-
-const batchCompiledHints = computed<Map<string, CompiledSyllableTimingHint>>(() => {
-  const map = new Map<string, CompiledSyllableTimingHint>();
-  const clip = phonePlan.value;
-  if (!clip) return map;
-  const noteStartByRowId = new Map<string, number>();
-  for (const n of timing.value.notes) {
-    const prev = noteStartByRowId.get(n.rowId);
-    if (prev === undefined || n.startSmp < prev) {
-      noteStartByRowId.set(n.rowId, n.startSmp);
-    }
-  }
-  clip.syllable_order.forEach((sid, idx) => {
-    const row = compiledVocalRows.value[idx];
-    const syl = clip.syllables[sid];
-    if (!row || !syl) return;
-    map.set(row.id, {
-      startSmp: syl.start_smp,
-      noteStartSmp: noteStartByRowId.get(row.id) ?? syl.start_smp,
-      segments: syl.segments,
-    });
-  });
-  return map;
-});
-
-const currentBatchOperation = computed<PhonemeBatchOperation>(() => {
-  if (batchPhoneTab.value === 'onset') {
-    if (batchOnsetAction.value === 'delete_onset') {
-      return {
-        kind: 'delete_onset',
-        boundary: batchOnsetBoundary.value,
-        timingMode: batchOnsetDeleteTiming.value,
-      };
-    }
-    return {
-      kind: 'replace_onset',
-      replacementIpa: batchOnsetReplacement.value,
-      boundary: batchOnsetBoundary.value,
-      includeZeroOnset: batchOnsetIncludeZero.value,
-      preserveEqualLengthBoundaries: batchOnsetPreserveBounds.value,
-    };
-  }
-  if (batchSyllableAction.value === 'replace_syllable') {
-    return { kind: 'replace_syllable', replacementIpa: batchSyllableReplacement.value };
-  }
-  if (batchSyllableAction.value === 'keep_nucleus_only') {
-    return { kind: 'keep_nucleus_only', splitMergedDiphthong: true };
-  }
-  if (batchSyllableAction.value === 'delete_coda') {
-    return { kind: 'delete_coda', splitMergedDiphthong: true };
-  }
-  if (batchSyllableAction.value === 'replace_coda') {
-    return { kind: 'replace_coda', replacementIpa: batchCodaReplacement.value, splitMergedDiphthong: true };
-  }
-  return { kind: 'mute_syllable' };
-});
-
-const batchTargetIds = computed<Set<string> | undefined>(() =>
-  effectiveBatchPhoneScope.value === 'range' ? rangeVocalRowIds.value : undefined,
-);
-
-const batchPhonePlan = computed(() =>
-  planPhonemeBatchTransform(active.value.rows, currentBatchOperation.value, {
-    targetRowIds: batchTargetIds.value,
-    compiledSyllables: batchCompiledHints.value,
-  }),
-);
-
-const batchTargetHasExperimentState = computed(() => {
-  const ids = batchTargetIds.value;
-  return active.value.rows.some((row) => {
-    if (ids && !ids.has(row.id)) return false;
-    return Boolean(row.experimentSourceIpa || row.mutedSilence || (row.leadingSilenceMs ?? 0) > 0);
-  });
-});
-
-function positionBatchPhonePopover() {
-  const trigger = batchPhoneAnchorEl.value ?? batchPhoneTriggerRef.value;
-  if (!trigger) return;
-  const rect = trigger.getBoundingClientRect();
-  const popW = Math.min(348, window.innerWidth - 24);
-  const popH = Math.min(window.innerHeight - 24, batchPhonePopoverRef.value?.getBoundingClientRect().height || 390);
-  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
-  const top = rect.bottom + popH + 12 <= window.innerHeight
-    ? rect.bottom + 6
-    : Math.max(12, rect.top - popH - 6);
-  batchPhoneMenuPos.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+function rowHasExperimentState(row: LyricRow): boolean {
+  return Boolean(row.experimentSourceIpa || row.mutedSilence || (row.leadingSilenceMs ?? 0) > 0);
 }
 
-function toggleBatchPhoneMenu(event?: MouseEvent) {
-  const triggerEl = (event?.currentTarget as HTMLElement | null) ?? batchPhoneTriggerRef.value;
-  if (batchPhoneMenuOpen.value && triggerEl && triggerEl === batchPhoneAnchorEl.value) {
-    batchPhoneMenuOpen.value = false;
-    return;
-  }
-  equalizeMenuOpen.value = false;
-  batchPhoneAnchorEl.value = triggerEl;
-  batchPhoneScope.value = rangeVocalRowIds.value.size > 0 ? 'range' : 'all';
-  batchPhoneMenuOpen.value = true;
-  void nextTick(() => {
-    positionBatchPhonePopover();
-    void nextTick(positionBatchPhonePopover);
-  });
-}
+/** Restore scope for legacy phoneme-batch experiment edits: selection when present, else whole track. */
+const restoreExpTargetIds = computed<Set<string> | undefined>(() =>
+  rangeVocalRowIds.value.size > 0 ? rangeVocalRowIds.value : undefined,
+);
 
-function applyBatchPreset(preset: PhonemeBatchPreset) {
-  batchPhoneTab.value = preset.tab;
-  const op = preset.operation;
-  if (op.kind === 'delete_onset') {
-    batchOnsetAction.value = 'delete_onset';
-    batchOnsetBoundary.value = op.boundary;
-    batchOnsetDeleteTiming.value = op.timingMode;
-  } else if (op.kind === 'replace_onset') {
-    batchOnsetAction.value = 'replace_onset';
-    batchOnsetReplacement.value = op.replacementIpa;
-    batchOnsetBoundary.value = op.boundary;
-    batchOnsetIncludeZero.value = op.includeZeroOnset;
-  } else if (op.kind === 'replace_syllable') {
-    batchSyllableAction.value = 'replace_syllable';
-    batchSyllableReplacement.value = op.replacementIpa;
-  } else if (op.kind === 'keep_nucleus_only') {
-    batchSyllableAction.value = 'keep_nucleus_only';
-  }
-  void nextTick(positionBatchPhonePopover);
-}
+const restoreExpAvailable = computed(() => {
+  const ids = restoreExpTargetIds.value;
+  return active.value.rows.some((row) => (!ids || ids.has(row.id)) && rowHasExperimentState(row));
+});
 
-function applyPhonemeBatchTransform() {
+function restoreExperimentIpa() {
   if (active.value.locked) return;
-  const plan = batchPhonePlan.value;
-  if (!plan.ok) {
-    store.pushToast(plan.error, 'warning', 3200);
-    return;
-  }
-  if (!plan.changedCount || !plan.patches.size) {
-    store.pushToast(t('studio.arranger.toastPbatchNone'), 'info', 2400);
-    return;
-  }
-  const op = currentBatchOperation.value;
-  const labelMap: Record<PhonemeBatchOperation['kind'], string> = {
-    delete_onset: t('studio.arranger.pbatchOp.deleteOnset'),
-    replace_onset: t('studio.arranger.pbatchOp.replaceOnset'),
-    replace_syllable: t('studio.arranger.pbatchOp.replaceSyllable'),
-    keep_nucleus_only: t('studio.arranger.pbatchOp.keepNucleus'),
-    delete_coda: t('studio.arranger.pbatchOp.deleteCoda'),
-    replace_coda: t('studio.arranger.pbatchOp.replaceCoda'),
-    mute_syllable: t('studio.arranger.pbatchOp.muteSyllable'),
-  };
-  editArranger(labelMap[op.kind], () => {
-    for (const row of active.value.rows) {
-      const patch = plan.patches.get(row.id);
-      if (!patch) continue;
-      if (patch.ipa !== undefined) row.ipa = patch.ipa;
-      if (patch.choices !== undefined) row.choices = patch.choices;
-      if ('phoneBoundaries' in patch) row.phoneBoundaries = patch.phoneBoundaries;
-      if ('predictedPhoneMs' in patch) row.predictedPhoneMs = patch.predictedPhoneMs;
-      if ('leadingSilenceMs' in patch) row.leadingSilenceMs = patch.leadingSilenceMs;
-      if ('mutedSilence' in patch) row.mutedSilence = patch.mutedSilence;
-      if ('experimentSourceIpa' in patch) row.experimentSourceIpa = patch.experimentSourceIpa;
-    }
-    invalidatePartVoiceCache(active.value);
-    stopVoicePreview();
-    mirrorPrimaryPartToProjectClip();
-  });
-  batchPhoneMenuOpen.value = false;
-  rollMoreOpen.value = false;
-  const scopeDesc = effectiveBatchPhoneScope.value === 'range' ? t('studio.arranger.scopeRange') : t('studio.arranger.scopeTrack');
-  store.pushToast(t('studio.arranger.toastPbatchDone', { scope: scopeDesc, changed: plan.changedCount, op: labelMap[op.kind], skipped: plan.skippedCount }), 'success', 3200);
-}
-
-function restorePhonemeBatchOriginal() {
-  if (active.value.locked) return;
-  const plan = planRestoreExperimentIpa(active.value.rows, batchTargetIds.value);
+  const plan = planRestoreExperimentIpa(active.value.rows, restoreExpTargetIds.value);
   if (!plan.ok || !plan.changedCount) {
     store.pushToast(t('studio.arranger.toastPbatchNoRestore'), 'info', 2200);
     return;
@@ -4717,7 +4639,6 @@ function restorePhonemeBatchOriginal() {
     stopVoicePreview();
     mirrorPrimaryPartToProjectClip();
   });
-  batchPhoneMenuOpen.value = false;
   rollMoreOpen.value = false;
   store.pushToast(t('studio.arranger.toastPbatchRestored', { count: plan.changedCount }), 'success', 2600);
 }
@@ -4759,7 +4680,6 @@ function toggleEqualizeMenu(event?: MouseEvent) {
     equalizeMenuOpen.value = false;
     return;
   }
-  batchPhoneMenuOpen.value = false;
   equalizeAnchorEl.value = triggerEl;
   equalizeScope.value = rangeVocalRowIds.value.size > 0 ? 'range' : 'all';
   equalizeMenuOpen.value = true;
@@ -5375,6 +5295,7 @@ function openArrangerExport(): void {
 const instrumentPlaying = ref(false);
 const instrumentPreparing = ref(false);
 const stageSendStatus = ref('');
+const sendProgress = ref<ArrangerSendProgressState | null>(null);
 const mixState = ref<'rendering' | 'starting' | 'playing'>();
 const mixMode = ref<'all' | 'vocals'>('all');
 const mixRangeActive = ref(false);
@@ -5438,18 +5359,39 @@ function collectArrangementRenderTracks(selected: VoiceDraft[]) {
   return { tracks, voices, instrumentGainBase, samples };
 }
 
+interface TrackRenderProgressUpdate {
+  fraction: number;
+  phase: 'voice' | 'instrument' | 'mix';
+  voiceProgress?: ArrangementSynthProgress;
+}
+
 async function renderSingleArrangementTrack(
   track: ReturnType<typeof collectArrangementRenderTracks>['tracks'][number],
   samples: number,
   voices: number,
   instrumentGainBase: number,
   signal: AbortSignal,
+  onProgress?: (update: TrackRenderProgressUpdate) => void,
 ) {
   signal.throwIfAborted();
   const inputs: MixInput[] = [];
   let renderedVoiceTrack: RenderedVoice | undefined;
-  if (track.voice) {
-    const rendered = await getVoiceRender(track.part, track.timeline, targetVoiceId.value).job.task;
+  const hasVoice = track.voice;
+  const hasInst = track.cues.length > 0;
+  const voiceWeight = hasVoice ? (hasInst ? 0.72 : 0.94) : 0;
+  const instWeight = hasInst ? (hasVoice ? 0.22 : 0.94) : 0;
+  if (hasVoice) {
+    onProgress?.({ fraction: 0, phase: 'voice' });
+    const rendered = await awaitVoiceRender(
+      track.part,
+      track.timeline,
+      targetVoiceId.value,
+      signal,
+      (vp) => {
+        const frac = vp.totalWindows > 0 ? vp.completedWindows / vp.totalWindows : 0;
+        onProgress?.({ fraction: voiceWeight * Math.max(0, Math.min(1, frac)), phase: 'voice', voiceProgress: vp });
+      },
+    );
     if (!rendered) throw new Error(t('studio.arranger.errTrackVocalIncomplete', { name: track.part.name }));
     renderedVoiceTrack = rendered;
     inputs.push({
@@ -5457,31 +5399,62 @@ async function renderSingleArrangementTrack(
       startSmp: rendered.clip.start_smp,
       gain: (voicePlaybackGain(rendered.audio) / Math.sqrt(voices)) * track.gain,
     });
+    onProgress?.({ fraction: voiceWeight, phase: 'voice' });
   }
-  if (track.cues.length) {
+  if (hasInst) {
+    onProgress?.({ fraction: voiceWeight, phase: 'instrument' });
     const lastCueEndSmp = track.cues.reduce(
       (max, cue) => Math.max(max, Math.ceil((cue.at + cue.duration) * SAMPLE_RATE_HZ)),
       0,
     );
     const instSamples = Math.max(1, Math.min(samples, lastCueEndSmp + Math.ceil(4.5 * SAMPLE_RATE_HZ)));
     inputs.push({
-      audio: await renderInstrumentTimeline(track.timbre, track.cues, instSamples, SAMPLE_RATE_HZ, signal),
+      audio: await renderInstrumentTimeline(
+        track.timbre,
+        track.cues,
+        instSamples,
+        SAMPLE_RATE_HZ,
+        signal,
+        (frac) => {
+          onProgress?.({ fraction: voiceWeight + instWeight * Math.max(0, Math.min(1, frac)), phase: 'instrument' });
+        },
+      ),
       gain: instrumentGainBase * track.gain,
       mutable: true,
     });
   }
+  onProgress?.({ fraction: voiceWeight + instWeight, phase: 'mix' });
   const stem = await prepareTrackStem(track.part.name, inputs, signal);
+  onProgress?.({ fraction: 1, phase: 'mix' });
   return { stem, partId: track.part.id, voice: renderedVoiceTrack };
 }
 
-async function renderArrangementStems(signal: AbortSignal, selected = parts.value.filter(includedInMix)) {
+async function renderArrangementStems(
+  signal: AbortSignal,
+  selected = parts.value.filter(includedInMix),
+  onTrackEvent?: (event: {
+    index: number;
+    total: number;
+    track: ReturnType<typeof collectArrangementRenderTracks>['tracks'][number];
+    update: TrackRenderProgressUpdate;
+  }) => void,
+) {
   try {
     const { tracks, voices, instrumentGainBase, samples } = collectArrangementRenderTracks(selected);
     const stems: (AudioStem & { partId: string; voice?: RenderedVoice })[] = [];
-    for (const track of tracks) {
-      const { stem, partId, voice } = await renderSingleArrangementTrack(track, samples, voices, instrumentGainBase, signal);
+    for (let i = 0; i < tracks.length; i++) {
+      const track = tracks[i];
+      const { stem, partId, voice } = await renderSingleArrangementTrack(
+        track,
+        samples,
+        voices,
+        instrumentGainBase,
+        signal,
+        (update) => onTrackEvent?.({ index: i, total: tracks.length, track, update }),
+      );
       const audio = preparedStemToAudioBuffer(stem, Math.max(samples, stem.endSmp));
       stems.push({ name: track.part.name, partId, voice, audio });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
     return stems;
   } catch (error) {
@@ -5525,25 +5498,130 @@ async function exportArrangementAudio(format: AudioFormat, separate: boolean, si
 }
 
 let stageBatchRequest: AbortController | undefined;
+
+function cancelArrangerSend() {
+  let cancelled = false;
+  if (stageBatchRequest && !stageBatchRequest.signal.aborted) {
+    stageBatchRequest.abort();
+    cancelled = true;
+  }
+  if (rendering.value === 'send' && voiceRequest && !voiceRequest.signal.aborted) {
+    voiceRequest.abort();
+    cancelled = true;
+  }
+  if (cancelled) {
+    store.pushToast(t('studio.arranger.sendProg.cancelledToast'), 'info', 2200);
+  }
+}
+
 async function sendArrangementStems() {
-  if (rendering.value || !sendableTracks.value.length) return;
+  const selected = sendableTracks.value;
+  if (rendering.value || !selected.length) return;
   const request = new AbortController();
   stageBatchRequest = request;
   rendering.value = 'send';
-  stageSendStatus.value = '';
+
+  const trackMeta: ArrangerSendTrackProgress[] = selected.map((part) => ({
+    id: part.id,
+    name: part.name,
+    kind: voiceRowsFor(part).length > 0 ? 'vocal' : 'instrument',
+    status: 'pending',
+    percent: 0,
+  }));
+  const weights = trackMeta.map((tr) => (tr.kind === 'vocal' ? 3 : 1.5));
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || 1;
+  const RENDER_SHARE = 84;
+  const PACK_SHARE = 13;
+
+  const syncOverall = (percent: number, detail: string) => {
+    const rounded = Math.max(0, Math.min(100, Math.round(percent)));
+    stageSendStatus.value = `${rounded}%`;
+    sendProgress.value = {
+      title: t('studio.arranger.sendProg.titleAll'),
+      percent: rounded,
+      detail,
+      tracks: trackMeta.map((item) => ({ ...item })),
+      cancellable: true,
+    };
+  };
+
+  syncOverall(0, t('studio.arranger.sendProg.preparing'));
   try {
-    const output = await renderArrangementStems(request.signal, sendableTracks.value);
+    const output = await renderArrangementStems(request.signal, selected, ({ index, total, track, update }) => {
+      for (let k = 0; k < index; k++) {
+        trackMeta[k].status = 'done';
+        trackMeta[k].percent = 100;
+        trackMeta[k].note = '';
+      }
+      const cur = trackMeta[index];
+      if (cur) {
+        cur.status = update.fraction >= 1 ? 'done' : 'active';
+        cur.percent = Math.round(update.fraction * 100);
+        if (update.phase === 'voice') {
+          const vp = update.voiceProgress;
+          cur.note = vp && vp.totalWindows > 1
+            ? t('studio.arranger.sendProg.segNote', { done: Math.min(vp.totalWindows, vp.completedWindows + (vp.completedWindows < vp.totalWindows ? 1 : 0)), total: vp.totalWindows })
+            : t('studio.arranger.sendProg.phaseVoice');
+        } else if (update.phase === 'instrument') {
+          cur.note = t('studio.arranger.sendProg.phaseInst');
+        } else {
+          cur.note = update.fraction >= 1 ? '' : t('studio.arranger.sendProg.phaseMix');
+        }
+      }
+      const completedWeight = weights.slice(0, index).reduce((s, w) => s + w, 0) + (weights[index] ?? 1) * update.fraction;
+      const pct = (completedWeight / totalWeight) * RENDER_SHARE;
+      let detail: string;
+      if (update.phase === 'voice') {
+        const vp = update.voiceProgress;
+        detail = vp && vp.totalWindows > 1
+          ? t('studio.arranger.sendProg.trackVoiceSeg', {
+            current: index + 1,
+            total,
+            name: track.part.name,
+            done: Math.min(vp.totalWindows, vp.completedWindows + (vp.completedWindows < vp.totalWindows ? 1 : 0)),
+            segs: vp.totalWindows,
+          })
+          : t('studio.arranger.sendProg.trackVoice', { current: index + 1, total, name: track.part.name });
+      } else if (update.phase === 'instrument') {
+        detail = t('studio.arranger.sendProg.trackInst', { current: index + 1, total, name: track.part.name });
+      } else {
+        detail = t('studio.arranger.sendProg.trackMix', { current: index + 1, total, name: track.part.name });
+      }
+      syncOverall(pct, detail);
+    });
     request.signal.throwIfAborted();
-    const stems = output.map((s) => ({
-      partId: s.partId,
-      sourceClipId: clipId.value,
-      label: s.name,
-      file: audioBufferFile(s.audio, s.name),
-      audio: s.audio,
-      clip: s.voice?.clip,
-      frames: s.voice?.frames,
-      sourceKind: s.voice?.sourceKind,
-    }));
+    for (const item of trackMeta) {
+      item.status = 'done';
+      item.percent = 100;
+      item.note = '';
+    }
+
+    const stems: NonNullable<WorkspaceAudio['stems']> = [];
+    for (let i = 0; i < output.length; i++) {
+      const s = output[i];
+      syncOverall(
+        RENDER_SHARE + (PACK_SHARE * i) / Math.max(1, output.length),
+        t('studio.arranger.sendProg.packing', { current: i + 1, total: output.length, name: s.name }),
+      );
+      const file = await audioBufferFileAsync(s.audio, s.name, request.signal, (frac) => {
+        const pct = RENDER_SHARE + (PACK_SHARE * (i + frac)) / Math.max(1, output.length);
+        syncOverall(pct, t('studio.arranger.sendProg.packing', { current: i + 1, total: output.length, name: s.name }));
+      });
+      stems.push({
+        partId: s.partId,
+        sourceClipId: clipId.value,
+        label: s.name,
+        file,
+        audio: s.audio,
+        clip: s.voice?.clip,
+        frames: s.voice?.frames,
+        sourceKind: s.voice?.sourceKind,
+      });
+    }
+    request.signal.throwIfAborted();
+    syncOverall(99, t('studio.arranger.sendProg.openingStage'));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    request.signal.throwIfAborted();
     sendWorkspaceAudio('studio', { file: stems[0].file, stems });
   } catch (error) {
     if (!request.signal.aborted) {
@@ -5555,8 +5633,12 @@ async function sendArrangementStems() {
       store.pushToast(msg, 'warning');
     }
   } finally {
-    stageBatchRequest = undefined;
-    rendering.value = null;
+    if (stageBatchRequest === request) {
+      stageBatchRequest = undefined;
+      rendering.value = null;
+      stageSendStatus.value = '';
+      sendProgress.value = null;
+    }
   }
 }
 
@@ -6045,17 +6127,36 @@ function buildRenderedVoiceFromSynthesis(
   };
 }
 
-function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForPart>, voiceId: string, streamPlay?: PlayAudioOptions) {
+function getVoiceRender(
+  part: VoiceDraft,
+  timeline: ReturnType<typeof timingForPart>,
+  voiceId: string,
+  streamPlay?: PlayAudioOptions,
+  onProgress?: (progress: ArrangementSynthProgress) => void,
+) {
   const signature = renderSignature(part);
   const key = voiceRenderKey(part);
   const previous = voiceJobs.get(key);
-  if (previous?.signature === signature) return { job: previous, startsStream: false };
+  if (previous?.signature === signature) {
+    if (onProgress) {
+      if (previous.ready) {
+        onProgress({ completedWindows: 1, totalWindows: 1, windowIndex: 0, fromCache: true });
+      } else {
+        previous.progressListeners ??= new Set();
+        previous.progressListeners.add(onProgress);
+        if (previous.lastProgress) onProgress(previous.lastProgress);
+      }
+    }
+    return { job: previous, startsStream: false, created: false };
+  }
   previous?.controller.abort();
   const controller = new AbortController();
   const projectId = store.project.value.id;
   const clipKey = currentDraftKey.value;
   const isCurrent = () => alive && !controller.signal.aborted && projectId === store.project.value.id
     && clipKey === currentDraftKey.value && parts.value.includes(part) && renderSignature(part) === signature;
+  const progressListeners = new Set<(progress: ArrangementSynthProgress) => void>();
+  if (onProgress) progressListeners.add(onProgress);
   const task = Promise.resolve().then(async (): Promise<RenderedVoice | undefined> => {
     const prepared = await prepareCompiledVoice(part, timeline, voiceId, controller.signal, signature);
     if (!prepared || !isCurrent()) return;
@@ -6066,7 +6167,13 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
       clip,
       { ...options, returnControlTrack: true, streamPlay },
       isCurrent,
-      streamPlay ? { firstWindowSeconds: 4, maxWindowSeconds: 16 } : undefined,
+      {
+        ...ARRANGER_VOICE_WINDOW_OPTIONS,
+        onProgress: (p) => {
+          job.lastProgress = p;
+          job.progressListeners?.forEach((listener) => listener(p));
+        },
+      },
     );
     if (!synthesis) return;
     const rendered = buildRenderedVoiceFromSynthesis(signature, clip, sourceKind, warpedRef, synthesis);
@@ -6074,15 +6181,52 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
     if (active.value === part) renderedVoice.value = rendered;
     return rendered;
   }).finally(() => {
+    job.progressListeners?.clear();
     if (!job.ready && voiceJobs.get(key) === job) voiceJobs.delete(key);
   });
-  const job: VoiceRenderJob = { signature, controller, task };
+  const job: VoiceRenderJob = { signature, controller, task, progressListeners };
   voiceJobs.set(key, job);
   if (voiceJobs.size > 12) {
     const oldest = [...voiceJobs].find(([id, entry]) => id !== key && entry.ready);
     if (oldest) voiceJobs.delete(oldest[0]);
   }
-  return { job, startsStream: Boolean(streamPlay) };
+  return { job, startsStream: Boolean(streamPlay), created: true };
+}
+
+async function awaitVoiceRender(
+  part: VoiceDraft,
+  timeline: ReturnType<typeof timingForPart>,
+  voiceId: string,
+  signal: AbortSignal,
+  onProgress?: (progress: ArrangementSynthProgress) => void,
+): Promise<RenderedVoice | undefined> {
+  signal.throwIfAborted();
+  const { job, created } = getVoiceRender(part, timeline, voiceId, undefined, onProgress);
+  if (job.ready) return job.ready;
+  return await new Promise<RenderedVoice | undefined>((resolve, reject) => {
+    const onAbort = () => {
+      if (onProgress) job.progressListeners?.delete(onProgress);
+      if (created && !job.ready) job.controller.abort();
+      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    void job.task.then(
+      (res) => {
+        signal.removeEventListener('abort', onAbort);
+        if (onProgress) job.progressListeners?.delete(onProgress);
+        resolve(res);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        if (onProgress) job.progressListeners?.delete(onProgress);
+        reject(err);
+      },
+    );
+  });
 }
 
 function clipWindowBufferToPlaybackRange(
@@ -6609,18 +6753,53 @@ async function renderVoice(
       const regions = instrumentRegions.value;
       const currentSend = () => isCurrent() && active.value === part && trackInst === trackInstrument.value && regions === instrumentRegions.value;
       const cues = arrangementInstrumentCues(timeline.notes, { startSmp: 0, endSmp: timeline.endSmp }, trackInst, regions, false);
-      stageSendStatus.value = hasVoice ? t('studio.arranger.statusSynthVocal') : t('studio.arranger.statusRenderAcc');
+      const hasAcc = cues.length > 0 && (sendDestination === 'studio' || !hasVoice);
+      const sendTitle = sendDestination === 'studio'
+        ? t('studio.arranger.sendProg.titleSingleStage', { name: part.name })
+        : t('studio.arranger.sendProg.titleSingle', { name: part.name });
+      const updateSingleProg = (pct: number, detail: string) => {
+        const rounded = Math.max(0, Math.min(100, Math.round(pct)));
+        stageSendStatus.value = `${rounded}%`;
+        sendProgress.value = {
+          title: sendTitle,
+          percent: rounded,
+          detail,
+          tracks: [{
+            id: part.id,
+            name: part.name,
+            kind: hasVoice ? 'vocal' : 'instrument',
+            status: rounded >= 100 ? 'done' : 'active',
+            percent: rounded,
+          }],
+          cancellable: true,
+        };
+      };
+      const voiceShare = hasVoice ? (hasAcc ? 68 : 86) : 0;
+      const accShare = hasAcc ? (hasVoice ? 20 : 86) : 0;
+      const packStart = voiceShare + accShare;
+      updateSingleProg(0, hasVoice ? t('studio.arranger.statusSynthVocal') : t('studio.arranger.statusRenderAcc'));
       const context = studioAudioContext();
       if (context.state === 'suspended') void context.resume().catch(() => {});
-      const rendered = hasVoice ? await getVoiceRender(part, timeline, renderVoiceId).job.task : undefined;
+      const rendered = hasVoice
+        ? await awaitVoiceRender(part, timeline, renderVoiceId, request.signal, (vp) => {
+          const frac = vp.totalWindows > 0 ? vp.completedWindows / vp.totalWindows : 0;
+          const detail = vp.totalWindows > 1
+            ? t('studio.arranger.sendProg.singleVoiceSeg', {
+              done: Math.min(vp.totalWindows, vp.completedWindows + (vp.completedWindows < vp.totalWindows ? 1 : 0)),
+              segs: vp.totalWindows,
+            })
+            : t('studio.arranger.statusSynthVocal');
+          updateSingleProg(voiceShare * frac, detail);
+        })
+        : undefined;
       if (!currentSend() || (hasVoice && !rendered)) return;
       if (sendDestination === 'studio' && rendered && !targetOptions.value.some((option) => option.value === targetTrack)) {
         store.pushToast(t('studio.arranger.toastTargetVoiceChanged'), 'warning');
         return;
       }
       let accompaniment: NonNullable<WorkspaceAudio['arrangement']>['accompaniment'];
-      if (cues.length && (sendDestination === 'studio' || !rendered)) {
-        stageSendStatus.value = t('studio.arranger.statusRenderAcc');
+      if (hasAcc) {
+        updateSingleProg(voiceShare, t('studio.arranger.statusRenderAcc'));
         const label = hasVoice ? t('studio.arranger.accSuffix', { name: part.name }) : part.name;
         const lastCueEnd = Math.max(...cues.map((cue) => cue.at + cue.duration));
         const length = Math.max(timeline.endSmp, Math.ceil((lastCueEnd + 1.35) * SAMPLE_RATE_HZ));
@@ -6630,16 +6809,29 @@ async function renderVoice(
           length,
           SAMPLE_RATE_HZ,
           request.signal,
+          (frac) => {
+            updateSingleProg(voiceShare + accShare * frac, t('studio.arranger.statusRenderAcc'));
+          },
         );
         if (!currentSend()) return;
-        accompaniment = { audio, file: audioBufferFile(audio, label), label };
+        const accFile = await audioBufferFileAsync(audio, label, request.signal);
+        if (!currentSend()) return;
+        accompaniment = { audio, file: accFile, label };
       }
       if (!rendered && !accompaniment) return;
-      stageSendStatus.value = sendDestination === 'studio' ? t('studio.arranger.statusPrepStage') : t('studio.arranger.statusSendingAudio');
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const prepDetail = sendDestination === 'studio' ? t('studio.arranger.statusPrepStage') : t('studio.arranger.statusSendingAudio');
+      updateSingleProg(packStart, prepDetail);
+      const primaryFile = rendered
+        ? await audioBufferFileAsync(rendered.audio, part.name, request.signal, (frac) => {
+          updateSingleProg(packStart + (98 - packStart) * frac, prepDetail);
+        })
+        : accompaniment!.file;
+      if (!currentSend()) return;
+      updateSingleProg(99, prepDetail);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!currentSend()) return;
       const basePayload: WorkspaceAudio = {
-        file: rendered ? audioBufferFile(rendered.audio, part.name) : accompaniment!.file,
+        file: primaryFile,
         renderedAudio: rendered?.audio ?? accompaniment?.audio,
         label: part.name,
         clip: rendered?.clip,
@@ -6781,6 +6973,7 @@ async function renderVoice(
       voiceRequest = undefined;
       rendering.value = null;
       stageSendStatus.value = '';
+      if (action === 'send') sendProgress.value = null;
       if (transport && !store.isPlaying.value) ended();
     }
   }
@@ -6844,6 +7037,7 @@ watchEffect(() => {
 onBeforeUnmount(() => {
   flushProjectArrangementPersist();
   stageBatchRequest?.abort();
+  sendProgress.value = null;
   rollToolbarObserver?.disconnect();
   rollToolbarObserver = undefined;
   alive = false;
@@ -6864,8 +7058,8 @@ onBeforeUnmount(() => {
 <template>
   <section ref="arrangerPanel" class="arranger-panel">
     <!-- Top Command Bar: Transport | Synthesis Engine, IPA Pose & Timbre | Output Actions -->
-    <div class="arranger-toolbar" data-tour="arranger-toolbar" :inert="!parts.length">
-      <div class="toolbar-group toolbar-transport">
+    <div class="arranger-toolbar" data-tour="arranger-toolbar">
+      <div class="toolbar-group toolbar-transport" :inert="!parts.length">
         <button
           type="button"
           class="btn sm primary"
@@ -6930,7 +7124,7 @@ onBeforeUnmount(() => {
 
       <span class="toolbar-divider" aria-hidden="true" />
 
-      <div class="toolbar-group toolbar-voice">
+      <div class="toolbar-group toolbar-voice" :inert="!parts.length">
         <VoiceRenderSelect class="arranger-voice-render" />
         <CustomSelect
           v-if="active.reconstructedRef"
@@ -6956,7 +7150,7 @@ onBeforeUnmount(() => {
 
       <span class="toolbar-divider" aria-hidden="true" />
 
-      <div class="toolbar-group toolbar-score" data-tour="arranger-notation">
+      <div class="toolbar-group toolbar-score" data-tour="arranger-notation" :inert="!parts.length">
         <label class="inline-control" :title="t('studio.arranger.ui.notationTitle')">
           <span class="ctrl-prefix">{{ t('studio.arranger.ui.notation') }}</span>
           <CustomSelect
@@ -7024,7 +7218,7 @@ onBeforeUnmount(() => {
           <IconSvg name="folder-open" :size="13" />
           <span class="lbl-sec">{{ t('studio.arranger.ui.openProject') }}</span>
         </button>
-        <button type="button" class="btn sm" :title="t('studio.arranger.ui.exportTitle')" @click="openArrangerExport">
+        <button type="button" class="btn sm" :disabled="!parts.length" :title="t('studio.arranger.ui.exportTitle')" @click="openArrangerExport">
           <IconSvg name="download" :size="13" />
           <span class="lbl-sec">{{ t('studio.arranger.ui.export') }}</span>
         </button>
@@ -7067,135 +7261,181 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <section v-if="parts.length" class="tracks-section" :aria-label="t('studio.arranger.ui.tracksSectionAria')">
+          <section class="tracks-section" :aria-label="t('studio.arranger.ui.tracksSectionAria')">
             <div class="tracks-header">
               <span class="section-title">{{ t('studio.arranger.ui.tracksCount', { count: parts.length }) }}</span>
-              <label v-if="parts.length > 1" class="check-inline">
-                <input v-model="allTracks" type="checkbox" />
-                <span>{{ t('studio.arranger.ui.overlayAll') }}</span>
-              </label>
-            </div>
-            <div ref="trackList" class="part-strip" role="list" :aria-label="t('studio.arranger.ui.tracksStripAria')">
-              <div
-                v-for="row in trackRows"
-                :key="row.part.id"
-                class="track-row"
-                :class="{ active: row.part === active, muted: row.part.muted, soloed: row.part.solo, 'hidden-track': row.part.hidden }"
-                role="listitem"
-              >
-                <input
-                  v-if="renamingId === row.part.id"
-                  v-model="nameDraft"
-                  class="inp track-name-input"
-                  :aria-label="t('studio.arranger.ui.trackNameAria')"
-                  @keydown="renameKey($event, row.part)"
-                  @blur="finishRename(row.part, true)"
-                />
-                <template v-else>
-                  <button
-                    type="button"
-                    class="track-select-area"
-                    :aria-pressed="row.part === active"
-                    :title="[row.label, t('studio.arranger.ui.noteCountShort', { count: row.count }), row.duration, row.type, row.midiInfo, row.part.locked ? t('studio.arranger.ui.locked') : t('studio.arranger.ui.renameHint')].filter(Boolean).join(' · ')"
-                    @click="selectPart(row.part)"
-                    @dblclick="beginRename(row.part)"
-                    @keydown.f2.prevent="beginRename(row.part)"
-                  >
-                    <span class="part-identity">
-                      <i class="part-kind-dot" :style="{ background: row.color }" aria-hidden="true" />
-                      <span class="part-label">{{ row.label }}</span>
-                    </span>
-                    <span class="part-facts">
-                      {{ t('studio.arranger.ui.noteCountShort', { count: row.count }) }}<span v-if="row.duration"> · {{ row.duration }}</span> · {{ row.type }}<span v-if="voiceRenderMode === 'neural' && row.part.trackKind !== 'instrument'"> · {{ speakerReferenceLabelById(effectivePartSpeakerRefId(row.part)) }}</span>
-                    </span>
-                  </button>
-                  <div class="track-flags">
-                    <button
-                      type="button"
-                      class="btn xs icon-only"
-                      :class="{ active: row.part.hidden }"
-                      :aria-pressed="Boolean(row.part.hidden)"
-                      :title="row.part.hidden ? t('studio.arranger.ui.showTrackInRoll') : t('studio.arranger.ui.hideTrackInRoll')"
-                      :aria-label="row.part.hidden ? t('studio.arranger.ui.showTrackAria') : t('studio.arranger.ui.hideTrackAria')"
-                      @click.stop="editArranger(t('studio.arranger.cmdToggleHidden'), () => { row.part.hidden = !row.part.hidden; })"
-                    >
-                      <IconSvg :name="row.part.hidden ? 'eye-off' : 'eye'" :size="11" />
-                    </button>
-                    <button
-                      type="button"
-                      class="btn xs track-flag"
-                      :class="{ danger: row.part.muted }"
-                      :aria-pressed="Boolean(row.part.muted)"
-                      :title="t('studio.arranger.ui.muteTrackTitle')"
-                      @click.stop="editArranger(t('studio.arranger.cmdToggleMute'), () => { row.part.muted = !row.part.muted; })"
-                    >M</button>
-                    <button
-                      type="button"
-                      class="btn xs track-flag"
-                      :class="{ primary: row.part.solo }"
-                      :aria-pressed="Boolean(row.part.solo)"
-                      :title="t('studio.arranger.ui.soloTrackTitle')"
-                      @click.stop="editArranger(t('studio.arranger.cmdToggleSolo'), () => { row.part.solo = !row.part.solo; })"
-                    >S</button>
-                    <button
-                      type="button"
-                      class="btn xs track-flag"
-                      :class="{ active: row.part.locked }"
-                      :aria-pressed="Boolean(row.part.locked)"
-                      :title="t('studio.arranger.ui.lockEditTitle')"
-                      @click.stop="editArranger(t('studio.arranger.cmdToggleLock'), () => { row.part.locked = !row.part.locked; })"
-                    >{{ t('studio.arranger.ui.lockShort') }}</button>
-                    <button
-                      type="button"
-                      class="btn xs icon-only"
-                      :title="t('studio.arranger.ui.duplicateTrackTitle')"
-                      :aria-label="t('studio.arranger.ui.duplicateTrackAria')"
-                      @click.stop="duplicatePart(row.part)"
-                    >
-                      <IconSvg name="copy" :size="11" />
-                    </button>
-                    <button
-                      v-if="parts.length > 1"
-                      type="button"
-                      class="btn xs icon-only"
-                      :disabled="row.part.locked"
-                      :title="t('studio.arranger.ui.deleteTrackTitle')"
-                      :aria-label="t('studio.arranger.ui.deleteTrackTitle')"
-                      @click.stop="removePart(row.part)"
-                    >
-                      <IconSvg name="trash" :size="11" />
-                    </button>
-                  </div>
-                </template>
+              <div v-if="parts.length > 1" class="tracks-header-actions">
+                <label class="check-inline">
+                  <input v-model="allTracks" type="checkbox" />
+                  <span>{{ t('studio.arranger.ui.overlayAll') }}</span>
+                </label>
+                <button
+                  type="button"
+                  class="btn xs"
+                  :disabled="parts.every((part) => part.locked)"
+                  :title="t('studio.arranger.ui.clearAllTracksTitle')"
+                  @click="removeAllParts"
+                >
+                  <IconSvg name="trash" :size="11" />
+                  <span>{{ t('studio.arranger.ui.clearAllTracks') }}</span>
+                </button>
               </div>
             </div>
+            <template v-if="parts.length">
+              <div ref="trackList" class="part-strip" role="list" :aria-label="t('studio.arranger.ui.tracksStripAria')">
+                <div
+                  v-for="row in trackRows"
+                  :key="row.part.id"
+                  class="track-row"
+                  :class="{ active: row.part === active, muted: row.part.muted, soloed: row.part.solo, 'hidden-track': row.part.hidden }"
+                  role="listitem"
+                >
+                  <div v-if="renamingId === row.part.id" class="track-rename-editor">
+                    <input
+                      v-model="nameDraft"
+                      class="inp track-name-input"
+                      maxlength="80"
+                      :aria-label="t('studio.arranger.ui.trackNameAria')"
+                      @keydown="renameKey($event, row.part)"
+                      @blur="finishRename(row.part, true)"
+                    />
+                    <button
+                      type="button"
+                      class="btn xs primary icon-only"
+                      :title="t('studio.arranger.ui.renameConfirmTitle')"
+                      :aria-label="t('studio.arranger.ui.renameConfirmTitle')"
+                      @mousedown.prevent
+                      @click.stop="finishRename(row.part, true, true)"
+                    >
+                      <IconSvg name="check" :size="11" />
+                    </button>
+                    <button
+                      type="button"
+                      class="btn xs icon-only"
+                      :title="t('studio.arranger.ui.renameCancelTitle')"
+                      :aria-label="t('studio.arranger.ui.renameCancelTitle')"
+                      @mousedown.prevent
+                      @click.stop="finishRename(row.part, false, true)"
+                    >
+                      <IconSvg name="close" :size="11" />
+                    </button>
+                  </div>
+                  <template v-else>
+                    <button
+                      type="button"
+                      class="track-select-area"
+                      :aria-pressed="row.part === active"
+                      :title="[row.label, t('studio.arranger.ui.noteCountShort', { count: row.count }), row.duration, row.type, row.midiInfo, row.part.locked ? t('studio.arranger.ui.locked') : t('studio.arranger.ui.renameHint')].filter(Boolean).join(' · ')"
+                      @click="selectPart(row.part)"
+                      @dblclick="beginRename(row.part)"
+                      @keydown.f2.prevent="beginRename(row.part)"
+                    >
+                      <span class="part-identity">
+                        <i class="part-kind-dot" :style="{ background: row.color }" aria-hidden="true" />
+                        <span class="part-label">{{ row.label }}</span>
+                      </span>
+                      <span class="part-facts">
+                        {{ t('studio.arranger.ui.noteCountShort', { count: row.count }) }}<span v-if="row.duration"> · {{ row.duration }}</span> · {{ row.type }}<span v-if="voiceRenderMode === 'neural' && row.part.trackKind !== 'instrument'"> · {{ speakerReferenceLabelById(effectivePartSpeakerRefId(row.part)) }}</span>
+                      </span>
+                    </button>
+                    <div class="track-flags">
+                      <button
+                        type="button"
+                        class="btn xs icon-only"
+                        :class="{ active: row.part.hidden }"
+                        :aria-pressed="Boolean(row.part.hidden)"
+                        :title="row.part.hidden ? t('studio.arranger.ui.showTrackInRoll') : t('studio.arranger.ui.hideTrackInRoll')"
+                        :aria-label="row.part.hidden ? t('studio.arranger.ui.showTrackAria') : t('studio.arranger.ui.hideTrackAria')"
+                        @click.stop="editArranger(t('studio.arranger.cmdToggleHidden'), () => { row.part.hidden = !row.part.hidden; })"
+                      >
+                        <IconSvg :name="row.part.hidden ? 'eye-off' : 'eye'" :size="11" />
+                      </button>
+                      <button
+                        type="button"
+                        class="btn xs track-flag"
+                        :class="{ danger: row.part.muted }"
+                        :aria-pressed="Boolean(row.part.muted)"
+                        :title="t('studio.arranger.ui.muteTrackTitle')"
+                        @click.stop="editArranger(t('studio.arranger.cmdToggleMute'), () => { row.part.muted = !row.part.muted; })"
+                      >M</button>
+                      <button
+                        type="button"
+                        class="btn xs track-flag"
+                        :class="{ primary: row.part.solo }"
+                        :aria-pressed="Boolean(row.part.solo)"
+                        :title="t('studio.arranger.ui.soloTrackTitle')"
+                        @click.stop="editArranger(t('studio.arranger.cmdToggleSolo'), () => { row.part.solo = !row.part.solo; })"
+                      >S</button>
+                      <button
+                        type="button"
+                        class="btn xs track-flag"
+                        :class="{ active: row.part.locked }"
+                        :aria-pressed="Boolean(row.part.locked)"
+                        :title="t('studio.arranger.ui.lockEditTitle')"
+                        @click.stop="editArranger(t('studio.arranger.cmdToggleLock'), () => { row.part.locked = !row.part.locked; })"
+                      >{{ t('studio.arranger.ui.lockShort') }}</button>
+                      <button
+                        type="button"
+                        class="btn xs icon-only"
+                        :disabled="row.part.locked"
+                        :title="t('studio.arranger.ui.renameTrackTitle')"
+                        :aria-label="t('studio.arranger.ui.renameTrackAria')"
+                        @click.stop="beginRename(row.part)"
+                      >
+                        <IconSvg name="pencil" :size="11" />
+                      </button>
+                      <button
+                        type="button"
+                        class="btn xs icon-only"
+                        :title="t('studio.arranger.ui.duplicateTrackTitle')"
+                        :aria-label="t('studio.arranger.ui.duplicateTrackAria')"
+                        @click.stop="duplicatePart(row.part)"
+                      >
+                        <IconSvg name="copy" :size="11" />
+                      </button>
+                      <button
+                        type="button"
+                        class="btn xs icon-only"
+                        :disabled="row.part.locked"
+                        :title="t('studio.arranger.ui.deleteTrackTitle')"
+                        :aria-label="t('studio.arranger.ui.deleteTrackTitle')"
+                        @click.stop="removePart(row.part)"
+                      >
+                        <IconSvg name="trash" :size="11" />
+                      </button>
+                    </div>
+                  </template>
+                </div>
+              </div>
 
-            <div class="track-gain-row">
-              <CompactSlider
-                :label="t('studio.arranger.ui.currentTrackGain')"
-                :model-value="Math.round(sliderVal('track-gain-' + active.id, (active.gain ?? 1) * 100))"
-                :min="0"
-                :max="200"
-                :step="5"
-                :decimals="0"
-                :default-value="100"
-                unit="%"
-                @update:model-value="previewSlider('track-gain-' + active.id, $event)"
-                @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger(t('studio.arranger.cmdAdjustGain'), () => { active.gain = v / 100; }))"
-              />
-            </div>
+              <div class="track-gain-row">
+                <CompactSlider
+                  :label="t('studio.arranger.ui.currentTrackGain')"
+                  :model-value="Math.round(sliderVal('track-gain-' + active.id, (active.gain ?? 1) * 100))"
+                  :min="0"
+                  :max="200"
+                  :step="5"
+                  :decimals="0"
+                  :default-value="100"
+                  unit="%"
+                  @update:model-value="previewSlider('track-gain-' + active.id, $event)"
+                  @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger(t('studio.arranger.cmdAdjustGain'), () => { active.gain = v / 100; }))"
+                />
+              </div>
 
-            <div v-if="voiceRenderMode === 'neural' && isVocalTrack" class="track-speaker-row">
-              <span class="track-speaker-label">{{ t('studio.arranger.ui.currentTrackSpeaker') }}</span>
-              <SpeakerReferenceSelect
-                :model-value="effectivePartSpeakerRefId(active)"
-                :scope-label="t('studio.arranger.ui.trackScopeLabel', { name: active.name })"
-                size="xs"
-                :disabled="Boolean(rendering) || active.locked"
-                class="track-speaker-select"
-                @update:model-value="setPartSpeakerRef(active, $event)"
-              />
-            </div>
+              <div v-if="voiceRenderMode === 'neural' && isVocalTrack" class="track-speaker-row">
+                <span class="track-speaker-label">{{ t('studio.arranger.ui.currentTrackSpeaker') }}</span>
+                <SpeakerReferenceSelect
+                  :model-value="effectivePartSpeakerRefId(active)"
+                  :scope-label="t('studio.arranger.ui.trackScopeLabel', { name: active.name })"
+                  size="xs"
+                  :disabled="Boolean(rendering) || active.locked"
+                  class="track-speaker-select"
+                  @update:model-value="setPartSpeakerRef(active, $event)"
+                />
+              </div>
+            </template>
+            <p v-else class="tracks-empty">{{ t('studio.arranger.ui.noTracksEmpty') }}</p>
           </section>
         </div>
 
@@ -7618,18 +7858,15 @@ onBeforeUnmount(() => {
                 </button>
 
                 <button
-                  ref="batchPhoneTriggerRef"
+                  v-if="restoreExpAvailable"
                   type="button"
                   class="btn xs"
-                  :class="{ active: batchPhoneMenuOpen }"
-                  :disabled="active.locked || !allBatchableVocalCount"
-                  :aria-expanded="batchPhoneMenuOpen"
-                  aria-haspopup="dialog"
-                  :title="t('studio.arranger.ui.pbatchTitle')"
-                  @click="toggleBatchPhoneMenu($event)"
+                  :disabled="active.locked"
+                  :title="t('studio.arranger.ui.restoreExpTitle')"
+                  @click="restoreExperimentIpa"
                 >
-                  <IconSvg name="wand" :size="11" />
-                  <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.pbatchRange') : t('studio.arranger.ui.pbatch') }}</span>
+                  <IconSvg name="undo" :size="11" />
+                  <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.restoreExpRange') : t('studio.arranger.cmdRestoreExpIpa') }}</span>
                 </button>
               </template>
 
@@ -7751,14 +7988,15 @@ onBeforeUnmount(() => {
               </button>
 
               <button
+                v-if="restoreExpAvailable"
                 type="button"
                 class="btn xs roll-more-full"
-                :class="{ active: batchPhoneMenuOpen }"
-                :disabled="active.locked || !allBatchableVocalCount"
-                @click="toggleBatchPhoneMenu($event)"
+                :disabled="active.locked"
+                :title="t('studio.arranger.ui.restoreExpTitle')"
+                @click="restoreExperimentIpa"
               >
-                <IconSvg name="wand" :size="11" />
-                <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.pbatchMoreRange') : t('studio.arranger.ui.pbatchMore') }}</span>
+                <IconSvg name="undo" :size="11" />
+                <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.restoreExpRange') : t('studio.arranger.cmdRestoreExpIpa') }}</span>
               </button>
             </template>
 
@@ -7881,15 +8119,15 @@ onBeforeUnmount(() => {
               <span>{{ t('studio.arranger.ui.rangeEqualizeBtn', { count: rangeVocalRowIds.size }) }}</span>
             </button>
             <button
+              v-if="restoreExpAvailable"
               type="button"
               class="btn xs"
-              :class="{ active: batchPhoneMenuOpen }"
               :disabled="active.locked"
-              :title="t('studio.arranger.ui.rangePbatchTitle')"
-              @click="toggleBatchPhoneMenu($event)"
+              :title="t('studio.arranger.ui.restoreExpTitle')"
+              @click="restoreExperimentIpa"
             >
-              <IconSvg name="wand" :size="11" />
-              <span>{{ t('studio.arranger.ui.rangePbatchBtn', { count: rangeVocalRowIds.size }) }}</span>
+              <IconSvg name="undo" :size="11" />
+              <span>{{ t('studio.arranger.ui.restoreExpRange') }}</span>
             </button>
           </div>
           <div class="range-group range-right">
@@ -7906,7 +8144,7 @@ onBeforeUnmount(() => {
 
         <!-- Non-blocking Quick-Start Banner when project has no notes/lyrics yet -->
         <div v-if="isTotallyEmpty" class="starter-banner">
-          <span>{{ t('studio.arranger.ui.emptyArrHint', { notation: activeNotationMeta.shortLabel }) }}</span>
+          <span>{{ parts.length ? t('studio.arranger.ui.emptyArrHint', { notation: activeNotationMeta.shortLabel }) : t('studio.arranger.ui.emptyNoTracksHint') }}</span>
           <CustomSelect
             model-value=""
             :options="exampleOptions"
@@ -7927,15 +8165,15 @@ onBeforeUnmount(() => {
 
         <AlignedPianoRoll
           ref="roll"
-          :pencil="(pencil || lyricPencil) && !active.locked"
-          :range-lyrics="rangeLyrics && !active.locked"
+          :pencil="parts.length > 0 && (pencil || lyricPencil) && !active.locked"
+          :range-lyrics="parts.length > 0 && rangeLyrics && !active.locked"
           :selection-notes="referenceTimeline?.notes ?? (active.hidden ? [] : timing.notes)"
           :vertical-pencil="pencilChangesPitch"
           :style="{ '--note-color': activeColor }"
           :vocal-range="lyricPencil || (isVocalTrack && !timing.notes.some((n) => n.instrumental))"
           :ghost-notes="ghostNotes"
           :event-track="true"
-          :locked="active.locked"
+          :locked="!parts.length || active.locked"
           :division="gridDivision"
           :beat-map="pencilBeatMap"
           :meters="activeMeters"
@@ -8553,287 +8791,6 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
-    <!-- Teleported Phoneme Batch Experiment Shortcuts Popover -->
-    <Teleport to="body">
-      <div
-        v-if="batchPhoneMenuOpen"
-        ref="batchPhonePopoverRef"
-        class="phoneme-batch-popover panel"
-        role="dialog"
-        :aria-label="t('studio.arranger.pb.aria')"
-        :style="{ left: batchPhoneMenuPos.left, top: batchPhoneMenuPos.top }"
-      >
-        <div class="equalize-pop-head">
-          <strong>{{ t('studio.arranger.pb.title') }}</strong>
-          <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.pb.closeAria')" @click="batchPhoneMenuOpen = false">
-            <IconSvg name="close" :size="11" />
-          </button>
-        </div>
-
-        <div class="equalize-scope-row">
-          <span class="equalize-sec-label">{{ t('studio.arranger.eq.scope') }}</span>
-          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.pb.scopeAria')">
-            <button
-              type="button"
-              :class="{ active: effectiveBatchPhoneScope === 'range' }"
-              :aria-pressed="effectiveBatchPhoneScope === 'range'"
-              @click="batchPhoneScope = 'range'"
-            >{{ t('studio.arranger.eq.scopeRangeBtn', { count: rangeVocalRowIds.size }) }}</button>
-            <button
-              type="button"
-              :class="{ active: effectiveBatchPhoneScope === 'all' }"
-              :aria-pressed="effectiveBatchPhoneScope === 'all'"
-              @click="batchPhoneScope = 'all'"
-            >{{ t('studio.arranger.eq.scopeTrackBtn', { count: allBatchableVocalCount }) }}</button>
-          </div>
-          <span v-else class="equalize-scope-note">
-            {{ t('studio.arranger.pb.scopeTrackNote', { count: allBatchableVocalCount }) }}
-          </span>
-        </div>
-
-        <div class="pbatch-preset-row" role="group" :aria-label="t('studio.arranger.pb.presetsAria')">
-          <button
-            v-for="preset in phonemeBatchPresets"
-            :key="preset.id"
-            type="button"
-            class="btn xs pbatch-chip"
-            :title="preset.title"
-            @click="applyBatchPreset(preset)"
-          >{{ preset.label }}</button>
-        </div>
-
-        <div class="seg control-seg xs" role="tablist" :aria-label="t('studio.arranger.pb.tabsAria')">
-          <button
-            type="button"
-            role="tab"
-            :class="{ active: batchPhoneTab === 'onset' }"
-            :aria-selected="batchPhoneTab === 'onset'"
-            @click="batchPhoneTab = 'onset'"
-          >{{ t('studio.arranger.pb.tabOnset') }}</button>
-          <button
-            type="button"
-            role="tab"
-            :class="{ active: batchPhoneTab === 'syllable' }"
-            :aria-selected="batchPhoneTab === 'syllable'"
-            @click="batchPhoneTab = 'syllable'"
-          >{{ t('studio.arranger.pb.tabSyllable') }}</button>
-        </div>
-
-        <template v-if="batchPhoneTab === 'onset'">
-          <div class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.pb.onsetModeAria')">
-            <button
-              type="button"
-              :class="{ active: batchOnsetAction === 'delete_onset' }"
-              :aria-pressed="batchOnsetAction === 'delete_onset'"
-              @click="batchOnsetAction = 'delete_onset'"
-            >{{ t('studio.arranger.pb.deleteOnset') }}</button>
-            <button
-              type="button"
-              :class="{ active: batchOnsetAction === 'replace_onset' }"
-              :aria-pressed="batchOnsetAction === 'replace_onset'"
-              @click="batchOnsetAction = 'replace_onset'"
-            >{{ t('studio.arranger.pb.replaceOnset') }}</button>
-          </div>
-
-          <div v-if="batchOnsetAction === 'replace_onset'" class="pbatch-input-block">
-            <label class="pbatch-inp-row">
-              <span class="equalize-sec-label">{{ t('studio.arranger.pb.targetOnset') }}</span>
-              <input
-                v-model="batchOnsetReplacement"
-                class="inp ipa pbatch-ipa-inp"
-                type="text"
-                translate="no"
-                spellcheck="false"
-                :placeholder="t('studio.arranger.pb.targetOnsetPlaceholder')"
-                :aria-label="t('studio.arranger.pb.targetOnset')"
-              />
-            </label>
-            <div class="pbatch-chips">
-              <button
-                v-for="sym in BATCH_ONSET_CHIPS"
-                :key="sym"
-                type="button"
-                class="btn xs ipa pbatch-chip"
-                :class="{ active: batchOnsetReplacement.trim() === sym }"
-                translate="no"
-                @click="batchOnsetReplacement = sym"
-              >{{ sym }}</button>
-            </div>
-          </div>
-
-          <div class="equalize-exclude-group">
-            <label class="equalize-check">
-              <input
-                type="checkbox"
-                :checked="batchOnsetBoundary === 'consonant_only'"
-                @change="batchOnsetBoundary = ($event.target as HTMLInputElement).checked ? 'consonant_only' : 'all_pre_nucleus'"
-              />
-              <span>{{ t('studio.arranger.pb.preserveMedial') }}</span>
-            </label>
-            <label v-if="batchOnsetAction === 'replace_onset'" class="equalize-check">
-              <input v-model="batchOnsetIncludeZero" type="checkbox" />
-              <span>{{ t('studio.arranger.pb.applyZeroOnset') }}</span>
-            </label>
-            <label v-if="batchOnsetAction === 'replace_onset'" class="equalize-check">
-              <input v-model="batchOnsetPreserveBounds" type="checkbox" />
-              <span>{{ t('studio.arranger.pb.preserveManual') }}</span>
-            </label>
-          </div>
-
-          <div v-if="batchOnsetAction === 'delete_onset'" class="equalize-scope-row">
-            <span class="equalize-sec-label">{{ t('studio.arranger.pb.timingPolicy') }}</span>
-            <div class="seg control-seg xs" role="group" :aria-label="t('studio.arranger.pb.timingPolicyAria')">
-              <button
-                type="button"
-                :class="{ active: batchOnsetDeleteTiming === 'fill_note' }"
-                :aria-pressed="batchOnsetDeleteTiming === 'fill_note'"
-                @click="batchOnsetDeleteTiming = 'fill_note'"
-              >{{ t('studio.arranger.pb.fillRime') }}</button>
-              <button
-                type="button"
-                :class="{ active: batchOnsetDeleteTiming === 'keep_silence_gap' }"
-                :aria-pressed="batchOnsetDeleteTiming === 'keep_silence_gap'"
-                @click="batchOnsetDeleteTiming = 'keep_silence_gap'"
-              >{{ t('studio.arranger.pb.keepSilence') }}</button>
-            </div>
-          </div>
-        </template>
-
-        <template v-else>
-          <div class="seg control-seg xs pbatch-syl-seg" role="group" :aria-label="t('studio.arranger.pb.sylModeAria')">
-            <button
-              type="button"
-              :class="{ active: batchSyllableAction === 'replace_syllable' }"
-              :aria-pressed="batchSyllableAction === 'replace_syllable'"
-              @click="batchSyllableAction = 'replace_syllable'"
-            >{{ t('studio.arranger.pb.replaceSyl') }}</button>
-            <button
-              type="button"
-              :class="{ active: batchSyllableAction === 'keep_nucleus_only' }"
-              :aria-pressed="batchSyllableAction === 'keep_nucleus_only'"
-              @click="batchSyllableAction = 'keep_nucleus_only'"
-            >{{ t('studio.arranger.pb.nucleusOnly') }}</button>
-            <button
-              type="button"
-              :class="{ active: batchSyllableAction === 'delete_coda' }"
-              :aria-pressed="batchSyllableAction === 'delete_coda'"
-              @click="batchSyllableAction = 'delete_coda'"
-            >{{ t('studio.arranger.pb.deleteCoda') }}</button>
-            <button
-              type="button"
-              :class="{ active: batchSyllableAction === 'replace_coda' }"
-              :aria-pressed="batchSyllableAction === 'replace_coda'"
-              @click="batchSyllableAction = 'replace_coda'"
-            >{{ t('studio.arranger.pb.replaceCoda') }}</button>
-            <button
-              type="button"
-              :class="{ active: batchSyllableAction === 'mute_syllable' }"
-              :aria-pressed="batchSyllableAction === 'mute_syllable'"
-              @click="batchSyllableAction = 'mute_syllable'"
-            >{{ t('studio.arranger.pb.muteSyl') }}</button>
-          </div>
-
-          <div v-if="batchSyllableAction === 'replace_syllable'" class="pbatch-input-block">
-            <label class="pbatch-inp-row">
-              <span class="equalize-sec-label">{{ t('studio.arranger.pb.carrierSyl') }}</span>
-              <input
-                v-model="batchSyllableReplacement"
-                class="inp ipa pbatch-ipa-inp"
-                type="text"
-                translate="no"
-                spellcheck="false"
-                :placeholder="t('studio.arranger.pb.carrierPlaceholder')"
-                :aria-label="t('studio.arranger.pb.carrierAria')"
-              />
-            </label>
-            <div class="pbatch-chips">
-              <button
-                v-for="sym in BATCH_SYLLABLE_CHIPS"
-                :key="sym"
-                type="button"
-                class="btn xs ipa pbatch-chip"
-                :class="{ active: batchSyllableReplacement.trim() === sym }"
-                translate="no"
-                @click="batchSyllableReplacement = sym"
-              >{{ sym }}</button>
-            </div>
-          </div>
-
-          <div v-else-if="batchSyllableAction === 'replace_coda'" class="pbatch-input-block">
-            <label class="pbatch-inp-row">
-              <span class="equalize-sec-label">{{ t('studio.arranger.pb.targetCoda') }}</span>
-              <input
-                v-model="batchCodaReplacement"
-                class="inp ipa pbatch-ipa-inp"
-                type="text"
-                translate="no"
-                spellcheck="false"
-                :placeholder="t('studio.arranger.pb.targetCodaPlaceholder')"
-                :aria-label="t('studio.arranger.pb.targetCoda')"
-              />
-            </label>
-            <div class="pbatch-chips">
-              <button
-                v-for="sym in BATCH_CODA_CHIPS"
-                :key="sym"
-                type="button"
-                class="btn xs ipa pbatch-chip"
-                :class="{ active: batchCodaReplacement.trim() === sym }"
-                translate="no"
-                @click="batchCodaReplacement = sym"
-              >{{ sym }}</button>
-            </div>
-          </div>
-
-          <p v-else-if="batchSyllableAction === 'mute_syllable'" class="equalize-hint">
-            {{ t('studio.arranger.pb.muteDesc') }}
-          </p>
-        </template>
-
-        <div v-if="!batchPhonePlan.ok" class="pbatch-warn" role="alert">
-          {{ batchPhonePlan.error }}
-        </div>
-        <div v-else class="pbatch-preview">
-          <div class="pbatch-preview-head">
-            <span class="equalize-sec-label">{{ t('studio.arranger.pb.previewTitle') }}</span>
-            <span class="equalize-sec-label mono">{{ t('studio.arranger.pb.previewStats', { changed: batchPhonePlan.changedCount, skipped: batchPhonePlan.skippedCount }) }}</span>
-          </div>
-          <div v-if="batchPhonePlan.previews.length" class="pbatch-preview-list">
-            <div v-for="item in batchPhonePlan.previews" :key="item.rowId" class="pbatch-preview-row">
-              <span class="pbatch-char">{{ item.char }}</span>
-              <span class="ipa muted" translate="no">{{ item.beforeIpa || '—' }}</span>
-              <span class="muted">→</span>
-              <span v-if="item.changed" class="ipa pbatch-after" translate="no">{{ item.afterIpa }}</span>
-              <span v-else class="muted">{{ t('studio.arranger.pb.skipped') }}</span>
-            </div>
-          </div>
-        </div>
-
-        <p
-          v-if="active.consonantLead !== false && batchPhoneTab === 'onset'"
-          class="pbatch-note"
-        >
-          {{ t('studio.arranger.pb.consLeadWarn') }}
-        </p>
-
-        <div class="equalize-actions pbatch-actions">
-          <button
-            v-if="batchTargetHasExperimentState"
-            type="button"
-            class="btn xs"
-            :disabled="active.locked"
-            @click="restorePhonemeBatchOriginal"
-          >{{ t('studio.arranger.pb.restoreBtn') }}</button>
-          <button
-            type="button"
-            class="btn xs primary"
-            :disabled="active.locked || !batchPhonePlan.ok || batchPhonePlan.changedCount === 0"
-            @click="applyPhonemeBatchTransform"
-          >{{ t('studio.arranger.pb.applyBtn', { count: batchPhonePlan.ok ? batchPhonePlan.changedCount : 0 }) }}</button>
-        </div>
-      </div>
-    </Teleport>
-
     <!-- Teleported Standard Modal for MIDI Import Confirmation -->
     <Teleport to="body">
       <div v-if="pendingMidi" class="export-modal-mask" role="dialog" aria-modal="true" :aria-label="t('studio.arranger.midiModal.aria')" @click.self="pendingMidi = undefined">
@@ -9248,6 +9205,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </Teleport>
+
+    <ArrangerSendProgressModal :progress="sendProgress" @cancel="cancelArrangerSend" />
   </section>
 </template>
 
@@ -9457,6 +9416,22 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
 }
+.tracks-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tracks-empty {
+  margin: 0;
+  padding: 10px 10px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) dashed var(--border);
+  color: var(--muted);
+  font-size: var(--control-font-size-xs);
+  line-height: 1.45;
+  text-align: center;
+}
 .section-title {
   font-size: var(--control-font-size-sm);
   font-weight: 600;
@@ -9518,8 +9493,15 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
 }
-.track-name-input {
+.track-rename-editor {
   grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.track-name-input {
+  flex: 1;
   height: var(--control-height-sm);
   width: 100%;
   min-width: 0;
@@ -9558,12 +9540,12 @@ onBeforeUnmount(() => {
 .track-flags {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex: none;
 }
 .track-flag {
-  min-width: 22px;
-  padding-inline: 4px;
+  min-width: 21px;
+  padding-inline: 3px;
   justify-content: center;
   font-weight: 700;
 }
@@ -10315,113 +10297,6 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 6px;
   padding-top: 2px;
-}
-
-.phoneme-batch-popover {
-  position: fixed;
-  z-index: var(--z-popover);
-  width: min(352px, calc(100vw - 24px));
-  max-height: calc(100vh - 24px);
-  overflow-y: auto;
-  padding: 10px 12px;
-  display: grid;
-  gap: 8px;
-  background: var(--popover-bg);
-  border: var(--border-w) solid var(--panel-border);
-  border-radius: var(--r-panel);
-  box-shadow: var(--popover-shadow);
-  backdrop-filter: var(--glass-backdrop);
-  color: var(--text);
-}
-.pbatch-preset-row,
-.pbatch-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.pbatch-chip {
-  padding: 1px 6px;
-  min-height: 22px;
-}
-.pbatch-input-block {
-  display: grid;
-  gap: 5px;
-}
-.pbatch-inp-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.pbatch-ipa-inp {
-  flex: 1;
-  min-width: 0;
-  height: 24px;
-  padding: 2px 6px;
-  font-size: var(--control-font-size-sm);
-}
-.pbatch-syl-seg {
-  display: flex;
-  flex-wrap: wrap;
-}
-.pbatch-preview {
-  display: grid;
-  gap: 4px;
-  padding: 6px 8px;
-  border-radius: var(--r-ctrl);
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--ctrl-bg) 55%, transparent);
-}
-.pbatch-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.pbatch-preview-list {
-  display: grid;
-  gap: 2px;
-}
-.pbatch-preview-row {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 14px minmax(0, 1.15fr);
-  align-items: center;
-  gap: 4px;
-  font-size: var(--fs-micro);
-}
-.pbatch-char {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pbatch-after {
-  color: var(--accent);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pbatch-warn {
-  padding: 5px 8px;
-  border-radius: var(--r-ctrl);
-  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
-  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
-  color: var(--danger);
-  font-size: var(--fs-micro);
-  line-height: 1.35;
-}
-.pbatch-note {
-  margin: 0;
-  padding: 5px 7px;
-  border-radius: var(--r-ctrl);
-  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border));
-  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
-  color: var(--muted);
-  font-size: var(--fs-micro);
-  line-height: 1.35;
-}
-.pbatch-actions {
-  justify-content: space-between;
 }
 
 .midi-modal-card {

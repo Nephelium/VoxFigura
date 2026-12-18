@@ -595,7 +595,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'handoff',
         label: '统一「发送音频」下拉菜单',
         area: '左栏底部',
-        what: '一键把当前录音、动态声道轨迹和音标边界送到 8 个去向：送回标注页、编曲工作台、剪辑、发声调音台（单人 / A / B）或连续统端点（A / B）。',
+        what: '一键把当前录音、动态声道轨迹和音标边界送到 8 个去向：送回语音合成页面、编曲工作台、剪辑、发声调音台（单人 / A / B）或连续统端点（A / B）。',
         example: '把刚重建好的一句清唱直接「发送到编曲工作台」，就能保住原本咬字口型、单独改旋律唱出新歌。',
       },
     ],
@@ -888,7 +888,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
             buttons: ['展开查看频谱图', '导出参数 CSV'],
           },
           {
-            action: '点右下角「发送音频」，直接送去剪辑、编曲、声道重建、标注页、连续统 A/B，或直接「发送到双人混合 · 说话人 A / B」做二次叠混。',
+            action: '点右下角「发送音频」，直接送去剪辑、编曲、声道重建、语音合成页面、连续统 A/B，或直接「发送到双人混合 · 说话人 A / B」做二次叠混。',
             buttons: ['发送音频'],
           },
         ],
@@ -1065,7 +1065,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         label: '批量合成、打包与单格「发送音频」',
         area: '右栏顶部工具条',
         what: '左侧可「试听序列」「合成全部」「导出刺激包 ZIP」或「下载序列音频」；右侧针对当前选中的格子可下 WAV、导 WebM 声道视频，或点统一「发送音频」下拉直达 6 个工作区。',
-        example: '找到最模糊的中间边界格后，点「发送音频 → 发送到标注页」，直接带去主工作台细调。',
+        example: '找到最模糊的中间边界格后，点「发送音频 → 发送到语音合成页面」，直接带去主工作台细调。',
       },
       {
         id: 'grid',
@@ -1220,7 +1220,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         title: '切去别的页面再回来，已算好的格子不会丢',
-        detail: '你的端点设置、锁状态和已经缓存好的音频都会自动保留，放心切去标注页或音标表查完再切回来继续听。',
+        detail: '你的端点设置、锁状态和已经缓存好的音频都会自动保留，放心切去语音合成页面或音标表查完再切回来继续听。',
       },
     ],
     shortcuts: [
