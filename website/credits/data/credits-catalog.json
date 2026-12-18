@@ -280,7 +280,6 @@
     "zh-CN": {
       "eyebrow": "01 · 致谢 · ACKNOWLEDGMENTS",
       "pullQuote": "声音本无形，学脉自有迹。",
-      "lead": "当你在 VoxFigura 里点开一枚音标、轻拖一段舌面曲线，或是顺着两千年音韵流变听完一首古诗时，屏幕上缓缓舒展的每一帧声道与每一缕声波，背后都叠印着几代学人的心血与开源社区的回响。",
       "paragraphs": [
         "谨向一代代语音学家、声学物理学者与临床语言学者致以最深切的敬意。Peter Birkholz 与 VocalTractLab 团队以数十年的深耕，将人体三维声道与声门动力学化作开放可算的物理模型，为这座声学世界立下最初的骨架；Paul Boersma、David Weenink 与 Yannick Jadoul 持续维系的 Praat 与 Parselmouth，为全世界实验语音学铺就了共同的测量标尺；国际语音学会（IPA）、ICPLA、John Esling、Martin Ball、许毅（Yi Xu）、Santitham Prom-on，以及无数在 MRI、舌解剖、腭咽闭合与发声态领域潜心探微的学者，则为韶子厘清了声调目标逼近、喉部构音与严式记音的科学根基。",
         "谨向语音信号处理与开源语音社区的研究者致敬。从经典的 Viterbi 解码与 YIN 基频估计，到 WavLM、TensorTract3、DPDFNet2、SwiftF0、SenseVoice-Small、sherpa-onnx、Montreal Forced Aligner 与 MediaPipe，正是这些慷慨公开的论文、算法与模型，让轻量化的端侧声道反演和 24 kHz 神经重合成走入寻常电脑与浏览器。更要衷心感谢 AISHELL-3、LibriSpeech、KeSpeech、USC-TIMIT、JSUT、JVS、Seoul Corpus、DoReCo、VoxAngeles、UCLA Voice Quality、VocalSet、GTSinger 等数十套语音、歌唱、情感与田野语料库的采录者、标注员与发音人。他们留存下来的真实人声，让模型学会辨认每一丝气息的起伏、音色的明暗与语气的轻重缓急。",
@@ -301,7 +300,6 @@
     "en": {
       "eyebrow": "01 · ACKNOWLEDGMENTS",
       "pullQuote": "Sound has no shape of its own, yet scholarship leaves a clear trace.",
-      "lead": "Whenever you click a phonetic symbol in VoxFigura, trace a tongue contour, or listen to a classical poem unfold across two millennia of phonological change, every moving vocal tract and acoustic wave carries the quiet imprint of generations of scholarship and open-source craft.",
       "paragraphs": [
         "Shaozi extends deepest respect to generations of phoneticians, speech physicists, and clinical linguists. Through decades of dedicated work, Peter Birkholz and the VocalTractLab team turned 3D human vocal-tract geometry and glottal mechanics into an open, computable physical model that gave this project its frame. Paul Boersma, David Weenink, and Yannick Jadoul sustained Praat and Parselmouth as the shared acoustic yardstick of experimental phonetics. And the International Phonetic Association, ICPLA, John Esling, Martin Ball, Yi Xu, Santitham Prom-on, along with researchers investigating MRI vocal tracts, lingual anatomy, velopharyngeal closure, and voice quality, clarified the scientific foundations of tonal target approximation, laryngeal articulation, and narrow transcription.",
         "Shaozi pays tribute to the researchers of speech signal processing and open speech communities. From classic Viterbi decoding and YIN pitch estimation to WavLM, TensorTract3, DPDFNet2, SwiftF0, SenseVoice-Small, sherpa-onnx, Montreal Forced Aligner, and MediaPipe, generously shared papers, algorithms, and models brought lightweight articulatory inversion and 24 kHz neural resynthesis into everyday computers and browsers. Heartfelt gratitude also belongs to the collectors, annotators, and speakers of AISHELL-3, LibriSpeech, KeSpeech, USC-TIMIT, JSUT, JVS, Seoul Corpus, DoReCo, VoxAngeles, UCLA Voice Quality, VocalSet, GTSinger, and dozens of speech, singing, expressive, and documentary corpora. The living human voices they preserved taught the models to recognize subtle rises of breath, shifts of timbre, and nuances of cadence.",
@@ -322,7 +320,6 @@
     "ja": {
       "eyebrow": "01 · 謝辞 · ACKNOWLEDGMENTS",
       "pullQuote": "声に形はなくとも、学脈には確かな跡がある。",
-      "lead": "VoxFigura で一つの音声記号を鳴らし、舌面の曲線をそっと動かし、二千年の音韻史をたどる古詩の朗読に耳を澄ますとき、画面にゆるやかに広がる声道の一瞬一瞬と一筋の音波の奥には、幾世代もの学者の心血とオープンソースコミュニティの響きが重なっています。",
       "paragraphs": [
         "幾世代にもわたる音声学者・音響物理学者・臨床言語学者の皆さまに、最も深い敬意を表します。Peter Birkholz 氏と VocalTractLab チームは数十年の研鑽によって三次元声道形状と声門力学を開かれた計算モデルへと築き上げ、本プロジェクトの骨格を据えてくださいました。Paul Boersma 氏、David Weenink 氏、Yannick Jadoul 氏が育て続ける Praat と Parselmouth は、世界中の実験音声学に共通の計測基準を与えてきました。さらに、国際音声学会（IPA）、ICPLA、John Esling 氏、Martin Ball 氏、許毅（Yi Xu）氏、Santitham Prom-on 氏をはじめ、MRI・舌解剖・鼻咽腔閉鎖・発声様式を探究された数多くの研究者が、声調目標近似・喉頭調音・精密表記の確かな礎を韶子に示してくださいました。",
         "音声信号処理およびオープン音声コミュニティの研究者の皆さまに敬意を表します。古典的な Viterbi 復号や YIN 基本周波数推定から、WavLM、TensorTract3、DPDFNet2、SwiftF0、SenseVoice-Small、sherpa-onnx、Montreal Forced Aligner、MediaPipe に至るまで、惜しみなく公開された論文・アルゴリズム・モデルがあったからこそ、軽量な端末上声道逆推定と 24 kHz 神経再合成が普段のパソコンやブラウザに届きました。また、AISHELL-3、LibriSpeech、KeSpeech、USC-TIMIT、JSUT、JVS、Seoul Corpus、DoReCo、VoxAngeles、UCLA Voice Quality、VocalSet、GTSinger など数十にのぼる音声・歌唱・感情・記録コーパスの収録者・注釈者・話者の皆さまに心から感謝申し上げます。残された生きた肉声の一つひとつが、息遣いの起伏や音色の明暗、語調の緩急をモデルに教えてくれました。",
