@@ -83,12 +83,12 @@
     if (explicit) return explicit;
     if (SCRIPT_EL && SCRIPT_EL.src) {
       try {
-        return new URL('data/credits-catalog.json?v=20261218v113c', SCRIPT_EL.src).href;
+        return new URL('data/credits-catalog.json?v=20261218v113d', SCRIPT_EL.src).href;
       } catch {
         /* fallback below */
       }
     }
-    return 'data/credits-catalog.json?v=20261218v113c';
+    return 'data/credits-catalog.json?v=20261218v113d';
   }
 
   /* ---------------- Safe DOM & SVG Builders ---------------- */
@@ -715,6 +715,8 @@
     });
   }
 
+  let refreshScrollEffects = () => {};
+
   /* ---------------- Adaptive Scroll Header & Progress Bar ---------------- */
   function initScrollEffects() {
     const header = document.getElementById('site-header');
@@ -746,9 +748,41 @@
       if (!raf) raf = window.requestAnimationFrame(update);
     };
 
+    refreshScrollEffects = update;
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll, { passive: true });
     update();
+  }
+
+  function getCatalogAnchorY() {
+    const anchor = document.getElementById('catalog-console-anchor');
+    if (!anchor) return null;
+    const stickyTopOffset = 68;
+    return Math.max(0, Math.round(anchor.getBoundingClientRect().top + window.scrollY - stickyTopOffset));
+  }
+
+  /* Prevent viewport from collapsing into #colophon when filtering shrinks the list */
+  function applyCatalogFilter(mutate, focusSelector) {
+    const anchorY = getCatalogAnchorY();
+    const wasBelowConsole = anchorY !== null && window.scrollY > anchorY + 2;
+    mutate();
+    renderCatalog();
+    const nextAnchorY = getCatalogAnchorY();
+    const targetY = nextAnchorY !== null ? nextAnchorY : anchorY;
+    if (targetY !== null && (wasBelowConsole || window.scrollY > targetY + 2)) {
+      const rootEl = document.documentElement;
+      const prevBehavior = rootEl.style.scrollBehavior;
+      rootEl.style.scrollBehavior = 'auto';
+      window.scrollTo(0, targetY);
+      rootEl.style.scrollBehavior = prevBehavior;
+    }
+    if (focusSelector) {
+      const nextFocus = document.querySelector(focusSelector);
+      if (nextFocus && typeof nextFocus.focus === 'function') {
+        nextFocus.focus({ preventScroll: true });
+      }
+    }
+    refreshScrollEffects();
   }
 
   /* ---------------- Interactive Controls Wiring ---------------- */
@@ -758,8 +792,13 @@
       tabsEl.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-cat-tab]');
         if (!btn) return;
-        state.activeCategory = btn.getAttribute('data-cat-tab') || 'all';
-        renderCatalog();
+        const cat = btn.getAttribute('data-cat-tab') || 'all';
+        applyCatalogFilter(
+          () => {
+            state.activeCategory = cat;
+          },
+          `[data-cat-tab="${cat}"]`,
+        );
       });
     }
 
@@ -768,35 +807,43 @@
       licEl.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-lic-filter]');
         if (!btn) return;
-        state.activeLicense = btn.getAttribute('data-lic-filter') || 'all';
-        renderCatalog();
+        const lic = btn.getAttribute('data-lic-filter') || 'all';
+        applyCatalogFilter(
+          () => {
+            state.activeLicense = lic;
+          },
+          `[data-lic-filter="${lic}"]`,
+        );
       });
     }
 
     const searchInput = document.getElementById('catalog-search');
     if (searchInput) {
       searchInput.addEventListener('input', () => {
-        state.query = searchInput.value;
-        renderCatalog();
+        applyCatalogFilter(() => {
+          state.query = searchInput.value;
+        });
       });
     }
 
     const clearSearchBtn = document.getElementById('clear-search');
     if (clearSearchBtn && searchInput) {
       clearSearchBtn.addEventListener('click', () => {
-        state.query = '';
-        searchInput.value = '';
-        searchInput.focus();
-        renderCatalog();
+        applyCatalogFilter(() => {
+          state.query = '';
+          searchInput.value = '';
+        });
+        searchInput.focus({ preventScroll: true });
       });
     }
 
     const resetFilters = () => {
-      state.activeCategory = 'all';
-      state.activeLicense = 'all';
-      state.query = '';
-      if (searchInput) searchInput.value = '';
-      renderCatalog();
+      applyCatalogFilter(() => {
+        state.activeCategory = 'all';
+        state.activeLicense = 'all';
+        state.query = '';
+        if (searchInput) searchInput.value = '';
+      });
     };
 
     const resetBtn = document.getElementById('reset-filters');
@@ -809,13 +856,15 @@
       link.addEventListener('click', (ev) => {
         const targetCat = link.getAttribute('data-cat-jump');
         if (!targetCat) return;
-        if (state.activeCategory !== 'all' && state.activeCategory !== targetCat) {
+        const existingSec = document.getElementById(targetCat);
+        if (!existingSec || (state.activeCategory !== 'all' && state.activeCategory !== targetCat)) {
           ev.preventDefault();
           state.activeCategory = 'all';
           state.activeLicense = 'all';
           state.query = '';
           if (searchInput) searchInput.value = '';
           renderCatalog();
+          refreshScrollEffects();
           const sec = document.getElementById(targetCat);
           if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }

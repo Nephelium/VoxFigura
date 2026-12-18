@@ -11,8 +11,8 @@
   <link rel="preload" href="../media/fonts/lora.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="../media/fonts/ipa-subset.woff2?v=20261214v110" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="../editions/figura-site.css?v=20261218v113b">
-  <link rel="stylesheet" href="credits.css?v=20261218v113c">
-  <script defer src="credits.js?v=20261218v113c"></script>
+  <link rel="stylesheet" href="credits.css?v=20261218v113d">
+  <script defer src="credits.js?v=20261218v113d"></script>
 </head>
 <body class="credits-page">
   <a class="skip" href="#main" data-credits-i18n="skipToContent">跳到正文</a>
@@ -206,7 +206,8 @@
           <p class="poster-sec-lead" data-credits-i18n="catalogLead">以下条目均对照项目文献列表、第三方许可清单与依赖清单整理，支持中英日三语检索、按类别与协议筛选，以及一键复制规范引文和 BibTeX。</p>
         </div>
 
-        <!-- Sticky filter & search console -->
+        <!-- Non-sticky scroll anchor + Sticky filter & search console -->
+        <div id="catalog-console-anchor" aria-hidden="true"></div>
         <div class="catalog-console" id="catalog-console">
           <div class="catalog-tabs-row">
             <div class="poster-tabs catalog-cat-tabs" id="category-tabs" role="tablist" aria-label="来源分类"></div>

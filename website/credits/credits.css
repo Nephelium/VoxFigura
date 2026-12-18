@@ -365,6 +365,7 @@ html[lang^="ja"] .credits-poster-title {
  * ========================================================================== */
 .credits-catalog-band {
   padding-top: clamp(72px, 6.5vw, 96px);
+  overflow-anchor: none;
 }
 .credits-page .poster-sec-lead {
   text-align: justify;
@@ -565,6 +566,11 @@ html[lang^="ja"] .credits-poster-title {
   display: flex;
   flex-direction: column;
   gap: clamp(48px, 5vw, 72px);
+  min-height: 42vh;
+  overflow-anchor: none;
+}
+.credits-colophon-band {
+  overflow-anchor: none;
 }
 .cat-section {
   scroll-margin-top: 230px;
