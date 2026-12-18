@@ -21,7 +21,7 @@ import {
   speakerReferenceName,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
-import { createVoicePlaybackBus, measureVoicePlaybackGain, voicePlaybackGain } from '@/data/voice-playback-gain';
+import { createPlaybackCeiling, createVoicePlaybackBus, measureVoicePlaybackGain, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { localModelsRevision, syncLocalModelsSilently } from '@/data/local-models';
 import {
   resetAllSplittersToFactory,
@@ -41,6 +41,7 @@ import { activeWorkspaceBackground, selectWorkspaceBackground } from '@/data/wor
 import { t } from '@/i18n';
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import {
+  BPM_LIMIT,
   MAX_SEQUENCE_SECONDS,
   PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
@@ -823,6 +824,7 @@ export interface WorkbenchStore {
   markStreamPlayed: (buffer: AudioBuffer, chain?: StreamPlaybackChain) => void;
   stopStreamPlayback: (chain: StreamPlaybackChain) => void;
   playAudioBuffer: (buf?: AudioBuffer | null, opts?: PlayAudioOptions) => Promise<void>;
+  setActivePlaybackGain: (gain: number) => void;
   stopPlayback: () => void;
 
   // Navigation & UI Helpers
@@ -1083,6 +1085,9 @@ function createWorkbenchStore(): WorkbenchStore {
   const renderedSynthesisInfo = new WeakMap<AudioBuffer, SynthesisInfo>();
   let streamPlayedBuffers = new WeakSet<AudioBuffer>();
   let activeStreamNodes: AudioBufferSourceNode[] = [];
+  let activePlaybackGainNode: GainNode | null = null;
+  let activeStreamGainNode: GainNode | null = null;
+  let activeStreamCeiling: AudioNode | null = null;
   let activeVoiceGainBus: (ReturnType<typeof createVoicePlaybackBus> & { measured: boolean }) | undefined;
 
   function releaseVoiceGainBus(tail = false) {
@@ -1875,14 +1880,14 @@ function createWorkbenchStore(): WorkbenchStore {
 
       case 'project.set_bpm': {
         const bpm = Number(p.bpm);
-        if (!Number.isFinite(bpm) || bpm < 30 || bpm > 260) {
+        if (!Number.isFinite(bpm) || bpm < BPM_LIMIT.min || bpm > BPM_LIMIT.max) {
           return {
             ok: false,
             error: {
               code: 'out_of_range',
               field: 'bpm',
               value: bpm,
-              allowed: { min: 30, max: 260, unit: 'BPM' },
+              allowed: { min: BPM_LIMIT.min, max: BPM_LIMIT.max, unit: BPM_LIMIT.unit },
               hint: t('workbench.val.bpmOutOfRange', { bpm }),
             },
           };
@@ -2913,6 +2918,14 @@ function createWorkbenchStore(): WorkbenchStore {
       if (!state.finished || !isActive() || activeStreamNodes.length || !isPlaying.value) return;
       if (playbackFrame) cancelAnimationFrame(playbackFrame);
       playbackFrame = 0;
+      if (activeStreamGainNode) {
+        try { activeStreamGainNode.disconnect(); } catch { /* already disconnected */ }
+        activeStreamGainNode = null;
+      }
+      if (activeStreamCeiling) {
+        try { activeStreamCeiling.disconnect(); } catch { /* already disconnected */ }
+        activeStreamCeiling = null;
+      }
       if (playheadStart !== undefined) playheadSmp.value = playheadStart + state.totalSamples;
       isPlaying.value = false;
       releaseVoiceGainBus(true);
@@ -2926,7 +2939,27 @@ function createWorkbenchStore(): WorkbenchStore {
       if (chunkStartSmp > state.scheduledThroughSmp) return;
       if (!state.started) {
         stopPlayback();
-        state.activeSeq = ++playbackSeq;
+        const nextSeq = ++playbackSeq;
+        let streamGain: GainNode;
+        if (playback.voiceAutoGain) {
+          const bus = activeVoiceGainBus ??= { ...createVoicePlaybackBus(ctx), measured: false };
+          bus.output.gain.value = baseGain;
+          streamGain = bus.output;
+        } else {
+          const out = ctx.createGain();
+          out.gain.value = baseGain;
+          if (baseGain > 1 && typeof ctx.createWaveShaper === 'function') {
+            const ceiling = createPlaybackCeiling(ctx);
+            out.connect(ceiling);
+            ceiling.connect(ctx.destination);
+            activeStreamCeiling = ceiling;
+          } else {
+            out.connect(ctx.destination);
+          }
+          streamGain = out;
+        }
+        activeStreamGainNode = streamGain;
+        state.activeSeq = nextSeq;
         state.started = true;
         state.streamStartTime = ctx.currentTime + 0.025;
         isPlaying.value = true;
@@ -2964,26 +2997,27 @@ function createWorkbenchStore(): WorkbenchStore {
       source.buffer = chunkBuffer;
       const gainNode = ctx.createGain();
       source.connect(gainNode);
-      if (playback.voiceAutoGain) {
-        const bus = activeVoiceGainBus ??= { ...createVoicePlaybackBus(ctx), measured: false };
-        if (!bus.measured) {
+      if (playback.voiceAutoGain && activeVoiceGainBus) {
+        if (!activeVoiceGainBus.measured) {
           const gain = measureVoicePlaybackGain([playable], sampleRate);
           if (gain !== undefined) {
-            bus.input.gain.value = gain;
-            bus.measured = true;
+            activeVoiceGainBus.input.gain.value = gain;
+            activeVoiceGainBus.measured = true;
           }
         }
-        gainNode.connect(bus.input);
-      } else gainNode.connect(ctx.destination);
+        gainNode.connect(activeVoiceGainBus.input);
+      } else {
+        gainNode.connect(activeStreamGainNode ?? ctx.destination);
+      }
 
       if (overlapSamples > 0 && state.prevGainNode) {
         const overlap = overlapSamples / sampleRate;
-        state.prevGainNode.gain.setValueAtTime(baseGain, when);
+        state.prevGainNode.gain.setValueAtTime(1, when);
         state.prevGainNode.gain.linearRampToValueAtTime(0, when + overlap);
         gainNode.gain.setValueAtTime(0, when);
-        gainNode.gain.linearRampToValueAtTime(baseGain, when + overlap);
+        gainNode.gain.linearRampToValueAtTime(1, when + overlap);
       } else {
-        gainNode.gain.setValueAtTime(baseGain, when);
+        gainNode.gain.setValueAtTime(1, when);
       }
       state.prevGainNode = gainNode;
       state.scheduledEndTime = when + chunkBuffer.duration;
@@ -3552,7 +3586,38 @@ function createWorkbenchStore(): WorkbenchStore {
         }
       }
     }
+    if (activeStreamGainNode) {
+      const node = activeStreamGainNode;
+      activeStreamGainNode = null;
+      try {
+        node.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    if (activeStreamCeiling) {
+      const node = activeStreamCeiling;
+      activeStreamCeiling = null;
+      try {
+        node.disconnect();
+      } catch {
+        // already disconnected
+      }
+    }
+    if (activePlaybackGainNode) {
+      activePlaybackGainNode = null;
+    }
     isPlaying.value = false;
+  };
+
+  const setActivePlaybackGain = (gain: number): void => {
+    const safe = Math.max(0, Number.isFinite(gain) ? gain : 0);
+    if (activePlaybackGainNode) {
+      activePlaybackGainNode.gain.setTargetAtTime(safe, activePlaybackGainNode.context.currentTime, 0.012);
+    }
+    if (activeStreamGainNode) {
+      activeStreamGainNode.gain.setTargetAtTime(safe, activeStreamGainNode.context.currentTime, 0.012);
+    }
   };
 
   const markStreamPlayed = (buffer: AudioBuffer, chain?: StreamPlaybackChain): void => {
@@ -3610,16 +3675,29 @@ function createWorkbenchStore(): WorkbenchStore {
     src.buffer = target;
     src.playbackRate.value = opts.playbackRate ?? 1.0;
 
-    const gainNode = ctx.createGain();
-    gainNode.gain.value = opts.gain ?? 1;
-
-    src.connect(gainNode);
     const useAutoGain = opts.voiceAutoGain ?? (synthesisGainMode.value === 'peak');
+    let gainNode: GainNode;
+    let extraCeiling: AudioNode | undefined;
     if (useAutoGain) {
       const bus = activeVoiceGainBus = { ...createVoicePlaybackBus(ctx), measured: true };
       bus.input.gain.value = voicePlaybackGain(target);
-      gainNode.connect(bus.input);
-    } else gainNode.connect(ctx.destination);
+      bus.output.gain.value = opts.gain ?? 1;
+      gainNode = bus.output;
+      src.connect(bus.input);
+    } else {
+      gainNode = ctx.createGain();
+      const targetGain = opts.gain ?? 1;
+      gainNode.gain.value = targetGain;
+      src.connect(gainNode);
+      if (targetGain > 1 && typeof ctx.createWaveShaper === 'function') {
+        extraCeiling = createPlaybackCeiling(ctx);
+        gainNode.connect(extraCeiling);
+        extraCeiling.connect(ctx.destination);
+      } else {
+        gainNode.connect(ctx.destination);
+      }
+    }
+    activePlaybackGainNode = gainNode;
     activeSourceNode = src;
     isPlaying.value = true;
     const playheadStart = opts.playheadStartSmp;
@@ -3637,7 +3715,8 @@ function createWorkbenchStore(): WorkbenchStore {
 
     src.onended = () => {
       src.disconnect();
-      gainNode.disconnect();
+      if (!useAutoGain) gainNode.disconnect();
+      extraCeiling?.disconnect();
       if (activeSourceNode === src) {
         if (playbackFrame) cancelAnimationFrame(playbackFrame);
         playbackFrame = 0;
@@ -3645,6 +3724,7 @@ function createWorkbenchStore(): WorkbenchStore {
           playheadSmp.value = playheadStart + Math.round(Math.max(0, duration) * SAMPLE_RATE_HZ);
         }
         activeSourceNode = null;
+        if (activePlaybackGainNode === gainNode) activePlaybackGainNode = null;
         isPlaying.value = false;
         releaseVoiceGainBus(true);
         opts.onEnded?.();
@@ -3931,6 +4011,7 @@ function createWorkbenchStore(): WorkbenchStore {
     markStreamPlayed,
     stopStreamPlayback: chain => { if (chain.started && chain.activeSeq === playbackSeq) stopPlayback(); },
     playAudioBuffer,
+    setActivePlaybackGain,
     stopPlayback,
     setWorkspace,
     openOverlay,

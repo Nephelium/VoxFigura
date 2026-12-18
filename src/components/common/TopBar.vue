@@ -1392,7 +1392,7 @@ onBeforeUnmount(() => {
   min-width: 48px;
 }
 
-:global(:root:not([lang="zh-CN"])) .look-k {
+html:not([lang="zh-CN"]) .look-k {
   min-width: 76px;
 }
 

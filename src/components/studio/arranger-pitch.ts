@@ -120,7 +120,19 @@ export function eraseArrangerPitch(pins: readonly F0PinSegment[], startSmp: numb
 export function transposeArrangerPitchPins(
   pins: readonly F0PinSegment[], notes: readonly PitchRange[], semitones: number,
 ): F0PinSegment[] | null {
-  const ranges = mergePitchRanges(notes);
+  return moveArrangerPitchPins(pins, notes, 0, semitones);
+}
+
+export function moveArrangerPitchPins(
+  pins: readonly F0PinSegment[],
+  notes: readonly PitchRange[],
+  deltaSmp: number,
+  semitones = 0,
+): F0PinSegment[] | null {
+  if (!pins.length || (!deltaSmp && !semitones)) return [...pins];
+  const ranges = mergePitchRanges(
+    [...notes].sort((a, b) => a.startSmp - b.startSmp || a.endSmp - b.endSmp),
+  );
   const ratio = 2 ** (semitones / 12);
   const result: F0PinSegment[] = [];
   for (const pin of pins) {
@@ -134,14 +146,26 @@ export function transposeArrangerPitchPins(
       const section = cropArrangerPitchPin(pin, range.startSmp, range.endSmp);
       if (!section) continue;
       appendUnchanged(section.start_smp);
-      const points = section.points.map(point => ({ ...point, f0_hz: point.f0_hz * ratio }));
+      const nextStart = section.start_smp + deltaSmp;
+      const nextEnd = section.end_smp + deltaSmp;
+      if (nextStart < 0 || nextEnd <= nextStart) return null;
+      const points = section.points.map(point => ({
+        t_smp: point.t_smp + deltaSmp,
+        f0_hz: semitones ? point.f0_hz * ratio : point.f0_hz,
+      }));
       if (points.some(point => !validArrangerF0(point.f0_hz).ok)) return null;
-      result.push({ ...section, id: section.start_smp === pin.start_smp ? pin.id : `${pin.id}-${section.start_smp}`, points });
+      result.push({
+        ...section,
+        id: section.start_smp === pin.start_smp && !deltaSmp ? pin.id : `${pin.id}-${nextStart}`,
+        start_smp: nextStart,
+        end_smp: nextEnd,
+        points,
+      });
       start = section.end_smp;
     }
     appendUnchanged(pin.end_smp);
   }
-  return result;
+  return result.sort((a, b) => a.start_smp - b.start_smp || a.end_smp - b.end_smp);
 }
 
 export function drawArrangerPitch(

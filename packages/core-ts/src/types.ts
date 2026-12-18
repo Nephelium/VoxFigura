@@ -14,6 +14,8 @@ export const VTL_F0_LIMIT_HZ = { min: 40, max: 600, unit: 'Hz' } as const;
 /** Default numeric slider span for UI F0 range inputs (controls are not hard-capped to this). */
 export const F0_UI_SLIDER_HZ = { min: 10, max: 2000, unit: 'Hz' } as const;
 export const PRESSURE_LIMIT_PA = { min: 0, max: 1600 } as const;
+/** Shared tempo range aligned with Vocaloid / VSQX export (20..300 BPM). */
+export const BPM_LIMIT = { min: 20, max: 300, unit: 'BPM' } as const;
 export const MAX_SEQUENCE_SECONDS = 60 as const;
 
 export type ComputeDevice = 'webgpu-high' | 'webgpu-low' | 'cuda' | 'wasm-cpu';

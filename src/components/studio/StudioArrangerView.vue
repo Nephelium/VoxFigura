@@ -4,6 +4,12 @@ import type { LyricsLanguage } from '@vocalcut/g2p';
 import type { PianoKeyLabelMode } from './AlignedPianoRoll.vue';
 import type { LyricRow } from './arranger-edit';
 import type { ReconstructedVoiceRef } from './arranger-compile';
+import {
+  abortIdleSharedRenderJobs,
+  acquireSharedRenderJob,
+  awaitSharedRenderJob,
+  type SharedRenderJob,
+} from './voice-render-job';
 import type { InstrumentRegion } from './arranger-audio';
 import type { VocalSourceKind } from './nle-timeline';
 import type { Instrument } from './instrument-voices';
@@ -79,6 +85,124 @@ interface StoredArrangerDraft {
 }
 
 const arrangerDrafts = new Map<string, StoredArrangerDraft>();
+const ARRANGER_DRAFT_STORAGE_KEY = 'vocalcut.arrangerDrafts.v1';
+const ARRANGER_MASTER_GAIN_KEY = 'vocalcut.arrangerMasterGain.v1';
+
+function clampGain(value: number | undefined, fallback = 1): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(2, value));
+}
+
+function isValidPersistedDraft(raw: unknown): raw is StoredArrangerDraft {
+  const state = raw as Partial<StoredArrangerDraft> | null;
+  return Boolean(
+    state
+    && typeof state.active === 'string'
+    && typeof state.tonic === 'string'
+    && Array.isArray(state.parts)
+    && Number.isFinite(state.bpm)
+    && (state.bpm as number) >= BPM_LIMIT.min
+    && (state.bpm as number) <= BPM_LIMIT.max
+    && state.parts.every((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.lyrics === 'string' && typeof p.scoreEditor === 'string'
+      && Array.isArray(p.rows) && p.rows.every((r) => r && Array.isArray(r.choices))
+      && (!p.events || (Array.isArray(p.events) && p.events.every((n) =>
+        Number.isInteger(n.midi) && n.midi >= 0 && n.midi <= 127 && Number.isSafeInteger(n.startSmp) && Number.isSafeInteger(n.endSmp) && n.endSmp > n.startSmp)))),
+  );
+}
+
+function loadPersistedArrangerDraft(key: string): StoredArrangerDraft | undefined {
+  if (typeof window === 'undefined' || !window.localStorage) return undefined;
+  try {
+    const raw = window.localStorage.getItem(ARRANGER_DRAFT_STORAGE_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, { version?: number; state?: unknown }>;
+    const entry = map?.[key];
+    if (entry?.version !== 2 || !isValidPersistedDraft(entry.state)) return undefined;
+    return entry.state;
+  } catch {
+    return undefined;
+  }
+}
+
+function savePersistedArrangerDraft(key: string, serialized: Record<string, unknown>): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    const raw = window.localStorage.getItem(ARRANGER_DRAFT_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, { version: number; updatedAt: number; state: Record<string, unknown> }>) : {};
+    const storeMap = parsed && typeof parsed === 'object' ? parsed : {};
+    storeMap[key] = { version: 2, updatedAt: Date.now(), state: serialized };
+    // Keep at most 4 recent drafts and evict oldest entries on QuotaExceededError
+    const entries = Object.entries(storeMap)
+      .sort((a, b) => (a[0] === key ? -1 : b[0] === key ? 1 : (b[1]?.updatedAt ?? 0) - (a[1]?.updatedAt ?? 0)))
+      .slice(0, 4);
+    for (let keep = entries.length; keep >= 1; keep--) {
+      try {
+        window.localStorage.setItem(ARRANGER_DRAFT_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries.slice(0, keep))));
+        return true;
+      } catch {
+        // retry with fewer older drafts
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function loadPersistedMasterGain(): number {
+  if (typeof window === 'undefined' || !window.localStorage) return 1;
+  try {
+    const stored = window.localStorage.getItem(ARRANGER_MASTER_GAIN_KEY);
+    if (stored === null || stored.trim() === '') return 1;
+    const raw = Number(stored);
+    return Number.isFinite(raw) ? clampGain(raw, 1) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function savePersistedMasterGain(gain: number): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(ARRANGER_MASTER_GAIN_KEY, String(clampGain(gain, 1)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function defaultVowelIpaForLanguage(lang?: LyricsLanguage | ''): string {
+  switch (lang) {
+    case 'ja': return 'ä';
+    case 'yue': return 'aː';
+    case 'en': return 'ɑ';
+    case 'zh':
+    case 'ko':
+    case 'es':
+    case 'ltc':
+    default: return 'a';
+  }
+}
+
+function scaleAudioBufferCopy(source: AudioBuffer, gain: number, softLimit = false): AudioBuffer {
+  const safeGain = Number.isFinite(gain) ? Math.max(0, Math.min(6, gain)) : 1;
+  if (Math.abs(safeGain - 1) <= 1e-6) return source;
+  const copy = new AudioBuffer({
+    length: source.length,
+    numberOfChannels: source.numberOfChannels,
+    sampleRate: source.sampleRate,
+  });
+  if (safeGain === 0) return copy;
+  const applyLimit = softLimit && safeGain > 1;
+  for (let ch = 0; ch < source.numberOfChannels; ch++) {
+    const src = source.getChannelData(ch);
+    const dst = copy.getChannelData(ch);
+    for (let i = 0; i < src.length; i++) {
+      const s = src[i] * safeGain;
+      dst[i] = applyLimit ? softLimitVoiceSample(s) : s;
+    }
+  }
+  return copy;
+}
 
 function cloneVoiceDraft(part: StoredVoiceDraft): StoredVoiceDraft {
   return deepCloneVoiceDraftFields(part);
@@ -106,6 +230,8 @@ import {
   gridSample,
   instrumentPrograms,
   conflictsWithNote,
+  findOverlappingNoteIds,
+  resolveOnsetWinsOverlaps,
   fitMelody,
   exportMidiScore,
   readMidiParts,
@@ -140,6 +266,7 @@ import {
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { publishPanelSnapshot } from '@/data/panel-snapshots';
 import {
+  BPM_LIMIT,
   DEFAULT_BASE_PRESSURE_PA,
   DEFAULT_SCORE_NOTATION,
   DYNAMIC_STEP_PA,
@@ -223,7 +350,7 @@ import {
   speakerReferenceLabelById,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
-import { measureVoicePlaybackGain, voicePlaybackGain } from '@/data/voice-playback-gain';
+import { measureVoicePlaybackGain, softLimitVoiceSample, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { getFullPoseForIpa, splitIpaToPhonemes } from '@/components/research/research-utils';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
@@ -320,6 +447,7 @@ import {
   eraseArrangerPitch,
   isArrangerPin,
   restrictArrangerPitchPins,
+  moveArrangerPitchPins,
   transposeArrangerPitchPins,
   withArrangerPitchPins,
   type PitchTool,
@@ -352,14 +480,7 @@ interface RenderedVoice {
   sourceKind: VocalSourceKind;
 }
 
-interface VoiceRenderJob {
-  signature: string;
-  controller: AbortController;
-  task: Promise<RenderedVoice | undefined>;
-  ready?: RenderedVoice;
-  progressListeners?: Set<(progress: ArrangementSynthProgress) => void>;
-  lastProgress?: ArrangementSynthProgress;
-}
+type VoiceRenderJob = SharedRenderJob<RenderedVoice, ArrangementSynthProgress>;
 
 const ARRANGER_VOICE_WINDOW_OPTIONS = { firstWindowSeconds: 4, maxWindowSeconds: 16 } as const;
 
@@ -681,22 +802,14 @@ if (freshPitch || explicitSourceId) {
 function projectDraft(): StoredArrangerDraft | undefined {
   const record = store.project.value.arrangements?.[clipId.value];
   if (record?.version !== 2) return undefined;
-  const state = record.state as unknown as StoredArrangerDraft;
-  if (
-    !Array.isArray(state.parts)
-    || !Number.isFinite(state.bpm)
-    || !state.parts.every((p) => p && typeof p.id === 'string' && typeof p.lyrics === 'string' && typeof p.scoreEditor === 'string'
-      && Array.isArray(p.rows) && p.rows.every((r) => r && Array.isArray(r.choices))
-      && (!p.events || (Array.isArray(p.events) && p.events.every((n) =>
-        Number.isInteger(n.midi) && n.midi >= 0 && n.midi <= 127 && Number.isSafeInteger(n.startSmp) && Number.isSafeInteger(n.endSmp) && n.endSmp > n.startSmp))))
-  ) {
-    return undefined;
-  }
-  return normalizeStoredDraft(state);
+  if (!isValidPersistedDraft(record.state)) return undefined;
+  return record.state;
 }
 
-const rawSavedDraft = (freshPitch || explicitSourceId || (stageOriginSnapshot && trimmed) ? undefined : projectDraft())
-  ?? arrangerDrafts.get(currentDraftKey.value)
+const isTransientClipOpen = Boolean(freshPitch || explicitSourceId || (stageOriginSnapshot && trimmed));
+const rawSavedDraft = (isTransientClipOpen ? undefined : projectDraft())
+  ?? (wsTransfer || isTransientClipOpen ? undefined : arrangerDrafts.get(currentDraftKey.value))
+  ?? (wsTransfer || isTransientClipOpen ? undefined : loadPersistedArrangerDraft(currentDraftKey.value))
   ?? null;
 const savedDraft = rawSavedDraft ? normalizeStoredDraft(rawSavedDraft) : null;
 
@@ -822,6 +935,35 @@ const rowHeight = ref<number>(savedDraft?.rowHeight ?? 24);
 const keyLabelMode = ref<PianoKeyLabelMode>(savedDraft?.keyLabelMode ?? 'note');
 const showF0Overlay = ref<boolean>(savedDraft?.showF0Overlay ?? true);
 const instrument = ref<Instrument>(savedDraft?.instrument ?? placement?.arrangementInstrument?.instrument ?? 'piano');
+const masterGain = ref<number>(loadPersistedMasterGain());
+let setLiveMixMasterGain: ((gain: number) => void) | undefined;
+let setLiveInstrumentMasterGain: ((gain: number) => void) | undefined;
+let lastDraftPersistFailed = false;
+let warnedDraftPersistFailed = false;
+let skipAutoDraftPersist = isTransientClipOpen;
+
+function liveVoiceGainFor(part: VoiceDraft | undefined, masterOverride?: number): number {
+  const m = clampGain(masterOverride ?? masterGain.value, 1);
+  return clampGain(part?.gain ?? 1, 1) * m;
+}
+
+function applyLiveGainPreview(trackGainVal?: number, masterGainVal?: number): void {
+  const m = clampGain(masterGainVal ?? masterGain.value, 1);
+  setLiveMixMasterGain?.(m);
+  setLiveInstrumentMasterGain?.(m);
+  if (voicePlaybackPartId.value) {
+    const playingPart = parts.value.find((p) => p.id === voicePlaybackPartId.value) ?? active.value;
+    const tGain = trackGainVal !== undefined && playingPart?.id === active.value.id
+      ? clampGain(trackGainVal, 1)
+      : clampGain(playingPart?.gain ?? 1, 1);
+    store.setActivePlaybackGain(tGain * m);
+  }
+}
+
+watch(masterGain, (next) => {
+  savePersistedMasterGain(next);
+  applyLiveGainPreview(undefined, next);
+});
 
 const notationOptions = SCORE_NOTATIONS.map((item) => ({
   value: item.id,
@@ -2000,6 +2142,7 @@ function editArranger(label: string, edit: () => void, appliedEditor?: 'lyrics' 
     redo: () => restoreArrangerDraft(key, after),
   });
   edit();
+  skipAutoDraftPersist = false;
   after = captureArrangerDraft();
   return true;
 }
@@ -2032,7 +2175,7 @@ function onArrangerHistory(event: Event) {
   mirrorPrimaryPartToProjectClip();
 }
 
-// Separate lightweight view-state sync from debounced project.arrangements JSON persistence
+// Separate lightweight view-state sync from debounced project.arrangements & localStorage persistence
 let persistTimer: number | undefined;
 function flushProjectArrangementPersist() {
   if (persistTimer !== undefined) {
@@ -2041,9 +2184,28 @@ function flushProjectArrangementPersist() {
   }
   const draft = captureArrangerDraft();
   arrangerDrafts.set(currentDraftKey.value, draft);
+  const serialized = serializeDraftForProject(draft);
   const project = store.project.value;
   project.arrangements ??= {};
-  project.arrangements[clipId.value] = { version: 2, state: serializeDraftForProject(draft) };
+  project.arrangements[clipId.value] = { version: 2, state: serialized };
+  if (skipAutoDraftPersist) return;
+  const ok = savePersistedArrangerDraft(currentDraftKey.value, serialized);
+  lastDraftPersistFailed = !ok;
+  if (!ok && !warnedDraftPersistFailed) {
+    warnedDraftPersistFailed = true;
+    store.pushToast(t('studio.arranger.toastDraftPersistFailed'), 'warning', 4200);
+  } else if (ok) {
+    warnedDraftPersistFailed = false;
+  }
+}
+
+function onArrangerBeforeUnload(event: BeforeUnloadEvent) {
+  flushProjectArrangementPersist();
+  const hasContent = parts.value.some((p) => p.events.length > 0 || p.rows.length > 0 || p.lyrics.trim().length > 0);
+  if (lastDraftPersistFailed && hasContent) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
 }
 
 watch(
@@ -2078,6 +2240,10 @@ watch(
   ([nextRev, nextPid], [, prevPid]) => {
     if (nextRev === lastRestoredRevision) return;
     if (nextPid !== prevPid) {
+      if (persistTimer !== undefined) {
+        window.clearTimeout(persistTimer);
+        persistTimer = undefined;
+      }
       const nextCid = ensureIsolatedArrangerClipId();
       clipId.value = nextCid;
       store.activeArrangerClipId.value = nextCid;
@@ -2349,6 +2515,7 @@ onMounted(() => {
   window.addEventListener('vocalcut:tour-action', handleArrangerTourAction);
   window.addEventListener('pointerdown', onWindowPointerDown, true);
   window.addEventListener('keydown', onArrangerKeyDown);
+  window.addEventListener('beforeunload', onArrangerBeforeUnload);
   const toolbarEl = rollToolbarRef.value;
   if (toolbarEl && typeof ResizeObserver !== 'undefined') {
     rollToolbarWidth.value = toolbarEl.clientWidth || 1200;
@@ -3068,10 +3235,6 @@ let scoreImportRequest = 0;
 
 async function openVcProjectFile(file: File): Promise<void> {
   const request = ++scoreImportRequest;
-  if (persistTimer !== undefined) {
-    window.clearTimeout(persistTimer);
-    persistTimer = undefined;
-  }
   try {
     const raw = await file.text();
     if (!alive || request !== scoreImportRequest) return;
@@ -3086,6 +3249,10 @@ async function openVcProjectFile(file: File): Promise<void> {
         store.pushToast(t('studio.arranger.toastInvalidProjectFile'), 'warning');
         return;
       }
+    }
+    if (persistTimer !== undefined) {
+      window.clearTimeout(persistTimer);
+      persistTimer = undefined;
     }
     stopInstrumentPreview();
     stopVoicePreview(true);
@@ -3161,7 +3328,7 @@ async function confirmSinging() {
     const formatLabel = result.format === 'svp' ? 'SVP' : 'VSQX';
     editArranger(t('studio.arranger.cmdImportSinging', { format: formatLabel }), () => {
       const noScoredNotes = parts.value.every((p) => p.events.length === 0);
-      if (noScoredNotes && result.bpm >= 40 && result.bpm <= 240) bpm.value = result.bpm;
+      if (noScoredNotes && result.bpm >= BPM_LIMIT.min && result.bpm <= BPM_LIMIT.max) bpm.value = result.bpm;
       const imported = result.parts.map((p) => {
         const base: VoiceDraft = {
           ...newEventPart(p.name, 'vocal'),
@@ -3215,7 +3382,7 @@ function confirmMidi() {
   if (!result || !importIndexes.value.length) return;
   editArranger(t('studio.arranger.cmdImportMidi'), () => {
     const noScoredNotes = parts.value.every((p) => p.events.length === 0);
-    if (noScoredNotes && result.bpm >= 40 && result.bpm <= 240) bpm.value = Math.round(result.bpm);
+    if (noScoredNotes && result.bpm >= BPM_LIMIT.min && result.bpm <= BPM_LIMIT.max) bpm.value = Math.round(result.bpm);
     const shiftedBeatMap = result.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
     if (noScoredNotes) {
       for (const p of parts.value) {
@@ -3290,8 +3457,9 @@ function validLyricPosition(row: LyricRow, spans: readonly NoteSpan[], events: r
 
 function createNotes(spans: NoteSpan[]) {
   if (active.value.locked || !spans.length) return;
+  let autoDefaultRow: LyricRow | undefined;
   if (isVocalTrack.value) {
-    if (!active.value.rows.length || isLyricsDirty.value) {
+    if (isLyricsDirty.value) {
       lyricsOpen.value = true;
       store.pushToast(t('studio.arranger.toastParseLyricsFirst'), 'warning', 3200);
       void nextTick(() => {
@@ -3301,21 +3469,74 @@ function createNotes(spans: NoteSpan[]) {
       return;
     }
     if (!nextLyric.value) {
-      store.pushToast(t('studio.arranger.toastAllLyricsBound'), 'warning', 3000);
+      const lang = active.value.primaryLang ?? 'zh';
+      const defaultIpa = defaultVowelIpaForLanguage(lang);
+      autoDefaultRow = {
+        id: crypto.randomUUID(),
+        char: 'a',
+        ipa: defaultIpa,
+        choices: [...new Set([defaultIpa, 'a', 'ɑ', 'ä'])],
+        score: '',
+        restBefore: 0,
+        language: lang,
+      };
+    }
+  }
+  const bindLyric = Boolean(autoDefaultRow) || ((isVocalTrack.value || lyricPencil.value) && Boolean(nextLyric.value));
+  const row = autoDefaultRow ?? (bindLyric ? nextLyric.value : undefined);
+  const existing = active.value.events;
+  if (!acceptNotes(spans, existing, bindLyric)) return;
+  if (bindLyric && spans.length > 1) {
+    const sortedSpans = [...spans].sort((a, b) => a.startSmp - b.startSmp);
+    if (sortedSpans.some((s, i) => i > 0 && s.startSmp < sortedSpans[i - 1].endSmp)) {
+      store.pushToast(t('studio.arranger.toastNoteConflictVocal'), 'warning');
       return;
     }
   }
-  const bindLyric = (isVocalTrack.value || lyricPencil.value) && Boolean(nextLyric.value);
-  const row = bindLyric ? nextLyric.value : undefined;
-  const existing = active.value.events;
-  if (!acceptNotes(spans, existing, bindLyric)) return;
-  if (row && !validLyricPosition(row, spans, existing)) return;
+  if (row && !autoDefaultRow && !validLyricPosition(row, spans, existing)) return;
+  let insertRowAt = active.value.rows.length;
+  if (autoDefaultRow) {
+    const minStart = Math.min(...spans.map((s) => s.startSmp));
+    const maxEnd = Math.max(...spans.map((s) => s.endSmp));
+    const rowSpanMap = new Map<string, { start: number; end: number }>();
+    for (const ev of existing) {
+      if (!ev.lyricId) continue;
+      const prev = rowSpanMap.get(ev.lyricId);
+      if (!prev) rowSpanMap.set(ev.lyricId, { start: ev.startSmp, end: ev.endSmp });
+      else {
+        prev.start = Math.min(prev.start, ev.startSmp);
+        prev.end = Math.max(prev.end, ev.endSmp);
+      }
+    }
+    for (const span of rowSpanMap.values()) {
+      if (minStart < span.end && maxEnd > span.start) {
+        store.pushToast(t('studio.arranger.toastVocalOrderStrict'), 'warning');
+        return;
+      }
+    }
+    for (let i = 0; i < active.value.rows.length; i++) {
+      const span = rowSpanMap.get(active.value.rows[i].id);
+      if (span && span.start > minStart) {
+        insertRowAt = i;
+        break;
+      }
+    }
+  }
   const notes: EventNote[] = spans.map((n) => ({ ...n, id: crypto.randomUUID(), velocity: 86, lyricId: row?.id }));
   const map = pencilBeatMap.value;
   editArranger(bindLyric ? t('studio.arranger.cmdDrawMelody') : t('studio.arranger.cmdDrawNotes'), () => {
     if (!existing.length && map) {
       active.value.beatMap = map.map((b) => ({ ...b }));
       active.value.meters = sharedBeatSource.value?.meters?.map((m) => ({ ...m })) ?? active.value.meters;
+    }
+    if (autoDefaultRow) {
+      const nextRows = [...active.value.rows];
+      nextRows.splice(insertRowAt, 0, autoDefaultRow);
+      active.value.rows = nextRows;
+      const rebuiltLyrics = buildLyricsTextFromRows(nextRows);
+      active.value.lyrics = rebuiltLyrics;
+      active.value.appliedLyrics = rebuiltLyrics;
+      active.value.appliedDictionaryKey = buildPartDictionaryKey(active.value, effectivePartDictionaryId(active.value));
     }
     active.value.events = [...existing, ...notes];
     scoreDraft.value = null;
@@ -3532,7 +3753,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
       if (!alive || request !== pronunciationRequest || active.value !== original) return;
       editArranger(t('studio.arranger.cmdLoadExample'), () => {
         const noScoredNotes = parts.value.every((p) => p.events.length === 0);
-        if (noScoredNotes && midiResult.bpm >= 40 && midiResult.bpm <= 240) bpm.value = Math.round(midiResult.bpm);
+        if (noScoredNotes && midiResult.bpm >= BPM_LIMIT.min && midiResult.bpm <= BPM_LIMIT.max) bpm.value = Math.round(midiResult.bpm);
         const shiftedBeatMap = midiResult.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
         if (noScoredNotes) {
           for (const p of parts.value) {
@@ -4487,7 +4708,7 @@ function updateTonic(value: SongTonic) {
 function updateBpm(event: Event) {
   const element = event.target as HTMLInputElement;
   const value = element.valueAsNumber;
-  if (!Number.isFinite(value) || value < 40 || value > 240) {
+  if (!Number.isFinite(value) || value < BPM_LIMIT.min || value > BPM_LIMIT.max) {
     element.value = String(bpm.value);
     store.pushToast(t('studio.arranger.toastBpmRange'), 'warning');
     return;
@@ -5264,11 +5485,13 @@ async function renderSoloVoice(format: AudioFormat, signal: AbortSignal) {
   const part = active.value;
   const issue = compilationIssue(true, part, timing.value);
   if (issue) throw new Error(issue);
-  const rendered = await getVoiceRender(part, timing.value, targetVoiceId.value).job.task;
+  const rendered = await awaitVoiceRender(part, timing.value, targetVoiceId.value, signal);
   signal.throwIfAborted();
   if (!rendered) throw new Error(t('studio.arranger.errVocalIncomplete'));
   try {
-    return await encodeArrangement([{ name: part.name, audio: rendered.audio }], format, false, signal);
+    const autoGain = synthesisGainMode.value === 'peak' ? voicePlaybackGain(rendered.audio) : 1;
+    const gainAdjusted = scaleAudioBufferCopy(rendered.audio, clampGain(part.gain, 1) * autoGain, true);
+    return await encodeArrangement([{ name: part.name, audio: gainAdjusted }], format, false, signal);
   } catch (error) {
     if (isMemoryAllocationError(error)) throw new Error(t('studio.arranger.errMemoryBudget'));
     throw error;
@@ -5397,7 +5620,7 @@ async function renderSingleArrangementTrack(
     inputs.push({
       audio: rendered.audio,
       startSmp: rendered.clip.start_smp,
-      gain: (voicePlaybackGain(rendered.audio) / Math.sqrt(voices)) * track.gain,
+      gain: ((synthesisGainMode.value === 'peak' ? voicePlaybackGain(rendered.audio) : 1) / Math.sqrt(voices)) * track.gain,
     });
     onProgress?.({ fraction: voiceWeight, phase: 'voice' });
   }
@@ -5648,14 +5871,11 @@ function stopMixPreview() {
   mixRequest?.abort();
   mixRequest = undefined;
   if (wasRendering) {
-    for (const [key, job] of voiceJobs) {
-      if (job.ready) continue;
-      job.controller.abort();
-      voiceJobs.delete(key);
-    }
+    abortIdleSharedRenderJobs(voiceJobs, false);
   }
   cancelMix?.();
   cancelMix = undefined;
+  setLiveMixMasterGain = undefined;
   mixState.value = undefined;
   mixRangeActive.value = false;
   playheadSmp.value = null;
@@ -5666,6 +5886,7 @@ function stopInstrumentPreview() {
   instrumentGeneration++;
   cancelInstrument?.();
   cancelInstrument = undefined;
+  setLiveInstrumentMasterGain = undefined;
   instrumentPlaying.value = false;
   instrumentPreparing.value = false;
   playheadSmp.value = null;
@@ -5675,10 +5896,12 @@ async function ringKey(midi: number, tremolo = false, voiceOverride?: Instrument
   pressedMidi.value = midi;
   window.clearTimeout(noteGlowTimeout);
   noteGlowTimeout = window.setTimeout(() => { pressedMidi.value = null; }, 240);
+  const keyVol = 0.95 * clampGain(masterGain.value, 1);
+  if (keyVol <= 0) return;
   try {
     const context = studioAudioContext();
     if (context.state !== 'running') await context.resume();
-    await strikeInstrument(context, voiceOverride ?? trackInstrument.value, midiHz(midi), 0.29, 0.95, tremolo);
+    await strikeInstrument(context, voiceOverride ?? trackInstrument.value, midiHz(midi), 0.29, keyVol, tremolo);
   } catch {
     if (alive) store.pushToast(t('studio.arranger.toastInstPlayFailed'), 'warning');
   }
@@ -5745,6 +5968,117 @@ function transposeRange(semitones: number) {
     mirrorPrimaryPartToProjectClip();
   });
   roll.value?.revealTransposedNotes(notes, semitones);
+}
+
+const overlappingNoteIds = computed<Set<string>>(() => findOverlappingNoteIds(active.value.events, isVocalTrack.value));
+const rangeOverlapCount = computed(() => {
+  const hits = overlappingNoteIds.value;
+  if (!hits.size || !selectedRange.value) return 0;
+  return rangeNotes.value.filter((n) => n.eventId && hits.has(n.eventId)).length;
+});
+
+function moveRange(deltaSmp: number, semitones = 0) {
+  if (active.value.locked) {
+    store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
+    return;
+  }
+  const notes = rangeNotes.value;
+  if (!notes.length || (!deltaSmp && !semitones)) return;
+  if (semitones && !Number.isInteger(semitones)) return;
+  if (notes.some((n) => n.midi + semitones < 0 || n.midi + semitones > 127)) {
+    store.pushToast(t('studio.arranger.toastTransposeMidiLimit'), 'warning');
+    return;
+  }
+  const ids = new Set(notes.map((n) => n.eventId).filter((id): id is string => Boolean(id)));
+  if (!ids.size) return;
+  const shifted = active.value.events.map((ev) => (
+    ids.has(ev.id)
+      ? { ...ev, midi: ev.midi + semitones, startSmp: ev.startSmp + deltaSmp, endSmp: ev.endSmp + deltaSmp }
+      : { ...ev }
+  ));
+  if (shifted.some((ev) => ids.has(ev.id) && (ev.startSmp < leadingSmp || ev.endSmp > MAX_ARRANGER_SMP))) {
+    store.pushToast(t('studio.arranger.toastNoteRange15Min'), 'warning');
+    return;
+  }
+  let finalEvents = shifted;
+  let trimmedNotice = 0;
+  if (isVocalTrack.value) {
+    const resolved = resolveOnsetWinsOverlaps(shifted, true);
+    finalEvents = resolved.notes;
+    trimmedNotice = resolved.trimmedCount;
+    // Ensure lyric row chronological order stays valid after shifting/trimming
+    const rank = new Map(active.value.rows.map((r, i) => [r.id, i]));
+    const boundChrono = finalEvents
+      .filter((ev) => ev.lyricId && rank.has(ev.lyricId))
+      .sort((a, b) => a.startSmp - b.startSmp || a.endSmp - b.endSmp);
+    for (let i = 1; i < boundChrono.length; i++) {
+      const prevRank = rank.get(boundChrono[i - 1].lyricId!)!;
+      const curRank = rank.get(boundChrono[i].lyricId!)!;
+      if (curRank < prevRank || boundChrono[i].startSmp < boundChrono[i - 1].endSmp) {
+        store.pushToast(t('studio.arranger.toastOverlapMoveBlocked'), 'warning');
+        return;
+      }
+    }
+  }
+  const nextPins = moveArrangerPitchPins(
+    active.value.pitchPins ?? [],
+    notes.filter((n) => !n.instrumental),
+    deltaSmp,
+    semitones,
+  );
+  if (!nextPins) {
+    store.pushToast(t('studio.arranger.toastTransposeF0Invalid'), 'warning');
+    return;
+  }
+  editArranger(t('studio.arranger.cmdMoveRange'), () => {
+    active.value.events = finalEvents;
+    active.value.pitchPins = nextPins;
+    if (selectedRange.value) {
+      const rangeDelta = Math.max(
+        leadingSmp - selectedRange.value.startSmp,
+        Math.min(MAX_ARRANGER_SMP - selectedRange.value.endSmp, deltaSmp),
+      );
+      selectedRange.value = {
+        startSmp: selectedRange.value.startSmp + rangeDelta,
+        endSmp: selectedRange.value.endSmp + rangeDelta,
+      };
+    }
+    scoreDraft.value = null;
+    stopInstrumentPreview();
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+  if (trimmedNotice > 0) {
+    store.pushToast(t('studio.arranger.toastOverlapsTrimmed', { count: trimmedNotice }), 'info', 2600);
+  }
+  if (semitones) roll.value?.revealTransposedNotes(notes, semitones);
+}
+
+function fixRangeOverlaps() {
+  if (active.value.locked) {
+    store.pushToast(t('studio.arranger.toastTrackLocked'), 'info');
+    return;
+  }
+  const scopeIds = new Set(rangeNotes.value.map((n) => n.eventId).filter((id): id is string => Boolean(id)));
+  if (!scopeIds.size) return;
+  const resolved = resolveOnsetWinsOverlaps(active.value.events, isVocalTrack.value, scopeIds);
+  if (!resolved.trimmedCount) {
+    store.pushToast(
+      resolved.remainingSameStart > 0
+        ? t('studio.arranger.toastSameStartOverlapsKept', { count: resolved.remainingSameStart })
+        : t('studio.arranger.toastNoOverlaps'),
+      'info',
+    );
+    return;
+  }
+  editArranger(t('studio.arranger.cmdFixOverlaps'), () => {
+    active.value.events = resolved.notes;
+    scoreDraft.value = null;
+    stopInstrumentPreview();
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+  store.pushToast(t('studio.arranger.toastOverlapsFixed', { count: resolved.trimmedCount }), 'success', 2400);
 }
 
 function resizeNote(id: string, note: number, beats: number) {
@@ -5891,7 +6225,9 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       return;
     }
     chosenVoice = rangeInstrument.value;
-    cues = arrangementInstrumentCues(sourceNotes, { startSmp, endSmp }, chosenVoice, undefined);
+    const rangeTrackGain = clampGain(active.value.gain, 1);
+    cues = arrangementInstrumentCues(sourceNotes, { startSmp, endSmp }, chosenVoice, undefined)
+      .map((cue) => ({ ...cue, volume: cue.volume * rangeTrackGain }));
   } else {
     const enabledTracks = parts.value.filter(includedInMix).map((part) => {
       const timeline = part === active.value ? timing.value : timingForPart(part);
@@ -5972,6 +6308,10 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       stopInstrumentPreview,
       () => gen === instrumentGeneration,
       reportFailure,
+      undefined,
+      undefined,
+      clampGain(masterGain.value, 1),
+      (setter) => { setLiveInstrumentMasterGain = setter; },
     );
     if (gen !== instrumentGeneration) cancel?.();
     else {
@@ -6127,70 +6467,76 @@ function buildRenderedVoiceFromSynthesis(
   };
 }
 
+function voiceRenderJobOptions(
+  part: VoiceDraft,
+  timeline: ReturnType<typeof timingForPart>,
+  voiceId: string,
+  streamPlay?: PlayAudioOptions,
+  onProgress?: (progress: ArrangementSynthProgress) => void,
+  consumerSignal?: AbortSignal,
+) {
+  const signature = renderSignature(part);
+  const key = voiceRenderKey(part);
+  const projectId = store.project.value.id;
+  const clipKey = currentDraftKey.value;
+  return {
+    jobs: voiceJobs,
+    key,
+    signature,
+    onProgress,
+    cachedProgress: { completedWindows: 1, totalWindows: 1, windowIndex: 0, fromCache: true } satisfies ArrangementSynthProgress,
+    consumerSignal,
+    start: async ({
+      controller,
+      onProgress: emitProgress,
+      markReady,
+    }: {
+      controller: AbortController;
+      onProgress: (progress: ArrangementSynthProgress) => void;
+      markReady: (value: RenderedVoice) => void;
+    }): Promise<RenderedVoice | undefined> => {
+      const isCurrent = () => alive && !controller.signal.aborted && projectId === store.project.value.id
+        && clipKey === currentDraftKey.value && parts.value.includes(part) && renderSignature(part) === signature;
+      const prepared = await prepareCompiledVoice(part, timeline, voiceId, controller.signal, signature);
+      if (!prepared || !isCurrent()) return;
+      const { clip, sourceKind, partSpeakerWav } = prepared;
+      const { warpedRef, options } = voiceSynthesisOptions(part, clip, controller.signal, partSpeakerWav);
+      const synthesis = await synthesizeArrangement(
+        store,
+        clip,
+        { ...options, returnControlTrack: true, streamPlay },
+        isCurrent,
+        {
+          ...ARRANGER_VOICE_WINDOW_OPTIONS,
+          onProgress: emitProgress,
+        },
+      );
+      if (!synthesis) return;
+      const rendered = buildRenderedVoiceFromSynthesis(signature, clip, sourceKind, warpedRef, synthesis);
+      markReady(rendered);
+      if (active.value === part) renderedVoice.value = rendered;
+      return rendered;
+    },
+  };
+}
+
 function getVoiceRender(
   part: VoiceDraft,
   timeline: ReturnType<typeof timingForPart>,
   voiceId: string,
   streamPlay?: PlayAudioOptions,
   onProgress?: (progress: ArrangementSynthProgress) => void,
+  consumerSignal?: AbortSignal,
+  abortIfIdle = false,
 ) {
-  const signature = renderSignature(part);
-  const key = voiceRenderKey(part);
-  const previous = voiceJobs.get(key);
-  if (previous?.signature === signature) {
-    if (onProgress) {
-      if (previous.ready) {
-        onProgress({ completedWindows: 1, totalWindows: 1, windowIndex: 0, fromCache: true });
-      } else {
-        previous.progressListeners ??= new Set();
-        previous.progressListeners.add(onProgress);
-        if (previous.lastProgress) onProgress(previous.lastProgress);
-      }
-    }
-    return { job: previous, startsStream: false, created: false };
-  }
-  previous?.controller.abort();
-  const controller = new AbortController();
-  const projectId = store.project.value.id;
-  const clipKey = currentDraftKey.value;
-  const isCurrent = () => alive && !controller.signal.aborted && projectId === store.project.value.id
-    && clipKey === currentDraftKey.value && parts.value.includes(part) && renderSignature(part) === signature;
-  const progressListeners = new Set<(progress: ArrangementSynthProgress) => void>();
-  if (onProgress) progressListeners.add(onProgress);
-  const task = Promise.resolve().then(async (): Promise<RenderedVoice | undefined> => {
-    const prepared = await prepareCompiledVoice(part, timeline, voiceId, controller.signal, signature);
-    if (!prepared || !isCurrent()) return;
-    const { clip, sourceKind, partSpeakerWav } = prepared;
-    const { warpedRef, options } = voiceSynthesisOptions(part, clip, controller.signal, partSpeakerWav);
-    const synthesis = await synthesizeArrangement(
-      store,
-      clip,
-      { ...options, returnControlTrack: true, streamPlay },
-      isCurrent,
-      {
-        ...ARRANGER_VOICE_WINDOW_OPTIONS,
-        onProgress: (p) => {
-          job.lastProgress = p;
-          job.progressListeners?.forEach((listener) => listener(p));
-        },
-      },
-    );
-    if (!synthesis) return;
-    const rendered = buildRenderedVoiceFromSynthesis(signature, clip, sourceKind, warpedRef, synthesis);
-    job.ready = rendered;
-    if (active.value === part) renderedVoice.value = rendered;
-    return rendered;
-  }).finally(() => {
-    job.progressListeners?.clear();
-    if (!job.ready && voiceJobs.get(key) === job) voiceJobs.delete(key);
+  const result = acquireSharedRenderJob({
+    ...voiceRenderJobOptions(part, timeline, voiceId, streamPlay, onProgress, consumerSignal),
+    abortIfIdle,
   });
-  const job: VoiceRenderJob = { signature, controller, task, progressListeners };
-  voiceJobs.set(key, job);
-  if (voiceJobs.size > 12) {
-    const oldest = [...voiceJobs].find(([id, entry]) => id !== key && entry.ready);
-    if (oldest) voiceJobs.delete(oldest[0]);
-  }
-  return { job, startsStream: Boolean(streamPlay), created: true };
+  return {
+    ...result,
+    startsStream: result.created && Boolean(streamPlay),
+  };
 }
 
 async function awaitVoiceRender(
@@ -6200,33 +6546,9 @@ async function awaitVoiceRender(
   signal: AbortSignal,
   onProgress?: (progress: ArrangementSynthProgress) => void,
 ): Promise<RenderedVoice | undefined> {
-  signal.throwIfAborted();
-  const { job, created } = getVoiceRender(part, timeline, voiceId, undefined, onProgress);
-  if (job.ready) return job.ready;
-  return await new Promise<RenderedVoice | undefined>((resolve, reject) => {
-    const onAbort = () => {
-      if (onProgress) job.progressListeners?.delete(onProgress);
-      if (created && !job.ready) job.controller.abort();
-      reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
-    };
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-    signal.addEventListener('abort', onAbort, { once: true });
-    void job.task.then(
-      (res) => {
-        signal.removeEventListener('abort', onAbort);
-        if (onProgress) job.progressListeners?.delete(onProgress);
-        resolve(res);
-      },
-      (err) => {
-        signal.removeEventListener('abort', onAbort);
-        if (onProgress) job.progressListeners?.delete(onProgress);
-        reject(err);
-      },
-    );
-  });
+  return await awaitSharedRenderJob(
+    voiceRenderJobOptions(part, timeline, voiceId, undefined, onProgress, signal),
+  );
 }
 
 function clipWindowBufferToPlaybackRange(
@@ -6544,6 +6866,8 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
           }
         }
         : undefined,
+      clampGain(masterGain.value, 1),
+      (setter) => { setLiveMixMasterGain = setter; },
     );
     if (!isCurrent()) cancel?.();
     else {
@@ -6563,11 +6887,7 @@ function stopVoicePreview(all = false) {
     voiceRequest?.abort();
     voiceRequest = undefined;
     rendering.value = null;
-    for (const [key, job] of voiceJobs) {
-      if (job.ready) continue;
-      job.controller.abort();
-      voiceJobs.delete(key);
-    }
+    abortIdleSharedRenderJobs(voiceJobs, all);
   }
   voicePreviewGeneration++;
   voicePlaybackAction = undefined;
@@ -6717,6 +7037,12 @@ async function renderVoice(
   }
   const rowIndex = action === 'syllable' ? partVocalRows.findIndex((row) => row.id === activeRowId.value) : -1;
   if (action === 'syllable' && rowIndex < 0) return;
+  const trackGain = clampGain(part.gain, 1);
+  const monitorGain = transport ? liveVoiceGainFor(part) : trackGain;
+  if (transport && monitorGain <= 0) {
+    store.pushToast(t('studio.arranger.toastZeroGainMuted'), 'info', 2400);
+    return;
+  }
   stopInstrumentPreview();
   if (action === 'send') stopMixPreview();
   stopVoicePreview();
@@ -6805,7 +7131,7 @@ async function renderVoice(
         const length = Math.max(timeline.endSmp, Math.ceil((lastCueEnd + 1.35) * SAMPLE_RATE_HZ));
         const audio = await renderInstrumentTimeline(
           trackInst,
-          cues.map((cue) => ({ ...cue, volume: cue.volume * (hasVoice ? 0.48 : 1) })),
+          cues.map((cue) => ({ ...cue, volume: cue.volume * (hasVoice ? 0.48 : 1) * trackGain })),
           length,
           SAMPLE_RATE_HZ,
           request.signal,
@@ -6821,8 +7147,16 @@ async function renderVoice(
       if (!rendered && !accompaniment) return;
       const prepDetail = sendDestination === 'studio' ? t('studio.arranger.statusPrepStage') : t('studio.arranger.statusSendingAudio');
       updateSingleProg(packStart, prepDetail);
-      const primaryFile = rendered
-        ? await audioBufferFileAsync(rendered.audio, part.name, request.signal, (frac) => {
+      let gainAdjustedVoice: AudioBuffer | undefined;
+      try {
+        const sendAutoGain = rendered && synthesisGainMode.value === 'peak' ? voicePlaybackGain(rendered.audio) : 1;
+        gainAdjustedVoice = rendered ? scaleAudioBufferCopy(rendered.audio, trackGain * sendAutoGain, true) : undefined;
+      } catch (error) {
+        if (isMemoryAllocationError(error)) throw new Error(t('studio.arranger.errMemoryBudget'));
+        throw error;
+      }
+      const primaryFile = gainAdjustedVoice
+        ? await audioBufferFileAsync(gainAdjustedVoice, part.name, request.signal, (frac) => {
           updateSingleProg(packStart + (98 - packStart) * frac, prepDetail);
         })
         : accompaniment!.file;
@@ -6832,7 +7166,7 @@ async function renderVoice(
       if (!currentSend()) return;
       const basePayload: WorkspaceAudio = {
         file: primaryFile,
-        renderedAudio: rendered?.audio ?? accompaniment?.audio,
+        renderedAudio: gainAdjustedVoice ?? accompaniment?.audio,
         label: part.name,
         clip: rendered?.clip,
         frames: rendered?.frames,
@@ -6894,13 +7228,14 @@ async function renderVoice(
         const oldest = syllableAudio.keys().next().value;
         if (syllableAudio.size > 24 && oldest !== undefined) syllableAudio.delete(oldest);
       }
-      await store.playAudioBuffer(cached.audio, { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: cached.startSmp, onEnded: ended });
+      await store.playAudioBuffer(cached.audio, { gain: monitorGain, voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: cached.startSmp, onEnded: ended });
       return;
     }
     const readyFull = voiceJobs.get(voiceRenderKey(part))?.ready;
     if (readyFull && readyFull.signature === signature) {
       if (active.value === part) renderedVoice.value = readyFull;
       await store.playAudioBuffer(readyFull.audio, {
+        gain: monitorGain,
         voiceAutoGain: synthesisGainMode.value === 'peak',
         offsetSeconds: Math.max(0, fromSmp - readyFull.clip.start_smp) / SAMPLE_RATE_HZ,
         playheadStartSmp: fromSmp,
@@ -6920,6 +7255,7 @@ async function renderVoice(
       }
       const { options } = voiceSynthesisOptions(part, clip, request.signal, partSpeakerWav);
       const streamOpts: PlayAudioOptions = {
+        gain: monitorGain,
         voiceAutoGain: synthesisGainMode.value === 'peak',
         playheadStartSmp: Math.max(clip.start_smp, fromSmp),
         onEnded: ended,
@@ -6941,6 +7277,7 @@ async function renderVoice(
       if (!synthesis || !isCurrent()) return;
       if (!store.consumeStreamPlayed(synthesis.audio)) {
         await store.playAudioBuffer(synthesis.audio, {
+          gain: monitorGain,
           voiceAutoGain: synthesisGainMode.value === 'peak',
           playheadStartSmp: Math.max(clip.start_smp, fromSmp),
           onEnded: ended,
@@ -6953,13 +7290,17 @@ async function renderVoice(
       part,
       partTimeline,
       renderVoiceId,
-      { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent },
+      { gain: monitorGain, voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent },
+      undefined,
+      request.signal,
+      true,
     );
     const current = await job.task;
     if (!current || !isCurrent()) return;
     if (active.value === part) renderedVoice.value = current;
     if (!startsStream || !store.consumeStreamPlayed(current.audio)) {
       await store.playAudioBuffer(current.audio, {
+        gain: monitorGain,
         voiceAutoGain: synthesisGainMode.value === 'peak',
         offsetSeconds: Math.max(0, fromSmp - current.clip.start_smp) / SAMPLE_RATE_HZ,
         playheadStartSmp: fromSmp,
@@ -7051,6 +7392,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('vocalcut:tour-action', handleArrangerTourAction);
   window.removeEventListener('pointerdown', onWindowPointerDown, true);
   window.removeEventListener('keydown', onArrangerKeyDown);
+  window.removeEventListener('beforeunload', onArrangerBeforeUnload);
   stopVoicePreview(true);
 });
 </script>
@@ -7178,8 +7520,8 @@ onBeforeUnmount(() => {
           <input
             :value="bpm"
             type="number"
-            min="40"
-            max="240"
+            :min="BPM_LIMIT.min"
+            :max="BPM_LIMIT.max"
             aria-label="BPM"
             class="inp bpm-control-top mono"
             @change="updateBpm"
@@ -7418,8 +7760,20 @@ onBeforeUnmount(() => {
                   :decimals="0"
                   :default-value="100"
                   unit="%"
-                  @update:model-value="previewSlider('track-gain-' + active.id, $event)"
-                  @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger(t('studio.arranger.cmdAdjustGain'), () => { active.gain = v / 100; }))"
+                  @update:model-value="(v) => { previewSlider('track-gain-' + active.id, v); applyLiveGainPreview(v / 100, undefined); }"
+                  @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger(t('studio.arranger.cmdAdjustGain'), () => { active.gain = v / 100; applyLiveGainPreview(v / 100, undefined); }))"
+                />
+                <CompactSlider
+                  :label="t('studio.arranger.ui.masterGain')"
+                  :model-value="Math.round(sliderVal('master-gain', masterGain * 100))"
+                  :min="0"
+                  :max="200"
+                  :step="5"
+                  :decimals="0"
+                  :default-value="100"
+                  unit="%"
+                  @update:model-value="(v) => { previewSlider('master-gain', v); applyLiveGainPreview(undefined, v / 100); }"
+                  @change="commitSlider('master-gain', $event, (v) => { masterGain = clampGain(v / 100, 1); })"
                 />
               </div>
 
@@ -8069,6 +8423,14 @@ onBeforeUnmount(() => {
             <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(1)">{{ t('studio.arranger.ui.stUp') }}</button>
             <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-1)">{{ t('studio.arranger.ui.stDown') }}</button>
             <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-12)">{{ t('studio.arranger.ui.octDown') }}</button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: rangeOverlapCount > 0 }"
+              :disabled="!rangeOverlapCount || active.locked"
+              :title="t('studio.arranger.ui.fixOverlapsTitle')"
+              @click="fixRangeOverlaps"
+            >{{ rangeOverlapCount > 0 ? t('studio.arranger.ui.fixOverlapsCount', { count: rangeOverlapCount }) : t('studio.arranger.ui.fixOverlaps') }}</button>
           </div>
           <div class="range-group">
             <button
@@ -8171,6 +8533,7 @@ onBeforeUnmount(() => {
           :vertical-pencil="pencilChangesPitch"
           :style="{ '--note-color': activeColor }"
           :vocal-range="lyricPencil || (isVocalTrack && !timing.notes.some((n) => n.instrumental))"
+          :vocal-track="isVocalTrack"
           :ghost-notes="ghostNotes"
           :event-track="true"
           :locked="!parts.length || active.locked"
@@ -8204,6 +8567,7 @@ onBeforeUnmount(() => {
           :has-instruments="hasInstruments"
           :cursor-smp="cursorSmp"
           :selected-range="selectedRange"
+          :overlapping-note-ids="overlappingNoteIds"
           :grid-beats="timing.gridBeats"
           :lyric-times="active.hidden ? [] : phonePlan?.syllable_order.map((id, idx) => {
             const row = compiledVocalRows[idx];
@@ -8230,6 +8594,7 @@ onBeforeUnmount(() => {
           @phonation-controls="openPhonationPopup"
           @missing-ipa="openMissingIpaModal(active, $event)"
           @transpose="transposeRange"
+          @move-range="moveRange"
           @duration="resizeNote"
           @draw-pitch="applyPitchStroke"
           @erase-pitch="erasePitchStroke"
@@ -9550,6 +9915,9 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .track-gain-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   padding: 2px 2px 0;
 }
 .track-speaker-row {

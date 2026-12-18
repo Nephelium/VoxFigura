@@ -17,6 +17,7 @@
  */
 import {
   applyRestoredUserLexiconBook,
+  deleteUserLexiconBook,
   onUserLexiconPersisted,
   readUserLexiconBookEntriesForBackup,
   reloadDictionaryPrefsFromStorage,
@@ -62,12 +63,19 @@ export interface BackupTombstone {
   deletedAt: number;
 }
 
+export interface BackupAuxTombstone {
+  key: string;
+  deletedAt: number;
+}
+
 export interface BackupManifest {
   schema: typeof USER_LEXICON_BACKUP_SCHEMA;
   version: number;
   updatedAt: number;
   books: BackupBookMeta[];
   aux: Record<string, string>;
+  auxUpdatedAt: Record<string, number>;
+  auxTombstones: BackupAuxTombstone[];
   tombstones: BackupTombstone[];
 }
 
@@ -140,12 +148,23 @@ export function parseBackupManifest(raw: unknown): BackupManifest | null {
       if (isBackupAuxKey(key) && typeof value === 'string') aux[key] = value;
     }
   }
+  const auxUpdatedAt: Record<string, number> = {};
+  if (isPlainObject(raw.auxUpdatedAt)) {
+    for (const [key, value] of Object.entries(raw.auxUpdatedAt)) {
+      if (isBackupAuxKey(key) && typeof value === 'number') auxUpdatedAt[key] = stampOf(value);
+    }
+  }
+  const auxTombstones: BackupAuxTombstone[] = Array.isArray(raw.auxTombstones)
+    ? raw.auxTombstones
+      .filter((t): t is BackupAuxTombstone => isPlainObject(t) && typeof t.key === 'string' && isBackupAuxKey(t.key) && typeof t.deletedAt === 'number')
+      .map((t) => ({ key: t.key, deletedAt: stampOf(t.deletedAt) }))
+    : [];
   const tombstones: BackupTombstone[] = Array.isArray(raw.tombstones)
     ? raw.tombstones
       .filter((t): t is BackupTombstone => isPlainObject(t) && typeof t.id === 'string' && typeof t.deletedAt === 'number')
       .map((t) => ({ id: t.id, deletedAt: stampOf(t.deletedAt) }))
     : [];
-  return { schema: USER_LEXICON_BACKUP_SCHEMA, version: 1, updatedAt: stampOf(raw.updatedAt), books, aux, tombstones };
+  return { schema: USER_LEXICON_BACKUP_SCHEMA, version: 1, updatedAt: stampOf(raw.updatedAt), books, aux, auxUpdatedAt, auxTombstones, tombstones };
 }
 
 /** A library with only empty, never-edited books (fresh origin or cleared storage). */
@@ -208,6 +227,7 @@ async function api<T>(method: 'GET' | 'PUT', url: string, body?: unknown): Promi
 const state = {
   started: false,
   restoreDone: false,
+  didInitialPush: false,
   disabled: false,
   pushing: false,
   pushQueued: false,
@@ -219,7 +239,14 @@ const state = {
   lastAuxSignature: '',
   knownBookIds: new Set<string>(),
   syncedStamps: new Map<string, number>(),
+  serverTombstones: new Map<string, number>(),
   pendingTombstones: new Map<string, number>(),
+  knownAuxKeys: new Set<string>(),
+  lastSyncedAux: new Map<string, string>(),
+  serverAuxValues: new Map<string, string>(),
+  serverAuxStamps: new Map<string, number>(),
+  serverAuxTombstones: new Map<string, number>(),
+  pendingAuxTombstones: new Map<string, number>(),
   unsubscribe: undefined as (() => void) | undefined,
   warnedTooLarge: new Set<string>(),
 };
@@ -232,25 +259,36 @@ function localStorageOrUndefined(): Storage | undefined {
   }
 }
 
-function restoreAux(aux: Record<string, string>, freshOrigin: boolean): number {
+function restoreAux(aux: Record<string, string>, auxTombstones: readonly BackupAuxTombstone[]): number {
   const storage = localStorageOrUndefined();
   if (!storage) return 0;
   let restored = 0;
   let prefsTouched = false;
   let registryTouched = false;
-  if (freshOrigin) {
-    // Only a blank origin adopts backed-up preferences; an origin with its own state keeps it.
-    for (const [key, value] of Object.entries(aux)) {
-      if (key === DIALECT_LIBRARY_KEY || !isBackupAuxKey(key)) continue;
-      try {
-        if (storage.getItem(key) !== null) continue;
-        storage.setItem(key, value);
-        restored++;
+  const deletedKeys = new Set(auxTombstones.map((t) => t.key));
+  for (const key of deletedKeys) {
+    if (key === DIALECT_LIBRARY_KEY) continue;
+    try {
+      if (storage.getItem(key) !== null) {
+        storage.removeItem(key);
         if (key === DICT_PREFS_KEY) prefsTouched = true;
         if (REGISTRY_KEYS.has(key)) registryTouched = true;
-      } catch {
-        // Quota or access failure: keep going with the remaining keys.
       }
+    } catch {
+      // Ignore storage access errors while reconciling deleted keys.
+    }
+  }
+  // Fill only missing keys so an origin keeps its own overrides while never erasing another origin's packs.
+  for (const [key, value] of Object.entries(aux)) {
+    if (key === DIALECT_LIBRARY_KEY || !isBackupAuxKey(key) || deletedKeys.has(key)) continue;
+    try {
+      if (storage.getItem(key) !== null) continue;
+      storage.setItem(key, value);
+      restored++;
+      if (key === DICT_PREFS_KEY) prefsTouched = true;
+      if (REGISTRY_KEYS.has(key)) registryTouched = true;
+    } catch {
+      // Quota or access failure: keep going with the remaining keys.
     }
   }
   const dialects = aux[DIALECT_LIBRARY_KEY];
@@ -277,8 +315,11 @@ export async function restoreUserLexiconFromBackup(): Promise<RestoreReport> {
   }
   if (res.kind === 'error') return report;
   const manifest = parseBackupManifest(res.data.manifest);
-  const freshOrigin = isTriviallyEmptyLibrary(userLexiconBooks.value);
   if (manifest) {
+    state.serverTombstones = new Map(manifest.tombstones.map((t) => [t.id, t.deletedAt]));
+    state.serverAuxValues = new Map(Object.entries(manifest.aux));
+    state.serverAuxStamps = new Map(Object.entries(manifest.auxUpdatedAt));
+    state.serverAuxTombstones = new Map(manifest.auxTombstones.map((t) => [t.key, t.deletedAt]));
     for (const book of manifest.books) state.syncedStamps.set(book.id, book.updatedAt);
     for (const id of planRestoreBookIds(userLexiconBooks.value, manifest)) {
       const meta = manifest.books.find((b) => b.id === id);
@@ -302,8 +343,21 @@ export async function restoreUserLexiconFromBackup(): Promise<RestoreReport> {
         // A single unreadable book must not block the remaining restore.
       }
     }
-    report.restoredAuxKeys = restoreAux(manifest.aux, freshOrigin);
+    // Apply tombstones after restoring newer books so a newly restored override book can replace a deleted default book.
+    for (const tomb of manifest.tombstones) {
+      const local = userLexiconBooks.value.find((b) => b.id === tomb.id);
+      if (!local) continue;
+      // Preserve non-empty legacy books without a timestamp instead of assuming they predate the tombstone.
+      if (typeof local.updatedAt !== 'number' && !isTriviallyEmptyLibrary([local])) continue;
+      if (tomb.deletedAt >= stampOf(local.updatedAt)) {
+        deleteUserLexiconBook(tomb.id);
+      }
+    }
+    report.restoredAuxKeys = restoreAux(manifest.aux, manifest.auxTombstones);
   }
+  const initialAux = collectBackupAux(localStorageOrUndefined());
+  state.knownAuxKeys = new Set(Object.keys(initialAux));
+  state.lastSyncedAux = new Map(Object.entries(initialAux));
   state.knownBookIds = new Set(userLexiconBooks.value.map((b) => b.id));
   state.restoreDone = true;
   report.status = manifest ? 'restored' : 'empty';
@@ -333,6 +387,11 @@ export async function pushUserLexiconBackup(): Promise<PushReport> {
     const metas: BackupBookMeta[] = [];
     for (const book of books) {
       const stamp = stampOf(book.updatedAt);
+      const tombDeletedAt = state.serverTombstones.get(book.id);
+      if (tombDeletedAt !== undefined && tombDeletedAt >= stamp) {
+        report.skippedBooks.push(book.id);
+        continue;
+      }
       const synced = state.syncedStamps.get(book.id);
       let entryCount = userLexiconBookEntryCount(book);
       if (synced === undefined || stamp > synced) {
@@ -369,11 +428,41 @@ export async function pushUserLexiconBackup(): Promise<PushReport> {
 
     const aux = collectBackupAux(localStorageOrUndefined());
     const auxSignature = JSON.stringify(aux);
+    const auxUpdatedAt: Record<string, number> = {};
+    for (const key of state.knownAuxKeys) {
+      if (!Object.prototype.hasOwnProperty.call(aux, key)) {
+        state.pendingAuxTombstones.set(key, now);
+      }
+    }
+    const outgoingAux: Record<string, string> = {};
+    for (const [key, value] of Object.entries(aux)) {
+      state.pendingAuxTombstones.delete(key);
+      const prevKnownVal = state.lastSyncedAux.get(key);
+      const changedLocally = prevKnownVal !== undefined
+        ? prevKnownVal !== value
+        : state.didInitialPush;
+      const serverVal = state.serverAuxValues.get(key);
+      const prevStamp = state.serverAuxStamps.get(key);
+      if (changedLocally) {
+        auxUpdatedAt[key] = Math.max(now, (prevStamp ?? 0) + 1);
+      } else if (serverVal === value && prevStamp !== undefined) {
+        auxUpdatedAt[key] = prevStamp;
+      } else {
+        // Keep unedited local keys that differ from the server snapshot at stamp 0
+        // so an older origin never borrows the server's newer timestamp to clobber it.
+        auxUpdatedAt[key] = 0;
+      }
+      const auxTomb = state.serverAuxTombstones.get(key);
+      if (auxTomb !== undefined && auxTomb >= auxUpdatedAt[key]) continue;
+      outgoingAux[key] = value;
+    }
     const res = await api<{ manifest: unknown }>('PUT', USER_LEXICON_BACKUP_ENDPOINT, {
       schema: USER_LEXICON_BACKUP_SCHEMA,
       version: 1,
       books: metas,
-      aux,
+      aux: outgoingAux,
+      auxUpdatedAt,
+      auxTombstones: [...state.pendingAuxTombstones].map(([key, deletedAt]) => ({ key, deletedAt })),
       tombstones: [...state.pendingTombstones].map(([id, deletedAt]) => ({ id, deletedAt })),
     });
     if (res.kind === 'unavailable') {
@@ -387,7 +476,15 @@ export async function pushUserLexiconBackup(): Promise<PushReport> {
     const merged = parseBackupManifest(res.data.manifest);
     if (merged) {
       state.syncedStamps = new Map(merged.books.map((b) => [b.id, b.updatedAt]));
+      state.serverTombstones = new Map(merged.tombstones.map((t) => [t.id, t.deletedAt]));
+      state.serverAuxValues = new Map(Object.entries(merged.aux));
+      state.serverAuxStamps = new Map(Object.entries(merged.auxUpdatedAt));
+      state.serverAuxTombstones = new Map(merged.auxTombstones.map((t) => [t.key, t.deletedAt]));
     }
+    state.knownAuxKeys = new Set(Object.keys(aux));
+    state.lastSyncedAux = new Map(Object.entries(aux));
+    state.didInitialPush = true;
+    state.pendingAuxTombstones.clear();
     state.pendingTombstones.clear();
     state.lastAuxSignature = auxSignature;
     state.retryIndex = 0;
@@ -483,6 +580,7 @@ export function resetUserLexiconBackupForTest(): void {
   Object.assign(state, {
     started: false,
     restoreDone: false,
+    didInitialPush: false,
     disabled: false,
     pushing: false,
     pushQueued: false,
@@ -494,7 +592,14 @@ export function resetUserLexiconBackupForTest(): void {
     lastAuxSignature: '',
     knownBookIds: new Set<string>(),
     syncedStamps: new Map<string, number>(),
+    serverTombstones: new Map<string, number>(),
     pendingTombstones: new Map<string, number>(),
+    knownAuxKeys: new Set<string>(),
+    lastSyncedAux: new Map<string, string>(),
+    serverAuxValues: new Map<string, string>(),
+    serverAuxStamps: new Map<string, number>(),
+    serverAuxTombstones: new Map<string, number>(),
+    pendingAuxTombstones: new Map<string, number>(),
     unsubscribe: undefined,
     warnedTooLarge: new Set<string>(),
   });

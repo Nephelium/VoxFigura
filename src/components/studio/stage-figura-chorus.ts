@@ -528,7 +528,7 @@ export function resolveChorusLyricState(voices: readonly ChorusVoiceInfo[]): Cho
   }
 
   const extracted: RawVoiceLyric[] = singing.map(voice => {
-    const clip = voice.activeV3Clip ?? voice.activeV1Clip;
+    const clip = voice.activeV1Clip ?? voice.activeV3Clip;
     const phrase = voice.activePhrase;
     const localSmp = voice.localSmp;
     const syl = findActiveSyllable(phrase, localSmp);

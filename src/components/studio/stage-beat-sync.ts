@@ -8,7 +8,7 @@
  * Runs 100% locally in browser Web Audio / Node with zero external dependencies.
  */
 
-import { SAMPLE_RATE_HZ, type VcProject, type VisualLayerKeyframe } from '@vocalcut/core';
+import { BPM_LIMIT, SAMPLE_RATE_HZ, type VcProject, type VisualLayerKeyframe } from '@vocalcut/core';
 import { stageLayer } from './nle-timeline';
 
 export interface StageBeatGrid {
@@ -329,7 +329,7 @@ export function beatPulseAt(tSec: number, grid: StageBeatGrid | null | undefined
   isStrongHit: boolean;
   timeSinceStrongSec: number;
 } {
-  const interval = grid && grid.beatIntervalSec > 0.2 ? grid.beatIntervalSec : 60 / Math.max(40, fallbackBpm);
+  const interval = grid && grid.beatIntervalSec > 0.2 ? grid.beatIntervalSec : 60 / Math.max(BPM_LIMIT.min, fallbackBpm);
   const t0 = grid ? grid.t0Sec : 0;
   const rel = tSec - t0;
   const beatIndex = Math.floor(rel / interval);
@@ -367,7 +367,7 @@ export function readStageBeatGrid(project: VcProject): StageBeatGrid | null {
       t0Sec: typeof parsed.t0Sec === 'number' ? parsed.t0Sec : 0,
       beatIntervalSec: typeof parsed.beatIntervalSec === 'number' && parsed.beatIntervalSec > 0.1
         ? parsed.beatIntervalSec
-        : 60 / Math.max(40, parsed.bpm),
+        : 60 / Math.max(BPM_LIMIT.min, parsed.bpm),
       confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.5,
       beatsSmp: parsed.beatsSmp.filter((n): n is number => typeof n === 'number' && Number.isFinite(n)),
       strongHitsSmp: Array.isArray(parsed.strongHitsSmp)

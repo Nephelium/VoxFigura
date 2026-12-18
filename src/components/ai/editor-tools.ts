@@ -1,4 +1,4 @@
-import { PRESSURE_LIMIT_PA } from '../../../packages/core-ts/src/types';
+import { BPM_LIMIT, PRESSURE_LIMIT_PA } from '../../../packages/core-ts/src/types';
 import { tonicMidi } from '@vocalcut/g2p';
 import { VTL_PARAM_META, type WorkbenchCommand } from '@/stores/workbench';
 import { t } from '@/i18n';
@@ -138,7 +138,7 @@ const tools: Record<string, EditorTool> = {
   },
   set_tempo: {
     description: '设置工程的首段速度，单位 BPM。',
-    fields: { bpm: { type: 'number', minimum: 30, maximum: 260 } },
+    fields: { bpm: { type: 'number', minimum: BPM_LIMIT.min, maximum: BPM_LIMIT.max } },
     command: ({ bpm }) => ({ type: 'project.set_bpm', payload: { bpm } }),
   },
   set_layer_visibility: {

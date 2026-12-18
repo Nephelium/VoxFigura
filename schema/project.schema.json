@@ -87,7 +87,7 @@
       "required": ["tick", "bpm"],
       "properties": {
         "tick": { "type": "integer", "minimum": 0 },
-        "bpm": { "type": "number", "minimum": 30, "maximum": 260 }
+        "bpm": { "type": "number", "minimum": 20, "maximum": 300 }
       }
     },
     "ProjectSettings": {
@@ -424,7 +424,7 @@
         "lyrics": { "type": "string" },
         "score": { "type": "string" },
         "score_tonic": { "$ref": "#/$defs/SongTonic" },
-        "score_bpm": { "type": "number", "minimum": 30, "maximum": 260 },
+        "score_bpm": { "type": "number", "minimum": 20, "maximum": 300 },
         "score_notation": { "$ref": "#/$defs/ScoreNotationId" },
         "reading_standard": { "type": "string" },
         "lang": { "type": "string", "enum": ["cmn", "en", "ja", "ipa", "mixed"] },

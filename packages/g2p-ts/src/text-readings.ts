@@ -537,6 +537,16 @@ export function reviewText(
     rows.push({word,choices:clean,ipa:clean[0]??'',pause:0,language,...extra});
   }
   function pushEnglishVariants(word: string, sylVariants: string[][], sentenceFinal: boolean, sourceWord = word) {
+    // CMUdict puts acronym B.A. (`ˌbiˈeɪ`) ahead of the syllable `ba` (`ˈbɑ`).
+    // Keep the acronym reading first only when explicitly capitalized (`BA` / `BA's` / `BAs`).
+    const lowerWord = word.toLowerCase();
+    const isBaForm = lowerWord === 'ba' || lowerWord === "ba's" || lowerWord === 'bas';
+    if (isBaForm && !word.startsWith('BA') && sylVariants.length > 1) {
+      const monoIdx = sylVariants.findIndex((v) => v.length === 1);
+      if (monoIdx > 0) {
+        sylVariants = [sylVariants[monoIdx], ...sylVariants.slice(0, monoIdx), ...sylVariants.slice(monoIdx + 1)];
+      }
+    }
     if (sentenceFinal) {
       sylVariants = sylVariants.map(syls => syls.map((ipa, i) =>
         i === syls.length - 1 ? aspirateEnglishEnding(ipa) : ipa));

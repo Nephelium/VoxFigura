@@ -224,6 +224,86 @@ export function conflictsWithNote(notes: readonly EventNote[], candidate: NoteSp
     && candidate.startSmp < n.endSmp && n.startSmp < candidate.endSmp);
 }
 
+/** Return IDs of notes that overlap another note (same MIDI, or any lyric-bound note on vocal tracks). */
+export function findOverlappingNoteIds(notes: readonly EventNote[], vocal = false): Set<string> {
+  const overlapping = new Set<string>();
+  const lanes = new Map<string, EventNote[]>();
+  for (const n of notes) {
+    const key = vocal && n.lyricId ? '__vocal__' : `m:${n.midi}`;
+    let bucket = lanes.get(key);
+    if (!bucket) {
+      bucket = [];
+      lanes.set(key, bucket);
+    }
+    bucket.push(n);
+  }
+  for (const bucket of lanes.values()) {
+    if (bucket.length < 2) continue;
+    const sorted = [...bucket].sort((a, b) => a.startSmp - b.startSmp || a.endSmp - b.endSmp);
+    let maxEnd = sorted[0].endSmp;
+    let maxNote = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      const cur = sorted[i];
+      if (cur.startSmp < maxEnd) {
+        overlapping.add(maxNote.id);
+        overlapping.add(cur.id);
+      }
+      if (cur.endSmp > maxEnd) {
+        maxEnd = cur.endSmp;
+        maxNote = cur;
+      }
+    }
+  }
+  return overlapping;
+}
+
+/**
+ * Resolve overlaps with onset-wins semantics ("重叠区域归属于包含音符开头的音符"):
+ * trim an earlier note's tail to the start of a later overlapping note.
+ * Notes sharing identical startSmp are left untouched (never silently deleted).
+ */
+export function resolveOnsetWinsOverlaps(
+  notes: readonly EventNote[],
+  vocal = false,
+  scopeIds?: ReadonlySet<string>,
+): { notes: EventNote[]; trimmedCount: number; droppedCount: number; remainingSameStart: number } {
+  const next = notes.map((n) => ({ ...n }));
+  const lanes = new Map<string, EventNote[]>();
+  for (const n of next) {
+    const key = vocal && n.lyricId ? '__vocal__' : `m:${n.midi}`;
+    let bucket = lanes.get(key);
+    if (!bucket) {
+      bucket = [];
+      lanes.set(key, bucket);
+    }
+    bucket.push(n);
+  }
+  let trimmedCount = 0;
+  let remainingSameStart = 0;
+  for (const bucket of lanes.values()) {
+    if (bucket.length < 2) continue;
+    bucket.sort((a, b) => a.startSmp - b.startSmp || a.endSmp - b.endSmp);
+    for (let i = 1; i < bucket.length; i++) {
+      const cur = bucket[i];
+      for (let j = 0; j < i; j++) {
+        const prev = bucket[j];
+        if (prev.endSmp <= cur.startSmp) continue;
+        if (scopeIds && !scopeIds.has(prev.id) && !scopeIds.has(cur.id)) continue;
+        if (cur.startSmp <= prev.startSmp) {
+          remainingSameStart++;
+          continue;
+        }
+        const nextEnd = Math.max(prev.startSmp + 1, cur.startSmp);
+        if (nextEnd < prev.endSmp) {
+          prev.endSmp = nextEnd;
+          trimmedCount++;
+        }
+      }
+    }
+  }
+  return { notes: next, trimmedCount, droppedCount: 0, remainingSameStart };
+}
+
 export interface ScoreMidiTrack {
   controls?: readonly MidiControl[];
   name: string;

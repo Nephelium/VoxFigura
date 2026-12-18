@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -200,6 +200,250 @@ describe('user lexicon backup round trip', () => {
     const b = await openOrigin(new MemoryStorage());
     await b.backup.restoreUserLexiconFromBackup();
     expect(b.lexicon.userLexiconBooks.value.some((x) => x.id === doomed)).toBe(false);
+  });
+
+  it('prevents a stale origin that still cached a deleted book from resurrecting it or dropping tombstones', async () => {
+    const originA = new MemoryStorage();
+    const a = await openOrigin(originA);
+    await a.backup.restoreUserLexiconFromBackup();
+    const doomed = a.lexicon.createUserLexiconBook('旧端口残留本', undefined, undefined, false)!;
+    const savedAt = saveWord(a.lexicon, '删', doomed).updatedAt;
+    await a.backup.pushUserLexiconBackup();
+
+    // Origin B syncs the book first, then goes offline while A deletes it.
+    const originB = new MemoryStorage();
+    const b1 = await openOrigin(originB);
+    await b1.backup.restoreUserLexiconFromBackup();
+    expect(b1.lexicon.userLexiconBooks.value.some((x) => x.id === doomed)).toBe(true);
+
+    await new Promise((r) => setTimeout(r, 5));
+    expect(a.lexicon.deleteUserLexiconBook(doomed)).toBe(true);
+    expect((await a.backup.pushUserLexiconBackup()).status).toBe('pushed');
+
+    // Direct stale PUT of the deleted book must be rejected with 409.
+    const stalePut = await fetch('/api/user-data/lexicon/book', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-VoxFigura-User-Data': '1' },
+      body: JSON.stringify({
+        id: doomed,
+        updatedAt: savedAt,
+        entryCount: 1,
+        entries: { 'zh:删': { key: 'zh:删', word: '删', language: 'zh', ipaPhones: ['ʂ', 'a', 'n'], ipaJoined: 'ʂan', updatedAt: savedAt } },
+      }),
+    });
+    expect(stalePut.status).toBe(409);
+
+    // Direct stale manifest PUT carrying the deleted book (bypassing client restore) must NOT resurrect it or erase the tombstone.
+    const staleManifestPut = await fetch('/api/user-data/lexicon', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-VoxFigura-User-Data': '1' },
+      body: JSON.stringify({
+        schema: 'voxfigura/user-lexicon-backup',
+        version: 1,
+        books: [{ id: doomed, name: '旧端口残留本', updatedAt: savedAt, entryCount: 1 }],
+        aux: {},
+        tombstones: [],
+      }),
+    });
+    expect(staleManifestPut.ok).toBe(true);
+    const staleManifestJson = await staleManifestPut.json() as { manifest: { books: { id: string }[]; tombstones: { id: string }[] } };
+    expect(staleManifestJson.manifest.books.some((x) => x.id === doomed)).toBe(false);
+    expect(staleManifestJson.manifest.tombstones.some((x) => x.id === doomed)).toBe(true);
+
+    // When Origin B reopens, restore applies the tombstone and push does not resurrect the book.
+    const b2 = await openOrigin(originB);
+    await b2.backup.restoreUserLexiconFromBackup();
+    expect(b2.lexicon.userLexiconBooks.value.some((x) => x.id === doomed)).toBe(false);
+    expect((await b2.backup.pushUserLexiconBackup()).status).toBe('pushed');
+
+    const manifestResp = await fetch('/api/user-data/lexicon', {
+      headers: { 'X-VoxFigura-User-Data': '1' },
+    });
+    const manifestJson = await manifestResp.json() as { manifest: { books: { id: string }[]; tombstones: { id: string }[] } };
+    expect(manifestJson.manifest.books.some((x) => x.id === doomed)).toBe(false);
+    expect(manifestJson.manifest.tombstones.some((x) => x.id === doomed)).toBe(true);
+  });
+
+  it('preserves non-empty legacy books without timestamps when a tombstone exists, and restores replacement before deleting old default', async () => {
+    const a = await openOrigin(new MemoryStorage());
+    await a.backup.restoreUserLexiconFromBackup();
+    const oldDefaultId = a.lexicon.activeUserLexiconBook.value.id;
+    saveWord(a.lexicon, '旧', oldDefaultId);
+    const replacementId = a.lexicon.createUserLexiconBook('新个人覆写本', undefined, undefined, true)!;
+    saveWord(a.lexicon, '新', replacementId);
+    await a.backup.pushUserLexiconBackup();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(a.lexicon.deleteUserLexiconBook(oldDefaultId)).toBe(true);
+    await a.backup.pushUserLexiconBackup();
+
+    // Origin C only has the old default book (stamped): restore must fetch replacementId FIRST so oldDefaultId can be deleted.
+    const originC = new MemoryStorage();
+    originC.setItem('vocalcut.userLexicon.v1', JSON.stringify([{
+      id: oldDefaultId,
+      name: '我的自定义词典',
+      updatedAt: 1,
+      entryCount: 1,
+      entries: { 'zh:旧': { key: 'zh:旧', word: '旧', language: 'zh', ipaPhones: ['tɕ', 'i', 'o', 'u'], ipaJoined: 'tɕiou', updatedAt: 1 } },
+    }]));
+    const c = await openOrigin(originC);
+    await c.backup.restoreUserLexiconFromBackup();
+    expect(c.lexicon.userLexiconBooks.value.some((x) => x.id === replacementId)).toBe(true);
+    expect(c.lexicon.userLexiconBooks.value.some((x) => x.id === oldDefaultId)).toBe(false);
+
+    // Non-empty legacy book without updatedAt must NOT be silently deleted by a tombstone.
+    const legacy = new MemoryStorage();
+    legacy.setItem('vocalcut.userLexicon.v1', JSON.stringify([
+      {
+        id: oldDefaultId,
+        name: '老词典',
+        entries: { 'zh:留': { key: 'zh:留', word: '留', language: 'zh', ipaPhones: ['l', 'i', 'o', 'u'], ipaJoined: 'liou', updatedAt: 1 } },
+      },
+    ]));
+    const l = await openOrigin(legacy);
+    await l.backup.restoreUserLexiconFromBackup();
+    expect(l.lexicon.userLexiconBooks.value.some((x) => x.id === oldDefaultId)).toBe(true);
+  });
+
+  it('merges aux preference keys per-key so a non-empty origin never erases another origin dialect pack', async () => {
+    const originA = new MemoryStorage();
+    originA.setItem('vocalcut.dialect.pack.alpha', '{"tones":["55"]}');
+    originA.setItem('vocalcut.dictPrefs.v1', JSON.stringify({ zhUsePersonal: true, defaultVersion: 3 }));
+    const a = await openOrigin(originA);
+    await a.backup.restoreUserLexiconFromBackup();
+    saveWord(a.lexicon, '甲');
+    await a.backup.pushUserLexiconBackup();
+
+    // Non-empty Origin B lacks pack.alpha and holds pack.beta plus its own dictPrefs.
+    const originB = new MemoryStorage();
+    originB.setItem('vocalcut.dialect.pack.beta', '{"tones":["35"]}');
+    originB.setItem('vocalcut.dictPrefs.v1', JSON.stringify({ zhUsePersonal: false, defaultVersion: 3 }));
+    const b = await openOrigin(originB);
+    saveWord(b.lexicon, '乙');
+    await b.backup.restoreUserLexiconFromBackup();
+    expect(originB.getItem('vocalcut.dialect.pack.alpha')).toBe('{"tones":["55"]}');
+    expect(b.lexicon.dictionaryPrefs.value.zhUsePersonal).toBe(false);
+    expect((await b.backup.pushUserLexiconBackup()).status).toBe('pushed');
+
+    // Verify server manifest keeps both packs even if an older client sends only one key.
+    const partialPut = await fetch('/api/user-data/lexicon', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-VoxFigura-User-Data': '1' },
+      body: JSON.stringify({
+        schema: 'voxfigura/user-lexicon-backup',
+        version: 1,
+        books: [],
+        aux: { 'vocalcut.dialect.pack.beta': '{"tones":["214"]}' },
+        tombstones: [],
+      }),
+    });
+    expect(partialPut.ok).toBe(true);
+    const merged = await partialPut.json() as { manifest: { aux: Record<string, string> } };
+    expect(merged.manifest.aux['vocalcut.dialect.pack.alpha']).toBe('{"tones":["55"]}');
+    expect(merged.manifest.aux['vocalcut.dialect.pack.beta']).toBe('{"tones":["214"]}');
+  });
+
+  it('tracks aux timestamps and tombstones so unedited stale prefs never overwrite newer ones and deleted packs stay deleted until recreated', async () => {
+    const originA = new MemoryStorage();
+    originA.setItem('vocalcut.dialect.pack.gamma', '{"tones":["44"]}');
+    const a = await openOrigin(originA);
+    await a.backup.restoreUserLexiconFromBackup();
+    saveWord(a.lexicon, '甲');
+    await a.backup.pushUserLexiconBackup();
+
+    // Origin A edits dictPrefs later -> newer auxUpdatedAt wins over an unedited older Origin B.
+    await new Promise((r) => setTimeout(r, 5));
+    a.lexicon.updateDictionaryPrefs({ zhUsePersonal: false });
+    await a.backup.pushUserLexiconBackup();
+
+    const originB = new MemoryStorage();
+    originB.setItem('vocalcut.dictPrefs.v1', JSON.stringify({ zhUsePersonal: true, defaultVersion: 3 }));
+    const b = await openOrigin(originB);
+    await b.backup.restoreUserLexiconFromBackup();
+    expect(originB.getItem('vocalcut.dialect.pack.gamma')).toBe('{"tones":["44"]}');
+    expect((await b.backup.pushUserLexiconBackup()).status).toBe('pushed');
+
+    const afterB = await fetch('/api/user-data/lexicon', { headers: { 'X-VoxFigura-User-Data': '1' } });
+    const afterBJson = await afterB.json() as { manifest: { aux: Record<string, string> } };
+    expect(JSON.parse(afterBJson.manifest.aux['vocalcut.dictPrefs.v1']).zhUsePersonal).toBe(false);
+
+    // Origin A deletes dialect.pack.gamma -> auxTombstone removes it on Origin B restore and blocks stale resurrection.
+    await new Promise((r) => setTimeout(r, 5));
+    vi.stubGlobal('localStorage', originA);
+    originA.removeItem('vocalcut.dialect.pack.gamma');
+    await a.backup.pushUserLexiconBackup();
+
+    const b2 = await openOrigin(originB);
+    await b2.backup.restoreUserLexiconFromBackup();
+    expect(originB.getItem('vocalcut.dialect.pack.gamma')).toBeNull();
+    await b2.backup.pushUserLexiconBackup();
+
+    const afterDel = await fetch('/api/user-data/lexicon', { headers: { 'X-VoxFigura-User-Data': '1' } });
+    const afterDelJson = await afterDel.json() as { manifest: { aux: Record<string, string>; auxTombstones: { key: string }[] } };
+    expect(afterDelJson.manifest.aux['vocalcut.dialect.pack.gamma']).toBeUndefined();
+    expect(afterDelJson.manifest.auxTombstones.some((t) => t.key === 'vocalcut.dialect.pack.gamma')).toBe(true);
+
+    // Recreating gamma after initial push on Origin A assigns a fresh timestamp > deletedAt and succeeds.
+    await new Promise((r) => setTimeout(r, 5));
+    vi.stubGlobal('localStorage', originA);
+    originA.setItem('vocalcut.dialect.pack.gamma', '{"tones":["51"]}');
+    await a.backup.pushUserLexiconBackup();
+
+    const afterRecreate = await fetch('/api/user-data/lexicon', { headers: { 'X-VoxFigura-User-Data': '1' } });
+    const afterRecreateJson = await afterRecreate.json() as { manifest: { aux: Record<string, string> } };
+    expect(afterRecreateJson.manifest.aux['vocalcut.dialect.pack.gamma']).toBe('{"tones":["51"]}');
+  });
+
+  it('preserves a healthy .bak file when the primary manifest or book on disk is corrupted or structurally invalid', async () => {
+    const a = await openOrigin(new MemoryStorage());
+    await a.backup.restoreUserLexiconFromBackup();
+    saveWord(a.lexicon, '一');
+    await a.backup.pushUserLexiconBackup();
+    await new Promise((r) => setTimeout(r, 5));
+    saveWord(a.lexicon, '二');
+    await a.backup.pushUserLexiconBackup();
+
+    const manifestFile = join(dataRoot, 'lexicon', 'manifest.json');
+    const bakFile = `${manifestFile}.bak`;
+    const healthyBak = await readFile(bakFile, 'utf8');
+    await writeFile(manifestFile, '{}', 'utf8');
+
+    await a.backup.pushUserLexiconBackup();
+    expect(await readFile(bakFile, 'utf8')).toBe(healthyBak);
+    const repaired = JSON.parse(await readFile(manifestFile, 'utf8')) as { schema: string };
+    expect(repaired.schema).toBe('voxfigura/user-lexicon-backup');
+
+    // Verify per-book .bak protection as well.
+    // @ts-expect-error Untyped ESM helper verified directly.
+    const { backupBookFileName } = await import('../server/user-data-store.mjs');
+    const defaultId = a.lexicon.activeUserLexiconBook.value.id;
+    const bookFile = join(dataRoot, 'lexicon', 'books', backupBookFileName(defaultId));
+    const bookBak = `${bookFile}.bak`;
+    const healthyBookBak = await readFile(bookBak, 'utf8');
+    await writeFile(bookFile, '{broken book json', 'utf8');
+    await new Promise((r) => setTimeout(r, 5));
+    saveWord(a.lexicon, '三');
+    await a.backup.pushUserLexiconBackup();
+    expect(await readFile(bookBak, 'utf8')).toBe(healthyBookBak);
+  });
+
+  it('deduplicates and keeps the newest tombstones when exceeding the tombstone cap', async () => {
+    // @ts-expect-error Untyped ESM helper verified directly.
+    const { MAX_BACKUP_TOMBSTONES, validateManifestPayload } = await import('../server/user-data-store.mjs');
+    const raw = [
+      ...Array.from({ length: MAX_BACKUP_TOMBSTONES + 5 }, (_, i) => ({
+        id: `book-${i}`,
+        deletedAt: i + 1,
+      })),
+      { id: 'book-0', deletedAt: MAX_BACKUP_TOMBSTONES + 99 },
+    ];
+    const validated = validateManifestPayload({
+      schema: 'voxfigura/user-lexicon-backup',
+      books: [],
+      tombstones: raw,
+    });
+    expect(validated.tombstones).toHaveLength(MAX_BACKUP_TOMBSTONES);
+    expect(validated.tombstones[0]).toEqual({ id: 'book-0', deletedAt: MAX_BACKUP_TOMBSTONES + 99 });
+    expect(validated.tombstones.some((t: { id: string }) => t.id === 'book-1')).toBe(false);
   });
 
   it('treats a missing endpoint as unavailable and stays silent', async () => {

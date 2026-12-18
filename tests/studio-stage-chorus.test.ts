@@ -403,4 +403,80 @@ describe('Studio Stage Multi-Voice Figura Chorus', () => {
     drawFiguraChorusHud(ctx, vh, 1920, 1080);
     expect((ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(10);
   });
+
+  it('uses the same V1 clip crop window as localSmp when V3 subtitle clip bounds differ', () => {
+    const { project, clips } = buildChorusProject([
+      {
+        track: 'a1',
+        lane: 0,
+        label: '主唱女声',
+        voiceId: 'v_f',
+        refHz: 220,
+        items: [
+          { text: '观', ipa: 'kwan', startSec: 0.5, endSec: 1.5, st: 12 },
+          { text: '山', ipa: 'ʂan', startSec: 1.5, endSec: 2.5, st: 14 },
+          { text: '海', ipa: 'xaj', startSec: 2.5, endSec: 3.5, st: 15 },
+        ],
+        lyrics: '观山海',
+      },
+      {
+        track: 'a2',
+        lane: 1,
+        label: '主唱男声',
+        voiceId: 'v_m',
+        refHz: 110,
+        items: [
+          { text: '梦', ipa: 'mjuŋ', startSec: 0.5, endSec: 1.5, st: 12 },
+          { text: '醒', ipa: 'sjeŋ', startSec: 1.5, endSec: 2.5, st: 10 },
+          { text: '来', ipa: 'laj', startSec: 2.5, endSec: 3.5, st: 7 },
+        ],
+        lyrics: '梦醒来',
+      },
+    ]);
+    // Keep V3 active at t=2.8s with a mismatched sourceStartSmp window that excludes '海' (2.5..3.5s).
+    const v3Clip = clips.find(c => c.track === 'v3' && (c.visualLane ?? 0) === 0)!;
+    v3Clip.startSmp = Math.round(2.4 * SAMPLE_RATE_HZ);
+    v3Clip.endSmp = Math.round(3.6 * SAMPLE_RATE_HZ);
+    v3Clip.sourceStartSmp = Math.round(0.0 * SAMPLE_RATE_HZ);
+
+    const voices = collectFiguraChorusVoices(project, clips, 'clip_1', Math.round(2.8 * SAMPLE_RATE_HZ));
+    const state = resolveChorusLyricState(voices);
+    const femaleGroup = state.groups.find(g => g.voices.some(v => v.label === '主唱女声'))!;
+    expect(femaleGroup.lineTokens.map(tok => tok.text).join('')).toBe('观山海');
+    expect(femaleGroup.lineTokens.some(tok => tok.text === '海' && tok.active)).toBe(true);
+
+    // Also verify V3-only fallback when V1 clips are absent (using uncropped V3 clips).
+    const v3OnlySet = buildChorusProject([
+      {
+        track: 'a1',
+        lane: 0,
+        label: '主唱女声',
+        voiceId: 'v_f',
+        refHz: 220,
+        items: [
+          { text: '观', ipa: 'kwan', startSec: 0.5, endSec: 1.5, st: 12 },
+          { text: '山', ipa: 'ʂan', startSec: 1.5, endSec: 2.5, st: 14 },
+        ],
+        lyrics: '观山',
+      },
+      {
+        track: 'a2',
+        lane: 1,
+        label: '主唱男声',
+        voiceId: 'v_m',
+        refHz: 110,
+        items: [
+          { text: '梦', ipa: 'mjuŋ', startSec: 0.5, endSec: 1.5, st: 12 },
+          { text: '醒', ipa: 'sjeŋ', startSec: 1.5, endSec: 2.5, st: 10 },
+        ],
+        lyrics: '梦醒',
+      },
+    ]);
+    const v3OnlyClips = v3OnlySet.clips.filter(c => c.track !== 'v1');
+    const v3Voices = collectFiguraChorusVoices(v3OnlySet.project, v3OnlyClips, 'clip_1', Math.round(1.8 * SAMPLE_RATE_HZ));
+    expect(v3Voices).toHaveLength(2);
+    expect(v3Voices[0].activeV1Clip).toBeUndefined();
+    expect(v3Voices[0].activeV3Clip).toBeDefined();
+    expect(resolveChorusLyricState(v3Voices).groups.length).toBeGreaterThanOrEqual(1);
+  });
 });

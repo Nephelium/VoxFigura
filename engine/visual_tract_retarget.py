@@ -1312,7 +1312,7 @@ def retarget_visual_tract_200hz(
     # Yield specifically on bell_overlays `target_params` columns so absolute user targets stay WYSIWYG
     from bell_overlay import raised_cosine_bell
 
-    bell_delta_200 = np.zeros((n, 19), dtype=np.float64)
+    bell_protect_mask = np.zeros((n, 19), dtype=bool)
     if bell_overlays:
         for a_b, b_b, u0_b, parsed_edit, _ in bell_overlays:
             a_c = max(0, min(n, int(a_b)))
@@ -1324,10 +1324,14 @@ def retarget_visual_tract_200hz(
                 if 0 <= int(m_col) < 17:
                     t19_col = int(TRACT17_TO_19[int(m_col)])
                     gate[a_c:b_c, t19_col] *= (1.0 - bell)
+                    bell_protect_mask[a_c:b_c, t19_col] = True
+            for m_col in parsed_edit.get("m27_delta", {}).keys():
+                if 0 <= int(m_col) < 17:
+                    bell_protect_mask[a_c:b_c, int(TRACT17_TO_19[int(m_col)])] = True
 
     visual = base + gate * delta_smooth
 
-    # Re-apply bell_overlays relative deltas & absolute targets cleanly onto calibrated visual track
+    # Re-apply bell_overlays sequentially onto calibrated visual track so overlapping m27_target edits override cleanly
     if bell_overlays:
         for a_b, b_b, u0_b, parsed_edit, _ in bell_overlays:
             a_c = max(0, min(n, int(a_b)))
@@ -1350,8 +1354,7 @@ def retarget_visual_tract_200hz(
                     d19[r_col] = float(parsed_edit["t19_target"][r_col]) - float(visual[peak_abs, r_col])
                 if r_col in parsed_edit.get("t19_delta", {}):
                     d19[r_col] += float(parsed_edit["t19_delta"][r_col])
-            bell_delta_200[a_c:b_c] += bell[:, None] * d19[None, :]
-        visual = visual + bell_delta_200
+            visual[a_c:b_c] = np.clip(visual[a_c:b_c] + bell[:, None] * d19[None, :], _T19_MIN, _T19_MAX)
 
     # Preserve VoQS {L̝/L̞} hyoid delta after retargeting
     if voqs_hy_delta_200 is not None and len(voqs_hy_delta_200) == n:
@@ -1361,7 +1364,7 @@ def retarget_visual_tract_200hz(
     for d in TRACT19_ACTIVE_17:
         if float(np.max(np.abs(delta_smooth[:, d]))) <= 1e-6:
             continue
-        prot = closure_ballistic_mask[:, d] > 0.5
+        prot = (closure_ballistic_mask[:, d] > 0.5) | bell_protect_mask[:, d]
         visual[:, d] = _apply_accel_guard_1d(visual[:, d], dt, float(_ACCEL_MAX_19[d]), protect_mask=prot)
 
     # Apply soft-wall compression ONLY where retargeting actually moved a coordinate

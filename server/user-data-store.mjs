@@ -7,7 +7,7 @@
 //   <VOCALCUT_USER_DATA_DIR>/lexicon/books/book-<sha256(id)[:40]>.json   one file per book
 // Each write is atomic (temp file + rename) and keeps the previous version as `<file>.bak`.
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFile, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +20,7 @@ export const MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
 export const MAX_BOOK_BYTES = 64 * 1024 * 1024;
 export const MAX_BACKUP_BOOKS = 4096;
 export const MAX_BACKUP_TOMBSTONES = 2048;
+const MAX_BACKUP_AUX_TOMBSTONES = 512;
 const MAX_BOOK_ID_CHARS = 256;
 const MAX_AUX_KEYS = 512;
 const AUX_KEY_RE = /^vocalcut\.[A-Za-z0-9._:\-]{1,200}$/;
@@ -143,8 +144,8 @@ async function renameWithRetry(from, to) {
   throw lastError;
 }
 
-/** Atomic write: temp file + fsync + rename. The previous version is kept as `<file>.bak`. */
-export async function atomicWriteFile(targetPath, text) {
+/** Atomic write: temp file + fsync + rename. Keeps the previous version as `<file>.bak` only if it parses cleanly. */
+export async function atomicWriteFile(targetPath, text, { validateBackup, maxBackupCheckBytes = MAX_BOOK_BYTES } = {}) {
   const dir = resolve(targetPath, '..');
   await mkdir(dir, { recursive: true });
   const tmp = `${targetPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
@@ -156,10 +157,39 @@ export async function atomicWriteFile(targetPath, text) {
     await handle.close();
   }
   try {
+    let existingText = null;
     try {
-      await copyFile(targetPath, `${targetPath}.bak`);
+      const info = await stat(targetPath);
+      if (info.size <= maxBackupCheckBytes) {
+        existingText = await readFile(targetPath, 'utf8');
+      }
     } catch (error) {
       if (error?.code !== 'ENOENT') throw error;
+    }
+    if (existingText !== null) {
+      let existingValid = false;
+      try {
+        const parsed = JSON.parse(existingText);
+        existingValid = validateBackup ? Boolean(validateBackup(parsed)) : true;
+      } catch {
+        existingValid = false;
+      }
+      if (existingValid) {
+        const bakTmp = `${targetPath}.bak.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+        try {
+          const bakHandle = await open(bakTmp, 'w');
+          try {
+            await bakHandle.writeFile(existingText, 'utf8');
+            await bakHandle.sync();
+          } finally {
+            await bakHandle.close();
+          }
+          await renameWithRetry(bakTmp, `${targetPath}.bak`);
+        } catch (bakError) {
+          await unlink(bakTmp).catch(() => {});
+          throw bakError;
+        }
+      }
     }
     await renameWithRetry(tmp, targetPath);
   } catch (error) {
@@ -194,7 +224,12 @@ function isBookRecord(value) {
 }
 
 function isManifestRecord(value) {
-  return isPlainObject(value) && value.schema === USER_LEXICON_BACKUP_SCHEMA && Array.isArray(value.books);
+  return isPlainObject(value)
+    && value.schema === USER_LEXICON_BACKUP_SCHEMA
+    && Array.isArray(value.books)
+    && value.books.every((book) => isPlainObject(book) && isValidBackupBookId(book.id))
+    && (value.tombstones === undefined || Array.isArray(value.tombstones))
+    && (value.aux === undefined || isPlainObject(value.aux));
 }
 
 function validateEntries(entries) {
@@ -238,14 +273,17 @@ function sanitizeBookMeta(raw) {
 function sanitizeTombstones(raw) {
   if (raw === undefined) return [];
   if (!Array.isArray(raw)) throw new UserDataError(400, 'validation_error', 'tombstones 须为数组');
-  const out = [];
-  for (const item of raw.slice(0, MAX_BACKUP_TOMBSTONES)) {
+  const byId = new Map();
+  for (const item of raw) {
     if (!isPlainObject(item) || !isValidBackupBookId(item.id)) continue;
     const deletedAt = finiteStamp(item.deletedAt);
     if (deletedAt === null) continue;
-    out.push({ id: item.id, deletedAt });
+    const prev = byId.get(item.id);
+    if (!prev || deletedAt > prev.deletedAt) byId.set(item.id, { id: item.id, deletedAt });
   }
-  return out;
+  return [...byId.values()]
+    .sort((x, y) => y.deletedAt - x.deletedAt)
+    .slice(0, MAX_BACKUP_TOMBSTONES);
 }
 
 function sanitizeAux(raw) {
@@ -263,6 +301,37 @@ function sanitizeAux(raw) {
   return out;
 }
 
+function sanitizeAuxUpdatedAt(raw) {
+  if (raw === undefined) return undefined;
+  if (!isPlainObject(raw)) throw new UserDataError(400, 'validation_error', 'auxUpdatedAt 须为对象');
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_AUX_KEYS) throw new UserDataError(400, 'validation_error', 'auxUpdatedAt 键数量超出上限');
+  const out = {};
+  for (const key of keys) {
+    if (!AUX_KEY_RE.test(key)) continue;
+    const stamp = finiteStamp(raw[key]);
+    if (stamp === null) continue;
+    out[key] = stamp;
+  }
+  return out;
+}
+
+function sanitizeAuxTombstones(raw) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new UserDataError(400, 'validation_error', 'auxTombstones 须为数组');
+  const byKey = new Map();
+  for (const item of raw) {
+    if (!isPlainObject(item) || typeof item.key !== 'string' || !AUX_KEY_RE.test(item.key)) continue;
+    const deletedAt = finiteStamp(item.deletedAt);
+    if (deletedAt === null) continue;
+    const prev = byKey.get(item.key);
+    if (!prev || deletedAt > prev.deletedAt) byKey.set(item.key, { key: item.key, deletedAt });
+  }
+  return [...byKey.values()]
+    .sort((x, y) => y.deletedAt - x.deletedAt)
+    .slice(0, MAX_BACKUP_AUX_TOMBSTONES);
+}
+
 export function validateManifestPayload(body) {
   if (!isPlainObject(body) || body.schema !== USER_LEXICON_BACKUP_SCHEMA) {
     throw new UserDataError(400, 'validation_error', '词典备份清单 schema 无效');
@@ -277,7 +346,13 @@ export function validateManifestPayload(body) {
     seen.add(meta.id);
     books.push(meta);
   }
-  return { books, aux: sanitizeAux(body.aux), tombstones: sanitizeTombstones(body.tombstones) };
+  return {
+    books,
+    aux: sanitizeAux(body.aux),
+    auxUpdatedAt: sanitizeAuxUpdatedAt(body.auxUpdatedAt),
+    auxTombstones: sanitizeAuxTombstones(body.auxTombstones),
+    tombstones: sanitizeTombstones(body.tombstones),
+  };
 }
 
 function bookIsEmpty(meta) {
@@ -308,26 +383,76 @@ export function mergeBackupManifest(existing, incoming, now = Date.now()) {
     const prev = tombById.get(t.id);
     if (!prev || t.deletedAt > prev.deletedAt) tombById.set(t.id, t);
   }
-  const incomingIds = new Set(incoming.books.map((b) => b.id));
   for (const [id, tomb] of tombById) {
     const book = byId.get(id);
     if (!book) continue;
-    if (!incomingIds.has(id) && tomb.deletedAt >= (book.updatedAt ?? 0)) byId.delete(id);
-    else tombById.delete(id);
+    if (tomb.deletedAt >= (book.updatedAt ?? 0)) {
+      byId.delete(id);
+    } else {
+      tombById.delete(id);
+    }
   }
   const tombstones = [...tombById.values()]
     .sort((x, y) => y.deletedAt - x.deletedAt)
     .slice(0, MAX_BACKUP_TOMBSTONES);
   const prevAux = isPlainObject(existing?.aux) ? existing.aux : {};
-  const aux = incoming.aux && (Object.keys(incoming.aux).length > 0 || Object.keys(prevAux).length === 0)
-    ? incoming.aux
-    : prevAux;
+  const prevAuxStamps = isPlainObject(existing?.auxUpdatedAt) ? existing.auxUpdatedAt : {};
+  const aux = { ...prevAux };
+  const auxUpdatedAt = { ...prevAuxStamps };
+  const incomingStamps = incoming.auxUpdatedAt;
+  if (incoming.aux) {
+    for (const [key, value] of Object.entries(incoming.aux)) {
+      const hasPrev = Object.prototype.hasOwnProperty.call(prevAux, key);
+      if (incomingStamps) {
+        const prevStamp = finiteStamp(prevAuxStamps[key]) ?? 0;
+        const nextStamp = finiteStamp(incomingStamps[key]) ?? 0;
+        if (!hasPrev || nextStamp >= prevStamp) {
+          aux[key] = value;
+          auxUpdatedAt[key] = nextStamp;
+        }
+      } else {
+        // Legacy clients without per-key timestamps keep key-level merge behavior.
+        aux[key] = value;
+        auxUpdatedAt[key] = Math.max(finiteStamp(prevAuxStamps[key]) ?? 0, now);
+      }
+    }
+  }
+  const auxTombByKey = new Map();
+  for (const t of [...(Array.isArray(existing?.auxTombstones) ? existing.auxTombstones : []), ...(incoming.auxTombstones ?? [])]) {
+    if (!isPlainObject(t) || typeof t.key !== 'string' || !AUX_KEY_RE.test(t.key)) continue;
+    const deletedAt = finiteStamp(t.deletedAt);
+    if (deletedAt === null) continue;
+    const prev = auxTombByKey.get(t.key);
+    if (!prev || deletedAt > prev.deletedAt) auxTombByKey.set(t.key, { key: t.key, deletedAt });
+  }
+  for (const [key, tomb] of auxTombByKey) {
+    if (!Object.prototype.hasOwnProperty.call(aux, key)) continue;
+    const curStamp = finiteStamp(auxUpdatedAt[key]) ?? 0;
+    if (tomb.deletedAt >= curStamp) {
+      delete aux[key];
+      delete auxUpdatedAt[key];
+    } else {
+      auxTombByKey.delete(key);
+    }
+  }
+  const auxTombstones = [...auxTombByKey.values()]
+    .sort((x, y) => y.deletedAt - x.deletedAt)
+    .slice(0, MAX_BACKUP_AUX_TOMBSTONES);
+  const keptAuxKeys = Object.keys(aux).slice(0, MAX_AUX_KEYS);
+  const finalAux = {};
+  const finalAuxUpdatedAt = {};
+  for (const key of keptAuxKeys) {
+    finalAux[key] = aux[key];
+    finalAuxUpdatedAt[key] = finiteStamp(auxUpdatedAt[key]) ?? 0;
+  }
   return {
     schema: USER_LEXICON_BACKUP_SCHEMA,
     version: 1,
     updatedAt: now,
     books: [...byId.values()].slice(0, MAX_BACKUP_BOOKS),
-    aux,
+    aux: finalAux,
+    auxUpdatedAt: finalAuxUpdatedAt,
+    auxTombstones,
     tombstones,
   };
 }
@@ -355,7 +480,7 @@ export async function writeBackupManifest(body, dir = resolveLexiconBackupDir())
     if (Buffer.byteLength(text) > MAX_MANIFEST_BYTES) {
       throw new UserDataError(413, 'payload_too_large', '词典备份清单超出大小上限');
     }
-    await atomicWriteFile(target, text);
+    await atomicWriteFile(target, text, { validateBackup: isManifestRecord });
     return merged;
   });
 }
@@ -369,7 +494,13 @@ export async function readBackupBook(id, dir = resolveLexiconBackupDir()) {
 export async function writeBackupBook(body, dir = resolveLexiconBackupDir()) {
   const book = validateBookPayload(body);
   const target = bookPath(dir, book.id);
-  return withFileLock(target, async () => {
+  // Serialize against writeBackupManifest on the same lock key to avoid tombstone check TOCTOU races.
+  return withFileLock(manifestPath(dir), async () => {
+    const manifest = await readBackupManifest(dir);
+    const tomb = manifest?.tombstones?.find((item) => item.id === book.id);
+    if (tomb && tomb.deletedAt >= book.updatedAt) {
+      throw new UserDataError(409, 'deleted_book_rejected', '该词典已在其他窗口删除，已拒绝用旧副本写回备份');
+    }
     const existing = await readBackupBook(book.id, dir);
     if (existing) {
       const prev = existing.value;
@@ -388,7 +519,9 @@ export async function writeBackupBook(body, dir = resolveLexiconBackupDir()) {
       entryCount: book.entryCount,
       entries: book.entries,
     };
-    await atomicWriteFile(target, JSON.stringify(record));
+    await atomicWriteFile(target, JSON.stringify(record), {
+      validateBackup: (value) => isBookRecord(value) && value.id === book.id,
+    });
     return { id: book.id, updatedAt: book.updatedAt, entryCount: book.entryCount };
   });
 }

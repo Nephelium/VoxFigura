@@ -351,6 +351,86 @@ class VisualTractRetargetTest(unittest.TestCase):
         vis50_ds = downsample_visual_tract_200_to_50(vis200, idx_50)
         self.assertEqual(vis50_ds.shape, (25, 19))
 
+    def test_overlapping_bell_targets_override_without_double_offset(self):
+        base200 = np.tile(np.asarray(_neutral_tract19(), dtype=np.float64), (80, 1))
+        spans = [{"start_frame": 0, "end_frame": 80, "ipa": "a", "phase": "normal"}]
+        overlays = [
+            (10, 70, 0.5, {"m27_target": {7: 0.25}, "m27_delta": {}, "t19_target": {}, "t19_delta": {}}, 1),
+            (10, 70, 0.5, {"m27_target": {7: 0.85}, "m27_delta": {}, "t19_target": {}, "t19_delta": {}}, 2),
+        ]
+        vis200, applied = retarget_visual_tract_200hz(base200, spans, bell_overlays=overlays)
+        self.assertTrue(applied)
+        # Peak frame is index 40: sequential override should land on ~0.85, not ~1.20 (VO max is 1.5).
+        self.assertAlmostEqual(float(vis200[40, 7]), 0.85, delta=0.05)
+
+        # Overlapping delta pushing past VO max (1.5) followed by target must compute against clamped value.
+        clamped_overlays = [
+            (10, 70, 0.5, {"m27_target": {}, "m27_delta": {7: 2.5}, "t19_target": {}, "t19_delta": {}}, 1),
+            (10, 70, 0.5, {"m27_target": {7: 0.70}, "m27_delta": {}, "t19_target": {}, "t19_delta": {}}, 2),
+        ]
+        vis_clamped, _ = retarget_visual_tract_200hz(base200, spans, bell_overlays=clamped_overlays)
+        self.assertAlmostEqual(float(vis_clamped[40, 7]), 0.70, delta=0.05)
+
+        # Sequential non-overlapping spans in apply_annotation_trajectory keep acoustic & visual targets aligned.
+        payload = _make_phrase_payload([("a", 40, "normal"), ("a", 40, "normal")])
+        payload["articulation_spans"][0]["target_params"] = {"VO": 0.25}
+        payload["articulation_spans"][1]["target_params"] = {"VO": 0.85}
+        out, rows_50, _ = apply_annotation_trajectory(payload)
+        ac200 = np.asarray(out["tract_frames"], dtype=np.float64)
+        vis50 = np.asarray(out["_visual_tract19_50hz"], dtype=np.float64)
+        self.assertAlmostEqual(float(ac200[20, 7]), 0.25, delta=0.05)
+        self.assertAlmostEqual(float(ac200[60, 7]), 0.85, delta=0.05)
+        self.assertAlmostEqual(float(rows_50[15, 7]), 0.85, delta=0.08)
+        self.assertAlmostEqual(float(vis50[15, 7]), 0.85, delta=0.08)
+
+    def test_plain_reference_frames_keep_locked_trajectory_with_bell_overlay(self):
+        n = 66
+        payload = _make_phrase_payload(
+            [("a", 20, "normal"), ("ɸ", 26, "normal"), ("a", 20, "normal")],
+            extra={
+                "reference_spans": [{
+                    "ipa": "ɸ",
+                    "start_smp": 20 * 240,
+                    "end_smp": 46 * 240,
+                    "position": "intervocalic",
+                    "left_vowel": "a",
+                    "right_vowel": "a",
+                }],
+            },
+        )
+        payload["articulation_spans"][1]["pose_delta"] = {"VO": 0.40}
+        out, _, info = apply_annotation_trajectory(payload)
+        self.assertTrue(info.get("recorded_articulation"), "Expected reference take to resolve for ɸ")
+        vis50 = np.asarray(out["_visual_tract19_50hz"], dtype=np.float64)
+        ac200 = np.asarray(out["tract_frames"], dtype=np.float64)
+        # Sample centers of the 50 Hz track strictly inside the locked reference core (frames 28..38 @ 200 Hz).
+        idx_50 = np.minimum(np.arange(len(vis50)) * 4 + 2, n - 1)
+        core_mask = (idx_50 >= 28) & (idx_50 <= 38)
+        self.assertTrue(np.any(core_mask))
+        max_vo_diff = float(np.max(np.abs(vis50[core_mask, 7] - ac200[idx_50[core_mask], 7])))
+        self.assertLess(max_vo_diff, 0.05, f"Locked reference frame VO was altered by bell overlay: {max_vo_diff:.3f}")
+
+        # Verify VoQS hyoid delta is preserved on locked reference frames even when an F0-only bell overlay exists.
+        hy_payload = _make_phrase_payload(
+            [("a", 20, "normal"), ("ɸ", 26, "normal"), ("a", 20, "normal")],
+            extra={
+                "reference_spans": [{
+                    "ipa": "ɸ",
+                    "start_smp": 20 * 240,
+                    "end_smp": 46 * 240,
+                    "position": "intervocalic",
+                    "left_vowel": "a",
+                    "right_vowel": "a",
+                }],
+                "voqs_hy_delta_50hz": [0.40] * ((n + 3) // 4),
+            },
+        )
+        hy_payload["articulation_spans"][1]["pose_delta"] = {"F0": 15.0}
+        hy_out, _, _ = apply_annotation_trajectory(hy_payload)
+        hy_vis50 = np.asarray(hy_out["_visual_tract19_50hz"], dtype=np.float64)
+        hy_ac200 = np.asarray(hy_out["tract_frames"], dtype=np.float64)
+        self.assertGreater(float(np.mean(hy_vis50[core_mask, 1] - hy_ac200[idx_50[core_mask], 1])), 0.25)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 {
   "meta.title": "VoxFigura · 声のかたち — Core 2.2 M33 声道・音声統合ワークベンチ",
-  "meta.description": "VoxFigura v1.1.4 Core 2.2 M33：声のかたち。物理声道モデルに基づく実験音声学・国際音声記号実話者録音・実音声からの声道逆推定・発声ミキサー・ボーカル編曲ワークベンチ。",
+  "meta.description": "VoxFigura v1.1.5 Core 2.2 M33：声のかたち。物理声道モデルに基づく実験音声学・国際音声記号実話者録音・実音声からの声道逆推定・発声ミキサー・ボーカル編曲ワークベンチ。",
   "skip.main": "本文へスキップ",
   "nav.aria": "メインナビゲーション",
   "nav.brandAria": "VoxFigura ホーム",
@@ -504,7 +504,7 @@
   "ch08.web.desc": "API キー不要でブラウザから直接起動。PDF・Word・Excel・Wiktionary 対応の発音エクスプローラー、24 kHz M33 WASM/ONNX 合成、発音カード書き出しをそのまま利用できます。",
   "ch08.web.cta": "Web ワークベンチを開く ↗",
   "ch08.win.badge": "WINDOWS X64 · TAURI 2 単一 EXE",
-  "ch08.win.title": "Windows デスクトップ版 v1.1.4",
+  "ch08.win.title": "Windows デスクトップ版 v1.1.5",
   "ch08.win.desc": "Core 2.2 M33 全 9 スロット CPU ONNX モデル、ネイティブ VTL 2.4 C++ エンジンプール、オンデマンド SenseVoice-Small 文字起こし、ローカル FFmpeg 1080p 動画書き出しを内蔵しています。",
   "ch08.win.cta": "ポータブル EXE をダウンロード ↓",
   "ch08.win.releases": "リリース一覧 ↗",

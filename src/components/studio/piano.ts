@@ -344,7 +344,9 @@ export async function strikeInstrument(
     at: 0,
     ...(useTremolo ? { tremolo: true } : {}),
   };
-  const stage = createAcousticStage(context, context.destination);
+  const ceiling = createPlaybackCeiling(context);
+  const stage = createAcousticStage(context, ceiling);
+  ceiling.connect(context.destination);
   const target = stage.route(instrument, hz);
   let tailEnd = context.currentTime + 2;
   if (instrument === 'piano') {
@@ -355,7 +357,7 @@ export async function strikeInstrument(
     tailEnd = scheduleInstrumentBuffer(context, buffer, note, context.currentTime + 0.005, target).tailEnd;
   }
   const cleanupMs = Math.max(400, Math.ceil((tailEnd - context.currentTime + 1.5) * 1000));
-  setTimeout(() => stage.dispose(), cleanupMs);
+  setTimeout(() => { stage.dispose(); ceiling.disconnect(); }, cleanupMs);
 }
 
 interface InstrumentJob { voice: Instrument; notes: InstrumentCue[] }
@@ -481,6 +483,8 @@ export async function playInstrumentTimeline(
   onError: () => void = onEnded,
   stems?: readonly PlaybackStem[],
   onVoiceBusReady?: (pushStem: (stem: PlaybackStem) => void) => void,
+  initialMasterGain = 1,
+  onMasterGainReady?: (setGain: (gain: number) => void) => void,
 ): Promise<(() => void) | undefined> {
   const jobs = instrumentJobs(instrument, events);
 
@@ -500,9 +504,16 @@ export async function playInstrumentTimeline(
   compressor.ratio.value = hasVoiceBus ? 6 : 4;
   compressor.attack.value = 0.008;
   compressor.release.value = 0.16;
-  const ceiling = hasVoiceBus ? createPlaybackCeiling(context) : undefined;
-  if (ceiling) compressor.connect(ceiling).connect(context.destination);
-  else compressor.connect(context.destination);
+  const masterGain = context.createGain();
+  masterGain.gain.value = Math.max(0, Number.isFinite(initialMasterGain) ? initialMasterGain : 1);
+  const ceiling = createPlaybackCeiling(context);
+  compressor.connect(masterGain);
+  masterGain.connect(ceiling);
+  ceiling.connect(context.destination);
+  onMasterGainReady?.((gain) => {
+    const safe = Math.max(0, Number.isFinite(gain) ? gain : 0);
+    masterGain.gain.setTargetAtTime(safe, context.currentTime, 0.012);
+  });
 
   const stage = createAcousticStage(context, compressor);
   const voiceBus = hasVoiceBus ? createVoicePlaybackBus(context, compressor) : undefined;
@@ -575,6 +586,7 @@ export async function playInstrumentTimeline(
       stage.dispose();
       voiceBus?.dispose();
       compressor.disconnect();
+      masterGain.disconnect();
       ceiling?.disconnect();
     }, delayMs);
   }

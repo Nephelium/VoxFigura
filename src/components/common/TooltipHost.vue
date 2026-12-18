@@ -348,18 +348,18 @@ onBeforeUnmount(() => {
   transform: rotate(225deg);
 }
 
-:global(:root[data-style='minimal']) .vc-tooltip {
+html[data-style='minimal'] .vc-tooltip {
   box-shadow:
     var(--popover-shadow),
     inset 0 1.5px 0 0 color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
-:global(:root[data-style='brutal']) .vc-tooltip {
+html[data-style='brutal'] .vc-tooltip {
   border-color: color-mix(in srgb, var(--text) 72%, var(--border));
   box-shadow: 2.5px 2.5px 0 color-mix(in srgb, var(--text) 52%, transparent);
 }
 
-:global(:root[data-style='brutal']) .vc-tooltip-arrow {
+html[data-style='brutal'] .vc-tooltip-arrow {
   border-left-color: color-mix(in srgb, var(--text) 72%, var(--border));
   border-top-color: color-mix(in srgb, var(--text) 72%, var(--border));
 }

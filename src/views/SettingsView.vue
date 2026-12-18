@@ -1375,20 +1375,21 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                     <span class="mono muted">{{ store.waveformCustomHex.value }}</span>
                   </label>
                 </div>
-                <label class="inline-ctrl">
+                <div class="inline-ctrl">
                   <span>{{ t('settings.globalScale') }}</span>
                   <input
                     type="range"
-                    min="70"
+                    min="60"
                     max="130"
-                    step="2"
+                    step="1"
+                    :aria-label="t('settings.globalScale')"
                     :value="zoomPercent"
-                    :style="{ width: '104px', '--fill': `${((zoomPercent - 70) / 60) * 100}%` }"
+                    :style="{ width: '104px', '--fill': `${Math.max(0, Math.min(100, ((zoomPercent - 60) / 70) * 100))}%` }"
                     @input="store.setPageScale(Number(($event.target as HTMLInputElement).value) / 100, true)"
                   />
                   <span class="mono" style="min-width: 38px">{{ zoomPercent }}%</span>
-                  <button type="button" class="btn xs" :class="{ active: store.autoPageScale.value }" @click="store.resetAutoPageScale()">{{ t('common.auto') }}</button>
-                </label>
+                  <button type="button" class="btn xs" :disabled="store.autoPageScale.value" @click="store.resetAutoPageScale()">{{ t('common.auto') }}</button>
+                </div>
               </div>
 
               <div class="palette-grid">
@@ -1568,9 +1569,19 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   <div class="setting-k">{{ t('settings.autoScaleLabel') }}</div>
                   <div class="setting-desc">{{ t('settings.autoScaleDesc') }}</div>
                 </div>
-                <div style="display: flex; align-items: center; gap: 6px">
-                  <span class="mono">{{ zoomPercent }}% ({{ store.autoPageScale.value ? t('common.auto') : t('common.manual') }})</span>
-                  <button type="button" class="btn sm" @click="store.resetAutoPageScale()">{{ t('settings.restoreAutoScale') }}</button>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end">
+                  <input
+                    type="range"
+                    min="60"
+                    max="130"
+                    step="1"
+                    :aria-label="t('settings.globalScale')"
+                    :value="zoomPercent"
+                    :style="{ width: '116px', '--fill': `${Math.max(0, Math.min(100, ((zoomPercent - 60) / 70) * 100))}%` }"
+                    @input="store.setPageScale(Number(($event.target as HTMLInputElement).value) / 100, true)"
+                  />
+                  <span class="mono" style="min-width: 108px; text-align: right">{{ zoomPercent }}% ({{ store.autoPageScale.value ? t('common.auto') : t('common.manual') }})</span>
+                  <button type="button" class="btn sm" :disabled="store.autoPageScale.value" @click="store.resetAutoPageScale()">{{ t('settings.restoreAutoScale') }}</button>
                 </div>
               </div>
             </div>

@@ -14,7 +14,7 @@
  * Supports both separate lyrics + score input and inline lyric prefixes (`汉《[3]/ [2]/》`).
  */
 
-import { MAX_SEQUENCE_SECONDS, isValidF0Hz } from './types';
+import { BPM_LIMIT, MAX_SEQUENCE_SECONDS, isValidF0Hz } from './types';
 
 export const TONIC_MIDI = {
   C2: 36, D2: 38, E2: 40, F2: 41, G2: 43, A2: 45, B2: 47,
@@ -913,8 +913,8 @@ export function parseScoreNotation(
   expectedRows?: number,
   options?: ParseNotationOptions,
 ): ParsedNotationScore | { ok: false; issue: ScoreIssue } {
-  if (!Number.isFinite(bpm) || bpm < 30 || bpm > 260) {
-    return { ok: false, issue: { key: 'song_tempo_error', message: `BPM (${bpm}) 必须在 30..260 之间` } };
+  if (!Number.isFinite(bpm) || bpm < BPM_LIMIT.min || bpm > BPM_LIMIT.max) {
+    return { ok: false, issue: { key: 'song_tempo_error', message: `BPM (${bpm}) 必须在 ${BPM_LIMIT.min}..${BPM_LIMIT.max} 之间` } };
   }
   const notation = options?.notation ?? DEFAULT_SCORE_NOTATION;
   const text = preprocessNotationSource(source, notation);

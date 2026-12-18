@@ -66,6 +66,7 @@ const props = withDefaults(defineProps<{
   rangeLyrics?: boolean;
   selectionNotes?: readonly RollNote[];
   vocalRange?: boolean;
+  vocalTrack?: boolean;
   ghostNotes?: readonly RollNote[];
   eventTrack?: boolean;
   locked?: boolean;
@@ -100,6 +101,7 @@ const props = withDefaults(defineProps<{
   hasInstruments?: boolean;
   cursorSmp?: number;
   selectedRange?: ArrangerTimeRange;
+  overlappingNoteIds?: ReadonlySet<string>;
   gridBeats?: readonly number[];
   phones?: readonly RollPhone[];
 }>(), {
@@ -123,6 +125,7 @@ const emit = defineEmits<{
   changeEvent: [id: string, midi: number, start: number, end: number];
   removeEvent: [id: string];
   transpose: [semitones: number];
+  moveRange: [deltaSmp: number, semitones: number];
   voiceControls: [rowId: string, noteIndex: number, anchor: HTMLButtonElement];
   phonationControls: [rowId: string, anchor: HTMLElement];
   duration: [rowId: string, note: number, beats: number];
@@ -200,6 +203,8 @@ const drag = ref<{
   resize: 'none' | 'start' | 'end';
   group: boolean;
   semitones: number;
+  deltaSmp: number;
+  minGroupStartSmp: number;
 } | null>(null);
 let observer: ResizeObserver | undefined;
 
@@ -296,10 +301,31 @@ function beginRange(event: PointerEvent) {
   rangeDrag.value = { pointer: event.pointerId, x: event.clientX, moved: false, startSmp: sample, endSmp: sample };
 }
 
+function coarsenGridStep(baseStep: number, pxPerBeatVisual: number): number {
+  const safePx = Math.max(1, pxPerBeatVisual);
+  let step = baseStep;
+  // Detect triplet steps (`1/3`, `1/6`, `1/12`...) so coarsening snaps back to 1 beat
+  // instead of producing misaligned `2/3` or `4/3` cross-beat grids.
+  const inv = 1 / step;
+  const isTriplet = Math.abs(inv / 3 - Math.round(inv / 3)) < 1e-4 && inv > 1.5;
+  if (isTriplet) {
+    while (step * safePx < 22 && step < 1 / 3 - 1e-4) step *= 2;
+    if (step * safePx < 22) step = 1;
+  }
+  while (step * safePx < 22 && step < 4) step *= 2;
+  return step;
+}
+
 const beatMap = computed(() => props.beatMap ?? [{ beat: 0, sample: props.originSmp, samplesPerBeat: samplesPerBeat.value }]);
 const isFreeSnap = computed(() => !props.division || props.division <= 0);
 const gridStep = computed(() => (isFreeSnap.value ? 0.25 : 4 / props.division));
-const pencilStep = computed(() => (isFreeSnap.value ? 0.0625 : 4 / props.division));
+// Adaptive LOD for fine subdivision grid lines so low zoom doesn't turn into solid gray blur,
+// and keep snapping tied directly to the visible gridlines when not in Free mode.
+const effectiveGridStep = computed(() => {
+  const firstBeatPx = beatMap.value[0] ? x(beatMap.value[0].samplesPerBeat) : props.pxPerBeat;
+  return coarsenGridStep(gridStep.value, firstBeatPx);
+});
+const pencilStep = computed(() => (isFreeSnap.value ? 0.0625 : effectiveGridStep.value));
 const MIN_FREE_NOTE_SMP = Math.round(SAMPLE_RATE_HZ * 0.015);
 const snapIndex = (sample: number) => Math.max(0, Math.floor(gridBeat(sample, beatMap.value) / pencilStep.value + 1e-6));
 const roundSnapIndex = (sample: number) => Math.max(0, Math.round(gridBeat(sample, beatMap.value) / pencilStep.value));
@@ -525,8 +551,9 @@ function onGridDoubleClick(event: MouseEvent) {
     span = { midi, startSmp: sample, endSmp: gridSample(startBeat + 1, beatMap.value) };
   } else {
     const cell = snapIndex(sample);
-    const beatsSpan = Math.max(1, Math.round(1 / pencilStep.value));
-    span = { midi, startSmp: atIndex(cell), endSmp: atIndex(cell + beatsSpan) };
+    const startBeat = cell * pencilStep.value;
+    const endBeat = Math.max(startBeat + pencilStep.value, Math.floor(startBeat + 1 + 1e-6));
+    span = { midi, startSmp: gridSample(startBeat, beatMap.value), endSmp: gridSample(endBeat, beatMap.value) };
   }
   emit('previewPitch', midi);
   emit('createNotes', [span]);
@@ -657,6 +684,115 @@ function displayedMidi(note: RollNote) {
   return currentDrag(note)?.midi ?? note.midi;
 }
 
+function displayedStartSmp(note: RollNote) {
+  const active = drag.value;
+  if (active?.group && noteInRange(note, props.selectedRange)) {
+    return note.startSmp + active.deltaSmp;
+  }
+  return currentDrag(note)?.eventStart ?? note.startSmp;
+}
+
+function displayedEndSmp(note: RollNote) {
+  const active = drag.value;
+  if (active?.group && noteInRange(note, props.selectedRange)) {
+    return note.endSmp + active.deltaSmp;
+  }
+  const hit = currentDrag(note);
+  if (note.eventId && hit) return hit.eventEnd;
+  if (hit?.resize === 'end') return note.startSmp + Math.round(hit.beats * samplesPerBeat.value);
+  return note.endSmp;
+}
+
+function displayedWidthPx(note: RollNote) {
+  const hit = currentDrag(note);
+  if (hit?.resize === 'end' && !note.eventId) return Math.max(4, hit.beats * props.pxPerBeat);
+  return Math.max(4, x(displayedEndSmp(note) - displayedStartSmp(note)));
+}
+
+function noteLabelText(note: RollNote) {
+  return note.noteIndex > 0 ? '-' : (note.char || (rowH.value >= 20 ? noteName(displayedMidi(note)) : ''));
+}
+
+function isNoteTremoloCompact(note: RollNote) {
+  return displayedWidthPx(note) < 42;
+}
+
+function isNarrowNoteLabel(note: RollNote) {
+  const text = noteLabelText(note);
+  if (!text) return false;
+  const showTremoloTag = Boolean(note.tremolo && rowH.value >= 19 && !isNoteTremoloCompact(note));
+  const charUnits = Array.from(text).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 1.0 : 0.62), 0);
+  const neededPx = charUnits * 11 + (showTremoloTag ? 26 : 10);
+  return displayedWidthPx(note) < Math.max(22, neededPx);
+}
+
+const liveOverlappingIds = computed<ReadonlySet<string>>(() => {
+  const base = props.overlappingNoteIds;
+  const active = drag.value;
+  if (!active || (!active.group && !active.note.eventId)) return base ?? new Set<string>();
+  const vocalLane = Boolean(props.vocalTrack ?? props.vocalRange);
+  const moved = props.notes.map((n) => ({
+    id: n.eventId ?? `${n.rowId}-${n.noteIndex}`,
+    midi: displayedMidi(n),
+    startSmp: displayedStartSmp(n),
+    endSmp: displayedEndSmp(n),
+    lyric: !n.instrumental && Boolean(n.rowId),
+  }));
+  const lanes = new Map<string, typeof moved>();
+  for (const m of moved) {
+    const k = vocalLane && m.lyric ? '__vocal__' : `m:${m.midi}`;
+    let b = lanes.get(k);
+    if (!b) {
+      b = [];
+      lanes.set(k, b);
+    }
+    b.push(m);
+  }
+  const activeHits = new Set<string>();
+  for (const b of lanes.values()) {
+    if (b.length < 2) continue;
+    b.sort((a, c) => a.startSmp - c.startSmp || a.endSmp - c.endSmp);
+    let maxEnd = b[0].endSmp;
+    let maxItem = b[0];
+    for (let i = 1; i < b.length; i++) {
+      const cur = b[i];
+      if (cur.startSmp < maxEnd) {
+        activeHits.add(maxItem.id);
+        activeHits.add(cur.id);
+      }
+      if (cur.endSmp > maxEnd) {
+        maxEnd = cur.endSmp;
+        maxItem = cur;
+      }
+    }
+  }
+  return activeHits;
+});
+
+function whiteKeyFaceStyle(midi: number): Record<string, string> {
+  const pc = midi % 12;
+  // Exact real-piano spacing inside each 12-semitone octave (descending top->bottom):
+  // B-A-G-F share 7 semitones (1.75 each); E-D-C share 5 semitones (1.6667 each).
+  const layout: Record<number, { top: number; height: number }> = {
+    11: { top: 0, height: 1.75 },       // B
+    9: { top: -0.25, height: 1.75 },    // A
+    7: { top: -0.5, height: 1.75 },     // G
+    5: { top: -0.75, height: 1.75 },    // F
+    4: { top: 0, height: 5 / 3 },       // E
+    2: { top: -1 / 3, height: 5 / 3 },  // D
+    0: { top: -2 / 3, height: 5 / 3 },  // C
+  };
+  const spec = layout[pc];
+  if (!spec) return {};
+  const top = midi === maxMidi.value ? 0 : spec.top;
+  const rawBottom = spec.top + spec.height;
+  const bottom = midi === minMidi.value ? 1 : rawBottom;
+  return {
+    top: `${(top * 100).toFixed(3)}%`,
+    height: `${((bottom - top) * 100).toFixed(3)}%`,
+  };
+}
+
 const rollWidth = computed(() => {
   const pageWidth = Math.max(320, width.value - KEY_W);
   const end = x((props.ghostNotes ?? []).reduce((last, n) => Math.max(last, n.endSmp), props.endSmp));
@@ -744,10 +880,41 @@ const visibleExpressiveBeats = computed(() => {
   return expressiveBeats.value.filter((beat) => beat.x >= left && beat.x <= right);
 });
 
+const visibleBeatSections = computed(() => {
+  if (!props.eventTrack) return [];
+  const { left: winLeft, right: winRight } = renderWindowPx.value;
+  const out: Array<{ key: number; left: number; width: number; bgSize: number; bgPosX: number }> = [];
+  const sections = mergedGridSections.value;
+  const isEvenMeter = props.beatsPerMeasure % 2 === 0 && props.beatsPerMeasure !== 6;
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const secLeft = x(sec.sample);
+    const secRight = sec.endSample !== undefined ? x(sec.endSample) : rollWidth.value;
+    if (secRight < winLeft || secLeft > winRight) continue;
+    const clampedLeft = Math.max(secLeft, winLeft);
+    const clampedRight = Math.min(secRight, winRight);
+    const widthPx = Math.max(0, clampedRight - clampedLeft);
+    if (widthPx <= 0) continue;
+    const secBeatPx = x(sec.samplesPerBeat);
+    const secGridStep = coarsenGridStep(gridStep.value, secBeatPx);
+    const beatStep = secBeatPx < 22 && isEvenMeter ? 2 : 1;
+    if (secGridStep > beatStep) continue;
+    const stepPx = Math.max(2, x(sec.samplesPerBeat * beatStep));
+    const offsetPx = x(gridSectionOffsetBeats(sec.beat, beatStep) * sec.samplesPerBeat);
+    out.push({
+      key: i,
+      left: clampedLeft,
+      width: widthPx,
+      bgSize: stepPx,
+      bgPosX: secLeft - offsetPx - clampedLeft,
+    });
+  }
+  return out;
+});
+
 const visibleGridSections = computed(() => {
   if (!props.eventTrack) return [];
   const { left: winLeft, right: winRight } = renderWindowPx.value;
-  const step = effectiveGridStep.value;
   const out: Array<{ key: number; left: number; width: number; bgSize: number; bgPosX: number }> = [];
   const sections = mergedGridSections.value;
   for (let i = 0; i < sections.length; i++) {
@@ -759,6 +926,7 @@ const visibleGridSections = computed(() => {
     const clampedRight = Math.min(secRight, winRight);
     const widthPx = Math.max(0, clampedRight - clampedLeft);
     if (widthPx <= 0) continue;
+    const step = coarsenGridStep(gridStep.value, x(sec.samplesPerBeat));
     const stepPx = Math.max(2, x(sec.samplesPerBeat * step));
     const offsetPx = x(gridSectionOffsetBeats(sec.beat, step) * sec.samplesPerBeat);
     out.push({
@@ -774,10 +942,12 @@ const visibleGridSections = computed(() => {
 
 const visibleNotes = computed(() => {
   const { minSmp, maxSmp } = visibleSmpRange.value;
-  const dragNote = drag.value?.note;
+  const activeDrag = drag.value;
+  const dragNote = activeDrag?.note;
   const editEventId = noteEdit.value?.eventId;
   return props.notes.filter((note) => (
     (note.endSmp >= minSmp && note.startSmp <= maxSmp)
+    || (activeDrag?.group && noteInRange(note, props.selectedRange))
     || (dragNote !== undefined && ((note.eventId && dragNote.eventId === note.eventId) || (note.rowId === dragNote.rowId && note.noteIndex === dragNote.noteIndex)))
     || (editEventId !== undefined && note.eventId === editEventId)
   ));
@@ -817,13 +987,34 @@ const visiblePhones = computed(() => {
 
 const visiblePhoneBoundaries = computed(() => visiblePhones.value.filter((item) => Boolean(item.boundary)));
 
-// Adaptive LOD for fine subdivision grid lines so low zoom doesn't turn into solid gray blur
-const effectiveGridStep = computed(() => {
-  const firstBeatPx = beatMap.value[0] ? x(beatMap.value[0].samplesPerBeat) : props.pxPerBeat;
-  const pxPerBeatVisual = Math.max(1, firstBeatPx);
-  let step = gridStep.value;
-  while (step * pxPerBeatVisual < 10 && step < 4) step *= 2;
-  return step;
+const floatingNoteLabels = computed(() => {
+  const editingId = noteEdit.value?.eventId;
+  const candidates = visibleNotes.value
+    .filter((note) => (!editingId || note.eventId !== editingId) && isNarrowNoteLabel(note))
+    .map((note) => {
+      const midi = displayedMidi(note);
+      const text = noteLabelText(note);
+      const estW = Array.from(text).reduce((sum, ch) => sum + (ch.charCodeAt(0) > 127 ? 10 : 6.5), 0) + 8;
+      return {
+        key: note.eventId ?? `${note.rowId}-${note.noteIndex}`,
+        midi,
+        text,
+        left: x(displayedStartSmp(note)),
+        estW,
+        top: midi >= maxMidi.value ? y(midi) + rowH.value + 1 : y(midi) + 1,
+        placeBelow: midi >= maxMidi.value,
+      };
+    })
+    .sort((a, b) => a.midi - b.midi || a.left - b.left);
+  const lastRightByRow = new Map<number, number>();
+  const out: Array<{ key: string; text: string; left: number; top: number; placeBelow: boolean }> = [];
+  for (const item of candidates) {
+    const prevRight = lastRightByRow.get(item.midi) ?? -Infinity;
+    if (item.left < prevRight + 2) continue;
+    lastRightByRow.set(item.midi, item.left + item.estW);
+    out.push({ key: item.key, text: item.text, left: item.left, top: item.top, placeBelow: item.placeBelow });
+  }
+  return out;
 });
 
 function gridSectionOffsetBeats(beat: number, step: number): number {
@@ -933,6 +1124,9 @@ function selectNote(event: PointerEvent, note: RollNote) {
       : targetEl.classList.contains('note-start') && Boolean(note.eventId)
         ? 'start'
         : 'none';
+  const minGroupStartSmp = group
+    ? props.notes.filter((n) => noteInRange(n, props.selectedRange)).reduce((m, n) => Math.min(m, n.startSmp), note.startSmp)
+    : note.startSmp;
   drag.value = {
     note,
     x: event.clientX,
@@ -948,6 +1142,8 @@ function selectNote(event: PointerEvent, note: RollNote) {
     resize,
     group,
     semitones: 0,
+    deltaSmp: 0,
+    minGroupStartSmp,
   };
   button.setPointerCapture(event.pointerId);
   emit('select', note.rowId, note.noteIndex);
@@ -958,12 +1154,27 @@ function moveNote(event: PointerEvent, allowPreview = true) {
   if (!active || active.pointer !== event.pointerId) return;
 
   if (active.group) {
-    const delta = Math.round((active.y - event.clientY) / (rowH.value * active.scale));
+    const dx = (event.clientX - active.x) / active.scale;
+    const dy = (active.y - event.clientY) / active.scale;
+    const allowV = Math.abs(dy) >= rowH.value * 0.4 && Math.abs(dy) >= Math.abs(dx) * 0.45;
+    const allowH = Math.abs(dx) >= 4 && Math.abs(dx) >= Math.abs(dy) * 0.45;
+    const delta = allowV ? Math.round(dy / rowH.value) : 0;
     const { min, max } = rangeLimits.value;
     const clamped = Math.max(min, Math.min(max, delta));
     if (clamped !== active.semitones) {
       active.semitones = clamped;
       if (allowPreview) emit('previewPitch', active.note.midi + clamped);
+    }
+    if (allowH) {
+      const rawDeltaSmp = (dx * samplesPerBeat.value) / props.pxPerBeat;
+      const freeMove = isFreeSnap.value || event.altKey;
+      const snappedStart = freeMove
+        ? Math.round(active.note.startSmp + rawDeltaSmp)
+        : atIndex(roundSnapIndex(active.note.startSmp + rawDeltaSmp));
+      const minDelta = props.originSmp - active.minGroupStartSmp;
+      active.deltaSmp = Math.max(minDelta, snappedStart - active.note.startSmp);
+    } else {
+      active.deltaSmp = 0;
     }
     return;
   }
@@ -1031,12 +1242,13 @@ function moveNote(event: PointerEvent, allowPreview = true) {
 function releaseNote(event: PointerEvent) {
   if (!drag.value || drag.value.pointer !== event.pointerId) return;
   moveNote(event, false);
-  const { note, midi, beats, startBeats, group, semitones, eventStart, eventEnd, x: startX, y: startY } = drag.value;
+  const { note, midi, beats, startBeats, group, semitones, deltaSmp, eventStart, eventEnd, x: startX, y: startY } = drag.value;
   const movedLessThanThreshold = Math.hypot(event.clientX - startX, event.clientY - startY) < 3;
   drag.value = null;
 
-  if (group && semitones) {
-    emit('transpose', semitones);
+  if (group && (deltaSmp || semitones)) {
+    if (deltaSmp) emit('moveRange', deltaSmp, semitones);
+    else emit('transpose', semitones);
     return;
   }
   if (props.selectedRange && movedLessThanThreshold) {
@@ -1393,7 +1605,17 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
       </div>
 
       <div class="piano-keys">
-        <div v-for="midi in keys" :key="midi" class="key-slot">
+        <div v-for="midi in keys" :key="midi" class="key-slot" :class="{ 'is-black-slot': black.has(midi % 12) }">
+          <span
+            v-if="!black.has(midi % 12)"
+            class="white-key-face"
+            :class="{
+              pressed: midi === pressedMidi,
+              'is-tonic': keyLabelMode === 'jianpu' && isTonicDegree(midi),
+            }"
+            :style="whiteKeyFaceStyle(midi)"
+            aria-hidden="true"
+          />
           <button
             type="button"
             class="piano-key"
@@ -1402,12 +1624,13 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
               pressed: midi === pressedMidi,
               'is-tonic': keyLabelMode === 'jianpu' && isTonicDegree(midi),
             }"
+            :style="!black.has(midi % 12) ? whiteKeyFaceStyle(midi) : undefined"
             :title="keyTooltip(midi)"
             :data-midi="midi"
             :aria-label="keyTooltip(midi)"
             @click="emit('strike', midi, true)"
           >
-            <span>{{ keyDisplayLabel(midi) }}</span>
+            <span class="piano-key-label">{{ keyDisplayLabel(midi) }}</span>
           </button>
         </div>
       </div>
@@ -1428,7 +1651,6 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
         @lostpointercapture="cancelPitchGesture"
         @dblclick="onGridDoubleClick"
       >
-        <i v-for="left in visibleEventMeasures" :key="'bar:' + left" class="tempo-beat measure" :style="{ left: left + 'px' }" />
         <template v-if="eventTrack">
           <i
             v-for="sec in visibleGridSections"
@@ -1441,7 +1663,19 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
               backgroundPositionX: sec.bgPosX + 'px',
             }"
           />
+          <i
+            v-for="sec in visibleBeatSections"
+            :key="'b:' + sec.key"
+            class="beat-grid-lines"
+            :style="{
+              left: sec.left + 'px',
+              width: sec.width + 'px',
+              backgroundSize: sec.bgSize + 'px 100%',
+              backgroundPositionX: sec.bgPosX + 'px',
+            }"
+          />
         </template>
+        <i v-for="left in visibleEventMeasures" :key="'bar:' + left" class="tempo-beat measure" :style="{ left: left + 'px' }" />
 
         <div
           v-for="n in visibleGhostNotes"
@@ -1516,6 +1750,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             selected: note.rowId === activeRow,
             current: note.rowId === activeRow && note.noteIndex === activeNote,
             'range-selected': noteInRange(note, rollRange),
+            'is-overlap': liveOverlappingIds.has(note.eventId ?? (note.rowId + '-' + note.noteIndex)),
             'is-tremolo': note.tremolo,
             'is-breath': note.breath,
             'is-cl': note.clClosure,
@@ -1528,9 +1763,9 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           :aria-description="noteInRange(note, rollRange) ? t('studio.roll.rangeSelectedDesc') : undefined"
           :title="noteTitle(note)"
           :style="{
-            left: x(currentDrag(note)?.eventStart ?? note.startSmp) + 'px',
+            left: x(displayedStartSmp(note)) + 'px',
             top: y(displayedMidi(note)) + (rowH < 18 ? 1.5 : 2.5) + 'px',
-            width: Math.max(4, note.eventId && currentDrag(note) ? x(currentDrag(note)!.eventEnd - currentDrag(note)!.eventStart) : currentDrag(note)?.resize === 'end' ? currentDrag(note)!.beats * pxPerBeat : x(note.endSmp - note.startSmp)) + 'px',
+            width: displayedWidthPx(note) + 'px',
             '--vel-pct': `${Math.max(12, Math.min(100, Math.round(((note.velocity ?? 86) / 127) * 100)))}%`,
           }"
           @pointerdown="selectNote($event, note)"
@@ -1546,8 +1781,9 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           @keydown.down.prevent="nudgeNotePitch(note, -1)"
         >
           <span v-if="note.eventId" class="note-start" aria-hidden="true" />
-          <span class="note-label">{{ note.noteIndex > 0 ? '-' : (note.char || (rowH >= 20 ? noteName(displayedMidi(note)) : '')) }}</span>
-          <span v-if="note.tremolo" class="note-tremolo-tag" :aria-label="t('studio.roll.tremoloAria')">{{ t('studio.roll.tremoloShort') }}</span>
+          <span v-if="!isNarrowNoteLabel(note)" class="note-label">{{ noteLabelText(note) }}</span>
+          <span v-else class="sr-only">{{ noteLabelText(note) }}</span>
+          <span v-if="note.tremolo && !isNoteTremoloCompact(note)" class="note-tremolo-tag" :aria-label="t('studio.roll.tremoloAria')">{{ t('studio.roll.tremoloShort') }}</span>
           <span class="note-vel-bar" aria-hidden="true" />
           <span class="note-end" aria-hidden="true" />
         </button>
@@ -1597,6 +1833,15 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           <path v-if="gesturePitchPath" class="pitch-edit-stroke gesture" :d="gesturePitchPath" />
           <rect v-if="eraseRange" class="pitch-erase-range" :x="x(eraseRange.startSmp)" :width="x(eraseRange.endSmp - eraseRange.startSmp)" :height="bodyHeight" />
         </svg>
+        <div v-if="floatingNoteLabels.length" class="floating-note-labels" aria-hidden="true">
+          <span
+            v-for="item in floatingNoteLabels"
+            :key="item.key"
+            class="floating-note-label"
+            :class="{ 'is-below': item.placeBelow }"
+            :style="{ left: item.left + 'px', top: item.top + 'px' }"
+          >{{ item.text }}</span>
+        </div>
         <div v-if="rollRange" class="roll-selection" :style="{ left: x(rollRange.startSmp) + 'px', width: x(rollRange.endSmp - rollRange.startSmp) + 'px' }" />
         <div v-if="playheadSmp !== null || cursorSmp" class="piano-playhead" :style="{ left: x(playheadSmp ?? cursorSmp ?? 0) + 'px' }" />
       </div>
@@ -1703,7 +1948,14 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   inset-block: 0;
   pointer-events: none;
   z-index: var(--z-base);
-  background-image: linear-gradient(to right, color-mix(in srgb, var(--border) 68%, transparent) 1px, transparent 1px);
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--border) 58%, transparent) 1px, transparent 1px);
+}
+.beat-grid-lines {
+  position: absolute;
+  inset-block: 0;
+  pointer-events: none;
+  z-index: var(--z-base);
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--text) 19%, transparent) 1px, transparent 1px);
 }
 .lyric-selection-tool { cursor: crosshair; }
 .lyric-selection-tool .roll-note { pointer-events: none; }
@@ -1819,11 +2071,41 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   background: color-mix(in srgb, var(--sidebar) 92%, var(--border));
 }
 .key-slot {
+  position: relative;
   height: var(--key-height);
+  background: transparent;
+}
+.white-key-face {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: var(--z-base);
+  pointer-events: none;
+  border-radius: 0 3px 3px 0;
   background: linear-gradient(180deg, var(--piano-white-base), var(--piano-white-shade));
-  border-bottom: 1px solid color-mix(in srgb, var(--shadow-ink) 22%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--piano-white-base) 92%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--shadow-ink) 28%, transparent),
+    inset -2px 0 0 color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+}
+.white-key-face.is-tonic {
+  background: color-mix(in srgb, var(--accent) 26%, var(--piano-white-base));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--piano-white-base) 92%, transparent),
+    inset -3px 0 0 var(--accent),
+    inset 0 -1px 0 color-mix(in srgb, var(--shadow-ink) 26%, transparent);
+}
+.white-key-face.pressed,
+.key-slot:has(.piano-key:not(.black):hover) .white-key-face,
+.key-slot:has(.piano-key:not(.black):active) .white-key-face {
+  background: var(--accent);
+  box-shadow: var(--ctrl-inset);
 }
 .piano-key {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: calc(var(--z-base) + 1);
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -1837,28 +2119,32 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
   color: var(--piano-white-fg);
-  background: linear-gradient(180deg, var(--piano-white-base), var(--piano-white-shade));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--piano-white-base) 92%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--shadow-ink) 18%, transparent),
-    inset -2px 0 0 color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+  background: transparent;
   white-space: nowrap;
   overflow: hidden;
-  transition: background-color var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo);
+  transition: color var(--dur-fast) var(--ease-out-expo);
+}
+.piano-key:not(.black):hover,
+.piano-key:not(.black).pressed,
+.piano-key:not(.black):active {
+  background: transparent;
+  box-shadow: none;
+  color: var(--on-accent);
+}
+.piano-key-label {
+  pointer-events: none;
 }
 .piano-key.is-tonic:not(.black) {
-  background: color-mix(in srgb, var(--accent) 26%, var(--piano-white-base));
   color: var(--piano-white-fg);
-  box-shadow:
-    inset -3px 0 0 var(--accent),
-    inset 0 -1px 0 color-mix(in srgb, var(--shadow-ink) 20%, transparent);
   font-weight: 700;
 }
 .piano-key.black {
+  top: 0;
+  right: auto;
   width: 62%;
   height: calc(100% + 1px);
   position: relative;
-  z-index: var(--z-base);
+  z-index: calc(var(--z-base) + 2);
   padding: 0 5px 0 2px;
   border-radius: 0 3px 3px 0;
   background: linear-gradient(175deg, var(--piano-black-top) 0%, var(--piano-black-bot) 100%);
@@ -1890,9 +2176,9 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 .compact .piano-key.black {
   font-size: 0.733333rem;
 }
-.piano-key:hover,
-.piano-key.pressed,
-.piano-key:active {
+.piano-key.black:hover,
+.piano-key.black.pressed,
+.piano-key.black:active {
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: var(--ctrl-inset);
@@ -1954,7 +2240,10 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
 }
 .key-guide.dark {
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
+  background: color-mix(in srgb, var(--shadow-ink) 6%, transparent);
+}
+html[data-theme="dark"] .key-guide.dark:not(.tonic-guide) {
+  background: color-mix(in srgb, var(--shadow-ink) 42%, transparent);
 }
 .key-guide.octave {
   border-bottom-color: color-mix(in srgb, var(--text) 22%, transparent);
@@ -2016,6 +2305,51 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 }
 .roll-note.range-selected .note-start,
 .roll-note.range-selected .note-end { display: none; }
+.roll-note.is-overlap {
+  border-color: var(--danger);
+  border-style: solid;
+  box-shadow:
+    inset 0 0 0 1px var(--danger),
+    0 0 0 1px color-mix(in srgb, var(--danger) 42%, transparent);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--danger) 24%, transparent) 5px 8px
+  );
+}
+.floating-note-labels {
+  position: absolute;
+  inset: 0;
+  z-index: calc(var(--z-base) + 3);
+  pointer-events: none;
+}
+.floating-note-label {
+  position: absolute;
+  padding: 0 3px;
+  border-radius: var(--r-seg);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  color: var(--text);
+  font-size: var(--control-font-size-xs);
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-100%);
+}
+.floating-note-label.is-below {
+  transform: none;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .note-label {
   display: block;
   min-width: 0;

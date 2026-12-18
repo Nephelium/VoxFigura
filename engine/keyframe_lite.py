@@ -1,6 +1,7 @@
 """Project-local IPA2Tract-Lite inference for the 111-channel / 50 Hz trajectory adapter."""
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -2221,7 +2222,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     if bell_overlays:
         from kf_ipa_synth.m27_contract import M27_MAX, M27_MIN
 
-        delta_full_200 = np.zeros_like(rows_200)
+        clip_min = M27_MIN.astype(np.float64).copy()
+        clip_max = M27_MAX.astype(np.float64).copy()
+        clip_min[17] = 1e-3
+        clip_max[17] = np.inf
         for a, b, u0, parsed_edit, span_idx in bell_overlays:
             bell = raised_cosine_bell(b - a, u0)
             peak_abs = a + int(np.argmax(bell))
@@ -2263,13 +2267,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                 f"微调峰值帧 {M27_PARAM_NAMES[m_col]} ({safe_peak}) 超出合法范围 [{lo_ui}, {hi_ui}]",
                             )
                         )
-            delta_full_200[a:b] += bell[:, None] * delta27[None, :]
-        clip_min = M27_MIN.astype(np.float64).copy()
-        clip_max = M27_MAX.astype(np.float64).copy()
-        clip_min[17] = 1e-3
-        clip_max[17] = np.inf
-        rows_200 = np.clip(rows_200 + delta_full_200, clip_min, clip_max)
-        rows_50 = np.clip(rows_50 + delta_full_200[sample], clip_min, clip_max)
+            rows_200[a:b] = np.clip(rows_200[a:b] + bell[:, None] * delta27[None, :], clip_min, clip_max)
+            if np.any(inside):
+                rows_50[inside] = np.clip(
+                    rows_50[inside] + bell[sample[inside] - a, None] * delta27[None, :],
+                    clip_min,
+                    clip_max,
+                )
         rows_200[zero_pr_200, 18] = 0.0
         rows_50[zero_pr_50, 18] = 0.0
         if pre_bell_rows_200_17 is not None:
@@ -2523,7 +2527,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 # re-applies bell overlays cleanly after calibration and uses C² quintic trill envelopes.
                 non_ref_200 = ~reference_covered_200
                 if reference_inpaint and keep_ref_200 is not None:
-                    non_ref_200 &= keep_ref_200 < 0.99
+                    non_ref_200 &= keep_ref_200 < 1.0 - 1e-6
                 strip_17 = np.where(non_ref_200[:, None], bell_applied_delta_17 + trill_applied_delta_17, 0.0)
                 vis_base_200[:, indices] = np.clip(
                     vis_base_200[:, indices] - strip_17,
@@ -2571,13 +2575,27 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 # Guarantee untouched real-human Vox2Tract-Lite frames stay verbatim
                 w_ref_200 = np.clip(keep_ref_200, 0.0, 1.0)[:, None]
                 vis_200 = vis_200 * (1.0 - w_ref_200) + result * w_ref_200
+            if bell_overlays or trill_spans:
+                # Preserve single-pass bell/trill deltas on locked reference frames that were not stripped above,
+                # while keeping any VoQS hyoid delta on dim 1 (which is absent from `result`).
+                ref_lock_200 = reference_covered_200
+                if reference_inpaint and keep_ref_200 is not None:
+                    ref_lock_200 = ref_lock_200 | (keep_ref_200 >= 1.0 - 1e-6)
+                if np.any(ref_lock_200):
+                    vis_200[ref_lock_200] = result[ref_lock_200]
+                    if voqs_hy_200 is not None:
+                        vis_200[ref_lock_200, 1] = np.clip(
+                            vis_200[ref_lock_200, 1] + voqs_hy_200[ref_lock_200],
+                            TRACT19_JD2_MIN[1],
+                            TRACT19_JD2_MAX[1],
+                        )
 
             vis_t19_50 = downsample_visual_tract_200_to_50(vis_200, sample)
             lh_in_50 = np.clip(lh_frames_200[sample].astype(np.float32), -1.0, 1.0)
             if m33_gen_phys is not None:
                 vis_lh_50 = m33_final[:, 19].astype(np.float32).copy()
-                if np.any(np.abs(lh_in_50) > 1e-4):
-                    vis_lh_50 = np.where(np.abs(lh_in_50) > 1e-4, lh_in_50, vis_lh_50).astype(np.float32)
+                if np.any(np.abs(lh_in_50) > 1e-3):
+                    vis_lh_50 = np.where(np.abs(lh_in_50) > 1e-3, lh_in_50, vis_lh_50).astype(np.float32)
             else:
                 vis_lh_50 = lh_in_50.copy()
             vis_mr_50 = (manual_root_200[sample] | bell_root_200[sample]).astype(bool)
@@ -2597,6 +2615,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 "_visual_manual_root_50hz": vis_mr_50,
             }
         except Exception:
+            logging.getLogger(__name__).warning("visual_tract_retarget failed; falling back to acoustic tract", exc_info=True)
             visual_extras = {}
             visual_retargeting_applied = False
 

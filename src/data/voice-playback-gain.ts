@@ -67,10 +67,12 @@ export function createVoicePlaybackBus(context: BaseAudioContext, destination: A
   limiter.ratio.value = 18;
   limiter.attack.value = .003;
   limiter.release.value = .07;
+  const output = context.createGain();
   const ceiling = createPlaybackCeiling(context);
-  input.connect(limiter).connect(ceiling).connect(destination);
+  input.connect(limiter).connect(output).connect(ceiling).connect(destination);
   return {
     input,
-    dispose() { input.disconnect(); limiter.disconnect(); ceiling.disconnect(); },
+    output,
+    dispose() { input.disconnect(); limiter.disconnect(); output.disconnect(); ceiling.disconnect(); },
   };
 }

@@ -1,6 +1,6 @@
 {
   "meta.title": "VoxFigura · The Shape of Sound — Core 2.2 M33 Vocal-Tract Speech Workbench",
-  "meta.description": "VoxFigura v1.1.4 Core 2.2 M33: The Shape of Sound. An open-source articulatory phonetics workbench for IPA synthesis, real-speech vocal-tract reconstruction, VoQS voice quality, and vocal arranging.",
+  "meta.description": "VoxFigura v1.1.5 Core 2.2 M33: The Shape of Sound. An open-source articulatory phonetics workbench for IPA synthesis, real-speech vocal-tract reconstruction, VoQS voice quality, and vocal arranging.",
   "skip.main": "Skip to content",
   "nav.aria": "Primary navigation",
   "nav.brandAria": "VoxFigura Home",
@@ -504,7 +504,7 @@
   "ch08.web.desc": "Open directly in your browser with no API key required: multi-format Pronunciation Explorer (PDF / Word / Excel / Wiktionary), 24 kHz M33 WASM/ONNX synthesis, and Phonetic Card Studio export.",
   "ch08.web.cta": "Launch Web App ↗",
   "ch08.win.badge": "WINDOWS X64 · TAURI 2 SINGLE EXE",
-  "ch08.win.title": "Windows Desktop v1.1.4",
+  "ch08.win.title": "Windows Desktop v1.1.5",
   "ch08.win.desc": "Bundles all 9 Core 2.2 M33 CPU ONNX models, native VTL 2.4 C++ engine pool, on-demand offline SenseVoice-Small ASR, and local FFmpeg 1080p video export.",
   "ch08.win.cta": "Download Portable EXE ↓",
   "ch08.win.releases": "Releases ↗",

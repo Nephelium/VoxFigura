@@ -42,7 +42,7 @@ const backdropFilters = computed(() => ({
 .tech-backdrop > .material-surface {
   filter: saturate(var(--bg-sat)) blur(var(--wallpaper-blur));
 }
-:global(:root[data-theme="dark"]) .tech-backdrop > .material-surface {
+html[data-theme="dark"] .tech-backdrop > .material-surface {
   filter: saturate(var(--bg-sat)) blur(var(--wallpaper-blur)) brightness(0.68);
 }
 .wallpaper-veil {
@@ -51,7 +51,7 @@ const backdropFilters = computed(() => ({
   pointer-events: none;
   background: color-mix(in srgb, var(--app) var(--wallpaper-veil, 0%), transparent);
 }
-:global(:root[data-theme="dark"]) .wallpaper-veil {
+html[data-theme="dark"] .wallpaper-veil {
   background: color-mix(
     in srgb,
     color-mix(in srgb, var(--app) 28%, var(--shadow-ink)) var(--wallpaper-veil, 46%),
@@ -69,7 +69,7 @@ const backdropFilters = computed(() => ({
   inset: 0;
   background: color-mix(in srgb, var(--app) var(--wallpaper-veil, 52%), transparent);
 }
-:global(:root[data-theme="dark"]) .custom-background::after {
+html[data-theme="dark"] .custom-background::after {
   background: color-mix(
     in srgb,
     color-mix(in srgb, var(--app) 28%, var(--shadow-ink)) var(--wallpaper-veil, 76%),
