@@ -83,12 +83,12 @@
     if (explicit) return explicit;
     if (SCRIPT_EL && SCRIPT_EL.src) {
       try {
-        return new URL('data/credits-catalog.json?v=20261218v113d', SCRIPT_EL.src).href;
+        return new URL('data/credits-catalog.json?v=20261218v113e', SCRIPT_EL.src).href;
       } catch {
         /* fallback below */
       }
     }
-    return 'data/credits-catalog.json?v=20261218v113d';
+    return 'data/credits-catalog.json?v=20261218v113e';
   }
 
   /* ---------------- Safe DOM & SVG Builders ---------------- */
