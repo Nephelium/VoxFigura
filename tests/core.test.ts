@@ -529,6 +529,18 @@ describe('VocalCut Core Kernel Tests', () => {
     });
     expect(badRetime.ok).toBe(false);
     if (!badRetime.ok) expect(badRetime.error.code).toBe('rigid_floor');
+
+    // Valid single-segment drag on stop writes auto_generated: false while keeping whole-syllable retime auto_generated intact
+    const segDragOk = retime(clip, {
+      clip_id: 'cl_v1',
+      syllable_id: 'sy_0002',
+      segment_id: 'sg_2_0',
+      new_end_smp: clip.syllables.sy_0002.segments[0].start_smp + 120 * 48,
+    });
+    expect(segDragOk.ok).toBe(true);
+    if (segDragOk.ok) {
+      expect(segDragOk.value.clip.syllables.sy_0002.segments[0].stop_timing?.auto_generated).toBe(false);
+    }
   });
 
   it('7. TextGrid (区间层+点层) / PitchTier / 字幕往返与 .vcproj/.ptb-vocal.json 兼容', () => {
@@ -607,7 +619,7 @@ describe('VocalCut Core Kernel Tests', () => {
     if (canto.ok) {
       expect(canto.value[0].checked).toBe(true);
       expect(canto.value[0].coda_release).toBe('unreleased');
-      expect(canto.value[0].dur_scale).toBe(0.5);
+      expect(canto.value[0].dur_scale).toBe(0.7);
     }
   });
 

@@ -123,8 +123,8 @@ const core: Record<CoreMessageKey, string> = {
   'nav.dialect.title': 'Pronunciation Lexicon Manager · Tone contours & non-recursive tone sandhi',
   'nav.arranger.label': 'Arranger',
   'nav.arranger.title': 'Vocal Arranger · Numbered notation, piano roll & keyboard audition',
-  'nav.stage.label': 'Stage',
-  'nav.stage.title': 'Stage & Editor · Multi-track timeline & program monitor',
+  'nav.stage.label': 'Editor',
+  'nav.stage.title': 'Video Editor · Multi-track timeline & program monitor',
 
   // Engine Status
   'engine.status.pythonReady': 'VTL 2.4 Local Physical Engine Ready',
@@ -923,7 +923,7 @@ const core: Record<CoreMessageKey, string> = {
   'about.cap.c3.title': 'Arranging & Publishing',
   'about.cap.c3.m1.name': 'Vocal Arranger',
   'about.cap.c3.m1.desc': 'Numbered score entry, dynamics-to-subglottal-pressure mapping, piano-roll fine tuning, consonant lead scheduling, digital waveguide accompaniment, and pitch-shifted singing.',
-  'about.cap.c3.m2.name': 'Stage & Editor',
+  'about.cap.c3.m2.name': 'Video Editor',
   'about.cap.c3.m2.desc': 'Multi-track V0–V3 visual layers and A1–A12 vocal / A3 accompaniment mixing with synchronized dual-line lyrics + IPA subtitles and MP4/WebM export.',
   'about.cap.c3.m3.name': 'Pronunciation Card Studio',
   'about.cap.c3.m3.desc': 'Responsive drag-and-drop acoustic chart composer exporting HD PNG, GIF, and MP4 pronunciation cards locally or via the proxy encoder.',
@@ -1158,25 +1158,25 @@ const core: Record<CoreMessageKey, string> = {
   'exportOpt.svp.reimport': 'Click "Import Score" in the Arranger left panel and select the .svp file to restore tracks, lyrics, and phonemes.',
 
   'exportOpt.vcproj.label': 'Project File',
-  'exportOpt.vcproj.detail': 'Editable annotations, articulatory parameters, and stage timeline',
+  'exportOpt.vcproj.detail': 'Editable annotations, articulatory parameters, and editor timeline',
   'exportOpt.vcproj.format': 'Versioned VoxFigura JSON project file. All _smp fields store 48 kHz integer sample indices (48,000 samples = 1 s).',
   'exportOpt.vcproj.data1': 'Settings hold canvas size and tempo; voices store speaker ID, pose profile, and reference F0.',
   'exportOpt.vcproj.data2': 'Clips hold syllables and phone intervals, tract poses, phonation anchors, F0 controls, and NLE tracks/layers/keyframes.',
   'exportOpt.vcproj.data3': 'Asset registry links clips and layers by ID; keep imported audio, video, and image files separately.',
   'exportOpt.vcproj.use': 'Back up active edits, hand off projects between machines, or resume editing later.',
-  'exportOpt.vcproj.reimport': 'Drop .vcproj onto the Speech Synthesis library/timeline, or open via Stage -> Media -> Import. Re-link any missing media files in the Media Bin.',
+  'exportOpt.vcproj.reimport': 'Drop .vcproj onto the Speech Synthesis library/timeline, or open via Editor -> Media -> Import. Re-link any missing media files in the Media Bin.',
 
   'exportOpt.srt.label': 'Timeline Subtitles',
   'exportOpt.srt.detail': 'Exported according to subtitle clip trims, moves, and source offsets',
   'exportOpt.srt.format': 'Plain-text SubRip subtitles with cue indices, start/end timestamps, and text lines.',
-  'exportOpt.srt.data1': 'Reads visible syllables on the Stage timeline, appending IPA brackets when IPA subtitle display is enabled.',
+  'exportOpt.srt.data1': 'Reads visible syllables on the Editor timeline, appending IPA brackets when IPA subtitle display is enabled.',
   'exportOpt.srt.use': 'Load alongside exported video in media players or import into external NLE tools.',
   'exportOpt.srt.reimport': 'VoxFigura does not import SRT directly. Save and reopen a .vcproj file to continue editing subtitles.',
 
   'exportOpt.ass.label': 'Karaoke Subtitles',
   'exportOpt.ass.detail': 'Preserves syllable timing and karaoke highlight durations',
   'exportOpt.ass.format': 'Advanced SubStation Alpha text subtitles with canvas dimensions, styling, and karaoke timing tags.',
-  'exportOpt.ass.data1': 'Reads visible syllables and durations from the Stage timeline, appending IPA when enabled on the subtitle layer.',
+  'exportOpt.ass.data1': 'Reads visible syllables and durations from the Editor timeline, appending IPA when enabled on the subtitle layer.',
   'exportOpt.ass.use': 'Play alongside video in ASS-capable players or fine-tune styling in Aegisub/ASS editors.',
   'exportOpt.ass.reimport': 'VoxFigura does not import ASS directly. Save and reopen .vcproj to keep editing the subtitle track.',
 
@@ -1223,7 +1223,7 @@ const core: Record<CoreMessageKey, string> = {
   'exportOpt.wav.format': '16-bit PCM WAV preserving the audition buffer sample rate and channel count.',
   'exportOpt.wav.data1': 'Exports the most recently synthesized, loaded, or edited waveform in the audition buffer.',
   'exportOpt.wav.use': 'Play directly or open in Praat or any audio editor alongside matching TextGrids.',
-  'exportOpt.wav.reimport': 'Drop onto the Speech Synthesis timeline toolbar or add via Stage -> Media -> Import. Save TextGrid/.vcproj for annotations.',
+  'exportOpt.wav.reimport': 'Drop onto the Speech Synthesis timeline toolbar or add via Editor -> Media -> Import. Save TextGrid/.vcproj for annotations.',
 
   // Workbench Store
   'workbench.untitledProject': 'Untitled Project',
@@ -1315,7 +1315,7 @@ const core: Record<CoreMessageKey, string> = {
   'workbench.change.layer': 'Layer {id}',
   'workbench.change.visible': 'Visible',
   'workbench.change.hidden': 'Hidden',
-  'workbench.change.nlePlacement': 'Stage {track} · {label}',
+  'workbench.change.nlePlacement': 'Editor {track} · {label}',
   'workbench.change.pendingPlace': 'Unplaced',
   'workbench.change.nleClipCount': 'Timeline Clips',
   'workbench.change.layerKeys': 'Layer {id} Keyframes',

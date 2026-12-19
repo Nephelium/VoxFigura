@@ -197,119 +197,370 @@ function deriveZhengzhangBare(pos) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Polyhedron practical tutorial IPA (b/d/ɡ without ʱ, no deep -ɯ-/-ɣ- glides)
+// 2. Polyhedron Middle Chinese IPA (2014 Col G & 2022 Col H + L19–22 videos)
+//    Primary sources:
+//    - Official Google Sheet《切韻拼音彙集》(Columns G 2014 & H 2022, 聲母/韻母/聲調/例字)
+//    - Bilibili《中古漢語語音敎程》(polyhedron古韻, L01–L18 early & L19–L22 2023–2026 updates)
+//    - Blog《論中古漢語見組一、二、四等字聲母爲小舌音》(2016)
+//    Notes:
+//    - Spoken 梗攝 codas use `-ŋ / -k̚` per L10/L11/L19/L22 live readings & Sheet 例字 tab.
+//    - Sinological `ȵ / ᴀ / ᴇ / g` normalized to standard IPA `ɲ / ɑ / e·ɛ / ɡ` for M33 parity.
 // ---------------------------------------------------------------------------
-function derivePolyhedronPracticalBare(pos, head) {
+const POLY_ACUTE_A_INITIALS = new Set(['精', '清', '從', '心', '邪', '章', '昌', '常', '書', '船', '日', '以']);
+const POLY_SHANG_ZHUANG = new Set(['莊', '初', '崇', '生', '俟']);
+const POLY_SHANG_ZHI = new Set(['知', '徹', '澄', '孃']);
+
+function isPolyHekou(pos, head) {
   const is = (...x) => pos.屬於(...x);
-  const when = (...x) => pos.判斷(...x);
-
-  // Initials aligned with Polyhedron tutorial + special cases from polyhedron.js
-  let init;
-  if (
-    head === '㺗' && is`初母`
-  ) init = 'tɕʰ';
-  else if (head === '疓' && is`泥母`) init = 'ɲ';
-  else if (head === '䔾' && is`匣母`) init = 'j';
-  else if (head === '𩭿' && is`孃母`) init = 'ɲ';
-  else if (head === '爹' && is`端母 麻韻 四等`) init = 't';
-  else if (is`云母 蟹攝 非 去聲`) init = '';
-  else {
-    init = {
-      幫: 'p', 滂: 'pʰ', 並: 'b', 明: 'm',
-      端: 't', 透: 'tʰ', 定: 'd', 泥: 'n', 來: 'l',
-      知: 'ʈ', 徹: 'ʈʰ', 澄: 'ɖ', 孃: 'ɳ',
-      見: 'k', 溪: 'kʰ', 羣: 'ɡ', 疑: 'ŋ',
-      影: 'ʔ', 曉: 'h', 匣: 'ɦ', 云: '',
-      精: 'ts', 清: 'tsʰ', 從: 'dz', 心: 's', 邪: 'z',
-      莊: 'tʂ', 初: 'tʂʰ', 崇: 'dʐ', 生: 'ʂ', 俟: 'ʐ',
-      章: 'tɕ', 昌: 'tɕʰ', 常: 'ʑ', 書: 'ɕ', 船: 'dʑ', 日: 'ɲ', 以: 'j',
-    }[pos.母];
-  }
-
-  let base = when([
-    // Lexical edge overrides matching polyhedron.js defaults
-    [head === '㶒' && '鹽韻', 'iɛm'],
-    [head === '譫' && '鹽韻', 'iɛm'],
-    [head === '𡰝' && '仙韻', 'ɛn'],
-    [head === '𧾛' && '庚韻', 'ɛŋ'],
-    [head === '唻' && '咍韻', 'ɛi'],
-
-    ['脂韻', 'i'], ['微韻', 'ɨi'],
-    ['齊韻', 'ei'], ['咍灰韻', 'əi'],
-    ['祭韻', 'iɛi'], ['廢韻', 'iɐi'],
-    ['皆韻', 'ɛi'], ['夬韻', 'ai'], ['泰韻', 'ɑi'],
-
-    ['真臻韻', 'in'], ['殷文韻', 'ɨn'],
-    ['先韻', 'en'], ['痕魂韻', 'ən'],
-    ['仙韻', 'iɛn'], ['元韻', 'iɐn'],
-    ['山韻', 'ɛn'], ['刪韻', 'an'], ['寒韻', 'ɑn'],
-
-    ['幽韻', 'iu'], ['尤韻', 'iəu'], ['侯韻', 'əu'],
-    ['蕭韻', 'eu'], ['宵韻', 'iɛu'],
-    ['肴韻', 'au'], ['豪韻', 'ɑu'],
-
-    ['侵韻', 'im'], ['添韻', 'em'], ['覃韻', 'əm'],
-    ['鹽韻', 'iɛm'], ['嚴凡韻', 'iɐm'],
-    ['咸韻', 'ɛm'], ['銜韻', 'am'], ['談韻', 'ɑm'],
-
-    ['之韻', 'ɨ'],
-    ['模韻', 'uo'], ['支韻', 'iɛ'], ['魚韻', 'iɤ'], ['虞韻', 'io'],
-    ['佳韻', 'ɛ'], ['麻歌韻 三四等', 'ia'],
-    ['麻韻', 'a'], ['歌韻', 'ɑ'],
-
-    ['蒸韻', 'iəŋ'], ['青韻', 'eŋ'], ['登韻', 'əŋ'],
-    ['耕韻', 'ɛŋ'], ['庚清韻 三四等', 'iɛŋ'], ['庚韻', 'aŋ'],
-
-    ['東韻 三等', 'iuŋ'], ['東韻', 'uŋ'],
-    ['冬韻', 'uoŋ'], ['鍾韻', 'ioŋ'],
-    ['江韻', 'ɔŋ'], ['陽韻', 'iaŋ'], ['唐韻', 'ɑŋ'],
-  ]);
-
-  // Hekou / labial rounding rules aligned with polyhedron.js without deep -ɯ-/-ɣ- glides
-  const hekouCondition =
+  if (is`幫組 灰韻` && [...'𤗏啡䆀俖倍'].includes(head)) return false;
+  if (is`並母 歌韻` && head === '爸') return false;
+  return (
     is`合口` ||
     is`文韻` ||
-    (is`幫組 C類` && (is`微廢元歌陽韻`)) ||
+    is`虞韻` ||
+    is`鍾韻` ||
+    is`魂韻` ||
+    is`凡韻` ||
+    (is`幫組 C類` && is`微廢元歌陽韻`) ||
     is`幫組 灰魂寒歌凡韻` ||
-    (is`嚴韻` && [...'凵𠑆猲䎎𦑣'].includes(head));
+    (is`嚴韻` && [...'凵𠑆猲䎎𦑣'].includes(head))
+  );
+}
 
-  const exceptionPai = is`幫組 灰韻` && [...'𤗏啡䆀俖倍'].includes(head);
-  const exceptionBa = is`並母 歌韻` && head === '爸';
+function resolvePolyInitial(pos, head, version) {
+  const is = (...x) => pos.屬於(...x);
+  if (head === '疓' && is`泥母`) return 'ɲ';
+  if (head === '䔾' && is`匣母`) return 'j';
+  if (head === '𩭿' && is`孃母`) return 'ɲ';
+  if (head === '爹' && is`端母 麻韻 四等`) return 't';
 
-  if (hekouCondition && !exceptionPai && !exceptionBa) {
-    if (base === 'io' || base === 'ioŋ' || base === 'ɨn') {
-      if (is`虞韻`) base = 'io';
-      else if (is`文韻`) base = 'yn';
-      else if (base === 'ioŋ') base = 'yŋ';
-      else base = 'w' + base;
-    } else if (base.startsWith('u')) {
-      // uo / uŋ / uoŋ already rounded
-    } else if (base.startsWith('i')) {
-      base = 'w' + base;
-    } else if (is`一等`) {
-      base = 'u' + base;
-    } else {
-      base = 'w' + base;
+  if (version === '2022') {
+    if (pos.母 === '見') return pos.等 === '三' ? 'k' : 'q';
+    if (pos.母 === '溪') return pos.等 === '三' ? 'kʰ' : 'qʰ';
+    if (pos.母 === '疑') return pos.等 === '三' ? 'ŋ' : 'ɴ';
+    if (pos.母 === '匣') return 'ʁ';
+    if (pos.母 === '云') return 'ɰ';
+  }
+  return {
+    幫: 'p', 滂: 'pʰ', 並: 'b', 明: 'm',
+    端: 't', 透: 'tʰ', 定: 'd', 泥: 'n', 來: 'l',
+    知: 'ʈ', 徹: 'ʈʰ', 澄: 'ɖ', 孃: 'ɳ',
+    見: 'k', 溪: 'kʰ', 羣: 'ɡ', 疑: 'ŋ',
+    影: 'ʔ', 曉: 'h', 匣: 'ɦ', 云: '',
+    精: 'ts', 清: 'tsʰ', 從: 'dz', 心: 's', 邪: 'z',
+    莊: 'tʂ', 初: 'tʂʰ', 崇: 'dʐ', 生: 'ʂ', 俟: 'ʐ',
+    章: 'tɕ', 昌: 'tɕʰ', 常: 'dʑ', 書: 'ɕ', 船: 'ʑ', 日: 'ɲ', 以: 'j',
+  }[pos.母];
+}
+
+function coalescePolyInitialFinal(init, fin, pos, version) {
+  let outInit = init;
+  let outFin = fin;
+
+  // Entering tone stop codas
+  if (pos.聲 === '入') {
+    outFin = outFin.replace(/ŋ$/u, 'k').replace(/n$/u, 't').replace(/m$/u, 'p');
+  }
+
+  // 以母 (j) absorbs palatal/central glides; coalesces rounded medials to ɥ
+  if (outInit === 'j') {
+    if (outFin.startsWith('j')) {
+      outFin = outFin.slice(1);
+    } else if (outFin.startsWith('ɨ̯') || outFin.startsWith('ɪ̯')) {
+      outFin = outFin.slice(2);
+    } else if (outFin.startsWith('ɥ')) {
+      outInit = 'ɥ';
+      outFin = outFin.slice(1);
+    } else if (outFin.startsWith('ʉ̯') || outFin.startsWith('ʏ̯')) {
+      outInit = 'ɥ';
+      outFin = outFin.slice(2);
+    } else if (outFin.startsWith('ɪɨ')) {
+      outFin = outFin.slice(1);
     }
   }
 
-  // Chongniu A vs B distinction via clean palatal glide j vs i where applicable
-  if (is`支脂祭真仙宵清侵鹽韻 A類`) {
-    if (base.startsWith('w')) base = 'ɥ' + base.slice(1);
-    else if (base === 'i') base = 'i';
-    else if (/^i[eɛaouɤ]/u.test(base)) base = 'j' + base.slice(1);
-    else base = 'j' + base;
+  // Edge case: 2014 zero-initial 云母 + 廢非去 (1444 倄, polyhedron.js `i'uaix`) keeps palatal onset
+  if (version === '2014' && outInit === '' && pos.母 === '云' && pos.韻 === '廢' && pos.聲 !== '去') {
+    outInit = 'j';
   }
-  if (base === 'ji') base = 'i';
 
-  if (is`入聲`) {
-    base = base.replace(/ŋ$/u, 'k').replace(/n$/u, 't').replace(/m$/u, 'p');
+  return (outInit + outFin).replaceAll('g', 'ɡ');
+}
+
+function derivePolyhedron2014Bare(pos, head) {
+  const init = resolvePolyInitial(pos, head, '2014');
+  const hekou = isPolyHekou(pos, head);
+  const rime = pos.韻;
+  const deng = pos.等;
+  const lei = pos.類;
+  const isZhuang = POLY_SHANG_ZHUANG.has(pos.母);
+  const isZhi = POLY_SHANG_ZHI.has(pos.母);
+  const isLabial = pos.屬於('幫組');
+  const isAcuteA = POLY_ACUTE_A_INITIALS.has(pos.母);
+  const isA = lei === 'A' || (lei === null && isAcuteA);
+
+  let fin = '';
+  switch (rime) {
+    // 果攝
+    case '歌':
+      if (deng === '一') fin = hekou ? 'wɑ' : 'ɑ';
+      else fin = hekou ? 'ɥɑ' : 'jɑ';
+      break;
+    // 假攝
+    case '麻':
+      if (deng === '二') fin = hekou ? 'ua' : 'ɯa';
+      else fin = 'ja'; // 三A & 麻四 (爹)
+      break;
+    // 遇攝
+    case '模': fin = 'o'; break;
+    case '魚': fin = 'jɤ'; break;
+    case '虞': fin = 'ɥo'; break;
+    // 蟹攝
+    case '咍': fin = 'ʌɪ'; break;
+    case '灰': fin = hekou ? 'wɔɪ' : 'ʌɪ'; break;
+    case '皆': fin = hekou ? 'uɐɪ' : 'ɯɐɪ'; break;
+    case '佳': fin = hekou ? 'uæ' : 'ɯæ'; break;
+    case '齊': fin = hekou ? 'we' : 'e'; break;
+    case '泰': fin = hekou ? 'wɑj' : 'ɑj'; break;
+    case '夬': fin = hekou ? 'uaj' : 'ɯaj'; break;
+    case '祭':
+      if (pos.聲 !== '去') fin = hekou ? 'we' : 'e'; // 319 臡 / 320 栘 (polyhedron.js 祭非去 -> 齊)
+      else if (isA) fin = hekou ? 'ɥɛj' : 'jɛj';
+      else fin = hekou ? 'ʏɛj' : 'ɪɛj';
+      break;
+    case '廢':
+      if (pos.聲 !== '去') fin = hekou ? 'wɔɪ' : 'ʌɪ'; // 1444 倄 / 1454 茝 / 1460 佁 / 1464 䑂 (polyhedron.js 廢非去 -> 灰/咍)
+      else fin = hekou ? 'ɥɐj' : 'jɐj';
+      break;
+    // 止攝
+    case '支':
+      if (isA) fin = hekou ? 'ɥe' : 'je';
+      else fin = hekou ? 'ʏe' : 'ɪe';
+      break;
+    case '脂':
+      if (deng === '四') {
+        fin = 'i'; // 定開四脂去 地
+      } else if (hekou) {
+        fin = isA ? 'ɥi' : 'ʏɪ';
+      } else if (lei === 'A') {
+        fin = 'ji';
+      } else if (lei === null && isAcuteA) {
+        fin = 'i';
+      } else {
+        fin = 'ɪ';
+      }
+      break;
+    case '之': fin = (isZhuang || isZhi) ? 'ɨ' : 'ɪɨ'; break;
+    case '微': fin = hekou ? 'ɥɯɪ' : 'jɯɪ'; break;
+    // 效攝
+    case '豪': fin = 'ɑʊ'; break;
+    case '肴': fin = 'ɯaʊ'; break;
+    case '宵': fin = isA ? 'jɛʊ' : 'ɪɛʊ'; break;
+    case '蕭': fin = 'eʊ'; break;
+    // 流攝
+    case '侯': fin = isLabial ? 'u' : 'ɯu'; break;
+    case '尤': fin = 'jɯu'; break;
+    case '幽': fin = 'ʏʉ'; break;
+    // 咸攝
+    case '談': fin = 'ɑm'; break;
+    case '覃': fin = 'ʌm'; break;
+    case '銜': fin = 'ɯam'; break;
+    case '咸': fin = 'ɯɛm'; break;
+    case '嚴': fin = hekou ? 'ɥɐm' : 'jɐm'; break;
+    case '凡': fin = 'ɥɐm'; break;
+    case '鹽': fin = isA ? 'jɛm' : 'ɪɛm'; break;
+    case '添': fin = 'em'; break;
+    // 深攝
+    case '侵': fin = lei === 'A' ? 'jɪm' : 'ɪm'; break;
+    // 山攝
+    case '寒': fin = hekou ? 'wɑn' : 'ɑn'; break;
+    case '刪': fin = hekou ? 'uan' : 'ɯan'; break;
+    case '山': fin = hekou ? 'uɛn' : 'ɯɛn'; break;
+    case '元': fin = hekou ? 'ɥɐn' : 'jɐn'; break;
+    case '仙':
+      if (isA) fin = hekou ? 'ɥɛn' : 'jɛn';
+      else fin = hekou ? 'ʏɛn' : 'ɪɛn';
+      break;
+    case '先': fin = hekou ? 'wen' : 'en'; break;
+    // 臻攝
+    case '痕': fin = 'ən'; break;
+    case '魂': fin = 'wən'; break;
+    case '臻': fin = 'ɨn'; break;
+    case '真':
+      if (hekou) {
+        const isZhun = lei === 'A' || (lei === null && !isZhuang);
+        fin = isZhun ? 'yn' : 'ʏn';
+      } else if (lei === 'A') {
+        fin = 'jin';
+      } else if (lei === null && isAcuteA) {
+        fin = 'in';
+      } else {
+        fin = 'ɪn';
+      }
+      break;
+    case '殷': fin = 'jɨn'; break;
+    case '文': fin = 'ɥʉn'; break;
+    // 宕攝
+    case '唐': fin = hekou ? 'wɑŋ' : 'ɑŋ'; break;
+    case '陽': fin = hekou ? 'ɥɑŋ' : (isZhuang ? 'ɪɑŋ' : 'jɑŋ'); break;
+    // 梗攝 (spoken -ŋ/-k̚ per tutorial & Sheet 例字)
+    case '耕': fin = hekou ? 'uɛŋ' : 'ɯɛŋ'; break;
+    case '庚':
+      if (deng === '二') fin = hekou ? 'uɐŋ' : 'ɯɐŋ';
+      else fin = hekou ? 'ʏɐŋ' : 'ɪɐŋ';
+      break;
+    case '清': fin = hekou ? 'ɥɛŋ' : 'jɛŋ'; break;
+    case '青': fin = hekou ? 'weŋ' : 'eŋ'; break;
+    // 曾攝
+    case '登': fin = hekou ? 'wɯŋ' : 'ɯŋ'; break;
+    case '蒸': fin = hekou ? 'ʏʉŋ' : 'ɪɨŋ'; break;
+    // 通攝
+    case '冬': fin = 'uŋ'; break;
+    case '東': fin = deng === '一' ? 'ʊŋ' : ((isZhi || isZhuang) ? 'ɪʊŋ' : 'jʊŋ'); break;
+    case '鍾': fin = 'ɥoŋ'; break;
+    // 江攝
+    case '江': fin = 'ɯɔŋ'; break;
+    default:
+      throw new Error(`Unmapped Polyhedron 2014 rime: ${pos.描述}`);
   }
-  if (!init && base.startsWith('i')) base = 'j' + base.slice(1);
-  if (init === 'j' && base.startsWith('j')) base = base.slice(1);
-  if (init === 'j' && base.startsWith('i')) base = base.slice(1);
-  if (!init && (base === 'j' || base === '')) base = 'ji';
-  return (init + base).replaceAll('g', 'ɡ');
+  return coalescePolyInitialFinal(init, fin, pos, '2014');
+}
+
+function derivePolyhedron2022Bare(pos, head) {
+  const init = resolvePolyInitial(pos, head, '2022');
+  const hekou = isPolyHekou(pos, head);
+  const rime = pos.韻;
+  const deng = pos.等;
+  const lei = pos.類;
+  const isZhuang = POLY_SHANG_ZHUANG.has(pos.母);
+  const isAcuteA = POLY_ACUTE_A_INITIALS.has(pos.母);
+  const isA = lei === 'A' || (lei === null && isAcuteA);
+
+  let fin = '';
+  switch (rime) {
+    // 果攝
+    case '歌':
+      if (deng === '一') fin = hekou ? 'wɑ' : 'ɑ';
+      else fin = hekou ? 'ʉ̯ɑ' : 'ɨ̯ɑ';
+      break;
+    // 假攝
+    case '麻':
+      if (deng === '二') fin = hekou ? 'u̯a' : 'ɯ̯a';
+      else fin = 'ja'; // 三A & 麻四 (爹)
+      break;
+    // 遇攝
+    case '模': fin = 'o'; break;
+    case '魚': fin = 'ɨ̯ɤ'; break;
+    case '虞': fin = 'ʉ̯o'; break;
+    // 蟹攝 (incorporating L19 & 2026 L22 video updates: 皆 ɯ̯ɛɪ̯/u̯ɛɪ̯, 廢 ɨ̯ɜj/ʉ̯ɜj, 齊 e/we)
+    case '咍': fin = 'ʌɪ̯'; break;
+    case '灰': fin = hekou ? 'wɔɪ̯' : 'ʌɪ̯'; break;
+    case '皆': fin = hekou ? 'u̯ɛɪ̯' : 'ɯ̯ɛɪ̯'; break;
+    case '佳': fin = hekou ? 'u̯ɛ' : 'ɯ̯ɛ'; break;
+    case '齊': fin = hekou ? 'we' : 'e'; break;
+    case '泰': fin = hekou ? 'wɑj' : 'ɑj'; break;
+    case '夬': fin = hekou ? 'u̯aj' : 'ɯ̯aj'; break;
+    case '祭':
+      if (pos.聲 !== '去') fin = hekou ? 'we' : 'e'; // 319 臡 / 320 栘 (polyhedron.js 祭非去 -> 齊)
+      else if (isA) fin = hekou ? 'ɥɛj' : 'jɛj';
+      else fin = hekou ? 'ʏ̯ɛj' : 'ɪ̯ɛj';
+      break;
+    case '廢':
+      if (pos.聲 !== '去') fin = hekou ? 'wɔɪ̯' : 'ʌɪ̯'; // 1444 倄 / 1454 茝 / 1460 佁 / 1464 䑂 (polyhedron.js 廢非去 -> 灰/咍)
+      else fin = hekou ? 'ʉ̯ɜj' : 'ɨ̯ɜj';
+      break;
+    // 止攝 (Col H + 2026 L21 video)
+    case '支':
+      if (isA) fin = hekou ? 'ɥe' : 'je';
+      else fin = hekou ? 'ʏ̯e' : 'ɪ̯e';
+      break;
+    case '脂':
+      if (deng === '四') {
+        fin = 'i';
+      } else if (hekou) {
+        fin = isA ? 'ɥi' : 'ʏ̯i';
+      } else if (lei === 'A') {
+        fin = 'ji';
+      } else if (lei === null && isAcuteA) {
+        fin = 'i';
+      } else {
+        fin = 'ɪ̯i';
+      }
+      break;
+    case '之': fin = 'ɨ'; break;
+    case '微': fin = hekou ? 'ʉɪ̯' : 'ɨɪ̯'; break;
+    // 效攝 (Col H)
+    case '豪': fin = 'ɔʊ̯'; break;
+    case '肴': fin = 'ɯ̯aʊ̯'; break;
+    case '宵': fin = isA ? 'jɛʊ̯' : 'ɪ̯ɛʊ̯'; break;
+    case '蕭': fin = 'eʊ̯'; break;
+    // 流攝 (Col H + L19)
+    case '侯': fin = 'u'; break;
+    case '尤': fin = 'ɨ̯ʉ'; break;
+    case '幽': fin = lei === 'A' ? 'jiʊ̯' : 'ɪʊ̯'; break;
+    // 咸攝 (Col H)
+    case '談': fin = 'ɑm'; break;
+    case '覃': fin = 'ʌm'; break;
+    case '銜': fin = 'ɯ̯am'; break;
+    case '咸': fin = 'ɯ̯ɛm'; break;
+    case '嚴': fin = hekou ? 'ʉ̯ɐm' : 'ɨ̯ɐm'; break;
+    case '凡': fin = 'ʉ̯ɐm'; break;
+    case '鹽': fin = isA ? 'jɛm' : 'ɪ̯ɛm'; break;
+    case '添': fin = 'em'; break;
+    // 深攝 (Col H)
+    case '侵': fin = isA ? 'im' : 'ɪm'; break;
+    // 山攝 (Col H + L19 元 ɨ̯ɜn/ʉ̯ɜn)
+    case '寒': fin = hekou ? 'wɑn' : 'ɑn'; break;
+    case '刪': fin = hekou ? 'u̯an' : 'ɯ̯an'; break;
+    case '山': fin = hekou ? 'u̯ɛn' : 'ɯ̯ɛn'; break;
+    case '元': fin = hekou ? 'ʉ̯ɜn' : 'ɨ̯ɜn'; break;
+    case '仙':
+      if (isA) fin = hekou ? 'ɥɛn' : 'jɛn';
+      else fin = hekou ? 'ʏ̯ɛn' : 'ɪ̯ɛn';
+      break;
+    case '先': fin = hekou ? 'wen' : 'en'; break;
+    // 臻攝 (Col H + L19 + 2026 L20)
+    case '痕': fin = 'ɤn'; break;
+    case '魂': fin = 'won'; break;
+    case '臻': fin = 'ɨn'; break;
+    case '真':
+      if (hekou) {
+        const isZhun = lei === 'A' || (lei === null && !isZhuang);
+        fin = isZhun ? 'yn' : 'ʏ̯ɪn';
+      } else if (lei === 'A') {
+        fin = 'jin';
+      } else if (lei === null && isAcuteA) {
+        fin = 'in';
+      } else {
+        fin = 'ɪn';
+      }
+      break;
+    case '殷': fin = 'ɨn'; break;
+    case '文': fin = 'ʉn'; break;
+    // 宕攝 (Col H + L19 3C onglide)
+    case '唐': fin = hekou ? 'wɑŋ' : 'ɑŋ'; break;
+    case '陽': fin = hekou ? 'ʉ̯ɑŋ' : 'ɨ̯ɑŋ'; break;
+    // 梗攝 (spoken -ŋ/-k̚ per L10/L11/L19/L22 videos)
+    case '耕': fin = hekou ? 'u̯ɛŋ' : 'ɯ̯ɛŋ'; break;
+    case '庚':
+      if (deng === '二') fin = hekou ? 'u̯aŋ' : 'ɯ̯aŋ';
+      else fin = hekou ? 'ʏ̯ɛŋ' : 'ɪ̯ɛŋ';
+      break;
+    case '清': fin = hekou ? 'ɥɛŋ' : 'jɛŋ'; break;
+    case '青': fin = hekou ? 'weŋ' : 'eŋ'; break;
+    // 曾攝 (Col H: 蒸 3B ɨ̯ɯŋ, 蒸 3C ɪ̯ɯŋ, 職合 ʉ̯ɯk)
+    case '登': fin = hekou ? 'wɤŋ' : 'ɤŋ'; break;
+    case '蒸': fin = hekou ? 'ʉ̯ɯŋ' : (lei === 'C' ? 'ɪ̯ɯŋ' : 'ɨ̯ɯŋ'); break;
+    // 通攝 (Col H)
+    case '冬': fin = 'uŋ'; break;
+    case '東': fin = deng === '一' ? 'ʊŋ' : 'ɨ̯ʊŋ'; break;
+    case '鍾': fin = 'ʉ̯oŋ'; break;
+    // 江攝 (Col H)
+    case '江': fin = 'ɯ̯ɔŋ'; break;
+    default:
+      throw new Error(`Unmapped Polyhedron 2022 rime: ${pos.描述}`);
+  }
+  return coalescePolyInitialFinal(init, fin, pos, '2022');
 }
 
 // ---------------------------------------------------------------------------
@@ -320,9 +571,20 @@ const TONE_8 = {
   voiced: { 平: '˨', 上: '˨˥', 去: '˨˩', 入: '˨' },
 };
 
+// Polyhedron L19 (2023–2026) updated tones: mid-low 平, high short 上, falling 去, short 入
+const TONE_POLY_2022 = {
+  clear: { 平: '˧', 上: '˥', 去: '˦˩', 入: '˧' },
+  voiced: { 平: '˨', 上: '˦', 去: '˨˩', 入: '˨' },
+};
+
 function tone8For(pos) {
   const isFullVoiced = pos.屬於('全濁');
   return (isFullVoiced ? TONE_8.voiced : TONE_8.clear)[pos.聲];
+}
+
+function tonePoly2022For(pos) {
+  const isFullVoiced = pos.屬於('全濁');
+  return (isFullVoiced ? TONE_POLY_2022.voiced : TONE_POLY_2022.clear)[pos.聲];
 }
 
 function finalizeEnteringCoda(bare, pos) {
@@ -406,10 +668,96 @@ const ORTHOGRAPHIC_ALIASES = {
   間: '閒',
   间: '閒',
   眞: '真',
-  衛: '衞',
-  著: '着',
+  衞: '衛',
+  着: '著',
   説: '說',
-  爲: '為',
+};
+
+// Verified Song-edition (澤存堂) Guangyun orthodox/variant headwords strictly attested in 廣韻.csv.
+// Either explicitly noted in Guangyun glosses ("亦作/俗作/或作/今作") or exact Song orthodox glyphs
+// missing from OpenCC ST/TS/HK/TW tables. Optional `fanqies` pins/filters multi-reading headwords.
+const SONG_GUANGYUN_VARIANTS = {
+  // Part A: Explicitly attested in Guangyun glosses
+  韓: { canon: '𩏑' },
+  罕: { canon: '䍐' },
+  票: { canon: '𤐫' },
+  享: { canon: '亯' },
+  烹: { canon: '亨', fanqies: ['撫庚'], exactSubset: true },
+  壟: { canon: '壠' },
+  孿: { canon: '㝈' },
+  冪: { canon: '幎' },
+  幂: { canon: '幎' },
+  摹: { canon: '摸', fanqies: ['莫胡'] },
+  裙: { canon: '裠' },
+  冗: { canon: '宂' },
+  腮: { canon: '顋' },
+  叄: { canon: '參', fanqies: ['蘇甘', '倉含'], exactSubset: true },
+  叁: { canon: '參', fanqies: ['蘇甘', '倉含'], exactSubset: true },
+  屜: { canon: '𡲕' },
+  嗅: { canon: '齅' },
+  耗: { canon: '秏', fanqies: ['呼到'], exactSubset: true },
+  狠: { canon: '很' },
+  勾: { canon: '句', fanqies: ['古侯', '古候'], exactSubset: true },
+  鱉: { canon: '鼈' },
+  歹: { canon: '歺' },
+  嘿: { canon: '默' },
+  撇: { canon: '撆' },
+  蠕: { canon: '蝡' },
+  拽: { canon: '抴', fanqies: ['羊列', '餘制'] },
+  // Part B: Song-edition Guangyun orthodox headwords
+  劍: { canon: '劒' },
+  魂: { canon: '䰟' },
+  倘: { canon: '儻', fanqies: ['他朗', '他浪'] },
+  你: { canon: '伱' },
+  胸: { canon: '胷' },
+  窗: { canon: '窓' },
+  鞍: { canon: '鞌' },
+  擦: { canon: '攃', fanqies: ['七曷', '桑割'] },
+  扯: { canon: '撦' },
+  撐: { canon: '橕' },
+  櫥: { canon: '幮' },
+  磁: { canon: '礠' },
+  匆: { canon: '忩' },
+  蒂: { canon: '蔕' },
+  懂: { canon: '𢤦' },
+  扼: { canon: '搤' },
+  概: { canon: '槩' },
+  糕: { canon: '餻' },
+  稿: { canon: '稾', fanqies: ['古老'] },
+  蛔: { canon: '蚘' },
+  廄: { canon: '廏' },
+  殼: { canon: '㱿' },
+  褲: { canon: '袴' },
+  辣: { canon: '辢' },
+  聯: { canon: '聮' },
+  琉: { canon: '瑠' },
+  玫: { canon: '玟' },
+  奶: { canon: '嬭', fanqies: ['奴蟹', '奴禮'] },
+  孽: { canon: '孼' },
+  糯: { canon: '稬', fanqies: ['乃臥', '奴亂', '乃管'] },
+  刨: { canon: '鉋' },
+  胚: { canon: '肧', fanqies: ['芳杯', '匹尤'] },
+  騙: { canon: '騗' },
+  鍬: { canon: '鍫' },
+  熔: { canon: '鎔' },
+  撒: { canon: '摋' },
+  柿: { canon: '柹' },
+  挖: { canon: '穵', fanqies: ['烏八', '烏黠'] },
+  餵: { canon: '餧', fanqies: ['於僞'], exactSubset: true },
+  喂: { canon: '餧', fanqies: ['於僞'], exactSubset: true },
+  瘟: { canon: '殟', fanqies: ['烏渾', '烏沒'] },
+  晰: { canon: '皙' },
+  婿: { canon: '壻' },
+  匝: { canon: '帀' },
+  嶄: { canon: '嶃', fanqies: ['士減', '鋤（鉏）銜'] },
+  肇: { canon: '肈' },
+  幀: { canon: '㡧' },
+  咒: { canon: '呪' },
+  煮: { canon: '煑' },
+  磚: { canon: '甎' },
+  賺: { canon: '𧸖' },
+  籽: { canon: '秄' },
+  棕: { canon: '椶' },
 };
 
 // ---------------------------------------------------------------------------
@@ -612,9 +960,9 @@ function main() {
   if (zzDiffs > 0) throw new Error(`Zhengzhang Wiktionary diff assertion failed with ${zzDiffs} mismatches!`);
   console.log(`[mc-qieyun-build] Zhengzhang 38x160 verified 100% (0 mismatches across all ${positions.size} positions vs Wiktionary Module:ltc-pron/data).`);
 
-  // Derive all 13 Qieyun-derived schemes for each position
+  // Derive all 14 Qieyun-derived schemes for each position
   const schemeRows = {
-    unt: [], msoeg: [], polyhedron: [], zhengzhang: [], panwuyun: [], wangli: [], karlgren: [],
+    unt: [], msoeg: [], polyhedron: [], 'polyhedron-2014': [], zhengzhang: [], panwuyun: [], wangli: [], karlgren: [],
     'high-tang': [], 'mid-tang': [], 'n-song': [], mongol: [], zhongyuan: [], onp: [],
   };
   const posTupa = new Map();
@@ -662,11 +1010,16 @@ function main() {
     const msoegIpa = finalizeEnteringCoda(msoegBare, pos) + t8;
     schemeRows.msoeg.push([posId, msoegIpa, msoegNote]);
 
-    // 3. polyhedron (Tutorial practical IPA + Kox-yonh romanization in extra_note)
+    // 3a. polyhedron (2022 Col H + L19–L22 tutorial latest IPA + Kox-yonh romanization in extra_note)
     const koxRaw = fnPoly(pos, head);
-    const polyBare = normalizeIpaBase(derivePolyhedronPracticalBare(pos, head));
-    const polyIpa = finalizeEnteringCoda(polyBare, pos) + t8;
-    schemeRows.polyhedron.push([posId, polyIpa, `古韻羅馬字：${koxRaw}`]);
+    const poly2022Bare = normalizeIpaBase(derivePolyhedron2022Bare(pos, head));
+    const poly2022Ipa = finalizeEnteringCoda(poly2022Bare, pos) + tonePoly2022For(pos);
+    schemeRows.polyhedron.push([posId, poly2022Ipa, `古韻羅馬字：${koxRaw}`]);
+
+    // 3b. polyhedron-2014 (2014 Col G + early L01–L18 tutorial IPA + Kox-yonh romanization in extra_note)
+    const poly2014Bare = normalizeIpaBase(derivePolyhedron2014Bare(pos, head));
+    const poly2014Ipa = finalizeEnteringCoda(poly2014Bare, pos) + t8;
+    schemeRows['polyhedron-2014'].push([posId, poly2014Ipa, `古韻羅馬字：${koxRaw}`]);
 
     // 4. zhengzhang (38x160 + 8-tone Chao pitch marks)
     const zzBare = normalizeIpaBase(deriveZhengzhangBare(pos));
@@ -757,7 +1110,7 @@ function main() {
     const sorted = sortPosIdsForChar(ch, rawSet);
     tradCharRows.set(ch, { tradOrigin: ch, posIds: sorted });
   }
-  // Link modern-Traditional orthographic variants onto canonical Guangyun entries before OpenCC expansion
+  // Link modern-Traditional orthographic variants & Song-edition Guangyun headwords BEFORE OpenCC expansion
   for (const [alias, canon] of Object.entries(ORTHOGRAPHIC_ALIASES)) {
     if (!tradCharRows.has(alias) && tradCharRows.has(canon)) {
       const base = tradCharRows.get(canon);
@@ -766,6 +1119,25 @@ function main() {
         CLASSICAL_PRIMARY_POS_OVERRIDES[alias] = CLASSICAL_PRIMARY_POS_OVERRIDES[canon];
       }
     }
+  }
+  for (const [alias, spec] of Object.entries(SONG_GUANGYUN_VARIANTS)) {
+    if (tradCharRows.has(alias)) continue;
+    const base = tradCharRows.get(spec.canon);
+    if (!base) continue;
+    let chosenPosIds = [...base.posIds];
+    if (spec.fanqies && spec.fanqies.length) {
+      const preferred = [];
+      for (const fq of spec.fanqies) {
+        const hit = base.posIds.find((pid) => positions.get(pid)?.fanqie === fq);
+        if (hit && !preferred.includes(hit)) preferred.push(hit);
+      }
+      if (preferred.length) {
+        chosenPosIds = spec.exactSubset
+          ? preferred
+          : [...preferred, ...base.posIds.filter((pid) => !preferred.includes(pid))];
+      }
+    }
+    tradCharRows.set(alias, { tradOrigin: base.tradOrigin, posIds: chosenPosIds });
   }
 
   // OpenCC Simplified <-> Traditional & variant expansion
@@ -777,6 +1149,24 @@ function main() {
   }
   const hkVar = loadOpenCcMap(path.join(UPSTREAM_DIR, 'nk2028__opencc-data', 'data', 'HKVariants.txt'));
   const twVar = loadOpenCcMap(path.join(UPSTREAM_DIR, 'nk2028__opencc-data', 'data', 'TWVariants.txt'));
+
+  // 0) Bidirectional HK/TW regional variants BEFORE ST/TS expansion so Simplified forms inherit too
+  for (const varMap of [hkVar, twVar]) {
+    for (const [canon, vars] of varMap.entries()) {
+      if (tradCharRows.has(canon)) {
+        for (const v of vars) {
+          if (v !== canon && Array.from(v).length === 1 && !tradCharRows.has(v)) {
+            tradCharRows.set(v, { tradOrigin: tradCharRows.get(canon).tradOrigin, posIds: [...tradCharRows.get(canon).posIds] });
+          }
+        }
+      } else {
+        const existingVar = vars.find((v) => Array.from(v).length === 1 && tradCharRows.has(v));
+        if (existingVar && Array.from(canon).length === 1) {
+          tradCharRows.set(canon, { tradOrigin: tradCharRows.get(existingVar).tradOrigin, posIds: [...tradCharRows.get(existingVar).posIds] });
+        }
+      }
+    }
+  }
 
   const allCharRows = new Map(tradCharRows);
   // 1) Expand Simplified -> Traditional from STCharacters
@@ -827,17 +1217,33 @@ function main() {
     for (const simp of simpCands) {
       if (simp === trad || Array.from(simp).length !== 1) continue;
       if (!allCharRows.has(simp)) {
-        allCharRows.set(simp, { tradOrigin: trad, posIds: [...tradCharRows.get(trad).posIds] });
+        allCharRows.set(simp, { tradOrigin: tradCharRows.get(trad).tradOrigin, posIds: [...tradCharRows.get(trad).posIds] });
       }
     }
   }
-  // 3) HK/TW variants -> canonical Guangyun chars if missing
+  // 3) Back-expand missing sibling standard Traditional forms (e.g. 垻->坝->壩, 鍊->炼->煉)
+  for (const [simp, tradCands] of stMap.entries()) {
+    const simpRow = allCharRows.get(simp);
+    if (!simpRow) continue;
+    // Only back-expand when simplified maps to a single primary Traditional headword or all missing siblings share the same unique origin
+    const existingTrads = tradCands.filter((t) => tradCharRows.has(t));
+    if (existingTrads.length === 0 && tradCands.length === 1 && Array.from(tradCands[0]).length === 1 && !allCharRows.has(tradCands[0])) {
+      allCharRows.set(tradCands[0], { tradOrigin: simpRow.tradOrigin, posIds: [...simpRow.posIds] });
+    }
+  }
+  // 4) Final bidirectional pass on HK/TW variants against allCharRows
   for (const varMap of [hkVar, twVar]) {
     for (const [canon, vars] of varMap.entries()) {
-      if (!tradCharRows.has(canon)) continue;
-      for (const v of vars) {
-        if (v !== canon && Array.from(v).length === 1 && !allCharRows.has(v)) {
-          allCharRows.set(v, { tradOrigin: canon, posIds: [...tradCharRows.get(canon).posIds] });
+      if (allCharRows.has(canon)) {
+        for (const v of vars) {
+          if (v !== canon && Array.from(v).length === 1 && !allCharRows.has(v)) {
+            allCharRows.set(v, { tradOrigin: allCharRows.get(canon).tradOrigin, posIds: [...allCharRows.get(canon).posIds] });
+          }
+        }
+      } else {
+        const existingVar = vars.find((v) => Array.from(v).length === 1 && allCharRows.has(v));
+        if (existingVar && Array.from(canon).length === 1) {
+          allCharRows.set(canon, { tradOrigin: allCharRows.get(existingVar).tradOrigin, posIds: [...allCharRows.get(existingVar).posIds] });
         }
       }
     }
@@ -946,29 +1352,46 @@ function main() {
         for (const e of tradReadingsMap.get(canon)) pushDedup(alias, canon, e);
       }
     }
+    for (const varMap of [hkVar, twVar]) {
+      for (const [canon, vars] of varMap.entries()) {
+        if (outMap.has(canon)) {
+          const list = outMap.get(canon);
+          for (const v of vars) {
+            if (v !== canon && Array.from(v).length === 1 && !outMap.has(v)) {
+              for (const e of list) pushDedup(v, e.tradOrigin, e);
+            }
+          }
+        } else {
+          const existingVar = vars.find((v) => Array.from(v).length === 1 && outMap.has(v));
+          if (existingVar && Array.from(canon).length === 1) {
+            for (const e of outMap.get(existingVar)) pushDedup(canon, e.tradOrigin, e);
+          }
+        }
+      }
+    }
     for (const [simp, tradCands] of stMap.entries()) {
       for (const t of tradCands) {
-        const list = tradReadingsMap.get(t);
+        const list = outMap.get(t) ?? tradReadingsMap.get(t);
         if (!list) continue;
-        for (const e of list) pushDedup(simp, t, e);
+        for (const e of list) pushDedup(simp, e.tradOrigin ?? t, e);
       }
     }
     for (const [trad, simpCands] of tsMap.entries()) {
-      const list = tradReadingsMap.get(trad);
+      const list = outMap.get(trad) ?? tradReadingsMap.get(trad);
       if (!list) continue;
       for (const simp of simpCands) {
         if (simp === trad || Array.from(simp).length !== 1) continue;
-        for (const e of list) pushDedup(simp, trad, e);
+        for (const e of list) pushDedup(simp, e.tradOrigin ?? trad, e);
       }
     }
     for (const varMap of [hkVar, twVar]) {
       for (const [canon, vars] of varMap.entries()) {
-        const list = tradReadingsMap.get(canon);
+        const list = outMap.get(canon);
         if (!list) continue;
         for (const v of vars) {
           if (v === canon || Array.from(v).length !== 1) continue;
           if (!outMap.has(v)) {
-            for (const e of list) pushDedup(v, canon, e);
+            for (const e of list) pushDedup(v, e.tradOrigin ?? canon, e);
           }
         }
       }
@@ -2077,7 +2500,7 @@ function main() {
   );
   const ALL_SCHEMES_CHRONO = [
     'pboc', 'sagart2019-oc', 'schuessler-oc', 'wangli-oc', 'lifangkuei-oc', 'zhengzhang-oc', 'schuessler-lhan',
-    'unt', 'msoeg', 'polyhedron', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren',
+    'unt', 'msoeg', 'polyhedron', 'polyhedron-2014', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren',
     'high-tang', 'mid-tang', 'n-song', 'mongol', 'zhongyuan', 'onp',
   ];
   const manifest = {
@@ -2095,8 +2518,8 @@ function main() {
   const manifestText = JSON.stringify(manifest, null, 2) + '\n';
   fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), manifestText, 'utf8');
 
-  // Print 20-scheme representative character comparison table
-  console.log('\n[mc-qieyun-build] 20-Scheme Chronological Sample Comparison Table:');
+  // Print 21-scheme representative character comparison table
+  console.log('\n[mc-qieyun-build] 21-Scheme Chronological Sample Comparison Table:');
   const qieyunMap = {};
   for (const sId of manifest.qieyunSchemes) {
     qieyunMap[sId] = new Map(schemeRows[sId].map(([pid, ipa, note]) => [pid, { ipa, note }]));
@@ -2123,7 +2546,7 @@ function main() {
   }
 
   // -------------------------------------------------------------------------
-  // 7. Full Python phonetics & M33 validation across ALL unique phonemes (20 schemes)
+  // 7. Full Python phonetics & M33 validation across ALL unique phonemes (21 schemes)
   // -------------------------------------------------------------------------
   const pyExe = fs.existsSync('F:/TensorTract3_Train/.venv/Scripts/python.exe')
     ? 'F:/TensorTract3_Train/.venv/Scripts/python.exe'
@@ -2223,7 +2646,7 @@ for ph in sorted(unique_phones):
     if w20.shape != (20,) or not np.all(np.isfinite(w20)):
         errors.append(("organ20_nan", ph, None))
 
-print(f"[py-validate] Checked {len(unique_phones)} total unique phones across all 20 schemes. Errors: {len(errors)}")
+print(f"[py-validate] Checked {len(unique_phones)} total unique phones across all 21 schemes. Errors: {len(errors)}")
 if errors:
     for e in errors[:40]:
         print("  ERROR:", e)
@@ -2231,7 +2654,7 @@ if errors:
 print("[py-validate] ALL PASSED (0 errors, 0 unknown 32D features, all 33D/27D/20D poses finite).")
 `, 'utf8');
 
-  console.log('\n[mc-qieyun-build] Running Python full-inventory validation across all 20 schemes...');
+  console.log('\n[mc-qieyun-build] Running Python full-inventory validation across all 21 schemes...');
   const pyOut = execFileSync(pyExe, ['-B', validateScript], { encoding: 'utf8' });
   console.log(pyOut);
 }

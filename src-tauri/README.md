@@ -1,6 +1,6 @@
 # VoxFigura Windows Desktop Shell (`src-tauri/`)
 
-> Part of **VoxFigura v1.1.5 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+> Part of **VoxFigura v1.1.6 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
 
 Lightweight **Tauri 2 (Rust + WebView2)** single-file portable launcher & desktop window shell for **VoxFigura** on Windows x64.
 

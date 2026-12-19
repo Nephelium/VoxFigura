@@ -104,7 +104,7 @@ export function stripExtIpaPauses(text: string): string {
 }
 
 export type ProsodyLangHint = 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa';
-export type BracketLanguageTag = ProsodyLangHint | 'yue' | 'ltc' | 'es' | 'auto';
+export type BracketLanguageTag = ProsodyLangHint | 'yue' | 'ltc' | 'es' | 'other' | 'auto';
 
 const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
   '中文': 'zh', '普通话': 'zh', '汉语': 'zh', '国语': 'zh', '华语': 'zh', '官话': 'zh',
@@ -122,6 +122,8 @@ const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
   'unt切韵': 'ltc', 'unt拟音': 'ltc',
   'msoeg': 'ltc', 'msoeg拟音': 'ltc',
   '古韵': 'ltc', '古韵拟音': 'ltc', 'polyhedron': 'ltc',
+  '古韵2022': 'ltc', 'polyhedron2022': 'ltc',
+  '古韵2014': 'ltc', 'polyhedron2014': 'ltc', 'polyhedron-2014': 'ltc',
   '郑张': 'ltc', '郑张中古': 'ltc', 'zhengzhang': 'ltc',
   '潘悟云': 'ltc', 'panwuyun': 'ltc',
   '王力': 'ltc', '王力中古': 'ltc', 'wangli': 'ltc',
@@ -146,6 +148,13 @@ const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
   'yue': 'yue', 'cantonese': 'yue',
   '西班牙语': 'es', '西语': 'es', '西文': 'es',
   'es': 'es', 'spanish': 'es',
+  '法语': 'other', '法文': 'other', 'fr': 'other', 'french': 'other',
+  '德语': 'other', '德文': 'other', 'de': 'other', 'german': 'other',
+  '俄语': 'other', '俄文': 'other', 'ru': 'other', 'russian': 'other',
+  '泰语': 'other', '泰文': 'other', 'th': 'other', 'thai': 'other',
+  '越南语': 'other', '越语': 'other', '越文': 'other', 'vi': 'other', 'vietnamese': 'other',
+  '意大利语': 'other', '意语': 'other', '意文': 'other', 'it': 'other', 'italian': 'other',
+  '葡萄牙语': 'other', '葡语': 'other', '葡文': 'other', 'pt': 'other', 'portuguese': 'other',
   'ipa': 'ipa', '音标': 'ipa', '国际音标': 'ipa', '宽式': 'ipa', '严式': 'ipa', '窄式': 'ipa',
   '自动': 'auto', '默认': 'auto', 'auto': 'auto', 'default': 'auto',
 };

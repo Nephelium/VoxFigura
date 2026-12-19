@@ -14,6 +14,8 @@ export interface SessionMedia {
 }
 export const sessionMedia = shallowReactive(new Map<string, SessionMedia>());
 const releaseListeners = new Set<(url: string) => void>();
+/** Reference counts for media imported but not yet committed to the project (see holdSessionMedia). */
+const heldMedia = new Map<string, number>();
 export function onSessionMediaUrlReleased(listener: (url: string) => void): () => void {
   releaseListeners.add(listener);
   return () => releaseListeners.delete(listener);
@@ -32,8 +34,43 @@ export function releaseSessionMedia(id: string): void {
 export function pruneSessionMedia(validAssetIds: Iterable<string>): void {
   const keep = new Set(validAssetIds);
   for (const id of [...sessionMedia.keys()]) {
-    if (!keep.has(id)) releaseSessionMedia(id);
+    if (!keep.has(id) && !heldMedia.has(id)) releaseSessionMedia(id);
   }
+}
+
+export interface SessionMediaHold {
+  /** Protect one more media id from pruning until release(). */
+  add(id: string): void;
+  /** Drop every protection taken through this hold; safe to call more than once. */
+  release(): void;
+}
+
+/**
+ * Keeps freshly imported media alive across the async gap between importMedia() and the
+ * project.replace command that registers its asset, so unrelated commands cannot prune it.
+ */
+export function holdSessionMedia(ids: Iterable<string> = []): SessionMediaHold {
+  const owned: string[] = [];
+  let released = false;
+  const add = (id: string) => {
+    if (released) return;
+    owned.push(id);
+    heldMedia.set(id, (heldMedia.get(id) ?? 0) + 1);
+  };
+  for (const id of ids) add(id);
+  return {
+    add,
+    release() {
+      if (released) return;
+      released = true;
+      for (const id of owned) {
+        const count = (heldMedia.get(id) ?? 0) - 1;
+        if (count > 0) heldMedia.set(id, count);
+        else heldMedia.delete(id);
+      }
+      owned.length = 0;
+    },
+  };
 }
 let context: AudioContext | undefined;
 export function studioAudioContext() {
@@ -47,7 +84,7 @@ export function mediaUrl(asset?: AssetRef): string | undefined {
   if (/^\/(?:assets|prewarm)\/[\w./%-]+$/.test(asset.path) && !asset.path.includes('..')) return publicAssetUrl(asset.path);
 }
 
-export async function importMedia(file: File, renderedAudio?: AudioBuffer): Promise<AssetRef> {
+export async function importMedia(file: File, renderedAudio?: AudioBuffer, hold?: SessionMediaHold): Promise<AssetRef> {
   const bytes = await file.arrayBuffer();
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   const sha256 = Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
@@ -132,6 +169,7 @@ export async function importMedia(file: File, renderedAudio?: AudioBuffer): Prom
     const previous = sessionMedia.get(id);
     if (previous) URL.revokeObjectURL(url);
     else sessionMedia.set(id, media);
+    hold?.add(id);
     return asset;
   } catch (error) {
     URL.revokeObjectURL(url);

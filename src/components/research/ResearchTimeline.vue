@@ -16,6 +16,7 @@ import {
   type QtaTargetSpan,
   type RetimeResult,
   type SegmentAnchor,
+  type StopTiming,
   type Syllable,
 } from '@vocalcut/core';
 import {
@@ -45,11 +46,14 @@ import { buildF0CurvePaths, type F0CurvePoint } from './f0-curve-paths';
 import { SYNTHESIS_VOQS_PROFILES, voqsAnchorLabel, voqsAnchorPatch, voqsLane, voqsProfile, voqsSynthesisLaneIndex } from '@/data/voqs-library';
 import { writeRecordedVoqs } from './voqs-actions';
 import {
+  computeStopPhaseVisualLayout,
+  computeStopSplitDragTiming,
   copyAnnotationSelection,
   deleteAnnotationSegments,
   getPhoneSlideBounds,
   getSyllableSlideBounds,
   insertAnnotationSegment,
+  isUnreleasedStopSegmentInSyllable,
   pasteAnnotationClipboard,
   resizeAnnotationSilenceGap,
   slideAnnotationPhones,
@@ -59,6 +63,8 @@ import {
   stopPhaseBoundaries,
   syncSyllableTextFromSegments,
   type AnnotationClipboardPayload,
+  type StopPhaseVisualLayout,
+  type StopSplitClampReason,
 } from './annotation-edit';
 import KeyframePopover from './KeyframePopover.vue';
 import PhonationEditor from './PhonationEditor.vue';
@@ -1189,9 +1195,6 @@ function markStopRelease(): void {
   const item = singlePhone.value;
   const clip = activeClip.value;
   if (!item || !clip || !isSelectedStop.value) return;
-  const timing = item.seg.stop_timing ?? {
-    closure_ms: 10, release_ms: 1, aspiration_ms: 0, vot_ms: 0,
-  };
   const closureSmp = store.playheadSmp.value - item.seg.start_smp;
   const closureMs = samplesToMs(closureSmp);
   const remainingMs = samplesToMs(item.seg.end_smp - store.playheadSmp.value);
@@ -1199,17 +1202,17 @@ function markStopRelease(): void {
     store.pushToast(t('research.tl.toastStopHoldFloor'), 'warning');
     return;
   }
-  const releaseMs = Math.min(timing.release_ms, remainingMs);
-  const aspirationMs = Math.min(timing.aspiration_ms, Math.max(0, remainingMs - releaseMs));
-  const segments = item.syl.segments.map((segment) => segment.id === item.seg.id ? {
-    ...segment,
-    stop_timing: {
-      ...timing, closure_ms: closureMs, release_ms: releaseMs, aspiration_ms: aspirationMs, auto_generated: false,
-      vot_ms: Math.max(-closureMs, Math.min(releaseMs + aspirationMs, timing.vot_ms)),
-    },
-  } : segment);
+  const computed = computeStopSplitDragTiming(item.seg, closureMs);
+  if (!computed) {
+    store.pushToast(t('research.tl.toastStopHoldFloor'), 'warning');
+    return;
+  }
+  const segments = item.syl.segments.map((segment) =>
+    segment.id === item.seg.id ? { ...segment, stop_timing: computed.stop_timing } : segment,
+  );
   const next = { ...clip, syllables: { ...clip.syllables, [item.syl.id]: { ...item.syl, segments } } };
-  store.executeCommand({ type: 'clip.edit', label: t('research.tl.cmdRelease', { ipa: item.seg.ipa }), payload: { clip: next } });
+  const res = store.executeCommand({ type: 'clip.edit', label: t('research.tl.cmdRelease', { ipa: item.seg.ipa }), payload: { clip: next } });
+  if (res.ok) invalidateSynthesisBufferIfNeeded();
 }
 
 const canSynthesizeSelected = computed(() => {
@@ -1261,14 +1264,163 @@ async function synthesizeSelectedPhone(): Promise<void> {
   }
 }
 
-function stopPhaseStyle(seg: SegmentAnchor) {
-  const phases = stopPhaseBoundaries(seg);
-  if (!phases) return undefined;
-  const span = Math.max(1, seg.end_smp - seg.start_smp);
-  return {
-    left: `${100 * (phases.releaseStart - seg.start_smp) / span}%`,
-    width: `${100 * (phases.releaseEnd - phases.releaseStart) / span}%`,
+const stopSplitPreview = shallowRef<{ sylId: string; segId: string; stopTiming: StopTiming } | null>(null);
+
+function effectiveStopTiming(seg: SegmentAnchor): StopTiming | undefined {
+  if (stopSplitPreview.value && stopSplitPreview.value.segId === seg.id) {
+    return stopSplitPreview.value.stopTiming;
+  }
+  return seg.stop_timing;
+}
+
+function phonePhaseLayout(item: FlatPhoneItem): StopPhaseVisualLayout {
+  return computeStopPhaseVisualLayout(item.seg, item.syl, effectiveStopTiming(item.seg));
+}
+
+function stopPhaseTip(item: FlatPhoneItem): string {
+  const st = effectiveStopTiming(item.seg);
+  if (!st) return '';
+  if (st.aspiration_ms > 0) {
+    return t('research.tl.ui.stopTipFull', {
+      clos: st.closure_ms.toFixed(1),
+      rel: st.release_ms.toFixed(1),
+      asp: st.aspiration_ms.toFixed(1),
+      vot: st.vot_ms.toFixed(1),
+    });
+  }
+  return t('research.tl.ui.stopTip', {
+    clos: st.closure_ms.toFixed(1),
+    rel: st.release_ms.toFixed(1),
+    vot: st.vot_ms.toFixed(1),
+  });
+}
+
+function stopAspirationTip(item: FlatPhoneItem): string {
+  const layout = phonePhaseLayout(item);
+  if (layout.aspiration?.kind === 'fricative') {
+    return t('research.tl.ui.fricAspTip', {
+      fric: Math.round(layout.aspiration.fricMs ?? 0),
+      asp: Math.round(layout.aspiration.aspMs),
+    });
+  }
+  return stopPhaseTip(item);
+}
+
+function stopSplitHandleTip(item: FlatPhoneItem): string {
+  const st = effectiveStopTiming(item.seg);
+  if (!st) return '';
+  return t('research.tl.ui.stopSplitTip', {
+    clos: st.closure_ms.toFixed(1),
+    rel: st.release_ms.toFixed(1),
+    asp: st.aspiration_ms.toFixed(1),
+  });
+}
+
+function canShowStopSplitHandle(item: FlatPhoneItem): boolean {
+  const st = effectiveStopTiming(item.seg);
+  if (!st || st.locked) return false;
+  if (isUnreleasedStopSegmentInSyllable(item.seg, item.syl)) return false;
+  const px = spanWidthPx(item.seg.start_smp, item.seg.end_smp);
+  const isSingleSel = selectedPhoneSet.value.size === 1 && selectedPhoneSet.value.has(item.seg.id);
+  const isDraggingThis = stopSplitPreview.value?.segId === item.seg.id;
+  if (isDraggingThis) return true;
+  if (px < 24) return false;
+  if (px < 36 && !isSingleSel) return false;
+  const phases = stopPhaseBoundaries(item.seg, st);
+  if (!phases) return false;
+  const span = Math.max(1, item.seg.end_smp - item.seg.start_smp);
+  const leftPx = (px * (phases.releaseStart - item.seg.start_smp)) / span;
+  if (px - leftPx < 7 && !isSingleSel) return false;
+  return true;
+}
+
+function stopSplitClampMessage(reason: StopSplitClampReason): string {
+  if (reason === 'closure_floor') return t('research.tl.guardStopClosureFloor');
+  if (reason === 'release_floor') return t('research.tl.guardStopReleaseFloor');
+  return t('research.tl.guardStopReleaseCap');
+}
+
+function startStopSplitDrag(item: FlatPhoneItem, e: PointerEvent): void {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const baseClip = activeClip.value;
+  const origTiming = item.seg.stop_timing;
+  if (!baseClip || !origTiming || origTiming.locked) return;
+  const startClientX = e.clientX;
+  const origClosureMs = origTiming.closure_ms;
+  const originalScale = pxPerSec.value;
+  const pageScale = getCurrentPageScale();
+  let previewFrame = 0;
+  let clientX = startClientX;
+  let lastClampedMsg = '';
+
+  const updatePreview = () => {
+    previewFrame = 0;
+    const dxPx = (clientX - startClientX) / pageScale;
+    const dMs = (dxPx / originalScale) * 1000;
+    const res = computeStopSplitDragTiming(item.seg, origClosureMs + dMs, origTiming);
+    if (!res) return;
+    stopSplitPreview.value = { sylId: item.syl.id, segId: item.seg.id, stopTiming: res.stop_timing };
+    if (res.clampedReason) {
+      lastClampedMsg = stopSplitClampMessage(res.clampedReason);
+      rigidGuardMsg.value = lastClampedMsg;
+    } else {
+      lastClampedMsg = '';
+      rigidGuardMsg.value = '';
+    }
   };
+
+  const onMove = (ev: PointerEvent) => {
+    clientX = ev.clientX;
+    if (!previewFrame) previewFrame = requestAnimationFrame(updatePreview);
+  };
+
+  const cleanup = registerDragCleanup(() => {
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', cleanup);
+    if (previewFrame) cancelAnimationFrame(previewFrame);
+    stopSplitPreview.value = null;
+  });
+
+  const onUp = (ev: PointerEvent) => {
+    if (previewFrame) {
+      cancelAnimationFrame(previewFrame);
+      clientX = ev.clientX;
+      updatePreview();
+    }
+    const preview = stopSplitPreview.value;
+    cleanup();
+    if (preview && baseClip === activeClip.value) {
+      const changed =
+        Math.abs(preview.stopTiming.closure_ms - origTiming.closure_ms) >= 0.05 ||
+        Math.abs(preview.stopTiming.release_ms - origTiming.release_ms) >= 0.05 ||
+        Math.abs(preview.stopTiming.aspiration_ms - origTiming.aspiration_ms) >= 0.05;
+      if (changed) {
+        const next = JSON.parse(JSON.stringify(baseClip)) as typeof baseClip;
+        const targetSyl = next.syllables[preview.sylId];
+        const segIdx = targetSyl?.segments.findIndex((s) => s.id === preview.segId) ?? -1;
+        if (targetSyl && segIdx >= 0) {
+          targetSyl.segments[segIdx].stop_timing = preview.stopTiming;
+          const res = store.executeCommand({
+            type: 'clip.edit',
+            label: t('research.tl.cmdSplitStop', { ipa: item.seg.ipa }),
+            payload: { clip: next },
+          });
+          if (res.ok) invalidateSynthesisBufferIfNeeded();
+        }
+      }
+    }
+    window.clearTimeout(rigidGuardTimer);
+    rigidGuardTimer = window.setTimeout(() => {
+      rigidGuardMsg.value = '';
+    }, 2200);
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', cleanup);
 }
 
 // ===== Phone Marquee Drag Multi-Selection & Boundary Handle Retiming =====
@@ -1299,7 +1451,7 @@ function localXFromPointer(e: PointerEvent, el: HTMLElement): number {
 function onAnnotationLanePointerDown(tier: 'words' | 'phones', e: PointerEvent): void {
   if (e.button !== 0) return;
   const target = e.target as HTMLElement | null;
-  if (target?.closest('.seg-edge-handle, .syl-edge-handle, .poly-tri-btn')) return;
+  if (target?.closest('.seg-edge-handle, .stop-split-handle, .syl-edge-handle, .poly-tri-btn')) return;
   const lane = e.currentTarget as HTMLElement;
   const pointerId = e.pointerId;
   const startX = localXFromPointer(e, lane);
@@ -1389,7 +1541,7 @@ function onSelectSinglePhone(item: FlatPhoneItem, e: MouseEvent): void {
     suppressNextPhoneClick = false;
     return;
   }
-  if ((e.target as HTMLElement | null)?.closest('.seg-edge-handle')) return;
+  if ((e.target as HTMLElement | null)?.closest('.seg-edge-handle, .stop-split-handle')) return;
   cutSelectionSmp.value = null;
   selectedSyllableIds.value = [];
   if (e.shiftKey && store.selectedPhonemeIds.value.length > 0) {
@@ -1536,7 +1688,7 @@ function startSyllableSlideDrag(syl: Syllable, e: PointerEvent): void {
 function startPhoneSlideDrag(item: FlatPhoneItem, e: PointerEvent): void {
   if (e.button !== 0) return;
   const target = e.target as HTMLElement | null;
-  if (target?.closest('.seg-edge-handle')) return;
+  if (target?.closest('.seg-edge-handle, .stop-split-handle')) return;
   const baseClip = activeClip.value;
   if (!baseClip || baseClip.source?.score || !canSlidePhone(item.seg)) return;
   const slideIds = [...store.selectedPhonemeIds.value];
@@ -3978,9 +4130,34 @@ onBeforeUnmount(() => {
               >
                 <span v-if="spanWidthPx(item.seg.start_smp, item.seg.end_smp) >= 18" class="ipa tg-phone-sym notranslate" translate="no">{{ item.seg.ipa }}</span>
                 <span v-if="spanWidthPx(item.seg.start_smp, item.seg.end_smp) >= 42" class="mono tg-phone-ms">{{ Math.round(samplesToMs(item.seg.end_smp - item.seg.start_smp)) }}</span>
-                <span v-if="item.seg.stop_timing" class="tg-stop-release"
-                  :style="stopPhaseStyle(item.seg)"
-                  :title="t('research.tl.ui.stopTip', { clos: item.seg.stop_timing.closure_ms.toFixed(1), rel: item.seg.stop_timing.release_ms.toFixed(1), vot: item.seg.stop_timing.vot_ms })" />
+                <span
+                  v-if="phonePhaseLayout(item).release"
+                  class="tg-stop-release"
+                  :style="{
+                    left: `${phonePhaseLayout(item).release!.leftPct}%`,
+                    width: `${phonePhaseLayout(item).release!.widthPct}%`,
+                  }"
+                  :title="stopPhaseTip(item)"
+                />
+                <span
+                  v-if="phonePhaseLayout(item).aspiration"
+                  class="tg-stop-aspiration"
+                  :style="{
+                    left: `${phonePhaseLayout(item).aspiration!.leftPct}%`,
+                    width: `${phonePhaseLayout(item).aspiration!.widthPct}%`,
+                  }"
+                  :title="stopAspirationTip(item)"
+                />
+                <div
+                  v-if="canShowStopSplitHandle(item) && phonePhaseLayout(item).splitLeftPct !== undefined"
+                  class="stop-split-handle"
+                  :class="{ dragging: stopSplitPreview?.segId === item.seg.id }"
+                  :style="{ left: `${phonePhaseLayout(item).splitLeftPct}%` }"
+                  :title="stopSplitHandleTip(item)"
+                  @pointerdown="startStopSplitDrag(item, $event)"
+                  @click.stop
+                  @dblclick.stop
+                />
                 <div
                   class="seg-edge-handle"
                   :title="t('research.tl.ui.phoneRightTip')"
@@ -4572,7 +4749,47 @@ onBeforeUnmount(() => {
   min-width: 2px;
   border-left: 1px solid var(--on-accent);
   background: var(--warning);
-  z-index: 2;
+  transition: height var(--dur-fast) var(--ease-out-expo);
+}
+.tg-stop-aspiration {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  min-width: 2px;
+  background: color-mix(in srgb, var(--warning) 42%, var(--accent));
+  transition: height var(--dur-fast) var(--ease-out-expo);
+}
+.tg-phone-blk:hover .tg-stop-release,
+.tg-phone-blk:hover .tg-stop-aspiration,
+.tg-phone-blk.selected .tg-stop-release,
+.tg-phone-blk.selected .tg-stop-aspiration {
+  height: 5px;
+}
+.stop-split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  margin-left: -3.5px;
+  cursor: col-resize;
+}
+.stop-split-handle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--warning) 62%, transparent);
+  transition: background var(--dur-fast) var(--ease-out-expo), width var(--dur-fast) var(--ease-out-expo);
+}
+.stop-split-handle:hover::after,
+.stop-split-handle.dragging::after {
+  width: 3px;
+  background: var(--warning);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--warning) 65%, transparent);
 }
 
 .rt-body-scroll {

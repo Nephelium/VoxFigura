@@ -10,9 +10,15 @@ import {
   type StopTiming,
 } from '@vocalcut/core';
 import { normalizedPhone, phoneTraits } from './ipa-segments';
-import { mapPiecewiseTime, speechStopTiming, type PiecewiseTimePoint } from './speech-timing';
+import {
+  mapPiecewiseTime,
+  speechStopTiming,
+  type PiecewiseTimePoint,
+  type SyllableSourceKind,
+} from './speech-timing';
 
 export type ConsonantFloorMode = 'off' | 'min_ms' | 'min_ratio';
+export type EqualSyllableDurationMode = 'auto' | 'on' | 'off';
 
 export interface ConsonantFloorConfig {
   mode: ConsonantFloorMode;
@@ -26,6 +32,18 @@ export interface EqualSyllableDurationConfig {
   enabled: boolean;
   /** Base duration per syllable at 1.0× speech rate in ms (`80..1000 ms`), scaled by `1 / speechRate`. */
   baseMs: number;
+  /**
+   * Optional tri-state mode:
+   *  - `'auto'`: applies tone-class-aware equal duration ONLY to untrained/rule syllables (neural syllables keep model rhythm)
+   *  - `'on'`: applies tone-class-aware equal duration to all syllables
+   *  - `'off'`: disabled
+   * Defaults to `enabled ? 'on' : 'off'`.
+   */
+  mode?: EqualSyllableDurationMode;
+}
+
+export interface AspirationGuardConfig {
+  enabled: boolean;
 }
 
 export const CONSONANT_FLOOR_MS_RANGE = {
@@ -150,6 +168,86 @@ export function isAspiratedOrFricativeSegment(seg: Pick<SegmentAnchor, 'ipa' | '
   return isAspiratedOrFricativePhone(seg.ipa);
 }
 
+const GUARD_SIBILANTS = 'szʃʒʂʐɕʑ';
+
+/**
+ * Match ONLY aspirated stops, aspirated affricates, and aspirated oral fricatives (`ʰ`/`ʱ`/`ʰʰ`),
+ * strictly excluding unaspirated fricatives (`v/z/ʑ/f/s/...`), glottals (`h/ɦ/ʔ`), and lowered approximants.
+ */
+export function isAspiratedGuardPhone(ipa: string): boolean {
+  const trimmed = ipa.trim();
+  if (!trimmed || trimmed === 'sil') return false;
+  const traits = phoneTraits(trimmed);
+  if (!traits.aspirated) return false;
+  const first = traits.base[0] ?? '';
+  if (first === 'h' || first === 'ɦ' || first === 'ʔ') return false;
+  if (traits.stop || traits.affricate) return true;
+  return traits.fricative && !normalizedPhone(trimmed).includes('\u031e');
+}
+
+export function isAspiratedGuardSegment(seg: Pick<SegmentAnchor, 'ipa' | 'role'>): boolean {
+  if (seg.role === 'rest') return false;
+  if (seg.role === 'aspiration') return true;
+  return isAspiratedGuardPhone(seg.ipa);
+}
+
+export interface AspirationGuardParams {
+  targetMs: number;
+  ratio: number;
+  hardFloorMs: number;
+}
+
+/**
+ * Compute speech-rate-coupled dual-constraint parameters `(A_eff, R, H)` for an aspirated segment:
+ *  - Voiceless aspirated stop (`pʰ/tʰ/kʰ`): 70 ms / 0.35 / 45 ms (`ʰʰ`: 105 / 0.48 / 60)
+ *  - Voiced/murmured aspirated stop (`bʱ/dʱ/ɡʱ`): 80 ms / 0.40 / 45 ms (`ʱʱ`: 120 / 0.50 / 60)
+ *  - Aspirated affricate (`tsʰ/tɕʰ/tʂʰ`): 90 ms / 0.45 / 45 ms (`ʰʰ`: 135 / 0.55 / 60)
+ *  - Aspirated oral fricative (`sʰ/ɕʰ/ʂʰ` vs `fʰ/xʰ`): 95/85 ms, 0.45/0.42, 70/65 ms (`ʰʰ`: 135 / 0.55 / 85)
+ */
+export function computeAspirationGuardParams(ipa: string, rateScale = 1): AspirationGuardParams {
+  const safeRate = Number.isFinite(rateScale) && rateScale > 0 ? rateScale : 1;
+  const rateMul = Math.max(0.85, Math.min(1.25, Math.sqrt(safeRate)));
+  const traits = phoneTraits(ipa);
+  const isDouble = traits.aspirationLevel >= 2;
+  const isMurmured = traits.voiced || ipa.includes('ʱ');
+  const first = traits.base[0] ?? '';
+
+  let baseTargetMs: number;
+  let ratio: number;
+  let hardFloorMs: number;
+
+  if (traits.affricate) {
+    baseTargetMs = isDouble ? 135 : 90;
+    ratio = isDouble ? 0.55 : 0.45;
+    hardFloorMs = isDouble ? 60 : 45;
+  } else if (traits.fricative && !traits.stop) {
+    const isSibilant = !!first && GUARD_SIBILANTS.includes(first);
+    baseTargetMs = isDouble ? 135 : isSibilant ? 95 : 85;
+    ratio = isDouble ? 0.55 : isSibilant ? 0.45 : 0.42;
+    hardFloorMs = isDouble ? 85 : isSibilant ? 70 : 65;
+  } else if (isMurmured) {
+    baseTargetMs = isDouble ? 120 : 80;
+    ratio = isDouble ? 0.50 : 0.40;
+    hardFloorMs = isDouble ? 60 : 45;
+  } else {
+    baseTargetMs = isDouble ? 105 : 70;
+    ratio = isDouble ? 0.48 : 0.35;
+    hardFloorMs = isDouble ? 60 : 45;
+  }
+
+  return {
+    targetMs: Math.min(MAX_CONSONANT_FLOOR_MS, Math.round(baseTargetMs * rateMul)),
+    ratio,
+    hardFloorMs,
+  };
+}
+
+export function resolveEqualDurationMode(cfg?: EqualSyllableDurationConfig | null): EqualSyllableDurationMode {
+  if (!cfg) return 'off';
+  if (cfg.mode === 'auto' || cfg.mode === 'on' || cfg.mode === 'off') return cfg.mode;
+  return cfg.enabled ? 'on' : 'off';
+}
+
 /** Compute the requested consonant floor duration (ms) for a syllable span; returns `0` when disabled. */
 export function computeConsonantFloorTargetMs(
   config: ConsonantFloorConfig | undefined,
@@ -251,13 +349,38 @@ function segmentBaseFloorSmp(seg: SegmentAnchor): number {
   return msToSamples(15);
 }
 
-function rescaleOrRebuildStopTiming(seg: SegmentAnchor, nextDurMs: number, origDurMs: number): StopTiming {
+function rescaleOrRebuildStopTiming(
+  seg: SegmentAnchor,
+  nextDurMs: number,
+  origDurMs: number,
+  options?: { unreleased?: boolean; isInitial?: boolean },
+): StopTiming {
   const existing = seg.stop_timing!;
   const safeMs = Math.max(11, Math.round(nextDurMs));
-  if (existing.auto_generated && !existing.locked && Math.abs(safeMs - Math.round(origDurMs)) >= 1) {
-    return speechStopTiming(seg.ipa, safeMs);
+  const isUnreleased = Boolean(options?.unreleased || phoneTraits(seg.ipa).unreleased);
+  if (existing.auto_generated && !existing.locked) {
+    if (isUnreleased || Math.abs(safeMs - Math.round(origDurMs)) >= 1) {
+      return speechStopTiming(seg.ipa, safeMs, {
+        unreleased: isUnreleased,
+        isInitial: options?.isInitial,
+      });
+    }
   }
   const factor = origDurMs > 0 ? safeMs / origDurMs : 1;
+  if (isUnreleased) {
+    const closureMs = Math.max(10, Math.min(2999, safeMs - 1));
+    const votMs =
+      existing.vot_ms < 0
+        ? -Math.min(closureMs, Math.max(1, Math.round(-existing.vot_ms * factor)))
+        : 1;
+    return {
+      ...existing,
+      closure_ms: closureMs,
+      release_ms: 1,
+      aspiration_ms: 0,
+      vot_ms: votMs,
+    };
+  }
   const releaseMs = Math.max(1, Math.min(50, safeMs - 10, Math.round(existing.release_ms * factor)));
   const maxAsp = Math.max(0, Math.min(1000, safeMs - 10 - releaseMs));
   const aspirationMs = Math.max(0, Math.min(maxAsp, Math.round(existing.aspiration_ms * factor)));
@@ -357,6 +480,14 @@ function borrowProportionally(
 export interface SpeechTimingPolicyOptions {
   consonantFloor?: ConsonantFloorConfig;
   equalDuration?: EqualSyllableDurationConfig;
+  /** Built-in dual-constraint aspiration guard (only aspirated stops/affricates/oral fricatives; respects sourceKind & manual edits). */
+  aspirationGuard?: boolean | AspirationGuardConfig;
+  /** Per-syllable source kind map (`trained_text` receives zero forced aspiration lengthening and skips `auto` equal duration). */
+  syllableSourceKinds?: Readonly<Record<string, SyllableSourceKind>>;
+  /** Syllable IDs whose timing came from neural Text2Prosody-Lite (skipped by `auto` equal duration). */
+  neuralSyllableIds?: ReadonlySet<string> | readonly string[];
+  /** True when the clip originates from an imported TextGrid (exempts built-in aspiration guard per AGENTS §3.6). */
+  isTextGridImported?: boolean;
   /** Timeline duration scale (`1 / speechRate`). Used to scale `equalDuration.baseMs`. */
   rateScale?: number;
   /** Optional natural-timing skeleton captured prior to constraint application. */
@@ -371,13 +502,64 @@ export interface SpeechTimingPolicyResult {
     phonation_anchors: Record<string, PhonationAnchor>;
     f0_pins: F0PinSegment[];
   };
-  /** Effective per-syllable duration (ms) when `equalDuration.enabled` is true. */
+  /** Effective per-syllable duration (ms) when `equalDuration` is active. */
   effectiveEqualSyllableMs?: number;
 }
 
+function isVocoidSegment(seg: Pick<SegmentAnchor, 'ipa' | 'role'>): boolean {
+  if (seg.role === 'rest' || seg.role === 'aspiration') return false;
+  const t = phoneTraits(seg.ipa);
+  return (t.vowel && !t.nonSyllabic) || t.syllabic || seg.role === 'nucleus';
+}
+
+function isUnreleasedCodaSegment(
+  syl: Pick<Clip['syllables'][string], 'coda_release' | 'segments'>,
+  segIndex: number,
+): boolean {
+  const seg = syl.segments[segIndex];
+  if (!seg) return false;
+  if (phoneTraits(seg.ipa).unreleased) return true;
+  const isLastNonRest =
+    segIndex === syl.segments.length - 1 ||
+    syl.segments.slice(segIndex + 1).every((s) => s.role === 'rest');
+  return isLastNonRest && (syl.coda_release === 'glottal' || syl.coda_release === 'unreleased');
+}
+
+function distributeVocoidSoftMins(
+  segments: readonly SegmentAnchor[],
+  widths: readonly number[],
+  baseFloors: readonly number[],
+  excludedMask: readonly boolean[],
+  aggregateBudgetSmp: number,
+): number[] {
+  const softMins = [...baseFloors];
+  const vocoidIdxs: number[] = [];
+  let vocoidWidthSum = 0;
+  for (let j = 0; j < segments.length; j++) {
+    if (!excludedMask[j] && isVocoidSegment(segments[j])) {
+      vocoidIdxs.push(j);
+      vocoidWidthSum += Math.max(1, widths[j]);
+    }
+  }
+  if (!vocoidIdxs.length) return softMins;
+  const baseVocoidSum = vocoidIdxs.reduce((acc, j) => acc + baseFloors[j], 0);
+  if (aggregateBudgetSmp <= baseVocoidSum) return softMins;
+  let remaining = aggregateBudgetSmp - baseVocoidSum;
+  for (let k = 0; k < vocoidIdxs.length && remaining > 0; k++) {
+    const j = vocoidIdxs[k];
+    const extra =
+      k === vocoidIdxs.length - 1
+        ? remaining
+        : Math.min(remaining, Math.round(((aggregateBudgetSmp - baseVocoidSum) * Math.max(1, widths[j])) / vocoidWidthSum));
+    softMins[j] = baseFloors[j] + extra;
+    remaining -= extra;
+  }
+  return softMins;
+}
+
 /**
- * Apply speech-synthesis timing constraints — equal syllable duration (scaled by speech rate)
- * and/or aspirated & fricative minimum duration or minimum syllable share — to a clip while
+ * Apply speech-synthesis timing constraints — tone-class-aware equal syllable duration (scaled by speech rate),
+ * built-in aspiration dual-constraint guard, and/or legacy aspirated & fricative consonant floor — to a clip while
  * preserving 48 kHz half-open `[start_smp, end_smp)` invariants, rigid stop floors,
  * inter-syllable pauses, QTA targets, F0 pins, and phonation anchors.
  */
@@ -400,12 +582,23 @@ export function applySpeechTimingPolicy(
       : 1;
   const floorCfg = normalizeConsonantFloorConfig(options.consonantFloor);
   const floorActive = isConsonantFloorActive(floorCfg);
-  const equalEnabled = Boolean(options.equalDuration?.enabled);
+  const equalMode = resolveEqualDurationMode(options.equalDuration);
+  const equalAnyEnabled = equalMode === 'on' || equalMode === 'auto';
+  const aspirationGuardEnabled =
+    Boolean(
+      typeof options.aspirationGuard === 'boolean'
+        ? options.aspirationGuard
+        : options.aspirationGuard?.enabled,
+    ) && !options.isTextGridImported;
   const useSkeleton = skeletonMatchesClip(options.skeleton, nextClip);
+  const neuralSet: ReadonlySet<string> =
+    options.neuralSyllableIds instanceof Set
+      ? options.neuralSyllableIds
+      : new Set(options.neuralSyllableIds ?? []);
 
   const isNoOp =
     !nextClip.syllable_order.length ||
-    (!floorActive && !equalEnabled && !useSkeleton && Math.abs(safeFactor - 1) < 1e-6);
+    (!floorActive && !equalAnyEnabled && !aspirationGuardEnabled && !useSkeleton && Math.abs(safeFactor - 1) < 1e-6);
 
   if (isNoOp) {
     return {
@@ -424,122 +617,240 @@ export function applySpeechTimingPolicy(
   interface SylPlan {
     sid: string;
     gapBeforeSmp: number;
+    origGapBeforeSmp: number;
     baseSegDursSmp: number[];
+    origSegDursSmp: number[];
     baseFloorsSmp: number[];
+    unreleasedMask: boolean[];
+    manualStopMask: boolean[];
     matchedMask: boolean[];
+    guardMatchedMask: boolean[];
+    sourceKind?: SyllableSourceKind;
+    isNeuralSyl: boolean;
+    isCheckedSyl: boolean;
+    hasLongVowel: boolean;
+    isClosedSyl: boolean;
+    followedByZeroGapVoiced: boolean;
+    isPhraseFinal: boolean;
+    onsetEndIdx: number;
     nucIdx: number;
   }
 
   const plans: SylPlan[] = [];
   let prevOrigSylEnd = nextClip.start_smp;
   let leadingGapSmp = 0;
+  let origLeadingGapSmp = 0;
 
   for (const sid of nextClip.syllable_order) {
     const syl = nextClip.syllables[sid];
     if (!syl || !syl.segments.length) continue;
     const skel = skeletonById.get(sid);
+    const origGapBefore = plans.length === 0 ? 0 : Math.max(0, syl.start_smp - prevOrigSylEnd);
     const rawGapBefore =
       plans.length === 0
         ? 0
         : skel
           ? Math.round(skel.gapBeforeSmp * safeFactor)
-          : Math.round(Math.max(0, syl.start_smp - prevOrigSylEnd) * safeFactor);
+          : Math.round(origGapBefore * safeFactor);
     if (plans.length === 0) {
+      origLeadingGapSmp = Math.max(0, syl.start_smp - nextClip.start_smp);
       leadingGapSmp =
         useSkeleton && options.skeleton
           ? Math.round(options.skeleton.leadingGapSmp * safeFactor)
-          : Math.round(Math.max(0, syl.start_smp - nextClip.start_smp) * safeFactor);
+          : Math.round(origLeadingGapSmp * safeFactor);
     }
+
+    const origSegDursSmp = syl.segments.map((seg) => Math.max(1, seg.end_smp - seg.start_smp));
+    const unreleasedMask = syl.segments.map((_, j) => isUnreleasedCodaSegment(syl, j));
+    const manualStopMask = syl.segments.map((seg) =>
+      Boolean(seg.stop_timing && (seg.stop_timing.locked || seg.stop_timing.auto_generated === false)),
+    );
     const baseFloorsSmp = syl.segments.map(segmentBaseFloorSmp);
     const baseSegDursSmp = syl.segments.map((seg, idx) => {
-      const raw = skel ? (skel.segmentDursSmp[idx] ?? Math.max(1, seg.end_smp - seg.start_smp)) : Math.max(1, seg.end_smp - seg.start_smp);
+      const raw = skel ? (skel.segmentDursSmp[idx] ?? origSegDursSmp[idx]) : origSegDursSmp[idx];
       return Math.max(baseFloorsSmp[idx], Math.round(raw * safeFactor));
     });
-    const matchedMask = syl.segments.map((seg) => isAspiratedOrFricativeSegment(seg));
+    const sourceKind = options.syllableSourceKinds?.[sid];
+    const isNeuralSyl = neuralSet.has(sid);
+    const matchedMask = syl.segments.map((seg, j) => !manualStopMask[j] && isAspiratedOrFricativeSegment(seg));
+    const guardEligibleForSyl =
+      aspirationGuardEnabled && (sourceKind === 'untrained_lang' || sourceKind === 'direct_ipa');
+    const guardMatchedMask = syl.segments.map(
+      (seg, j) => guardEligibleForSyl && !manualStopMask[j] && isAspiratedGuardSegment(seg),
+    );
+
     const nucIdx = Math.max(0, Math.min(syl.segments.length - 1, syl.nucleus_index));
+    const firstVocoidIdx = syl.segments.findIndex((seg) => isVocoidSegment(seg));
+    const onsetEndIdx = firstVocoidIdx >= 0 ? firstVocoidIdx : nucIdx;
+    const hasLongVowel = syl.segments.some((seg) => isVocoidSegment(seg) && seg.ipa.includes('ː'));
+    const lastNonRest = [...syl.segments].reverse().find((s) => s.role !== 'rest');
+    const isClosedSyl = Boolean(lastNonRest && !phoneTraits(lastNonRest.ipa).vowel);
+
     plans.push({
       sid,
       gapBeforeSmp: Math.max(0, rawGapBefore),
+      origGapBeforeSmp: origGapBefore,
       baseSegDursSmp,
+      origSegDursSmp,
       baseFloorsSmp,
+      unreleasedMask,
+      manualStopMask,
       matchedMask,
+      guardMatchedMask,
+      sourceKind,
+      isNeuralSyl,
+      isCheckedSyl: Boolean(syl.checked),
+      hasLongVowel,
+      isClosedSyl,
+      followedByZeroGapVoiced: false,
+      isPhraseFinal: false,
+      onsetEndIdx,
       nucIdx,
     });
     prevOrigSylEnd = syl.end_smp;
   }
 
+  const origTrailingGapSmp = Math.max(0, nextClip.end_smp - prevOrigSylEnd);
   const trailingGapSmp =
     useSkeleton && options.skeleton
       ? Math.round(options.skeleton.trailingGapSmp * safeFactor)
-      : Math.round(Math.max(0, nextClip.end_smp - prevOrigSylEnd) * safeFactor);
+      : Math.round(origTrailingGapSmp * safeFactor);
 
-  // When equal syllable duration is ON, determine the single uniform sample count shared by all syllables.
-  let uniformSylSmp: number | undefined;
-  const softVowelFloorSmp = msToSamples(40);
+  // Resolve inter-syllable context: zero-gap voiced follower (30 ms coda floor) & phrase-final flag.
+  const phrasePauseThresholdSmp = msToSamples(150);
+  const codaVoicedFloorSmp = msToSamples(30);
+  const codaFastFloorSmp = msToSamples(15);
 
-  if (equalEnabled) {
-    const baseMs =
-      typeof options.equalDuration?.baseMs === 'number' && Number.isFinite(options.equalDuration.baseMs)
-        ? options.equalDuration.baseMs
-        : EQUAL_SYLLABLE_BASE_MS_RANGE.default;
-    const requestedSmp = msToSamples(Math.max(55, Math.round(baseMs * safeRateScale)));
-    let maxMinRequiredSmp = 0;
+  for (let pIdx = 0; pIdx < plans.length; pIdx++) {
+    const plan = plans[pIdx];
+    const nextPlan = plans[pIdx + 1];
+    plan.isPhraseFinal = !nextPlan || nextPlan.gapBeforeSmp >= phrasePauseThresholdSmp;
+    if (nextPlan && nextPlan.gapBeforeSmp === 0) {
+      const nextSyl = nextClip.syllables[nextPlan.sid];
+      const nextFirst = nextSyl.segments.find((s) => s.role !== 'rest');
+      if (nextFirst && (nextFirst.voiced || phoneTraits(nextFirst.ipa).voiced)) {
+        plan.followedByZeroGapVoiced = true;
+      }
+    }
+    const syl = nextClip.syllables[plan.sid];
+    for (let j = 0; j < syl.segments.length; j++) {
+      if (plan.unreleasedMask[j] && (syl.segments[j].stop_timing || phoneTraits(syl.segments[j].ipa).stop)) {
+        // Coda closure floor: >= 30 ms before zero-gap voiced onset, >= 11 ms rigid floor before pause/utterance end.
+        plan.baseFloorsSmp[j] = plan.followedByZeroGapVoiced ? codaVoicedFloorSmp : msToSamples(11);
+      }
+    }
+  }
 
+  // Per-syllable tone-class-aware equal duration targets
+  const baseEqualMs =
+    typeof options.equalDuration?.baseMs === 'number' && Number.isFinite(options.equalDuration.baseMs)
+      ? options.equalDuration.baseMs
+      : EQUAL_SYLLABLE_BASE_MS_RANGE.default;
+  const baseOpenEqualMs = Math.max(55, Math.round(baseEqualMs * safeRateScale));
+  const equalActiveMask = plans.map(
+    (plan) =>
+      equalMode === 'on' ||
+      (equalMode === 'auto' &&
+        (plan.sourceKind === 'untrained_lang' || (plan.sourceKind === 'direct_ipa' && !plan.isNeuralSyl))),
+  );
+  const anyEqualActive = equalActiveMask.some(Boolean);
+
+  let legacyUniformMinNeedSmp = 0;
+  if (equalMode === 'on' && floorActive && floorCfg.mode === 'min_ms') {
     for (const plan of plans) {
       const syl = nextClip.syllables[plan.sid];
       let minNeed = 0;
       for (let j = 0; j < syl.segments.length; j++) {
-        if (floorActive && floorCfg.mode === 'min_ms' && plan.matchedMask[j]) {
+        if (plan.matchedMask[j]) {
           minNeed += Math.max(plan.baseFloorsSmp[j], msToSamples(Math.min(MAX_CONSONANT_FLOOR_MS, floorCfg.minMs)));
-        } else if (
-          floorActive &&
-          floorCfg.mode === 'min_ms' &&
-          !plan.matchedMask[j] &&
-          syl.segments[j].role === 'nucleus'
-        ) {
+        } else if (!plan.matchedMask[j] && syl.segments[j].role === 'nucleus') {
           minNeed += Math.max(plan.baseFloorsSmp[j], msToSamples(35));
         } else {
           minNeed += plan.baseFloorsSmp[j];
         }
       }
-      if (minNeed > maxMinRequiredSmp) maxMinRequiredSmp = minNeed;
+      if (minNeed > legacyUniformMinNeedSmp) legacyUniformMinNeedSmp = minNeed;
     }
-
-    uniformSylSmp = Math.max(requestedSmp, maxMinRequiredSmp);
   }
 
-  const warp: PiecewiseTimePoint[] = [{ orig: 0, next: 0 }];
-  let prevOrig = 0;
-  let cursor = Math.max(0, leadingGapSmp);
+  const softVowelFloorSmp = msToSamples(40);
+  const fastVowelFloorSmp = msToSamples(30);
+
+  // Pass 1: compute planned segment widths for every syllable so we can short-circuit true no-ops cleanly.
+  const plannedWidthsBySyl: number[][] = [];
+  let anyTimingChanged =
+    leadingGapSmp !== origLeadingGapSmp || trailingGapSmp !== origTrailingGapSmp;
 
   for (let pIdx = 0; pIdx < plans.length; pIdx++) {
     const plan = plans[pIdx];
     const syl = nextClip.syllables[plan.sid];
-    const origSylStart = syl.start_smp;
-    const origSylEnd = syl.end_smp;
+    const equalForSyl = equalActiveMask[pIdx];
 
-    if (pIdx > 0) {
-      cursor += plan.gapBeforeSmp;
-    }
-    if (origSylStart > prevOrig) {
-      warp.push({ orig: origSylStart, next: cursor });
-      prevOrig = origSylStart;
-    } else if (origSylStart === 0 && cursor > 0) {
-      warp[0] = { orig: 0, next: cursor };
-    }
+    if (plan.gapBeforeSmp !== plan.origGapBeforeSmp) anyTimingChanged = true;
 
     const baseTotalSmp = plan.baseSegDursSmp.reduce((a, b) => a + b, 0);
-    const targetSylSmp = uniformSylSmp ?? baseTotalSmp;
-    const widths = scaleWidthsToTotal(plan.baseSegDursSmp, plan.baseFloorsSmp, targetSylSmp, plan.nucIdx);
+    let widths: number[];
 
+    if (equalForSyl) {
+      const lengthFactor = plan.hasLongVowel ? (plan.isClosedSyl ? 1.15 : 1.30) : 1.0;
+      const phraseFinalFactor =
+        equalMode === 'auto' && plans.length >= 2 && plan.isPhraseFinal && !plan.isCheckedSyl ? 1.15 : 1.0;
+      const openTargetMs = Math.round(baseOpenEqualMs * lengthFactor * phraseFinalFactor);
+      const openTargetSmp = Math.max(msToSamples(openTargetMs), legacyUniformMinNeedSmp);
+
+      if (plan.isCheckedSyl && plan.onsetEndIdx > 0 && plan.onsetEndIdx < syl.segments.length) {
+        // Checked entering tone: lock onset natural duration O (including aspiration protection), shorten rime budget only.
+        const onsetWidths = plan.baseSegDursSmp.slice(0, plan.onsetEndIdx).map((w, j) => {
+          if (plan.guardMatchedMask[j]) {
+            const p = computeAspirationGuardParams(syl.segments[j].ipa, safeRateScale);
+            return Math.max(w, plan.baseFloorsSmp[j], msToSamples(Math.min(p.targetMs, Math.round(openTargetMs * p.ratio))));
+          }
+          return Math.max(plan.baseFloorsSmp[j], w);
+        });
+        const onsetSumSmp = onsetWidths.reduce((a, b) => a + b, 0);
+        const rimeBase = plan.baseSegDursSmp.slice(plan.onsetEndIdx);
+        const rimeFloors = plan.baseFloorsSmp.slice(plan.onsetEndIdx);
+        const rimeFloorSumSmp = Math.max(
+          softVowelFloorSmp + (plan.unreleasedMask.at(-1) ? plan.baseFloorsSmp[plan.baseFloorsSmp.length - 1] : 0),
+          rimeFloors.reduce((a, b) => a + b, 0),
+        );
+        const desiredRimeSmp = Math.max(
+          rimeFloorSumSmp,
+          Math.round(Math.max(0, openTargetSmp - onsetSumSmp) * 0.68),
+        );
+        const checkedCapSmp = Math.max(onsetSumSmp + rimeFloors.reduce((a, b) => a + b, 0), Math.round(openTargetSmp * 0.85));
+        const targetCheckedSmp = Math.min(checkedCapSmp, onsetSumSmp + desiredRimeSmp);
+        const targetRimeSmp = Math.max(rimeFloors.reduce((a, b) => a + b, 0), targetCheckedSmp - onsetSumSmp);
+        const rimeNucIdx = Math.max(0, plan.nucIdx - plan.onsetEndIdx);
+        const rimeWidths = scaleWidthsToTotal(rimeBase, rimeFloors, targetRimeSmp, rimeNucIdx);
+        widths = [...onsetWidths, ...rimeWidths];
+      } else if (plan.isCheckedSyl) {
+        // Zero-onset checked syllable (e.g. 阿 ɐʔ): shorten rime directly while protecting floors.
+        const rimeFloorSumSmp = Math.max(
+          softVowelFloorSmp + (plan.unreleasedMask.at(-1) ? plan.baseFloorsSmp[plan.baseFloorsSmp.length - 1] : 0),
+          plan.baseFloorsSmp.reduce((a, b) => a + b, 0),
+        );
+        const targetCheckedSmp = Math.min(
+          Math.max(rimeFloorSumSmp, Math.round(openTargetSmp * 0.85)),
+          Math.max(rimeFloorSumSmp, Math.round(openTargetSmp * 0.68)),
+        );
+        widths = scaleWidthsToTotal(plan.baseSegDursSmp, plan.baseFloorsSmp, targetCheckedSmp, plan.nucIdx);
+      } else {
+        widths = scaleWidthsToTotal(plan.baseSegDursSmp, plan.baseFloorsSmp, openTargetSmp, plan.nucIdx);
+      }
+    } else {
+      widths = scaleWidthsToTotal(plan.baseSegDursSmp, plan.baseFloorsSmp, baseTotalSmp, plan.nucIdx);
+    }
+
+    // Legacy explicit consonant floor (used by StudioArrangerView, lisao-lab, and explicit min_ms/min_ratio callers)
     if (floorActive && plan.matchedMask.some(Boolean)) {
+      const targetSylSmp = widths.reduce((a, b) => a + b, 0);
       const reqFloors = syl.segments.map((_, j) => {
         if (!plan.matchedMask[j]) return plan.baseFloorsSmp[j];
         const targetMs = computeConsonantFloorTargetMs(floorCfg, samplesToMs(targetSylSmp));
         return Math.max(plan.baseFloorsSmp[j], msToSamples(targetMs));
       });
 
-      // If `min_ratio` sums over multiple matched segments exceed room inside `targetSylSmp`, scale matched excess proportionally.
       if (floorCfg.mode === 'min_ratio') {
         const nonMatchedMin = reqFloors.reduce((acc, f, j) => acc + (plan.matchedMask[j] ? 0 : f), 0);
         const maxMatchedRoom = Math.max(0, targetSylSmp - nonMatchedMin);
@@ -559,30 +870,174 @@ export function applySpeechTimingPolicy(
       let excess = 0;
       const lockedMask = new Array<boolean>(widths.length).fill(false);
       for (let j = 0; j < widths.length; j++) {
+        if (plan.manualStopMask[j]) {
+          lockedMask[j] = true;
+          continue;
+        }
         if (widths[j] < reqFloors[j]) {
           excess += reqFloors[j] - widths[j];
           widths[j] = reqFloors[j];
           lockedMask[j] = true;
         } else if (plan.matchedMask[j]) {
-          // Never shrink a matched segment below its requested floor when borrowing for another matched segment.
           lockedMask[j] = widths[j] <= reqFloors[j];
         }
       }
 
       if (excess > 0) {
-        const softMins = syl.segments.map((seg, j) =>
-          seg.role === 'nucleus' && !plan.matchedMask[j]
-            ? Math.max(reqFloors[j], softVowelFloorSmp)
-            : reqFloors[j],
-        );
+        const softMins = distributeVocoidSoftMins(syl.segments, widths, reqFloors, plan.matchedMask, softVowelFloorSmp);
         excess = borrowProportionally(widths, softMins, lockedMask, excess);
-
-        // In equal-duration mode or min-ratio mode, keep exact syllable span by borrowing down to hard floors if needed.
-        if (excess > 0 && (equalEnabled || floorCfg.mode === 'min_ratio')) {
+        if (excess > 0 && (equalForSyl || floorCfg.mode === 'min_ratio')) {
           excess = borrowProportionally(widths, reqFloors, lockedMask, excess);
         }
-        // In non-equal `min_ms` mode, leave remaining `excess` as gentle syllable expansion so the vowel stays >= 40 ms.
       }
+    } else if (aspirationGuardEnabled && plan.guardMatchedMask.some(Boolean)) {
+      // Built-in dual-constraint aspiration guard: T = min(room(stretch), max(H, min(A_eff, R * S)))
+      const curSylSmp = widths.reduce((a, b) => a + b, 0);
+      const curSylMs = samplesToMs(curSylSmp);
+      const hasManualSeg = plan.manualStopMask.some(Boolean);
+      const isFixedContext = equalForSyl || plan.isCheckedSyl || hasManualSeg;
+      const stretch = isFixedContext ? 0 : 0.25;
+      const maxStretchSmp = Math.round(curSylSmp * stretch);
+
+      const softMins = distributeVocoidSoftMins(
+        syl.segments,
+        widths,
+        plan.baseFloorsSmp,
+        plan.guardMatchedMask,
+        softVowelFloorSmp,
+      );
+      const totalSoftNonMatchedSmp = softMins.reduce(
+        (acc, m, j) => acc + (plan.guardMatchedMask[j] ? 0 : m),
+        0,
+      );
+
+      const reqFloors = [...plan.baseFloorsSmp];
+      const hardFloors = [...plan.baseFloorsSmp];
+      const matchedCount = plan.guardMatchedMask.filter(Boolean).length;
+      const roomPerMatchedSmp = Math.max(
+        0,
+        Math.floor((curSylSmp + maxStretchSmp - totalSoftNonMatchedSmp) / Math.max(1, matchedCount)),
+      );
+
+      for (let j = 0; j < syl.segments.length; j++) {
+        if (!plan.guardMatchedMask[j]) continue;
+        const p = computeAspirationGuardParams(syl.segments[j].ipa, safeRateScale);
+        const roomMs = Math.max(samplesToMs(plan.baseFloorsSmp[j]), samplesToMs(roomPerMatchedSmp));
+        const targetMs = Math.min(roomMs, Math.max(p.hardFloorMs, Math.min(p.targetMs, p.ratio * curSylMs)));
+        reqFloors[j] = Math.max(plan.baseFloorsSmp[j], msToSamples(Math.round(targetMs)));
+        hardFloors[j] = Math.max(plan.baseFloorsSmp[j], msToSamples(p.hardFloorMs));
+      }
+
+      let excess = 0;
+      const raisedDelta = new Array<number>(widths.length).fill(0);
+      const lockedMask = new Array<boolean>(widths.length).fill(false);
+      for (let j = 0; j < widths.length; j++) {
+        if (plan.manualStopMask[j]) {
+          lockedMask[j] = true;
+          continue;
+        }
+        if (widths[j] < reqFloors[j]) {
+          const delta = reqFloors[j] - widths[j];
+          excess += delta;
+          raisedDelta[j] = delta;
+          widths[j] = reqFloors[j];
+          lockedMask[j] = true;
+        } else if (plan.guardMatchedMask[j]) {
+          lockedMask[j] = widths[j] <= reqFloors[j];
+        }
+      }
+
+      if (excess > 0) {
+        // 1. Borrow from non-locked segments down to vocoid aggregate 40 ms & coda 30 ms soft floors.
+        excess = borrowProportionally(widths, softMins, lockedMask, excess);
+
+        // 2. In natural open syllables (stretch > 0), absorb up to +25% syllable expansion cleanly.
+        if (excess > 0 && maxStretchSmp > 0) {
+          const expandAbsorbed = Math.min(excess, maxStretchSmp);
+          excess -= expandAbsorbed;
+        }
+
+        // 3. Fast-rate / fixed-context cascade: (a) coda -> 15 ms, (b) aspiration -> H (45 ms), (c) rime -> 30 ms -> hard base floor.
+        if (excess > 0) {
+          const codaRelaxedMins = softMins.map((m, j) =>
+            plan.unreleasedMask[j] ? Math.min(m, codaFastFloorSmp) : m,
+          );
+          excess = borrowProportionally(widths, codaRelaxedMins, lockedMask, excess);
+        }
+        if (excess > 0) {
+          for (let j = 0; j < widths.length && excess > 0; j++) {
+            if (raisedDelta[j] <= 0) continue;
+            const reducible = Math.max(0, widths[j] - Math.max(plan.baseFloorsSmp[j], hardFloors[j]));
+            const take = Math.min(excess, reducible);
+            widths[j] -= take;
+            excess -= take;
+          }
+        }
+        if (excess > 0) {
+          const fastRimeMins = distributeVocoidSoftMins(
+            syl.segments,
+            widths,
+            plan.baseFloorsSmp.map((f, j) => (plan.unreleasedMask[j] ? Math.min(f, codaFastFloorSmp) : f)),
+            plan.guardMatchedMask,
+            fastVowelFloorSmp,
+          );
+          excess = borrowProportionally(widths, fastRimeMins, lockedMask, excess);
+        }
+        if (excess > 0) {
+          const absoluteHardMins = syl.segments.map((seg) => segmentBaseFloorSmp(seg));
+          excess = borrowProportionally(widths, absoluteHardMins, lockedMask, excess);
+        }
+      }
+    }
+
+    // Check whether this syllable actually changed duration or requires an unreleased stop fixup.
+    for (let j = 0; j < widths.length; j++) {
+      const seg = syl.segments[j];
+      const clampedW = Math.max(segmentBaseFloorSmp(seg), widths[j]);
+      widths[j] = clampedW;
+      if (clampedW !== plan.origSegDursSmp[j]) anyTimingChanged = true;
+      if (
+        seg.stop_timing &&
+        plan.unreleasedMask[j] &&
+        (seg.stop_timing.release_ms > 1 || seg.stop_timing.aspiration_ms > 0)
+      ) {
+        anyTimingChanged = true;
+      }
+    }
+    plannedWidthsBySyl.push(widths);
+  }
+
+  // Fast no-op short-circuit: avoid unnecessary warp & stop_timing rewrites when no duration changed.
+  if (!anyTimingChanged) {
+    return {
+      clip: nextClip,
+      retimed: {
+        phonation_anchors: JSON.parse(JSON.stringify(controls.phonation_anchors)) as Record<string, PhonationAnchor>,
+        f0_pins: JSON.parse(JSON.stringify(controls.f0_pins)) as F0PinSegment[],
+      },
+      ...(anyEqualActive ? { effectiveEqualSyllableMs: baseOpenEqualMs } : {}),
+    };
+  }
+
+  const warp: PiecewiseTimePoint[] = [{ orig: 0, next: 0 }];
+  let prevOrig = 0;
+  let cursor = Math.max(0, leadingGapSmp);
+
+  for (let pIdx = 0; pIdx < plans.length; pIdx++) {
+    const plan = plans[pIdx];
+    const syl = nextClip.syllables[plan.sid];
+    const widths = plannedWidthsBySyl[pIdx];
+    const origSylStart = syl.start_smp;
+    const origSylEnd = syl.end_smp;
+
+    if (pIdx > 0) {
+      cursor += plan.gapBeforeSmp;
+    }
+    if (origSylStart > prevOrig) {
+      warp.push({ orig: origSylStart, next: cursor });
+      prevOrig = origSylStart;
+    } else if (origSylStart === 0 && cursor > 0) {
+      warp[0] = { orig: 0, next: cursor };
     }
 
     const newSylStart = cursor;
@@ -591,7 +1046,7 @@ export function applySpeechTimingPolicy(
       const origSegStart = seg.start_smp;
       const origSegEnd = seg.end_smp;
       const origDurMs = samplesToMs(Math.max(1, origSegEnd - origSegStart));
-      const durSmp = Math.max(plan.baseFloorsSmp[j], widths[j]);
+      const durSmp = Math.max(segmentBaseFloorSmp(seg), widths[j]);
 
       if (origSegStart > prevOrig) {
         warp.push({ orig: origSegStart, next: cursor });
@@ -601,7 +1056,11 @@ export function applySpeechTimingPolicy(
       seg.start_smp = cursor;
       seg.end_smp = cursor + durSmp;
       if (seg.stop_timing) {
-        seg.stop_timing = rescaleOrRebuildStopTiming(seg, samplesToMs(durSmp), origDurMs);
+        const isInitial = j === 0 && (pIdx === 0 || plan.gapBeforeSmp > 0);
+        seg.stop_timing = rescaleOrRebuildStopTiming(seg, samplesToMs(durSmp), origDurMs, {
+          unreleased: plan.unreleasedMask[j],
+          isInitial,
+        });
       }
 
       cursor = seg.end_smp;
@@ -668,6 +1127,6 @@ export function applySpeechTimingPolicy(
       phonation_anchors: nextAnchors,
       f0_pins: nextPins,
     },
-    ...(uniformSylSmp !== undefined ? { effectiveEqualSyllableMs: Math.round(samplesToMs(uniformSylSmp)) } : {}),
+    ...(anyEqualActive ? { effectiveEqualSyllableMs: baseOpenEqualMs } : {}),
   };
 }

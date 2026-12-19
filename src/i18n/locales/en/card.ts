@@ -267,7 +267,7 @@ const card: Record<CardMessageKey, string> = {
   'card.gallery.cat.ipa-synth': 'IPA & Synth',
   'card.gallery.cat.reconstruct-mixer': 'Recon & Mixer',
   'card.gallery.cat.continuum-dialect': 'Continuum & Tone',
-  'card.gallery.cat.studio': 'Arranger & Stage',
+  'card.gallery.cat.studio': 'Arranger & Editor',
   'card.gallery.preset.quad-acoustic': 'Quad Acoustics',
   'card.gallery.preset.synth-demo': 'Synthesis View',
   'card.gallery.preset.ipa-recon': 'IPA + Recon',
@@ -307,7 +307,7 @@ const card: Record<CardMessageKey, string> = {
   'card.gallery.status.stageLive': 'Timeline Ready',
   'card.gallery.status.stageLiveTip': '{clips} multi-track clips in project',
   'card.gallery.status.stageDemo': 'Schematic',
-  'card.gallery.status.stageDemoTip': 'No extra media clips on stage timeline yet',
+  'card.gallery.status.stageDemoTip': 'No extra media clips on editor timeline yet',
   'card.gallery.status.realtimeLive': 'Live Link',
   'card.gallery.status.realtimeLiveTip': 'Synced live with current vocal-tract and acoustic state',
 
@@ -322,7 +322,7 @@ const card: Record<CardMessageKey, string> = {
   'card.source.continuum': 'Vocal Tract Continuum',
   'card.source.dictionaries': 'Pronunciation Dictionaries',
   'card.source.arranger': 'Vocal Arranger',
-  'card.source.stage': 'Video Editor / Stage',
+  'card.source.stage': 'Video Editor',
 
   'card.sourceShort.tract-anatomy': 'Anatomy',
   'card.sourceShort.glottis-physiology': 'Glottis',
@@ -335,7 +335,7 @@ const card: Record<CardMessageKey, string> = {
   'card.sourceShort.continuum': 'Continuum',
   'card.sourceShort.dictionaries': 'Dictionaries',
   'card.sourceShort.arranger': 'Arranger',
-  'card.sourceShort.stage': 'Stage',
+  'card.sourceShort.stage': 'Editor',
 
   'card.mod.tract-profile.title': 'Vocal-Tract Geometry Profile',
   'card.mod.tract-profile.short': 'Tract Profile',
@@ -382,8 +382,8 @@ const card: Record<CardMessageKey, string> = {
   'card.mod.arranger-roll.title': 'Vocal Arranger · Score & Piano Roll',
   'card.mod.arranger-roll.short': 'Arranger Roll',
   'card.mod.arranger-roll.desc': 'Key/tempo, lyric-aligned numbered score, piano roll notes, and F0 contour',
-  'card.mod.stage-nle.title': 'Stage · Multi-Track NLE Overview',
-  'card.mod.stage-nle.short': 'Stage Timeline',
+  'card.mod.stage-nle.title': 'Editor · Multi-Track NLE Overview',
+  'card.mod.stage-nle.short': 'Editor Timeline',
   'card.mod.stage-nle.desc': 'Multi-track layout of vocal, backing, tract animation, and subtitle clips',
 
   'card.color.site': 'Follow App Color Palette',
@@ -540,7 +540,7 @@ const card: Record<CardMessageKey, string> = {
 
   'card.canvas.arrangerTitle': 'Vocal Arranger · Score & Piano Roll',
 
-  'card.canvas.stageTitle': 'Stage Multi-Track Timeline',
+  'card.canvas.stageTitle': 'Editor Multi-Track Timeline',
   'card.canvas.stageBadge': '{count} clips · {dur}s',
   'card.canvas.stageV1': 'V1 Tract Anim',
   'card.canvas.stageV3': 'V3 Subtitles',

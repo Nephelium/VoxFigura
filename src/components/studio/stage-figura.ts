@@ -14,7 +14,7 @@ import { oralSectionBoundary } from '../../../packages/vocal-tract-view/geometry
 import registeredHead from '@/vendor/m27-tract-studio/registered-head.json';
 import type { PaintableTractFrame } from '@/data/reference-geometry';
 import { t } from '@/i18n';
-import { LYRIC_FONT_STACK, stageSansFont, stageSerifFont } from './stage-caption';
+import { LYRIC_FONT_STACK, stageSansFont, stageSerifFont, type StageCaptionBounds } from './stage-caption';
 
 export const FIGURA_COLORS = {
   bg: '#172340',
@@ -674,6 +674,93 @@ export interface FiguraTitleOptions {
   speechLayout?: boolean;
 }
 
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * Pure normalized [0, 1] bounding box for the Figura right-margin moon + title block.
+ * Matches `drawFiguraTitle` geometry so the monitor hotspot aligns at any resolution (960/1280/1920).
+ */
+export function computeFiguraTitleBounds(
+  w: number,
+  h: number,
+  rawTitle: string,
+  options: FiguraTitleOptions = {},
+  measuredLatinSpanPx?: number,
+): StageCaptionBounds {
+  const safeW = Math.max(1, w);
+  const safeH = Math.max(1, h);
+  const title = rawTitle.trim().slice(0, 24);
+  const seal = (options.seal ?? '').trim().slice(0, 16);
+  const speechLayout = Boolean(options.speechLayout);
+
+  const cx = speechLayout ? safeW * 0.908 : safeW * 0.885;
+  const moonY = speechLayout ? safeH * 0.215 : safeH * 0.295;
+  const moonR = speechLayout ? safeH * 0.125 : safeH * 0.19;
+
+  let leftPx = cx - moonR;
+  let rightPx = cx + moonR;
+  let topPx = moonY - moonR;
+  let bottomPx = moonY + moonR;
+
+  const chars = [...title];
+  const n = chars.length;
+  const vertical = n > 0 && CJK.test(title);
+  if (n > 0) {
+    const hasSeal = Boolean(seal);
+    const maxBottomY = hasSeal ? safeH * 0.86 : safeH * 0.94;
+    if (vertical) {
+      const baseSize = speechLayout
+        ? (n <= 3 ? safeH * 0.146 : n === 4 ? safeH * 0.137 : n === 5 ? safeH * 0.120 : n === 6 ? safeH * 0.109 : Math.max(safeH * 0.086, (safeH * 0.648) / n))
+        : Math.min(safeH * 0.232, (safeH * 0.84) / n);
+      const stepMul = n >= 7 ? 1.15 : 1.07;
+      const startY = speechLayout
+        ? (n <= 3 ? moonY : n === 4 ? safeH * 0.165 : n === 5 ? (hasSeal ? safeH * 0.140 : safeH * 0.150) : n === 6 ? safeH * 0.135 : safeH * 0.120)
+        : moonY;
+      let size = baseSize;
+      let step = size * stepMul;
+      const neededBottom = startY + (n - 1) * step + size * 0.52;
+      if (neededBottom > maxBottomY) {
+        const avail = Math.max(80, maxBottomY - startY);
+        size = Math.min(size, avail / ((n - 1) * stepMul + 0.52));
+        step = size * stepMul;
+      }
+      const halfW = size * 0.55;
+      leftPx = Math.min(leftPx, cx - halfW);
+      rightPx = Math.max(rightPx, cx + halfW);
+      topPx = Math.min(topPx, startY - size * 0.52);
+      bottomPx = Math.max(bottomPx, startY + (n - 1) * step + size * 0.54);
+    } else {
+      const startLatY = moonY - moonR * 0.28;
+      const maxLatSpan = Math.max(160, (hasSeal ? safeH * 0.85 : safeH * 0.94) - startLatY);
+      let latSize = Math.min(safeH * (speechLayout ? 0.108 : 0.155), maxLatSpan / Math.max(1, chars.length * 0.56));
+      latSize = Math.max(24, latSize);
+      let spanPx = typeof measuredLatinSpanPx === 'number' && Number.isFinite(measuredLatinSpanPx) && measuredLatinSpanPx > 0
+        ? measuredLatinSpanPx
+        : chars.length * latSize * 0.58;
+      if (spanPx > maxLatSpan) {
+        latSize = Math.max(22, latSize * (maxLatSpan / spanPx));
+        spanPx = maxLatSpan;
+      }
+      const halfW = latSize * 0.55;
+      leftPx = Math.min(leftPx, cx - halfW);
+      rightPx = Math.max(rightPx, cx + halfW);
+      topPx = Math.min(topPx, startLatY);
+      bottomPx = Math.max(bottomPx, startLatY + spanPx);
+    }
+  }
+
+  const padX = Math.max(8, safeW * 0.006);
+  const padY = Math.max(8, safeH * 0.01);
+  return {
+    left: clamp01((leftPx - padX) / safeW),
+    top: clamp01((topPx - padY) / safeH),
+    right: clamp01((rightPx + padX) / safeW),
+    bottom: clamp01((bottomPx + padY) / safeH),
+  };
+}
+
 /** Vertical title on the right edge; the first character sits on a full moon and turns to ink inside it. */
 export function drawFiguraTitle(
   ctx: CanvasRenderingContext2D,
@@ -681,7 +768,7 @@ export function drawFiguraTitle(
   h: number,
   rawTitle: string,
   options: FiguraTitleOptions = {},
-): void {
+): StageCaptionBounds {
   const title = rawTitle.trim().slice(0, 24);
   const seal = (options.seal ?? '').trim().slice(0, 16);
   const category = (options.category ?? '').trim().slice(0, 16);
@@ -701,6 +788,7 @@ export function drawFiguraTitle(
   const n = chars.length;
   const vertical = n > 0 && CJK.test(title);
   let lastBottomY = moonY + moonR * 0.5;
+  let measuredLatinSpanPx: number | undefined;
 
   if (n > 0) {
     const hasSeal = Boolean(seal);
@@ -745,6 +833,7 @@ export function drawFiguraTitle(
         ctx.rotate(Math.PI / 2);
         ctx.font = `700 ${Math.round(latSize)}px ${titleSerif}`;
         const measuredW = ctx.measureText(title).width;
+        measuredLatinSpanPx = measuredW;
         if (measuredW > maxLatSpan && measuredW > 0) {
           latSize = Math.max(22, latSize * (maxLatSpan / measuredW));
           ctx.font = `700 ${Math.round(latSize)}px ${titleSerif}`;
@@ -800,6 +889,8 @@ export function drawFiguraTitle(
     subChars.forEach((ch, i) => ctx.fillText(ch, subX, subStartY + i * 24));
     ctx.restore();
   }
+
+  return computeFiguraTitleBounds(w, h, rawTitle, options, measuredLatinSpanPx);
 }
 
 // ---------------------------------------------------------------------------

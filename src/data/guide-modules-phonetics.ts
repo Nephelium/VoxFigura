@@ -36,7 +36,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     icon: 'waveform',
     categoryLabel: '核心工作台',
     summary:
-      '这是 VoxFigura 的主舞台：在底部输中/英/日/韩/粤、古汉语/方言文本或国际音标，按回车就能听见声音、看见舌头怎么动。你可以随时拖舌头调口型、画音高和声门下压曲线、给某几个字加假声或耳语，也能导入真人录音做对齐。',
+      '这是 VoxFigura 的主工作区：在底部输中/英/日/韩/粤、古汉语/方言文本或国际音标，按回车就能听见声音、看见舌头怎么动。你可以随时拖舌头调口型、画音高和声门下压曲线、给某几个字加假声或耳语，也能导入真人录音做对齐。',
     blueprintKey: 'main',
     blueprintCaption: '上半区左边挑音标、中间拖声道、右边看声学图，下半区统一写字编译、调时间轴和画曲线。',
     hotspots: [
@@ -537,7 +537,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     summary:
       '想看清自己说话时舌头、嘴唇和声带究竟是怎么配合的，就把音频拖到这里。点一下就能反推出动态声道轨迹和音标边界，自带自动标音标、支持按需一键下载离线转文字，还能换上别的音色离线重合成语音或戴耳机实时边说边看。',
     blueprintKey: 'm27',
-    blueprintCaption: '左栏放音频、选音色、开实时与发送，中栏看语谱与曲线（开 3D 透视人头时切为人头舞台），右栏是声道与声带舞台。',
+    blueprintCaption: '左栏放音频、选音色、开实时与发送，中栏看语谱与曲线（开 3D 透视人头时切为人头视图），右栏是声道与声带视图。',
     hotspots: [
       {
         id: 'input',
@@ -586,9 +586,9 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         id: 'anatomy',
-        label: '2D / 3D 声道与声带舞台',
+        label: '2D / 3D 声道与声带视图',
         area: '右栏主体',
-        what: '右栏实时跟随播放头展示 2D 侧视或 3D 声道与声带振动动画；点击顶部「三维透视人头」时会在中栏展开可旋转的 3D 透视人头舞台，右侧保留声带面板对照观察。',
+        what: '右栏实时跟随播放头展示 2D 侧视或 3D 声道与声带振动动画；点击顶部「三维透视人头」时会在中栏展开可旋转的 3D 透视人头视图，右侧保留声带面板对照观察。',
         example: '切到 3D 透视人头并放慢细看，连平翘舌时舌尖上翘的角度都清清楚楚。',
       },
       {
@@ -796,7 +796,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       {
         id: 'curve-canvas',
         label: '时变权重曲线画布',
-        area: '右栏主舞台',
+        area: '右栏主画布',
         what: '底图铺着波形或语谱图，灰色阴影区表示自动保护的静音和清辅音。点画布加控制点、拖点调 0%–100% 强度、双击或右键删点，聚焦后还能用方向键精调位置。',
         example: '把前半句拉在 0%、后半句顺滑拉升到 85%，声音就会在句子中间自然过渡出气声或嘎裂质感。',
         shortcut: '双击/右键删点 · 方向键微调',

@@ -1250,7 +1250,8 @@ function createWorkbenchStore(): WorkbenchStore {
     for (const key of Array.from(snapshotNleBlobPool.keys())) {
       if (!liveBlobRefs.has(key)) snapshotNleBlobPool.delete(key);
     }
-    pruneSessionMedia(getRestorableAssetIds());
+    // Session media is pruned by callers only after project.value holds the new state; pruning here
+    // during checkpointHistory() would drop media registered for assets the pending command adds.
   };
 
   const canUndo = computed(() => undoStack.value.length > 0);
@@ -1300,6 +1301,7 @@ function createWorkbenchStore(): WorkbenchStore {
       : null;
     currentMetrics.value = computeAnalyticalMetrics(currentTractParams.value);
     pruneEditedAudioCache();
+    pruneSessionMedia(getRestorableAssetIds());
   };
 
   const checkpointHistory = (label: string, localEdit?: HistorySnapshot['localEdit']): void => {
@@ -2163,9 +2165,9 @@ function createWorkbenchStore(): WorkbenchStore {
     currentTractParams.value = clonedTract;
     currentGlottisParams.value = clonedGlottis;
     if (currentMetrics.value.source !== 'vtl-engine') currentMetrics.value = computeAnalyticalMetrics(clonedTract);
-    if (cmd.type === 'project.replace') {
-      pruneSessionMedia(getRestorableAssetIds());
-    }
+    // Prune only after the new project is live so freshly imported assets keep their session media,
+    // while media dropped from the project and the trimmed undo history is still reclaimed.
+    pruneSessionMedia(getRestorableAssetIds());
 
     return { ok: true, revision: clonedProject.revision, label: cmd.label ?? cmd.type };
   };

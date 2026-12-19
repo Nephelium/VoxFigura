@@ -2,7 +2,7 @@
  * Hybrid Historical & Sinitic Dialect Lexicon Hub for the Custom Text Batch Synthesis Lab.
  *
  * 1. Built-in Compliant Open-Source Core (Zero Upload Required):
- *    - 20 Historical Chinese schemes (`mc-qieyun-v1`: Old Chinese, Later Han, Qieyun/Guangyun,
+ *    - 21 Historical Chinese schemes (`mc-qieyun-v1`: Old Chinese, Later Han, Qieyun/Guangyun,
  *      High/Mid Tang, N.Song, Mongol, Zhongyuan, ONP)
  *    - Standard Mandarin (`@vocalcut/g2p` Beijing narrow IPA)
  *    - Hong Kong Cantonese (`yue-jyutping-v1` + narrow Zee 1999 IPA)
@@ -374,14 +374,24 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
     sortOrder: 7,
   },
   polyhedron: {
-    title: '古韵实用拟音',
-    seal: 'Polyhedron',
-    subtitle: '中古广韵 · Polyhedron 古韵实用拟音',
+    title: '古韵拟音 2022',
+    seal: 'Polyhedron 2022',
+    subtitle: '中古广韵 · Polyhedron 古韵拟音（2022 · 教程最新）',
     category: '拟音 · 中古广韵',
     partition: '中古广韵',
     isNaturalIntonation: false,
-    toneNote: '声调说明：依《切韵 / 广韵》中古调类合成',
+    toneNote: '声调说明：依 Polyhedron 第 19 课调值（平 ˧/˨、高短上 ˥/˦、去 ˦˩/˨˩、入 ˧/˨）合成',
     sortOrder: 10,
+  },
+  'polyhedron-2014': {
+    title: '古韵拟音 2014',
+    seal: 'Polyhedron 2014',
+    subtitle: '中古广韵 · Polyhedron 古韵拟音（2014 · 早期教程）',
+    category: '拟音 · 中古广韵',
+    partition: '中古广韵',
+    isNaturalIntonation: false,
+    toneNote: '声调说明：依 Polyhedron 早期教程阴阳八调（平 ˦/˨、升上 ˦˥/˨˥、去 ˦˩/˨˩、入 ˦/˨）合成',
+    sortOrder: 10.5,
   },
   unt: {
     title: '切韵拟音',

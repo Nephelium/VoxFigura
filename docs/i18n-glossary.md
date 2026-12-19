@@ -20,7 +20,9 @@ This document is the single authoritative terminology reference for **VoxFigura*
 | 声道连续统 | Vocal Tract Continuum | 声道コンティニュアム | Compact nav: `Continuum` / `連続体` |
 | 发音词典管理 | Pronunciation Dictionaries | 発音辞書管理 | Compact nav: `Dictionaries` / `発音辞書` |
 | 编曲 / 声乐编曲台 | Vocal Arranger | ボーカル編曲 | Compact nav: `Arranger` / `編曲` |
-| 剪辑 / 剪辑舞台 | Video Editor / Stage | 動画編集 / ステージ | Compact nav: `Stage` / `編集` |
+| 剪辑 / 剪辑台 | Video Editor | 動画編集 | Compact nav: `Editor` / `動画編集` (never `舞台` / `Stage` / `ステージ`) |
+| 画面 / 合成画面 | Visual / Composited Frame | 映像 / 合成映像 | Monitor picture & visual grading/camera controls (`画面分层` / `Visual Layers` / `映像レイヤー`) |
+| 海报题目 | Poster Title | ポスター題名 | Figura right-margin title (`海报题目（右侧标题）` / `Poster Title (Right Margin)` / `ポスター題名（右端タイトル）`) |
 | 发音卡工坊 / 发音卡 | Phonetic Card Studio / Card | 発音カード工房 / 発音カード | Modal & header action |
 | 声形海报 (Figura) | Figura Poster | 声形ポスター（Figura） | Preserve `Figura` |
 | 轻新拟态 | Soft Neumorphism | ソフトニューモーフィズム | Default UI surface style |
@@ -29,7 +31,7 @@ This document is the single authoritative terminology reference for **VoxFigura*
 | 设置 | Settings | 設定 | Top bar / navigation |
 | 关于 | About | 情報 / このアプリについて | Compact nav: `About` / `情報` |
 | AI 助手 | AI Assistant | AI アシスタント | Right drawer |
-| 双音对比台 | Dual-Sound Comparison Stage | 二音比較ステージ | Explore comparison view |
+| 双音对比台 | Dual-Sound Comparison View | 二音比較ビュー | Explore comparison view |
 | 古今全音 | All-Era Sinitic (*Diachronic & Dialectal*) | 古今全音（通時・諸方言音読） | Website & *Li Sao* showcase |
 | 真人实证 | Empirical Human Corpus | 実話者データ実証 | Website section |
 | 声门语谱 | Glottis & Spectrogram | 声門・スペクトログラム | Website section |

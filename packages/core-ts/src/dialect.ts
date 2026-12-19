@@ -339,9 +339,9 @@ export const CANTONESE_DIALECT_PACK: DialectTonePack = {
     { id: 'T4', label: '阳平', levels: '21', dur_scale: 1.0 },
     { id: 'T5', label: '阳上', levels: '23', dur_scale: 1.0 },
     { id: 'T6', label: '阳去', levels: '22', dur_scale: 1.0 },
-    { id: 'T7', label: '上阴入', levels: '5', dur_scale: 0.5, checked: true, coda_release: 'unreleased' },
-    { id: 'T8', label: '下阴入', levels: '3', dur_scale: 0.5, checked: true, coda_release: 'unreleased' },
-    { id: 'T9', label: '阳入', levels: '2', dur_scale: 0.5, checked: true, coda_release: 'unreleased' },
+    { id: 'T7', label: '上阴入', levels: '5', dur_scale: 0.7, checked: true, coda_release: 'unreleased' },
+    { id: 'T8', label: '下阴入', levels: '3', dur_scale: 0.7, checked: true, coda_release: 'unreleased' },
+    { id: 'T9', label: '阳入', levels: '2', dur_scale: 0.7, checked: true, coda_release: 'unreleased' },
   ],
   sandhi: [],
 };

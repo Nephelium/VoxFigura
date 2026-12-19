@@ -2,6 +2,7 @@ import {
   PRESSURE_LIMIT_PA,
   applyDialectSandhi,
   msToSamples,
+  samplesToMs,
   type Clip,
   type F0PinPoint,
   type PhonationAnchor,
@@ -53,6 +54,7 @@ import {
   parseIpaSuprasegmentals,
   phoneTraits,
   poseLookupIpa,
+  resolveCodaReleaseForSyllable,
 } from '@/data/ipa-segments';
 import { scaleContourForReferenceF0 } from '@/data/lexicon-prosody';
 import { builtInDialectProfile } from '@/data/pronunciation-dictionaries';
@@ -66,11 +68,25 @@ import {
 } from '@/data/prosody-model';
 import { DEFAULT_TRACT_EXTRAS } from '@/data/ptb-ipa-presets';
 import {
+  CHECKED_RIME_DURATION_SCALE,
+  applyCheckedRimeShortening,
+  classifySyllableSourceKind,
   computePhraseDeclinationSt,
   connectedRuleDurationScale,
+  isOldChineseLtcStd,
   isSegmentVoicedAt,
+  isSiniticCheckedSyllable,
   resolveSyllableToneAnchors,
   speechPhoneDurations,
+  speechStopTiming,
+  type SyllableSourceKind,
+} from '@/data/speech-timing';
+
+export {
+  classifySyllableSourceKind,
+  isOldChineseLtcStd,
+  isSiniticCheckedSyllable,
+  type SyllableSourceKind,
 } from '@/data/speech-timing';
 import {
   lookupUserLexiconEntry,
@@ -98,12 +114,18 @@ export interface CompiledSentenceData {
   appliedMixedProsodyRuns: number;
   skippedVoqsSymbols: string[];
   missingLexiconItems: HistoricalMissingItem[];
+  /** Per-syllable origin classification (session-only metadata, never serialized to project Schema). */
+  syllableSourceKinds?: Record<string, SyllableSourceKind>;
+  /** Syllable IDs whose durations were produced by neural Text2Prosody-Lite. */
+  neuralSyllableIds?: string[];
 }
 
 export interface CompileRuleSentenceOptions {
   activeZhStd: MappingStandard;
   activeLtcStd?: string;
   activeSiniticStd?: string;
+  /** True when compiling against a custom Old Chinese rule book (excludes `-ʔ` from checked entering-tone shortening). */
+  isCustomOcRule?: boolean;
   personalByLang: Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa', Lexicon>;
   cmuLexicon?: Lexicon;
   activeKana?: KanaLexicon;
@@ -310,7 +332,26 @@ function buildSpeechRowsFromScoped(
       continue;
     }
     const isUnstressedEn = row.language === 'en' && !/[ˈˌ]/u.test(rawIpa);
-    const supraseg = parseIpaSuprasegmentals(rawIpa, { isUnstressedEnglish: isUnstressedEn });
+    const isSiniticCheckedDomain =
+      Boolean(row.isSiniticDialect) ||
+      row.language === 'yue' ||
+      (row.language === 'ltc' && !opts.isCustomOcRule && !isOldChineseLtcStd(opts.activeLtcStd));
+    const isNonSiniticLang =
+      row.language === 'zh' ||
+      row.language === 'en' ||
+      row.language === 'ja' ||
+      row.language === 'ko' ||
+      row.language === 'es' ||
+      row.bracketLangTag === 'other';
+    const allowImplicitChecked = isSiniticCheckedDomain
+      ? true
+      : isNonSiniticLang || (row.language === 'ltc' && (opts.isCustomOcRule || isOldChineseLtcStd(opts.activeLtcStd)))
+        ? false
+        : undefined;
+    const supraseg = parseIpaSuprasegmentals(rawIpa, {
+      isUnstressedEnglish: isUnstressedEn,
+      allowImplicitChecked,
+    });
     const phonemes =
       userEntry?.ipaPhones?.length && rawIpa === userEntry.ipaJoined
         ? [...userEntry.ipaPhones]
@@ -541,6 +582,8 @@ function finalizeCompiledSpeechRows(params: {
   let cumulativeStepOffsetSt = 0;
   const syllableOrder: string[] = [];
   const syllables: Record<string, Syllable> = {};
+  const syllableSourceKinds: Record<string, SyllableSourceKind> = {};
+  const neuralSyllableIds: string[] = [];
   const voqsSyllableItems: Array<{
     syllableId: string;
     startSmp: number;
@@ -576,9 +619,18 @@ function finalizeCompiledSpeechRows(params: {
           syllableOrder.length + Math.min(k, Math.max(0, sub.syllableOrder.length - 1)),
         );
       }
+      const subSourceKind = classifySyllableSourceKind({
+        inputOrigin: row.inputOrigin,
+        language: row.language,
+        bracketLangTag: row.bracketLangTag ?? opts.initialBracketLang,
+        isSiniticDialect:
+          row.isSiniticDialect ||
+          Boolean(opts.activeSiniticStd && row.language === 'ipa' && row.inputOrigin !== 'direct_ipa'),
+      });
       for (const subId of sub.syllableOrder) {
         const s = sub.syllables[subId];
         syllableOrder.push(subId);
+        syllableSourceKinds[subId] = subSourceKind;
         syllables[subId] = {
           ...s,
           start_smp: s.start_smp + shift,
@@ -660,12 +712,40 @@ function finalizeCompiledSpeechRows(params: {
     );
 
     const yueOverride = yueSandhiOverrides.get(idx);
-    const isCheckedSyllable = Boolean(supraseg.checked || yueOverride?.checked);
-    if (isCheckedSyllable && segments.at(-1)?.stop_timing) {
-      const st = segments.at(-1)!.stop_timing!;
-      st.release_ms = 1;
-      st.aspiration_ms = 0;
-      if (st.vot_ms > 1) st.vot_ms = 1;
+    const isSiniticRow = Boolean(
+      row.isSiniticDialect ||
+      (opts.activeSiniticStd && row.language === 'ipa' && row.inputOrigin !== 'direct_ipa'),
+    );
+    const isCheckedSyllable =
+      Boolean(yueOverride?.checked) ||
+      isSiniticCheckedSyllable({
+        phones: phonemes,
+        effectiveTone: yueOverride?.levels ?? supraseg.effectiveTone ?? userEntry?.toneLevels,
+        language: row.language,
+        inputOrigin: row.inputOrigin,
+        isSiniticDialect: isSiniticRow,
+        activeLtcStd: opts.activeLtcStd,
+        isCustomOcRule: opts.isCustomOcRule,
+        bracketLangTag: row.bracketLangTag ?? opts.initialBracketLang,
+        explicitChecked: supraseg.checked,
+      });
+    const codaRelease = resolveCodaReleaseForSyllable(phonemes, {
+      checked: isCheckedSyllable,
+      allowImplicitStopCoda: isCheckedSyllable,
+    });
+    const lastSeg = segments.at(-1);
+    if ((codaRelease === 'glottal' || codaRelease === 'unreleased' || isCheckedSyllable) && lastSeg?.stop_timing) {
+      lastSeg.stop_timing = speechStopTiming(lastSeg.ipa, samplesToMs(lastSeg.end_smp - lastSeg.start_smp), {
+        unreleased: true,
+      });
+    }
+    const firstSeg = segments[0];
+    if (firstSeg?.stop_timing && firstSeg !== lastSeg && firstSeg.stop_timing.auto_generated) {
+      const prevRow = speechRows[idx - 1];
+      const isInitial = idx === 0 || (prevRow !== undefined && prevRow.gapMs > 0);
+      firstSeg.stop_timing = speechStopTiming(firstSeg.ipa, samplesToMs(firstSeg.end_smp - firstSeg.start_smp), {
+        isInitial,
+      });
     }
 
     const nucIdx = Math.max(0, segments.findIndex((s) => s.role === 'nucleus'));
@@ -718,6 +798,15 @@ function finalizeCompiledSpeechRows(params: {
       .filter((pose): pose is { seg_index: number; seg_id: string; delta: Record<string, never> } => Boolean(pose));
 
     syllableOrder.push(sid);
+    syllableSourceKinds[sid] = classifySyllableSourceKind({
+      inputOrigin: row.inputOrigin,
+      language: row.language,
+      bracketLangTag: row.bracketLangTag ?? opts.initialBracketLang,
+      isSiniticDialect: isSiniticRow,
+    });
+    if (predictedDurMsByRow.has(idx)) {
+      neuralSyllableIds.push(sid);
+    }
     syllables[sid] = {
       id: sid,
       text: row.word,
@@ -726,6 +815,8 @@ function finalizeCompiledSpeechRows(params: {
       start_smp: startSmp,
       end_smp: endSmp,
       tone_levels: effectiveTone,
+      ...(isCheckedSyllable ? { checked: true } : {}),
+      ...(codaRelease ? { coda_release: codaRelease } : {}),
       reading_candidates: row.choices.length > 1 ? row.choices.map((c) => `[${c}]`) : undefined,
       anchor: { policy: 'nucleus_on_beat', lead_ms: nucIdx > 0 ? 70 : 0, bias_ms: 0 },
       segments,
@@ -834,6 +925,8 @@ function finalizeCompiledSpeechRows(params: {
     appliedMixedProsodyRuns,
     skippedVoqsSymbols,
     missingLexiconItems,
+    syllableSourceKinds,
+    neuralSyllableIds,
   };
 }
 
@@ -848,6 +941,8 @@ function emptyMissingCompilation(skippedVoqsSymbols: string[], missingLexiconIte
     appliedMixedProsodyRuns: 0,
     skippedVoqsSymbols,
     missingLexiconItems,
+    syllableSourceKinds: {},
+    neuralSyllableIds: [],
   };
 }
 
@@ -855,30 +950,64 @@ function buildDurationInputs(
   speechRows: readonly SpeechRow[],
   yueSandhiOverrides: Map<number, { levels: string; checked: boolean }>,
   rateScale: number,
+  opts?: Pick<SyncCompileRuleSentenceOptions, 'activeLtcStd' | 'activeSiniticStd' | 'isCustomOcRule' | 'initialBracketLang'>,
 ) {
-  const phoneDurationsList = speechRows.map(({ phonemes, gapMs }, idx) => {
+  const phoneDurationsList = speechRows.map(({ row, supraseg, userEntry, phonemes, gapMs }, idx) => {
     const left = speechRows[idx - 1];
-    return speechPhoneDurations(
+    const baseDurs = speechPhoneDurations(
       phonemes,
       left?.gapMs === 0 ? left.phonemes.at(-1) : undefined,
       gapMs === 0 ? speechRows[idx + 1]?.phonemes[0] : undefined,
     );
-  });
-  const naturalDurationWeightsMs = speechRows.map(({ row, supraseg, phonemes }, idx) => {
     const yueOver = yueSandhiOverrides.get(idx);
-    const checkedMul =
-      (row.language === 'yue' || row.language === 'ltc' || row.language === 'ipa' || row.prosodyLangHint === 'ipa') &&
-      (yueOver?.checked || supraseg.checked)
-        ? 0.58
-        : 1;
-    const rawDurScale = supraseg.checked ? (supraseg.durationScale / 0.65) * checkedMul : supraseg.durationScale;
-    const effectiveScale = connectedRuleDurationScale(phonemes, rawDurScale, speechLangOf(row.language));
-    return estimateSyllableNaturalDurationMs(
+    const isSiniticRow = Boolean(
+      row.isSiniticDialect ||
+      (opts?.activeSiniticStd && row.language === 'ipa' && row.inputOrigin !== 'direct_ipa'),
+    );
+    const isChecked =
+      Boolean(yueOver?.checked) ||
+      isSiniticCheckedSyllable({
+        phones: phonemes,
+        effectiveTone: yueOver?.levels ?? supraseg.effectiveTone ?? userEntry?.toneLevels,
+        language: row.language,
+        inputOrigin: row.inputOrigin,
+        isSiniticDialect: isSiniticRow,
+        activeLtcStd: opts?.activeLtcStd,
+        isCustomOcRule: opts?.isCustomOcRule,
+        bracketLangTag: row.bracketLangTag ?? opts?.initialBracketLang,
+        explicitChecked: supraseg.checked,
+      });
+    // Checked entering tone: keep onset untouched (1.0×), shorten ONLY rime vowels gently (0.70×).
+    return isChecked ? applyCheckedRimeShortening(phonemes, baseDurs, CHECKED_RIME_DURATION_SCALE) : baseDurs;
+  });
+  const naturalDurationWeightsMs = speechRows.map(({ row, supraseg, phonemes, gapMs }, idx) => {
+    const unCheckedScale = supraseg.checked ? supraseg.durationScale / 0.65 : supraseg.durationScale;
+    const effectiveScale = connectedRuleDurationScale(phonemes, unCheckedScale, speechLangOf(row.language));
+    let estMs = estimateSyllableNaturalDurationMs(
       phonemes,
       effectiveScale,
       rateScale,
       phoneDurationsList[idx],
     );
+    const nextRow = speechRows[idx + 1];
+    const lastPhone = phonemes.at(-1);
+    if (
+      lastPhone &&
+      phonemes.length >= 2 &&
+      gapMs === 0 &&
+      nextRow &&
+      phoneTraits(nextRow.phonemes[0] ?? '').voiced
+    ) {
+      const lastTraits = phoneTraits(lastPhone);
+      if (lastTraits.base === 'ʔ' || (lastTraits.stop && lastTraits.unreleased)) {
+        const rawSum = phoneDurationsList[idx].reduce((a, b) => a + b, 0) || 1;
+        const codaShare = phoneDurationsList[idx][phonemes.length - 1] / rawSum;
+        if (estMs * codaShare < 30) {
+          estMs = Math.max(estMs, Math.round(estMs + (30 - estMs * codaShare)));
+        }
+      }
+    }
+    return estMs;
   });
   return { phoneDurationsList, naturalDurationWeightsMs };
 }
@@ -939,7 +1068,7 @@ export function compileRuleSentenceSync(
       : null;
   }
   const yueSandhiOverrides = computeYueSandhiOverrides(speechRows);
-  const { phoneDurationsList, naturalDurationWeightsMs } = buildDurationInputs(speechRows, yueSandhiOverrides, opts.rateScale);
+  const { phoneDurationsList, naturalDurationWeightsMs } = buildDurationInputs(speechRows, yueSandhiOverrides, opts.rateScale, opts);
   const { wholeWordEntryByStartRow } = detectWholeWordEntries(speechRows, opts);
 
   return finalizeCompiledSpeechRows({
@@ -1052,6 +1181,7 @@ export async function compileRuleSentence(
     speechRows,
     yueSandhiOverrides,
     opts.rateScale,
+    opts,
   );
   const { wholeWordEntryByStartRow, rowsCoveredByWholeEntry } = detectWholeWordEntries(speechRows, opts);
 
@@ -1079,7 +1209,12 @@ export async function compileRuleSentence(
             userEntry?.f0Contour?.length ||
             userEntry?.entryProsody?.syllables.length,
         );
-        const isUntrainedLang = row.language === 'yue' || row.language === 'ltc' || row.language === 'es';
+        const isUntrainedLang =
+          row.language === 'yue' ||
+          row.language === 'ltc' ||
+          row.language === 'es' ||
+          row.bracketLangTag === 'other' ||
+          Boolean(row.isSiniticDialect);
         const isDirectIpaWithTone =
           row.language === 'ipa' &&
           (supraseg.effectiveTone !== undefined ||

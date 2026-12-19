@@ -122,6 +122,7 @@ import {
 } from './clip-phoneme-batch';
 import {
   interpolateTrackFrame,
+  resolveLiveSpeechTimingPlan,
   syncSyllableTextFromSegments,
   trackFrameAt,
   waveSampleRate,
@@ -185,23 +186,16 @@ import {
   speechStopTiming,
 } from '@/data/speech-timing';
 import {
-  CONSONANT_FLOOR_MODE_OPTIONS,
-  CONSONANT_FLOOR_MS_RANGE,
-  CONSONANT_FLOOR_RATIO_PCT_RANGE,
-  DEFAULT_CONSONANT_FLOOR,
   DEFAULT_EQUAL_SYLLABLE_DURATION,
   EQUAL_SYLLABLE_BASE_MS_RANGE,
   applySpeechTimingPolicy,
   captureSpeechTimingSkeleton,
   computeClipTimingStamp,
-  isConsonantFloorActive,
-  isConsonantFloorMode,
+  resolveEqualDurationMode,
   skeletonMatchesClip,
-  validateConsonantFloorMs,
-  validateConsonantFloorRatioPct,
   validateEqualSyllableBaseMs,
-  type ConsonantFloorConfig,
   type EqualSyllableDurationConfig,
+  type EqualSyllableDurationMode,
   type SpeechTimingSkeleton,
 } from '@/data/consonant-timing';
 import { buildPhonationAnchorsFromVoqsSyllables, parseVoqsScopedText, voqsReadingChunks, type ActiveVoqsState } from '@/data/voqs-parser';
@@ -268,6 +262,7 @@ import {
   type CompiledSentenceData,
   type CompileRuleSentenceOptions,
   type HistoricalMissingItem,
+  type SyllableSourceKind,
 } from './rule-sentence-compiler';
 import {
   buildDictionaryEntryCompiledData,
@@ -810,21 +805,24 @@ const annotationModes = computed<SelectOption<VoiceRenderMode>[]>(() => [
   { value: 'neural', label: t('research.main.renderMode.neural') },
   { value: 'physical', label: t('research.main.renderMode.physical') },
 ]);
-const consonantFloorModeOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
-  CONSONANT_FLOOR_MODE_OPTIONS.map((opt) => ({
-    value: opt.value,
-    label: opt.value === 'off'
-      ? t('research.main.floorOpt.off')
-      : opt.value === 'min_ms'
-        ? t('research.main.floorOpt.ms')
-        : t('research.main.floorOpt.pct'),
-    badge: opt.value === 'off'
-      ? t('research.main.floorOpt.offBadge')
-      : opt.value === 'min_ms'
-        ? t('research.main.floorOpt.msBadge')
-        : t('research.main.floorOpt.pctBadge'),
-  })),
-);
+const EQUAL_DURATION_MODE_STORAGE_KEY = 'vocalcut.equalDurationMode.v1';
+function readSavedEqualDurationMode(): EqualSyllableDurationMode {
+  try {
+    const raw = localStorage.getItem(EQUAL_DURATION_MODE_STORAGE_KEY);
+    if (raw === 'auto' || raw === 'on' || raw === 'off') return raw;
+  } catch { /* ignore storage restrictions */ }
+  return 'auto';
+}
+function saveEqualDurationMode(mode: EqualSyllableDurationMode): void {
+  try {
+    localStorage.setItem(EQUAL_DURATION_MODE_STORAGE_KEY, mode);
+  } catch { /* current session remains usable */ }
+}
+const equalDurationModeOptions = computed<ReadonlyArray<SelectOption<EqualSyllableDurationMode>>>(() => [
+  { value: 'auto', label: t('research.main.equalOpt.auto'), badge: t('research.main.equalOpt.autoBadge') },
+  { value: 'on', label: t('research.main.equalOpt.on'), badge: t('research.main.equalOpt.onBadge') },
+  { value: 'off', label: t('research.main.equalOpt.off') },
+]);
 function localizedSpeechRateLabel(rate: number): string {
   return currentLocale.value === 'zh-CN'
     ? formatSpeechRateLabel(rate)
@@ -1176,24 +1174,65 @@ const speechRateOptions = computed(() => SPEECH_RATE_MULTIPLIERS.map((rate) => (
   badge: Math.abs(rate - DEFAULT_SPEECH_RATE_MULTIPLIER) < 1e-6 ? t('research.main.rateStdBadge') : undefined,
 })));
 
-const speechConsonantFloor = ref<ConsonantFloorConfig>({ ...DEFAULT_CONSONANT_FLOOR });
-const equalSyllableDuration = ref<EqualSyllableDurationConfig>({ ...DEFAULT_EQUAL_SYLLABLE_DURATION });
+const initialEqualMode = readSavedEqualDurationMode();
+const equalSyllableDuration = ref<EqualSyllableDurationConfig>({
+  ...DEFAULT_EQUAL_SYLLABLE_DURATION,
+  mode: initialEqualMode,
+  enabled: initialEqualMode === 'on',
+});
+const activeEqualDurationMode = computed<EqualSyllableDurationMode>(() =>
+  resolveEqualDurationMode(equalSyllableDuration.value),
+);
 const effectiveEqualSyllableTargetMs = computed(() =>
   Math.max(55, Math.round(equalSyllableDuration.value.baseMs * speechRateToDurationScale(speechRate.value))),
 );
+const lastEffectiveEqualDurationMs = ref<number | undefined>(undefined);
+const showEqualDurationBaseInput = computed(
+  () =>
+    activeEqualDurationMode.value === 'on' ||
+    (activeEqualDurationMode.value === 'auto' && lastEffectiveEqualDurationMs.value !== undefined),
+);
+const equalDurationControlTitle = computed(() => {
+  const mode = activeEqualDurationMode.value;
+  if (mode === 'auto') {
+    return t('research.main.ui.equalAutoTitle', {
+      base: equalSyllableDuration.value.baseMs,
+      rate: speechRate.value.toFixed(1),
+      eff: effectiveEqualSyllableTargetMs.value,
+    });
+  }
+  if (mode === 'on') {
+    return t('research.main.ui.equalOnTitle', {
+      base: equalSyllableDuration.value.baseMs,
+      rate: speechRate.value.toFixed(1),
+      eff: effectiveEqualSyllableTargetMs.value,
+    });
+  }
+  return t('research.main.ui.equalOffTitle');
+});
 let speechTimingBaseSkeleton: SpeechTimingSkeleton | null = null;
 let lastSpeechTimingStamp = '';
+let speechTimingSourceKinds: Record<string, SyllableSourceKind> | undefined;
+let speechTimingNeuralSyllableIds: string[] | undefined;
+let speechTimingTextGridImported = false;
+
+function resetSpeechTimingSessionMeta(options?: { textGridImported?: boolean }): void {
+  speechTimingBaseSkeleton = null;
+  lastSpeechTimingStamp = '';
+  speechTimingSourceKinds = undefined;
+  speechTimingNeuralSyllableIds = undefined;
+  speechTimingTextGridImported = Boolean(options?.textGridImported);
+  lastEffectiveEqualDurationMs.value = undefined;
+}
 
 interface SpeechTimingControlState {
   rate: number;
-  floor: ConsonantFloorConfig;
   equal: EqualSyllableDurationConfig;
 }
 
 function snapshotSpeechTimingState(): SpeechTimingControlState {
   return {
     rate: speechRate.value,
-    floor: { ...speechConsonantFloor.value },
     equal: { ...equalSyllableDuration.value },
   };
 }
@@ -1201,8 +1240,8 @@ function snapshotSpeechTimingState(): SpeechTimingControlState {
 function restoreSpeechTimingState(state: SpeechTimingControlState): void {
   suppressSpeechRateWatch = true;
   speechRate.value = state.rate;
-  speechConsonantFloor.value = { ...state.floor };
   equalSyllableDuration.value = { ...state.equal };
+  saveEqualDurationMode(resolveEqualDurationMode(state.equal));
   void nextTick(() => {
     suppressSpeechRateWatch = false;
   });
@@ -1213,6 +1252,10 @@ function applyActiveTimingPolicyToCompiled(
   f0Pins: Array<{ id: string; points: F0PinPoint[] }>,
   voqsAnchors: PhonationAnchor[],
   rate: number,
+  meta?: {
+    syllableSourceKinds?: Record<string, SyllableSourceKind>;
+    neuralSyllableIds?: string[];
+  },
 ): {
   clip: Clip;
   f0Pins: Array<{ id: string; points: F0PinPoint[] }>;
@@ -1223,17 +1266,7 @@ function applyActiveTimingPolicyToCompiled(
 } {
   const dedupedAnchors = dedupePhonationResetAnchors(voqsAnchors);
   const skeleton = captureSpeechTimingSkeleton(clip, rate);
-  const floorCfg = speechConsonantFloor.value;
   const equalCfg = equalSyllableDuration.value;
-  if (!isConsonantFloorActive(floorCfg) && !equalCfg.enabled) {
-    return {
-      clip,
-      f0Pins,
-      voqsAnchors: dedupedAnchors,
-      skeleton,
-      appliedStamp: computeClipTimingStamp(clip),
-    };
-  }
 
   const anchorMap: Record<string, PhonationAnchor> = {};
   dedupedAnchors.forEach((anc, idx) => {
@@ -1247,8 +1280,11 @@ function applyActiveTimingPolicyToCompiled(
       f0_pins: pinSegments,
     },
     {
-      consonantFloor: floorCfg,
+      aspirationGuard: true,
       equalDuration: equalCfg,
+      syllableSourceKinds: meta?.syllableSourceKinds,
+      neuralSyllableIds: meta?.neuralSyllableIds,
+      isTextGridImported: false,
       rateScale: speechRateToDurationScale(rate),
     },
   );
@@ -1277,11 +1313,15 @@ function applyLiveSpeechTimingChange(
   const clip = activeClip.value;
   if (!clip || !clip.syllable_order.length || loadedAnnotationRecording.value) {
     restoreSpeechTimingState(nextState);
+    if (resolveEqualDurationMode(nextState.equal) === 'off') {
+      lastEffectiveEqualDurationMs.value = undefined;
+    }
     store.pushToast(deferredToast, 'info', 2400);
     return false;
   }
 
   const prevStamp = computeClipTimingStamp(clip);
+  const prevEffectiveEqualMs = lastEffectiveEqualDurationMs.value;
   const hadValidSkeleton = Boolean(
     speechTimingBaseSkeleton &&
       skeletonMatchesClip(speechTimingBaseSkeleton, clip) &&
@@ -1294,14 +1334,15 @@ function applyLiveSpeechTimingChange(
   const rateFactor = speechRateToDurationScale(nextState.rate) / speechRateToDurationScale(prevState.rate);
   const skeletonFactor = speechRateToDurationScale(nextState.rate) / speechRateToDurationScale(activeSkeleton.baseRate);
 
-  const usePolicy =
-    isConsonantFloorActive(nextState.floor) ||
-    nextState.equal.enabled ||
-    isConsonantFloorActive(prevState.floor) ||
-    prevState.equal.enabled ||
-    hadValidSkeleton;
+  const livePlan = resolveLiveSpeechTimingPlan({
+    hasCompiledSessionMeta: speechTimingSourceKinds !== undefined,
+    isTextGridImported: speechTimingTextGridImported,
+    nextEqual: nextState.equal,
+    prevEqual: prevState.equal,
+    hadValidSkeleton,
+  });
 
-  const rescaled = usePolicy
+  const rescaled = livePlan.usePolicy
     ? applySpeechTimingPolicy(
         clip,
         {
@@ -1309,8 +1350,11 @@ function applyLiveSpeechTimingChange(
           f0_pins: store.project.value.f0_pins ?? [],
         },
         {
-          consonantFloor: nextState.floor,
-          equalDuration: nextState.equal,
+          aspirationGuard: livePlan.aspirationGuard,
+          equalDuration: livePlan.effectiveEqual,
+          syllableSourceKinds: speechTimingSourceKinds,
+          neuralSyllableIds: speechTimingNeuralSyllableIds,
+          isTextGridImported: speechTimingTextGridImported,
           rateScale: speechRateToDurationScale(nextState.rate),
           skeleton: activeSkeleton,
           durationFactor: skeletonFactor,
@@ -1327,6 +1371,10 @@ function applyLiveSpeechTimingChange(
 
   const nextStamp = computeClipTimingStamp(rescaled.clip);
   const rateChanged = Math.abs(nextState.rate - prevState.rate) > 1e-6;
+  const effectiveEqualMs =
+    'effectiveEqualSyllableMs' in rescaled && typeof rescaled.effectiveEqualSyllableMs === 'number'
+      ? rescaled.effectiveEqualSyllableMs
+      : undefined;
 
   const res = store.executeCommand(
     {
@@ -1342,6 +1390,7 @@ function applyLiveSpeechTimingChange(
         undo: () => {
           restoreSpeechTimingState(prevState);
           lastSpeechTimingStamp = prevStamp;
+          lastEffectiveEqualDurationMs.value = prevEffectiveEqualMs;
           if (rateChanged && activeDictionaryEntryTarget.value?.appliedRateScale) {
             activeDictionaryEntryTarget.value = {
               ...activeDictionaryEntryTarget.value,
@@ -1352,6 +1401,7 @@ function applyLiveSpeechTimingChange(
         redo: () => {
           restoreSpeechTimingState(nextState);
           lastSpeechTimingStamp = nextStamp;
+          lastEffectiveEqualDurationMs.value = effectiveEqualMs;
           if (rateChanged && activeDictionaryEntryTarget.value?.appliedRateScale) {
             activeDictionaryEntryTarget.value = {
               ...activeDictionaryEntryTarget.value,
@@ -1362,13 +1412,10 @@ function applyLiveSpeechTimingChange(
       },
     },
   );
-  const effectiveEqualMs =
-    'effectiveEqualSyllableMs' in rescaled && typeof rescaled.effectiveEqualSyllableMs === 'number'
-      ? rescaled.effectiveEqualSyllableMs
-      : undefined;
   if (res.ok) {
     restoreSpeechTimingState(nextState);
     lastSpeechTimingStamp = nextStamp;
+    lastEffectiveEqualDurationMs.value = effectiveEqualMs;
     if (rateChanged && activeDictionaryEntryTarget.value?.appliedRateScale) {
       activeDictionaryEntryTarget.value = {
         ...activeDictionaryEntryTarget.value,
@@ -1391,88 +1438,45 @@ function applyLiveSpeechTimingChange(
   return false;
 }
 
-function updateSpeechConsonantFloorMode(rawMode: string | number): void {
-  const mode = String(rawMode);
-  if (!isConsonantFloorMode(mode) || speechConsonantFloor.value.mode === mode) return;
+function updateEqualSyllableDurationMode(rawMode: string | number): void {
+  const nextMode = String(rawMode);
+  if (nextMode !== 'auto' && nextMode !== 'on' && nextMode !== 'off') return;
   const prevState = snapshotSpeechTimingState();
-  const nextFloor: ConsonantFloorConfig = { ...prevState.floor, mode };
-  const nextState: SpeechTimingControlState = { ...prevState, floor: nextFloor };
-  const desc =
-    mode === 'off'
-      ? t('research.main.floorOff')
-      : mode === 'min_ms'
-        ? t('research.main.floorMs', { ms: nextFloor.minMs })
-        : t('research.main.floorPct', { pct: nextFloor.minRatioPct });
-  applyLiveSpeechTimingChange(
-    nextState,
-    prevState,
-    t('research.main.cmdFloorMode'),
-    ({ clip }) => t('research.main.toastFloorApplied', { desc, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
-    t('research.main.toastFloorDeferred', { desc }),
-  );
-}
-
-function updateSpeechConsonantFloorValue(event: Event): void {
-  const element = event.target as HTMLInputElement;
-  const prevState = snapshotSpeechTimingState();
-  const value = element.valueAsNumber;
-  if (prevState.floor.mode === 'min_ms') {
-    const chk = validateConsonantFloorMs(value);
-    if (!chk.ok) {
-      element.value = String(prevState.floor.minMs);
-      store.pushToast(chk.error.hint, 'warning');
-      return;
-    }
-    const rounded = Math.round(chk.value);
-    if (rounded === prevState.floor.minMs) return;
-    const nextState: SpeechTimingControlState = { ...prevState, floor: { ...prevState.floor, minMs: rounded } };
-    applyLiveSpeechTimingChange(
-      nextState,
-      prevState,
-      t('research.main.cmdFloorMs'),
-      ({ clip }) => t('research.main.toastFloorMsApplied', { ms: rounded, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
-      t('research.main.toastFloorMsDef', { ms: rounded }),
-    );
-    return;
-  }
-  if (prevState.floor.mode === 'min_ratio') {
-    const chk = validateConsonantFloorRatioPct(value);
-    if (!chk.ok) {
-      element.value = String(prevState.floor.minRatioPct);
-      store.pushToast(chk.error.hint, 'warning');
-      return;
-    }
-    const rounded = Math.round(chk.value);
-    if (rounded === prevState.floor.minRatioPct) return;
-    const nextState: SpeechTimingControlState = { ...prevState, floor: { ...prevState.floor, minRatioPct: rounded } };
-    applyLiveSpeechTimingChange(
-      nextState,
-      prevState,
-      t('research.main.cmdFloorPct'),
-      ({ clip }) => t('research.main.toastFloorPctApplied', { pct: rounded, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
-      t('research.main.toastFloorPctDef', { pct: rounded }),
-    );
-  }
-}
-
-function toggleEqualSyllableDuration(): void {
-  const prevState = snapshotSpeechTimingState();
-  const nextEnabled = !prevState.equal.enabled;
+  if (resolveEqualDurationMode(prevState.equal) === nextMode) return;
   const nextState: SpeechTimingControlState = {
     ...prevState,
-    equal: { ...prevState.equal, enabled: nextEnabled },
+    equal: {
+      ...prevState.equal,
+      mode: nextMode,
+      enabled: nextMode === 'on',
+    },
   };
+  const cmdLabel =
+    nextMode === 'auto'
+      ? t('research.main.cmdEqualAuto')
+      : nextMode === 'on'
+        ? t('research.main.cmdEqualOn')
+        : t('research.main.cmdEqualOff');
   applyLiveSpeechTimingChange(
     nextState,
     prevState,
-    nextEnabled ? t('research.main.cmdEqualOn') : t('research.main.cmdEqualOff'),
-    ({ clip, effectiveEqualSyllableMs }) =>
-      nextEnabled
-        ? t('research.main.toastEqualOnNow', { ms: effectiveEqualSyllableMs ?? effectiveEqualSyllableTargetMs.value, sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) })
-        : t('research.main.toastEqualOffNow', { sec: (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2) }),
-    nextEnabled
-      ? t('research.main.toastEqualOnDef', { ms: prevState.equal.baseMs })
-      : t('research.main.toastEqualOffDef'),
+    cmdLabel,
+    ({ clip, effectiveEqualSyllableMs }) => {
+      const sec = (clip.end_smp / SAMPLE_RATE_HZ).toFixed(2);
+      if (nextMode === 'auto') {
+        return effectiveEqualSyllableMs !== undefined
+          ? t('research.main.toastEqualAutoNow', { ms: effectiveEqualSyllableMs, sec })
+          : t('research.main.toastEqualAutoSkipped', { sec });
+      }
+      return nextMode === 'on'
+        ? t('research.main.toastEqualOnNow', { ms: effectiveEqualSyllableMs ?? effectiveEqualSyllableTargetMs.value, sec })
+        : t('research.main.toastEqualOffNow', { sec });
+    },
+    nextMode === 'auto'
+      ? t('research.main.toastEqualAutoDef', { ms: prevState.equal.baseMs })
+      : nextMode === 'on'
+        ? t('research.main.toastEqualOnDef', { ms: prevState.equal.baseMs })
+        : t('research.main.toastEqualOffDef'),
   );
 }
 
@@ -1506,12 +1510,10 @@ watch(speechRate, (next, prev) => {
   const rateLabel = localizedSpeechRateLabel(next);
   const prevState: SpeechTimingControlState = {
     rate: prev,
-    floor: { ...speechConsonantFloor.value },
     equal: { ...equalSyllableDuration.value },
   };
   const nextState: SpeechTimingControlState = {
     rate: next,
-    floor: { ...speechConsonantFloor.value },
     equal: { ...equalSyllableDuration.value },
   };
   applyLiveSpeechTimingChange(
@@ -2074,6 +2076,10 @@ function prefixCompiledSentence(data: CompiledSentenceData, prefix: string): Com
         : syl.overrides,
     };
   }
+  const syllableSourceKinds: Record<string, SyllableSourceKind> | undefined = data.syllableSourceKinds
+    ? Object.fromEntries(Object.entries(data.syllableSourceKinds).map(([oldId, kind]) => [`${prefix}${oldId}`, kind]))
+    : undefined;
+  const neuralSyllableIds = data.neuralSyllableIds?.map((oldId) => `${prefix}${oldId}`);
   return {
     ...data,
     syllableOrder,
@@ -2090,6 +2096,8 @@ function prefixCompiledSentence(data: CompiledSentenceData, prefix: string): Com
       id: `${prefix}${anchor.id}`,
       syllable_id: anchor.syllable_id ? `${prefix}${anchor.syllable_id}` : undefined,
     })),
+    ...(syllableSourceKinds ? { syllableSourceKinds } : {}),
+    ...(neuralSyllableIds ? { neuralSyllableIds } : {}),
   };
 }
 
@@ -2201,11 +2209,16 @@ function applyPersonalJaOverridesToCompiled(
 }
 
 function fragmentToCompiledSentenceData(fragment: CompiledClipFragment): CompiledSentenceData {
+  const syllableSourceKinds: Record<string, SyllableSourceKind> = fragment.syllableSourceKinds
+    ? { ...fragment.syllableSourceKinds }
+    : Object.fromEntries(fragment.syllableOrder.map((id) => [id, 'untrained_lang' as const]));
   return {
     ...fragment,
     appliedMixedProsodyRuns: 0,
     skippedVoqsSymbols: [],
     missingLexiconItems: [],
+    syllableSourceKinds,
+    neuralSyllableIds: [],
   };
 }
 
@@ -2216,6 +2229,8 @@ function mergeCompiledParts(parts: readonly CompiledSentenceData[], gapSmp = 0):
   const mergedSyllables: Record<string, Syllable> = {};
   const mergedF0Pins: Array<{ id: string; points: F0PinPoint[] }> = [];
   const mergedVoqsAnchors: PhonationAnchor[] = [];
+  const mergedSourceKinds: Record<string, SyllableSourceKind> = {};
+  const mergedNeuralIds: string[] = [];
   const skippedVoqs = new Set<string>();
   const missingItems: HistoricalMissingItem[] = [];
   let cursor = 0;
@@ -2236,6 +2251,8 @@ function mergeCompiledParts(parts: readonly CompiledSentenceData[], gapSmp = 0):
       mergedOrder.push(sid);
       mergedSyllables[sid] = shifted.syllables[sid];
     }
+    if (shifted.syllableSourceKinds) Object.assign(mergedSourceKinds, shifted.syllableSourceKinds);
+    if (shifted.neuralSyllableIds?.length) mergedNeuralIds.push(...shifted.neuralSyllableIds);
     mergedF0Pins.push(...shifted.f0Pins);
     mergedVoqsAnchors.push(...shifted.voqsAnchors);
     if (part.badge) badges.push(part.badge);
@@ -2256,6 +2273,8 @@ function mergeCompiledParts(parts: readonly CompiledSentenceData[], gapSmp = 0):
     appliedMixedProsodyRuns: totalMixedRuns,
     skippedVoqsSymbols: [...skippedVoqs],
     missingLexiconItems: missingItems,
+    syllableSourceKinds: mergedSourceKinds,
+    neuralSyllableIds: mergedNeuralIds,
   };
 }
 
@@ -2417,6 +2436,8 @@ async function compileDirectiveAwareSentence(
           appliedMixedProsodyRuns: jaProsody.prosodySource === 'rule' ? 0 : 1,
           skippedVoqsSymbols: [],
           missingLexiconItems: [],
+          syllableSourceKinds: Object.fromEntries(jaProsody.syllableOrder.map((id) => [id, 'trained_text' as const])),
+          neuralSyllableIds: jaProsody.prosodySource === 'rule' ? [] : [...jaProsody.syllableOrder],
         });
         continue;
       } catch {
@@ -2477,6 +2498,7 @@ async function compileDirectiveAwareSentence(
       activeZhStd: segMandarinStd,
       activeLtcStd: segActiveLtcStd,
       activeSiniticStd: segActiveSiniticStd,
+      isCustomOcRule: Boolean(targetCustomBook?.customOcRules),
       personalByLang: segPersonalByLang,
       cmuLexicon: cmuLexicon.value,
       activeKana: useJaMfa ? opts.activeKana : undefined,
@@ -2665,6 +2687,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
             appliedMixedProsodyRuns: 1,
             skippedVoqsSymbols: [],
             missingLexiconItems: [],
+            syllableSourceKinds: Object.fromEntries(prosody.syllableOrder.map((id) => [id, 'trained_text' as const])),
+            neuralSyllableIds: [...prosody.syllableOrder],
           };
         } catch (error) {
           if (!stillCurrent()) return;
@@ -2720,6 +2744,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
             appliedMixedProsodyRuns: jaProsody.prosodySource === 'rule' ? 0 : 1,
             skippedVoqsSymbols: [],
             missingLexiconItems: [],
+            syllableSourceKinds: Object.fromEntries(jaProsody.syllableOrder.map((id) => [id, 'trained_text' as const])),
+            neuralSyllableIds: jaProsody.prosodySource === 'rule' ? [] : [...jaProsody.syllableOrder],
           };
           if (jaProsody.warnings.length > 0) warningsList.push(jaProsody.warnings[0]);
         } catch (error) {
@@ -2781,6 +2807,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     const mergedSyllables: Record<string, Syllable> = {};
     const mergedF0Pins: Array<{ id: string; points: F0PinPoint[] }> = [];
     const mergedVoqsAnchors: PhonationAnchor[] = [];
+    const mergedSourceKinds: Record<string, SyllableSourceKind> = {};
+    const mergedNeuralIds: string[] = [];
     let prevLastSylEndGlobal = 0;
     let totalEndSmp = 0;
     let totalMixedRuns = 0;
@@ -2799,6 +2827,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         mergedOrder.push(sid);
         mergedSyllables[sid] = shifted.syllables[sid];
       }
+      if (shifted.syllableSourceKinds) Object.assign(mergedSourceKinds, shifted.syllableSourceKinds);
+      if (shifted.neuralSyllableIds?.length) mergedNeuralIds.push(...shifted.neuralSyllableIds);
       const lastSid = shifted.syllableOrder[shifted.syllableOrder.length - 1];
       prevLastSylEndGlobal = lastSid ? shifted.syllables[lastSid].end_smp : shifted.totalSmp;
       totalEndSmp = Math.max(totalEndSmp, shifted.totalSmp, prevLastSylEndGlobal);
@@ -2856,7 +2886,10 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
 
     if (!await applyModelIpaPoses(clip, stillCurrent)) return;
 
-    const timed = applyActiveTimingPolicyToCompiled(clip, mergedF0Pins, mergedVoqsAnchors, rate);
+    const timed = applyActiveTimingPolicyToCompiled(clip, mergedF0Pins, mergedVoqsAnchors, rate, {
+      syllableSourceKinds: mergedSourceKinds,
+      neuralSyllableIds: mergedNeuralIds,
+    });
     const finalClip = timed.clip;
     const finalF0Pins = timed.f0Pins;
     const finalVoqsAnchors = timed.voqsAnchors;
@@ -2881,6 +2914,10 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     if (res.ok) {
       speechTimingBaseSkeleton = timed.skeleton;
       lastSpeechTimingStamp = timed.appliedStamp;
+      speechTimingSourceKinds = mergedSourceKinds;
+      speechTimingNeuralSyllableIds = mergedNeuralIds;
+      speechTimingTextGridImported = false;
+      lastEffectiveEqualDurationMs.value = timed.effectiveEqualSyllableMs;
       let summaryToast: string;
       if (compiledEntries.length === 1) {
         if (compiledEntries[0].compiled.badge) {
@@ -2899,7 +2936,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         summaryToast += t('research.main.toastEqualSuffix', { ms: timed.effectiveEqualSyllableMs });
       }
       const hasYueTag = /【(?:粤语|广东话|广府话|白话|yue|cantonese)】/iu.test(foldZhTradToSimp(text)) || routedLanguageDictionaryId('yue') === selectedDictionary.value?.id;
-      const prosodySummary: CompileProsodySummary = !effectiveTextProsodyEnabled.value
+      const autoEqualActive = activeEqualDurationMode.value === 'auto' && timed.effectiveEqualSyllableMs !== undefined;
+      const baseProsodySummary: CompileProsodySummary = !effectiveTextProsodyEnabled.value
         ? {
             tone: 'warn',
             icon: 'info',
@@ -2928,6 +2966,13 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
                   ? t('research.main.prosody.yueDesc')
                   : t('research.main.prosody.ipaRuleDesc'),
               };
+      const prosodySummary: CompileProsodySummary = autoEqualActive
+        ? {
+            ...baseProsodySummary,
+            label: `${baseProsodySummary.label}${t('research.main.prosody.autoEqualSuffix')}`,
+            detail: `${baseProsodySummary.detail} ${t('research.main.prosody.autoEqualDesc')}`,
+          }
+        : baseProsodySummary;
       completeTextCompile(finalClip, summaryToast, {
         prosodySummary,
         userInitiated,
@@ -3168,7 +3213,13 @@ async function compileDialectToTrack(stillCurrent: () => boolean, userInitiated 
       syllables: fragment.syllables,
     };
     if (!await applyModelIpaPoses(clip, stillCurrent)) return;
-    const timed = applyActiveTimingPolicyToCompiled(clip, fragment.f0Pins, fragment.voqsAnchors, speechRate.value);
+    const dialectSourceKinds: Record<string, SyllableSourceKind> = fragment.syllableSourceKinds
+      ? { ...fragment.syllableSourceKinds }
+      : Object.fromEntries(fragment.syllableOrder.map((id) => [id, 'untrained_lang' as const]));
+    const timed = applyActiveTimingPolicyToCompiled(clip, fragment.f0Pins, fragment.voqsAnchors, speechRate.value, {
+      syllableSourceKinds: dialectSourceKinds,
+      neuralSyllableIds: [],
+    });
     const finalClip = timed.clip;
     const commands: WorkbenchCommand[] = [
       { type: 'clip.edit', payload: { clip: finalClip, resetAnnotation: true } },
@@ -3183,14 +3234,23 @@ async function compileDialectToTrack(stillCurrent: () => boolean, userInitiated 
     if (store.applyProposal(commands, t('research.main.cmdCompileDialect', { name: dictionary.name })).ok) {
       speechTimingBaseSkeleton = timed.skeleton;
       lastSpeechTimingStamp = timed.appliedStamp;
+      speechTimingSourceKinds = dialectSourceKinds;
+      speechTimingNeuralSyllableIds = [];
+      speechTimingTextGridImported = false;
+      lastEffectiveEqualDurationMs.value = timed.effectiveEqualSyllableMs;
       const equalSuffix = timed.effectiveEqualSyllableMs !== undefined ? t('research.main.toastEqualSuffix', { ms: timed.effectiveEqualSyllableMs }) : '';
+      const autoEqualActive = activeEqualDurationMode.value === 'auto' && timed.effectiveEqualSyllableMs !== undefined;
       completeTextCompile(finalClip, t('research.main.toastDialectCompiled', { name: dictionary.name, count: fragment.syllableOrder.length, equal: equalSuffix }), {
         userInitiated,
         prosodySummary: {
           tone: 'rule',
           icon: 'book',
-          label: t('research.main.dialectRuleLbl', { name: dictionary.name }),
-          detail: t('research.main.dialectRuleDesc'),
+          label: autoEqualActive
+            ? `${t('research.main.dialectRuleLbl', { name: dictionary.name })}${t('research.main.prosody.autoEqualSuffix')}`
+            : t('research.main.dialectRuleLbl', { name: dictionary.name }),
+          detail: autoEqualActive
+            ? `${t('research.main.dialectRuleDesc')} ${t('research.main.prosody.autoEqualDesc')}`
+            : t('research.main.dialectRuleDesc'),
         },
       });
     }
@@ -3546,6 +3606,7 @@ async function applyTextGridFileToTimeline(
       label: t('research.main.cmdImportTg', { name: gridFile.name }),
       payload: { clip, resetAnnotation: !loadedAnnotationRecording.value },
     });
+    resetSpeechTimingSessionMeta({ textGridImported: true });
     store.selectedSyllableId.value = clip.syllable_order[0] ?? '';
     const firstPhone = clip.syllables[store.selectedSyllableId.value]?.segments[0];
     store.selectedPhonemeIds.value = firstPhone ? [firstPhone.id] : [];
@@ -3606,8 +3667,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
       playheadScrubActive.value = false;
       annotationPlaybackSource.value = 'synthesis';
       g2pText.value = store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? '';
-      speechTimingBaseSkeleton = null;
-      lastSpeechTimingStamp = '';
+      resetSpeechTimingSessionMeta();
       suppressSpeechRateWatch = true;
       speechRate.value = normalizeSpeechRateMultiplier(activeClip.value?.source?.speech_rate);
       void nextTick(() => { suppressSpeechRateWatch = false; });
@@ -5794,7 +5854,8 @@ const hasMultiBatchSelection = computed(() =>
 );
 
 const hasBatchTimingConstraintHint = computed(() =>
-  equalSyllableDuration.value.enabled || isConsonantFloorActive(speechConsonantFloor.value),
+  activeEqualDurationMode.value === 'on' ||
+  (activeEqualDurationMode.value === 'auto' && lastEffectiveEqualDurationMs.value !== undefined),
 );
 
 function describeClipPhonemeBatchOp(op: PhonemeBatchOperation): string {
@@ -6759,9 +6820,7 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       ? {
         title: speechLabels?.shortTitle ? speechLabels.shortTitle.slice(0, 24) : undefined,
         subtitle: speechLabels?.bannerSubtitle ? speechLabels.bannerSubtitle.slice(0, 60) : undefined,
-        equalDurationMs: equalSyllableDuration.value.enabled ? effectiveEqualSyllableTargetMs.value : undefined,
-        consonantFloorPct: speechConsonantFloor.value.mode === 'min_ratio' ? speechConsonantFloor.value.minRatioPct : undefined,
-        consonantFloorMs: speechConsonantFloor.value.mode === 'min_ms' ? speechConsonantFloor.value.minMs : undefined,
+        equalDurationMs: lastEffectiveEqualDurationMs.value,
       }
       : undefined;
     sendWorkspaceAudio(target, {
@@ -7152,8 +7211,7 @@ async function consumePendingDictionaryEntry(): Promise<void> {
     annotationPlaybackSource.value = 'synthesis';
     const res = store.applyProposal(commands, t('research.main.cmdLoadEntry', { word: target.word, src: target.sourceName }));
     if (res.ok) {
-      speechTimingBaseSkeleton = null;
-      lastSpeechTimingStamp = '';
+      resetSpeechTimingSessionMeta();
       if (activeDictionaryEntryTarget.value) {
         activeDictionaryEntryTarget.value = {
           ...activeDictionaryEntryTarget.value,
@@ -8184,48 +8242,17 @@ onBeforeUnmount(() => {
 
           <div
             class="rm-timing-control"
-            :title="t('research.main.ui.floorBoxTitle')"
+            :title="equalDurationControlTitle"
           >
             <CustomSelect
-              :model-value="speechConsonantFloor.mode"
-              :options="consonantFloorModeOptions"
+              :model-value="activeEqualDurationMode"
+              :options="equalDurationModeOptions"
               size="xs"
-              class="rm-consonant-floor-sel"
-              :aria-label="t('research.main.ui.floorModeAria')"
-              @update:model-value="updateSpeechConsonantFloorMode"
+              class="rm-equal-mode-sel"
+              :aria-label="t('research.main.ui.equalModeAria')"
+              @update:model-value="updateEqualSyllableDurationMode"
             />
-            <template v-if="speechConsonantFloor.mode !== 'off'">
-              <input
-                :value="speechConsonantFloor.mode === 'min_ms' ? speechConsonantFloor.minMs : speechConsonantFloor.minRatioPct"
-                type="number"
-                :min="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
-                :max="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
-                :step="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
-                :aria-label="speechConsonantFloor.mode === 'min_ms' ? t('research.main.ui.floorMsAria') : t('research.main.ui.floorPctAria')"
-                class="inp rm-timing-inp mono"
-                @change="updateSpeechConsonantFloorValue"
-              />
-              <span class="rm-timing-unit mono">{{ speechConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
-            </template>
-          </div>
-
-          <div
-            class="rm-timing-control"
-            :title="equalSyllableDuration.enabled
-              ? t('research.main.ui.equalOnTitle', { base: equalSyllableDuration.baseMs, rate: speechRate.toFixed(1), eff: effectiveEqualSyllableTargetMs })
-              : t('research.main.ui.equalOffTitle')"
-          >
-            <button
-              type="button"
-              class="btn xs"
-              :class="{ active: equalSyllableDuration.enabled }"
-              :aria-pressed="equalSyllableDuration.enabled"
-              @click="toggleEqualSyllableDuration"
-            >
-              <IconSvg name="clock" :size="11" />
-              <span>{{ t('research.main.ui.equalBtn') }}</span>
-            </button>
-            <template v-if="equalSyllableDuration.enabled">
+            <template v-if="showEqualDurationBaseInput">
               <input
                 :value="equalSyllableDuration.baseMs"
                 type="number"
@@ -9315,8 +9342,8 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 
-.rm-consonant-floor-sel {
-  min-width: 158px;
+.rm-equal-mode-sel {
+  min-width: 118px;
   flex: none;
 }
 

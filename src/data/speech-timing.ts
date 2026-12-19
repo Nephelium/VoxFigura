@@ -7,7 +7,209 @@ import {
   type SegmentAnchor,
   type StopTiming,
 } from '@vocalcut/core';
-import { nasalPoseIpa, phoneTraits, splitDiphthongParts } from './ipa-segments';
+import {
+  isSyllableFinalGlottalStop,
+  nasalPoseIpa,
+  phoneTraits,
+  splitDiphthongParts,
+} from './ipa-segments';
+
+/** Checked-tone rime shortening factor (onset stays 1.0×, only rime vocoids shorten). */
+export const CHECKED_RIME_DURATION_SCALE = 0.70;
+
+export type SyllableSourceKind = 'trained_text' | 'untrained_lang' | 'direct_ipa';
+
+/** Languages present in Text2Prosody-Lite training data (excluding generic `LANG_IPA = 3`). */
+export const TRAINED_TEXT_LANGS: ReadonlySet<string> = new Set(['zh', 'en', 'ja', 'ko', 'ar', 'fa']);
+
+/** Old Chinese reconstruction schemes where final `-ʔ` denotes Middle Chinese rising tone (上声), not a checked entering tone. */
+export const OLD_CHINESE_SCHEME_IDS: ReadonlySet<string> = new Set([
+  'pboc',
+  'sagart2019-oc',
+  'schuessler-oc',
+  'wangli-oc',
+  'lifangkuei-oc',
+  'zhengzhang-oc',
+]);
+
+const NON_SINITIC_CHECKED_EXCLUDED_LANGS: ReadonlySet<string> = new Set([
+  'zh',
+  'en',
+  'ja',
+  'ko',
+  'ar',
+  'fa',
+  'es',
+  'other',
+]);
+
+export function isOldChineseLtcStd(activeLtcStd?: string): boolean {
+  if (!activeLtcStd) return false;
+  if (activeLtcStd.startsWith('custom:oc') || activeLtcStd.includes('custom-oc')) return true;
+  const id = activeLtcStd.startsWith('builtin:ltc-')
+    ? activeLtcStd.slice('builtin:ltc-'.length)
+    : activeLtcStd;
+  return OLD_CHINESE_SCHEME_IDS.has(id);
+}
+
+/**
+ * Single-source-of-truth syllable origin classifier:
+ *  - `'direct_ipa'`: user typed `[...]` or bare IPA directly (aspirated marks always get duration protection)
+ *  - `'trained_text'`: text G2P in Text2Prosody-Lite trained languages (`zh/en/ja/ko/ar/fa`), excluding dialects/untrained books
+ *  - `'untrained_lang'`: Sinitic dialects, Cantonese, historical Chinese, Spanish, French/German/etc., or untrained custom dictionaries
+ */
+export function classifySyllableSourceKind(input: {
+  inputOrigin?: 'text' | 'direct_ipa';
+  language?: string;
+  isSiniticDialect?: boolean;
+  isDialectProfile?: boolean;
+  isUntrainedExternalDict?: boolean;
+  bracketLangTag?: string | null;
+}): SyllableSourceKind {
+  if (input.inputOrigin === 'direct_ipa') return 'direct_ipa';
+  if (
+    input.isDialectProfile ||
+    input.isSiniticDialect ||
+    input.isUntrainedExternalDict ||
+    input.bracketLangTag === 'other'
+  ) {
+    return 'untrained_lang';
+  }
+  if (input.language && TRAINED_TEXT_LANGS.has(input.language)) {
+    return 'trained_text';
+  }
+  return 'untrained_lang';
+}
+
+/**
+ * Determine whether a syllable is a Sinitic/East-Asian checked entering-tone syllable eligible for
+ * mild rime-only shortening (`CHECKED_RIME_DURATION_SCALE = 0.70`, onset untouched).
+ * Strictly excludes foreign languages (English/French/German/Korean/Arabic/etc.), Mandarin,
+ * and Old Chinese reconstructions (where `-ʔ` marks 上声 rather than 入声).
+ */
+export function isSiniticCheckedSyllable(input: {
+  phones: readonly string[];
+  effectiveTone?: string;
+  language?: string;
+  inputOrigin?: 'text' | 'direct_ipa';
+  isSiniticDialect?: boolean;
+  isDialectProfile?: boolean;
+  activeLtcStd?: string;
+  isCustomOcRule?: boolean;
+  bracketLangTag?: string | null;
+  explicitChecked?: boolean;
+}): boolean {
+  if (input.isCustomOcRule || (input.language === 'ltc' && isOldChineseLtcStd(input.activeLtcStd))) {
+    return false;
+  }
+  const lastPhone = input.phones.at(-1);
+  if (!lastPhone || input.phones.length < 2) {
+    return Boolean(input.explicitChecked && input.isDialectProfile);
+  }
+  const lastTraits = phoneTraits(lastPhone);
+  const hasStopCoda =
+    (lastTraits.stop && lastTraits.unreleased) ||
+    (!lastTraits.vowel && !lastTraits.affricate && ['p', 't', 'k', 'q', 'ʔ'].includes(lastTraits.base));
+  if (!hasStopCoda) return false;
+
+  if (
+    input.isDialectProfile ||
+    input.isSiniticDialect ||
+    input.language === 'yue' ||
+    input.language === 'ltc'
+  ) {
+    return true;
+  }
+
+  if (input.language && NON_SINITIC_CHECKED_EXCLUDED_LANGS.has(input.language)) {
+    return false;
+  }
+
+  if (input.bracketLangTag && NON_SINITIC_CHECKED_EXCLUDED_LANGS.has(input.bracketLangTag)) {
+    return false;
+  }
+  if (input.bracketLangTag === 'yue') return true;
+  if (input.bracketLangTag === 'ltc') {
+    return !isOldChineseLtcStd(input.activeLtcStd);
+  }
+  // Untagged direct IPA: require both explicit tone notation and stop coda
+  return Boolean(input.effectiveTone);
+}
+
+/**
+ * Shorten ONLY rime vocalic/medial segments of a checked syllable while keeping onset consonants
+ * at 1.0× and preserving coda stop closure duration.
+ */
+export function applyCheckedRimeShortening(
+  phones: readonly string[],
+  durationsMs: readonly number[],
+  rimeScale = CHECKED_RIME_DURATION_SCALE,
+): number[] {
+  if (phones.length !== durationsMs.length || phones.length < 2) {
+    return [...durationsMs];
+  }
+  const onsetEnd = phones.findIndex((sym) => {
+    const t = phoneTraits(sym);
+    return (t.vowel && !t.nonSyllabic) || t.syllabic;
+  });
+  if (onsetEnd < 0) return [...durationsMs];
+
+  return durationsMs.map((ms, idx) => {
+    if (idx < onsetEnd) return ms;
+    if (idx === phones.length - 1) {
+      const t = phoneTraits(phones[idx]);
+      if (t.stop && !t.affricate) return ms;
+    }
+    return Math.round(ms * rimeScale);
+  });
+}
+
+export interface AspiratedFricativeSplit {
+  frication_ms: number;
+  aspiration_ms: number;
+  isMurmured: boolean;
+}
+
+/**
+ * Split an aspirated oral fricative (`sʰ / ɕʰ / ʂʰ / fʰ / xʰ`, including double `sʰʰ`) into its
+ * two physiological phases (closure = 0): oral frication body + post-frication open-tract aspiration (`h`/`ɦ`).
+ * Returns `null` for non-fricatives, unaspirated fricatives, affricates, and glottal `h/ɦ`.
+ */
+export function aspiratedFricativeSplitMs(
+  ipa: string,
+  durationMs: number,
+): AspiratedFricativeSplit | null {
+  const traits = phoneTraits(ipa);
+  const first = traits.base[0] ?? '';
+  if (
+    !traits.fricative ||
+    !traits.aspirated ||
+    traits.stop ||
+    traits.affricate ||
+    first === 'h' ||
+    first === 'ɦ'
+  ) {
+    return null;
+  }
+  const totalMs = Math.max(2, Math.round(durationMs));
+  const isDouble = traits.aspirationLevel >= 2;
+  const targetAspRatio = isDouble ? 0.55 : 0.42;
+  const minFric = isDouble ? 45 : 40;
+  const minAsp = isDouble ? 65 : 35;
+
+  let aspMs = Math.round(totalMs * targetAspRatio);
+  if (totalMs >= minFric + minAsp) {
+    aspMs = Math.max(minAsp, Math.min(totalMs - minFric, aspMs));
+  } else {
+    aspMs = Math.max(1, Math.min(totalMs - 1, aspMs));
+  }
+  const fricMs = Math.max(1, totalMs - aspMs);
+  return {
+    frication_ms: fricMs,
+    aspiration_ms: aspMs,
+    isMurmured: traits.voiced || ipa.includes('ʱ'),
+  };
+}
 
 export const speechDurationScale = { slow: 1.7, medium: 1, fast: 0.58 } as const;
 export type SpeechRatePreset = keyof typeof speechDurationScale;
@@ -84,8 +286,27 @@ export function mapPiecewiseTime(points: readonly PiecewiseTimePoint[], origValu
   return a.next + u * (b.next - a.next);
 }
 
-function rescaleStopTiming(timing: StopTiming, scaledDurMs: number, factor: number): StopTiming {
+function rescaleStopTiming(
+  timing: StopTiming,
+  scaledDurMs: number,
+  factor: number,
+  unreleased = false,
+): StopTiming {
   const totalMs = Math.max(11, Math.round(scaledDurMs));
+  if (unreleased) {
+    const closureMs = Math.max(10, totalMs - 1);
+    const votMs =
+      timing.vot_ms < 0
+        ? -Math.min(closureMs, Math.max(1, Math.round(-timing.vot_ms * factor)))
+        : 1;
+    return {
+      ...timing,
+      closure_ms: closureMs,
+      release_ms: 1,
+      aspiration_ms: 0,
+      vot_ms: votMs,
+    };
+  }
   const releaseMs = Math.max(1, Math.min(totalMs - 10, Math.round(timing.release_ms * factor)));
   const maxAsp = Math.max(0, totalMs - 10 - releaseMs);
   const aspirationMs = Math.max(0, Math.min(maxAsp, Math.round(timing.aspiration_ms * factor)));
@@ -152,7 +373,8 @@ export function rescaleClipForSpeechRate(
     }
 
     const newSylStart = cursor;
-    for (const seg of syl.segments) {
+    for (let segIdx = 0; segIdx < syl.segments.length; segIdx++) {
+      const seg = syl.segments[segIdx];
       const origSegStart = seg.start_smp;
       const origSegEnd = seg.end_smp;
       if (origSegStart > prevOrig) {
@@ -169,7 +391,16 @@ export function rescaleClipForSpeechRate(
       seg.start_smp = cursor;
       seg.end_smp = cursor + scaledDurSmp;
       if (seg.stop_timing) {
-        seg.stop_timing = rescaleStopTiming(seg.stop_timing, samplesToMs(scaledDurSmp), factor);
+        const isUnreleasedCoda =
+          phoneTraits(seg.ipa).unreleased ||
+          (segIdx === syl.segments.length - 1 &&
+            (syl.coda_release === 'glottal' || syl.coda_release === 'unreleased'));
+        seg.stop_timing = rescaleStopTiming(
+          seg.stop_timing,
+          samplesToMs(scaledDurSmp),
+          factor,
+          isUnreleasedCoda,
+        );
       }
 
       cursor = seg.end_smp;
@@ -286,12 +517,22 @@ export function speechPhoneDurations(
         if (right && !right.vowel && lastVowel > index + 1) durationMs *= 0.72;
       }
     } else if (phone.stop) {
-      if (phone.unreleased) durationMs = intervocalic ? 69 : 43;
-      else if (phone.affricate) {
-        durationMs = phone.aspirated ? 158 : phone.voiced ? 83 : 58;
+      const isFinalGlottalCoda = index === phones.length - 1 && isSyllableFinalGlottalStop(phones);
+      if (phone.unreleased || isFinalGlottalCoda) {
+        durationMs = isFinalGlottalCoda ? 43 : intervocalic ? 69 : 43;
+      } else if (phone.affricate) {
+        durationMs = phone.aspirated
+          ? (phone.aspirationLevel >= 2 ? 220 : 158)
+          : phone.voiced
+            ? 83
+            : 58;
         if (intervocalic) durationMs += 48;
       } else {
-        durationMs = phone.aspirated ? 108 : phone.voiced ? 54 : 27;
+        durationMs = phone.aspirated
+          ? (phone.aspirationLevel >= 2 ? 165 : 108)
+          : phone.voiced
+            ? 54
+            : 27;
         if (first === 'k' || first === 'q') durationMs += 5;
         if (intervocalic) durationMs += 56;
       }
@@ -301,6 +542,9 @@ export function speechPhoneDurations(
     } else if (phone.fricative) {
       const sibilant = !!first && sibilants.includes(first);
       durationMs = phone.voiced ? (sibilant ? 148 : 128) : (sibilant ? 195 : 174);
+      if (phone.aspirated && first !== 'h' && first !== 'ɦ') {
+        durationMs += phone.aspirationLevel >= 2 ? 80 : 35;
+      }
     } else if (phone.nonSyllabic || glides.includes(phone.base)) {
       durationMs = 88;
     } else if (/^[ɾɽⱱ]/u.test(first) || (/^[rʀʙ]/u.test(first) && phones[index].normalize('NFD').includes('\u0306'))) {
@@ -347,21 +591,67 @@ export function connectedRuleDurationScale(
   return effectiveStress * compression;
 }
 
-export function speechStopTiming(ipa: string, durationMs: number): StopTiming {
-  const { affricate, aspirated, unreleased, voiced } = phoneTraits(ipa);
+export function speechStopTiming(
+  ipa: string,
+  durationMs: number,
+  options?: { unreleased?: boolean; isInitial?: boolean },
+): StopTiming {
+  const { affricate, aspirated, aspirationLevel, unreleased: traitUnreleased, voiced } = phoneTraits(ipa);
+  const unreleased = Boolean(options?.unreleased || traitUnreleased);
   const availableMs = Math.max(11, durationMs);
-  const aspirationMs = aspirated && !unreleased
-    ? Math.min(availableMs - 11, Math.round(availableMs * (affricate ? 0.43 : 0.58)))
-    : 0;
-  const releaseMs = unreleased ? 1 : Math.max(1,
-    Math.min(50, availableMs - 10 - aspirationMs, Math.round(availableMs * (affricate ? 0.38 : 0.16))));
-  const closureMs = availableMs - releaseMs - aspirationMs;
+  if (unreleased) {
+    const closureMs = Math.max(10, availableMs - 1);
+    return {
+      closure_ms: closureMs,
+      release_ms: 1,
+      aspiration_ms: 0,
+      vot_ms: voiced ? -Math.min(closureMs, Math.round(closureMs * 0.75), affricate ? 42 : 36) : 1,
+      auto_generated: true,
+    };
+  }
+  if (aspirated) {
+    // Prioritize VOT >= 35 ms (two 50 Hz frames) while preserving 10 ms initial / >= 15 ms post-voiced closure.
+    const minClo =
+      options?.isInitial === false
+        ? Math.min(15, Math.max(10, availableMs - 36))
+        : 10;
+    const isDouble = aspirationLevel >= 2;
+    const aspFrac = affricate ? (isDouble ? 0.56 : 0.43) : (isDouble ? 0.70 : 0.58);
+    const relFrac = affricate ? (isDouble ? 0.26 : 0.38) : (isDouble ? 0.12 : 0.16);
+    const maxPost = Math.max(1, availableMs - minClo);
+    const minVotTarget = Math.min(maxPost, 35);
+
+    const releaseMs = Math.max(1, Math.min(50, maxPost, Math.round(availableMs * relFrac)));
+    const rawAsp = Math.round(availableMs * aspFrac);
+    const minAspForVot = Math.max(0, minVotTarget - releaseMs);
+    const aspirationMs = Math.max(
+      minAspForVot,
+      Math.min(1000, maxPost - releaseMs, Math.max(rawAsp, minAspForVot)),
+    );
+    const clampedAsp = Math.max(0, Math.min(1000, availableMs - 10 - releaseMs, aspirationMs));
+    const closureMs = Math.max(10, availableMs - releaseMs - clampedAsp);
+    return {
+      closure_ms: closureMs,
+      release_ms: releaseMs,
+      aspiration_ms: clampedAsp,
+      vot_ms: voiced
+        ? -Math.min(closureMs, Math.round(closureMs * 0.75), affricate ? 42 : 36)
+        : releaseMs + clampedAsp,
+      auto_generated: true,
+    };
+  }
+  const releaseMs = Math.max(
+    1,
+    Math.min(50, availableMs - 10, Math.round(availableMs * (affricate ? 0.38 : 0.16))),
+  );
+  const closureMs = availableMs - releaseMs;
   return {
     closure_ms: closureMs,
     release_ms: releaseMs,
-    aspiration_ms: aspirationMs,
-    vot_ms: voiced ? -Math.min(closureMs, Math.round(closureMs * 0.75), affricate ? 42 : 36)
-      : releaseMs + aspirationMs,
+    aspiration_ms: 0,
+    vot_ms: voiced
+      ? -Math.min(closureMs, Math.round(closureMs * 0.75), affricate ? 42 : 36)
+      : releaseMs,
     auto_generated: true,
   };
 }

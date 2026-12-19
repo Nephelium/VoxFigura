@@ -238,7 +238,8 @@ const SUPERSEDE_HISTORICAL_RULES: ReadonlyArray<{ pattern: RegExp; excludePatter
   { pattern: /潘悟雲（2023）|潘悟云\(2023\)|潘悟雲2023|潘悟云2023/u, dictIds: ['builtin:ltc-panwuyun'] },
   { pattern: /unt（2026[^）]*）.*RTR|unt\(2026[^)]*\).*RTR|unt切韻RTR|unt切韵RTR/iu, excludePattern: /\bATR\b|通俗/iu, dictIds: ['builtin:ltc-unt'] },
   { pattern: /\bmsoeg\b/iu, dictIds: ['builtin:ltc-msoeg'] },
-  { pattern: /古韻實用|古韵实用|polyhedron/iu, dictIds: ['builtin:ltc-polyhedron'] },
+  { pattern: /polyhedron.*2014|古[韻韵].*2014/iu, dictIds: ['builtin:ltc-polyhedron-2014'] },
+  { pattern: /古韻實用|古韵实用|古[韻韵]擬音|古[韻韵]拟音|polyhedron/iu, dictIds: ['builtin:ltc-polyhedron'] },
   { pattern: /中唐.*unt/iu, dictIds: ['builtin:ltc-mid-tang'] },
   { pattern: /中原音韻.*unt(?!（音位|\(音位|音位)/iu, dictIds: ['builtin:ltc-zhongyuan'] },
   { pattern: /盛唐|平水韻/u, dictIds: ['builtin:ltc-high-tang'] },
@@ -878,7 +879,7 @@ export function directiveToBracketLanguageTag(directive: ResolvedBracketDirectiv
   }
   if (dict.kind === 'dialect' || dict.kind === 'preset') {
     if (dict.dialect?.base === 'yue') return 'yue';
-    return 'zh';
+    return 'ipa';
   }
   return null;
 }
@@ -887,7 +888,7 @@ export function directiveProsodyHint(directive: ResolvedBracketDirective | null 
   const tag = directiveToBracketLanguageTag(directive);
   if (!tag || tag === 'auto') return undefined;
   if (tag === 'yue') return 'zh';
-  if (tag === 'es' || tag === 'ltc') return 'ipa';
+  if (tag === 'es' || tag === 'ltc' || tag === 'other') return 'ipa';
   return tag;
 }
 

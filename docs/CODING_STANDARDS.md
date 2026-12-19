@@ -44,7 +44,7 @@
 4. **命令总线、静态子路径与网页守卫约定**：
    - `applyJsonPatch`（`packages/core-ts/src/command-bus.ts`）必须拒绝 `__proto__`、`constructor`、`prototype` 键路径与越界/非整数数组下标；
    - 所有指向 `public/` 与 `/api/` 的前端资源请求均须经 `publicAssetUrl()`（或 `import.meta.env.BASE_URL`）解析，确保子路径部署（`/VoxFigura/`、`/voxfigura/app/`）零 404；
-   - 依赖本地代理/FFmpeg 编码的模块（DeepSeek ASR、AI 对话代理、剪辑台 FFmpeg 转码与 FLAC/MP3 音频转码）必须在入口加 `__APP_STATIC_WEB__` 守卫，静态网页版提供清晰提示或自动选用浏览器原生编码路径（发音卡工坊与舞台剪辑台均通过 `src/utils/browser-mp4-encoder.ts` 支持零后端 WebCodecs MP4，同时保留浏览器 WebM 与 WAV 导出）。
+   - 依赖本地代理/FFmpeg 编码的模块（DeepSeek ASR、AI 对话代理、剪辑台 FFmpeg 转码与 FLAC/MP3 音频转码）必须在入口加 `__APP_STATIC_WEB__` 守卫，静态网页版提供清晰提示或自动选用浏览器原生编码路径（发音卡工坊与剪辑台均通过 `src/utils/browser-mp4-encoder.ts` 支持零后端 WebCodecs MP4，同时保留浏览器 WebM 与 WAV 导出）。
 5. **通用简谱与音标切分**：
    - 简谱支持通用键盘记号（`1-7`、`0` 休止、`'`/`+` 高八度、`,`/`-` 低八度、`/`/`_` 减时、`.` 附点、`*`/独立 `-` 增时、`(3//5//)` 多音连奏、`p/pp/ppp/f/ff/fff` 及 `(1p23)ff`），序列化优先输出标准时值符号与无竖线连奏括号，从语音导入时量化至 1/4 拍网格（非标准时值最多保留 2 位小数）。
    - IPA 音标切分（`splitPhoneNotation`）仅合并双字符塞擦音对，不将双元音强行合并为单符号；录音构型查表在别名与剥离附加符回退时不泄露 PTB 工厂非默认 `tongue_shape`/`lip_shape` 通道。
@@ -52,8 +52,8 @@
 6. **长曲编曲窗口化合成与钢琴卷帘虚拟化（`src/components/studio/`）**：
    - 长曲人声合成须经 `arranger-audio.ts` 分段重叠窗口（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗，内部接缝采用 80 ms 余弦交叉淡入淡出 `applyRaisedCosineTaper`）与有界窗口级 LRU 缓存（`computeArrangementWindowKey`，上限 48 窗 / 360 s 采样），由 `windowHasVoiceContent` 跳过纯器乐或静音间奏窗，并支持任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染，严禁为单音符微调或短选区试听触发全曲重算。
    - 长曲钢琴卷帘与曲线渲染须经 `piano-roll-window.ts` 滞回横向渲染窗口（`computeHorizontalRenderWindow`）、恒速网格合并（`coalesceGridSections`）与二分切片（`sliceSortedBySampleRange`），禁止全量挂载长曲 DOM。
-7. **舞台 Canvas 2D / SVG 预览与导出同源约束**：
-   - 舞台视觉风格（默认 `figura`「声形海报」及其他 `StageLookId`）须由 `stage-scene.ts`、`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts` 使用纯 Canvas 2D 与序列化 SVG 统一渲染，使用固定导出色表（不跟随 UI 皮肤 token）并在绘制前经 `ensureStageFontsReady` 显式触发字体加载，确保监控预览与 MP4/WebM 导出画面一致。
+7. **剪辑画面 Canvas 2D / SVG 预览与导出同源约束**：
+   - 画面视觉风格（默认 `figura`「声形海报」及其他 `StageLookId`）须由 `stage-scene.ts`、`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts` 使用纯 Canvas 2D 与序列化 SVG 统一渲染，使用固定导出色表（不跟随 UI 皮肤 token）并在绘制前经 `ensureStageFontsReady` 显式触发字体加载，确保监控预览与 MP4/WebM 导出画面一致。
    - 未获再分发许可的商业字体（如方正清刻本悦宋）仅允许作为用户本机优先回退栈声明（如 `LYRIC_FONT_STACK`），严禁入仓或随包分发，必须稳定回退至随包思源宋体（`VC Noto Serif SC`）。
 
 ## 6. 界面与代码质量守则
@@ -68,7 +68,7 @@
   - 按钮用 `.btn` 及变体 `primary / success / danger / active / icon-only / sm / xs`，禁止新建 `*-btn` 视觉类；
   - 分段用 `.seg` / `.seg.control-seg`，输入用 `.inp`，面板用 `.panel` + `.p-head` + `.p-body`，数据展示用 `.mini-tbl` / `.metric-chip`，模态用 `.export-modal-mask` + `.export-modal-card`（`var(--overlay)`、`var(--z-modal)`）。
 - **颜色、尺寸与皮肤约束**：
-  - 新增或修改的 UI 壳层样式中禁止出现 `#hex`、`rgb()`、`rgba()`、`hsl()` 字面量，一律使用 `var(--token)`；透明度使用 `color-mix(in srgb, var(--accent) 20%, transparent)`；仅 Canvas 2D / SVG 舞台成片渲染器（`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts`）可使用独立固定导出色表；
+  - 新增或修改的 UI 壳层样式中禁止出现 `#hex`、`rgb()`、`rgba()`、`hsl()` 字面量，一律使用 `var(--token)`；透明度使用 `color-mix(in srgb, var(--accent) 20%, transparent)`；仅 Canvas 2D / SVG 成片画面渲染器（`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts`）可使用独立固定导出色表；
   - 禁止新增 `var(--x, #fallback)` 硬编码回退色，禁止在组件内重定义 `--text`、`--accent` 等全局 token；
   - 圆角、阴影、动效、层级分别复用 `--r-*`、`--panel-shadow / --ctrl-shadow / --ctrl-inset`、`--dur-fast / --dur-med / --ease-out-expo`、`--z-*`；
   - 首次启动默认外观真源为 `src/styles/skin-registry.ts`（`light` + `neumorphism` + `radar` 叠色套印 + `original` 原始配色；共 8 套皮肤、12 档背景）；新界面按 `2560×1600` 桌面基准设计，须在默认（`neumorphism`）、`glass`、`brutal` 三种皮肤及明暗双主题下复核。存量偏离不顺手大改，触及相关文件时只迁移改动区块。

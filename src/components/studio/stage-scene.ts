@@ -76,6 +76,7 @@ export interface SceneOptions {
   signal?: AbortSignal;
   onSubtitleBounds?: (bounds: StageCaptionBounds[]) => void;
   onTractBounds?: (bounds: StageCaptionBounds[]) => void;
+  onTitleBounds?: (bounds: StageCaptionBounds | null) => void;
 }
 export const DEFAULT_TRANSFORMS: Record<ActorId, Transform> = {
   v1: { x: 25, y: 50, scale: 1.35, opacity: 1 },
@@ -523,6 +524,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     ? 'none'
     : resolveFiguraStageMode(cinema, activeFiguraPhrase, Boolean(v0VideoUrl), activeFiguraNotes.length);
 
+  let titleBounds: StageCaptionBounds | null = null;
   if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Video || figuraMode !== 'none')) {
     drawStageLookBackdrop(ctx, w, h, cinema, v0VideoUrl ? 1 : bgOpacity, v0VideoUrl ? 1 : bgScale, tSec);
     if (cinema.look === 'figura' && !v0VideoUrl) {
@@ -538,7 +540,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
         cinema.lookTitle,
         speechDisplay.shortTitle || fallbackClip?.label || '',
       );
-      drawFiguraTitle(ctx, w, h, resolvedTitle, {
+      titleBounds = drawFiguraTitle(ctx, w, h, resolvedTitle, {
         seal: cinema.lookSeal || speechMeta?.seal || '',
         category: speechMeta?.category || '',
         speechLayout: figuraMode === 'speech',
@@ -555,6 +557,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       }
     }
   }
+  options.onTitleBounds?.(titleBounds);
 
   function position(id: ActorId, layer: VisualLayer, lane = 0) {
     const laneOverride = options.laneOverrides?.[id]?.[lane];

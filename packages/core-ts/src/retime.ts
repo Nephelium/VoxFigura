@@ -55,6 +55,28 @@ const RHYME_SONORANT_BASES = new Set(
   Array.from('aeiouyɑɒɔəɛɤɪʊʌæɐøœɨʉɯɶɞɘɵɜɚɝɩʏɿʅʮʯᴀᴇmɱnɳɲŋɴlɭʎʟɹɻjɰwʋrʀʙ'),
 );
 
+const STOP_BASES = new Set(Array.from('pbtdʈɖȶȡcɟkɡgqɢʡʔɓɗᶑʄɠʛ'));
+const FRIC_BASES = new Set(Array.from('ɸβfvθðszʃʒʂʐɕʑçʝxɣχʁħʕʜʢhɦɬɮꞎ𝼅'));
+const AFFRICATE_LIGATURE_MAP: Readonly<Record<string, string>> = {
+  'ʦ': 'ts',
+  'ʣ': 'dz',
+  'ʧ': 'tʃ',
+  'ʤ': 'dʒ',
+  'ʨ': 'tɕ',
+  'ʥ': 'dʑ',
+  'ꭧ': 'tʂ',
+  'ꭦ': 'dʐ',
+};
+
+function isAffricateIpa(raw: string): boolean {
+  const expanded = raw
+    .replace(/[ʦʣʧʤʨʥꭧꭦ]/gu, (ch) => AFFRICATE_LIGATURE_MAP[ch] ?? ch)
+    .normalize('NFD')
+    .replace(/[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒\u25ccˈˌ͜͢͡]/gu, '');
+  const chars = Array.from(expanded);
+  return chars.length >= 2 && STOP_BASES.has(chars[0]) && FRIC_BASES.has(chars[1]);
+}
+
 function isRhymeElasticSegment(seg: SegmentAnchor): boolean {
   if (seg.role === 'rest' || seg.role === 'onset' || seg.role === 'aspiration' || seg.stop_timing) {
     return false;
@@ -208,7 +230,11 @@ function splitSegmentPieces(seg: SegmentAnchor): {
   };
 }
 
-function retimeStopTiming(st: StopTiming, newDurSmp: number): Result<StopTiming> {
+function retimeStopTiming(
+  st: StopTiming,
+  newDurSmp: number,
+  options?: { singleSegmentDrag?: boolean; isAffricate?: boolean },
+): Result<StopTiming> {
   const newDurMs = samplesToMs(newDurSmp);
   const relPlusAsp = st.release_ms + st.aspiration_ms;
   const minClosure = STOP_RIGID_FLOOR.closure_ms;
@@ -224,6 +250,44 @@ function retimeStopTiming(st: StopTiming, newDurSmp: number): Result<StopTiming>
     });
   }
 
+  // Single-segment right-edge drag on an aspirated stop/affricate: scale closure and
+  // (release + aspiration) proportionally so lengthening expands aspiration rather than only closure,
+  // and mark `auto_generated: false` so timing policies never overwrite the user's manual boundary edit.
+  if (
+    options?.singleSegmentDrag &&
+    st.aspiration_ms > 0 &&
+    !st.locked
+  ) {
+    const origTotal = st.closure_ms + relPlusAsp;
+    const postRatio = origTotal > 0 ? relPlusAsp / origTotal : 0.5;
+    const maxPost = Math.max(minRelease, newDurMs - minClosure);
+    const targetPost = Math.max(minRelease, Math.min(maxPost, newDurMs * postRatio));
+    let release_ms: number;
+    let aspiration_ms: number;
+    if (options.isAffricate) {
+      const relShare = relPlusAsp > 0 ? st.release_ms / relPlusAsp : 0.4;
+      release_ms = Math.max(minRelease, Math.min(50, targetPost, targetPost * relShare));
+      aspiration_ms = Math.max(0, Math.min(1000, targetPost - release_ms));
+    } else {
+      // Non-affricate aspirated plosive keeps its burst transient stable and gives the scaled share to aspiration.
+      release_ms = Math.max(minRelease, Math.min(50, targetPost, st.release_ms));
+      aspiration_ms = Math.max(0, Math.min(1000, targetPost - release_ms));
+    }
+    const closure_ms = Math.max(minClosure, newDurMs - release_ms - aspiration_ms);
+    const vot_ms =
+      st.vot_ms < 0
+        ? -Math.min(Math.abs(st.vot_ms), closure_ms)
+        : release_ms + aspiration_ms;
+    return ok({
+      ...st,
+      closure_ms,
+      release_ms,
+      aspiration_ms,
+      vot_ms,
+      auto_generated: false,
+    });
+  }
+
   if (newDurMs >= minClosure + relPlusAsp) {
     // Rigid release & aspiration stay fixed; closure absorbs elastic change
     const newClosure = newDurMs - relPlusAsp;
@@ -232,10 +296,11 @@ function retimeStopTiming(st: StopTiming, newDurSmp: number): Result<StopTiming>
       ...st,
       closure_ms: newClosure,
       vot_ms: newVot,
+      ...(options?.singleSegmentDrag ? { auto_generated: false } : {}),
     });
   }
 
-  if (st.locked || !st.auto_generated) {
+  if (st.locked || (!st.auto_generated && !options?.singleSegmentDrag)) {
     return fail({
       code: 'rigid_floor',
       field: 'stop_timing',
@@ -245,14 +310,21 @@ function retimeStopTiming(st: StopTiming, newDurSmp: number): Result<StopTiming>
     });
   }
 
-  // Auto-generated stop: compress proportionally respecting 10 ms closure / 1 ms release floors
+  // Auto-generated stop (or explicit single-segment drag): compress proportionally respecting 10 ms closure / 1 ms release floors
   const origTotal = st.closure_ms + st.release_ms + st.aspiration_ms;
   const ratio = origTotal > 0 ? newDurMs / origTotal : 1;
   const closure_ms = Math.max(minClosure, st.closure_ms * ratio);
   const release_ms = Math.max(minRelease, st.release_ms * ratio);
   const aspiration_ms = Math.max(0, newDurMs - closure_ms - release_ms);
   const vot_ms = Math.max(-closure_ms, Math.min(release_ms + aspiration_ms, st.vot_ms * ratio));
-  return ok({ ...st, closure_ms, release_ms, aspiration_ms, vot_ms });
+  return ok({
+    ...st,
+    closure_ms,
+    release_ms,
+    aspiration_ms,
+    vot_ms,
+    ...(options?.singleSegmentDrag ? { auto_generated: false } : {}),
+  });
 }
 
 function mapTimestamp(tSmp: number, mappings: readonly RetimeMappingEntry[]): number {
@@ -372,7 +444,10 @@ export function retime(
           return fail({ code: 'rigid_floor', field: 'segment_id', hint: '音段目标时长必须大于 0' });
         }
         if (seg.stop_timing) {
-          const stRes = retimeStopTiming(seg.stop_timing, segNewDur);
+          const stRes = retimeStopTiming(seg.stop_timing, segNewDur, {
+            singleSegmentDrag: true,
+            isAffricate: isAffricateIpa(seg.ipa),
+          });
           if (!stRes.ok) return stRes;
           seg.stop_timing = stRes.value;
         } else {

@@ -4,7 +4,7 @@ import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { isStageAudioTrack, mixStageTrackSettings, readTimeline } from './nle-timeline';
 import { MOVIE_HEIGHT, MOVIE_WIDTH, visualLimit } from './stage-scene';
-import { prepareStageAudio, stageAudioLimit } from './stage-audio';
+import { prepareStageAudio, stageAudioIssueLabels, stageAudioIssueMessage, stageAudioIssues } from './stage-audio';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { movieFormat, recordStageMovie } from './stage-movie';
 import { triggerDownload } from '@/components/modals/download';
@@ -94,6 +94,15 @@ const estimatedSizeMb = computed(() => {
 });
 
 const hasAudibleClips = computed(() => clips.value.some(c => isStageAudioTrack(c.track) && !c.muted && c.gain !== 0));
+const audioIssues = computed(() => stageAudioIssues(store.project.value, store.activeClipId.value, clips.value));
+const audioIssueLabels = computed(() => stageAudioIssueLabels(audioIssues.value));
+const skipMissingAudio = ref(false);
+const skippedClipIds = computed(() => new Set(skipMissingAudio.value ? audioIssues.value.map(issue => issue.clipId) : []));
+const audioIssueLimit = computed(() => audioIssues.value.length && !skipMissingAudio.value
+  ? stageAudioIssueMessage(audioIssues.value[0])
+  : '');
+const hasAudibleAfterSkip = computed(() => clips.value.some(c =>
+  isStageAudioTrack(c.track) && !c.muted && c.gain !== 0 && !skippedClipIds.value.has(c.id)));
 const browserMp4Limit = computed(() => {
   if (!isStaticWeb || format.value !== 'mp4' || !browserMp4Probe.value.checked) return '';
   if (!browserMp4Probe.value.supported) {
@@ -105,9 +114,9 @@ const browserMp4Limit = computed(() => {
   return '';
 });
 const limit = computed(() => browserMp4Limit.value || (format.value === 'webm' && !movieFormat() ? t('studio.movieExport.noWebm') : !clips.value.length ? t('studio.movieExport.noClips') :
-  rangeInvalid.value || visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value)));
+  rangeInvalid.value || visualLimit(store.project.value, clips.value) || audioIssueLimit.value));
 const audioMixLimit = computed(() => !hasAudibleClips.value ? t('studio.movieExport.noAudioTracks') :
-  rangeInvalid.value || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
+  rangeInvalid.value || audioIssueLimit.value || (!hasAudibleAfterSkip.value ? t('studio.movieExport.noAudioTracks') : ''));
 
 const busy = ref(false);
 const audioBusy = ref(false);
@@ -198,6 +207,7 @@ watch([
   store.customSpeakerAudioBase64,
   store.customSpeakerName,
 ], () => cancel(t('studio.movieExport.configChangedAbort')));
+watch(() => store.project.value.id, () => { skipMissingAudio.value = false; });
 defineExpose({ isBusy: () => busy.value || audioBusy.value });
 
 async function save() {
@@ -212,8 +222,9 @@ async function save() {
     const phraseId = store.activeClipId.value;
     const timeline = clips.value;
     const exportRange = activeRange.value;
+    const skipClipIds = skippedClipIds.value;
     preparingAudio.value = true;
-    const sound = await prepareStageAudio(store, project, phraseId, timeline, exportRange?.startSmp ?? 0, controller.signal);
+    const sound = await prepareStageAudio(store, project, phraseId, timeline, exportRange?.startSmp ?? 0, controller.signal, { skipClipIds });
     preparingAudio.value = false;
     const advance = (n: number) => { percent.value = Math.floor(n * 100); };
     const movie = format.value === 'mp4'
@@ -222,7 +233,9 @@ async function save() {
       : await recordStageMovie(project, phraseId, timeline, sound, controller.signal, advance, exportRange);
     const suffix = exportRange ? `-${rangeStartSec.value.toFixed(1)}s_${rangeEndSec.value.toFixed(1)}s` : '';
     triggerDownload(movie, (project.name || project.id) + suffix + '.' + format.value);
-    message.value = t('studio.movieExport.exportedVideo', { fmt: format.value.toUpperCase() });
+    message.value = skipClipIds.size
+      ? t('studio.movieExport.exportedVideoSkipped', { fmt: format.value.toUpperCase(), count: skipClipIds.size })
+      : t('studio.movieExport.exportedVideo', { fmt: format.value.toUpperCase() });
   } catch (e) {
     if (!message.value) {
       message.value = controller?.signal.aborted ? t('studio.movieExport.cancelled') : (e instanceof Error ? e.message : t('studio.movieExport.failed'));
@@ -246,7 +259,8 @@ async function saveSequenceAudioMix() {
     const timeline = clips.value;
     const exportRange = activeRange.value;
     const fromSmp = exportRange?.startSmp ?? 0;
-    const sound = await prepareStageAudio(store, project, phraseId, timeline, fromSmp, controller.signal);
+    const skipClipIds = skippedClipIds.value;
+    const sound = await prepareStageAudio(store, project, phraseId, timeline, fromSmp, controller.signal, { skipClipIds });
     controller.signal.throwIfAborted();
     const endSmp = exportRange?.endSmp ?? Math.max(0, ...sound.map(p => p.startSmp + p.lengthSmp));
     const spanSmp = Math.max(0, endSmp - fromSmp);
@@ -271,7 +285,9 @@ async function saveSequenceAudioMix() {
     }
     const suffix = exportRange ? `-${rangeStartSec.value.toFixed(1)}s_${rangeEndSec.value.toFixed(1)}s` : '';
     triggerDownload(blob, `${project.name || project.id}-${t('studio.movieExport.mixFileSuffix')}${suffix}.${ext}`);
-    message.value = t('studio.movieExport.exportedMix', { fmt: ext.toUpperCase() });
+    message.value = skipClipIds.size
+      ? t('studio.movieExport.exportedMixSkipped', { fmt: ext.toUpperCase(), count: skipClipIds.size })
+      : t('studio.movieExport.exportedMix', { fmt: ext.toUpperCase() });
   } catch (e) {
     if (!message.value) {
       message.value = controller?.signal.aborted ? t('studio.movieExport.cancelled') : (e instanceof Error ? e.message : t('studio.movieExport.mixFailed'));
@@ -307,6 +323,15 @@ async function saveSequenceAudioMix() {
         </label>
         <button type="button" class="btn xs" :disabled="busy || audioBusy" :title="t('studio.movieExport.setOutPlayheadTitle')" @click="setRangeFromPlayhead('end')">{{ t('studio.movieExport.fromPlayhead') }}</button>
       </div>
+    </div>
+
+    <div v-if="audioIssues.length" class="movie-missing" role="status">
+      <IconSvg name="warn" :size="14" />
+      <span class="movie-missing-text">{{ t('studio.movieExport.missingAudioSummary', { count: audioIssues.length, labels: audioIssueLabels }) }}</span>
+      <label class="movie-missing-skip">
+        <input v-model="skipMissingAudio" type="checkbox" :disabled="busy || audioBusy" />
+        <span>{{ t('studio.movieExport.skipMissingAudio') }}</span>
+      </label>
     </div>
 
     <div class="movie-options">
@@ -392,6 +417,29 @@ async function saveSequenceAudioMix() {
 .movie-range-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .movie-range-inputs label { display: inline-flex; align-items: center; gap: 4px; font-size: 0.875rem; color: var(--muted); }
 .movie-range-inputs input { width: 68px; box-sizing: border-box; }
+.movie-missing {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 4px 8px;
+  align-items: start;
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  color: var(--warning);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.movie-missing-text { color: var(--text); }
+.movie-missing-skip {
+  grid-column: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+.movie-missing-skip input { accent-color: var(--accent); margin: 0; }
 .movie-options { display: flex; gap: 10px; padding: 4px 0 2px; align-items: end; flex-wrap: wrap; }
 .movie-opt-field { display: flex; align-items: center; gap: 6px; }
 .movie-opt-label { font-size: 0.916667rem; color: var(--muted); white-space: nowrap; }

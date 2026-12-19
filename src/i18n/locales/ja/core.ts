@@ -123,7 +123,7 @@ const core: Record<CoreMessageKey, string> = {
   'nav.dialect.title': '発音辞書管理 · 五度声調描画と非再帰的連読変調',
   'nav.arranger.label': 'ボーカル編曲',
   'nav.arranger.title': '数字譜・ピアノロール・鍵盤試聴によるボーカル編曲',
-  'nav.stage.label': 'ステージ編集',
+  'nav.stage.label': '動画編集',
   'nav.stage.title': 'マルチトラック映像音声編集とプログラムモニター',
 
   // Engine Status
@@ -923,7 +923,7 @@ const core: Record<CoreMessageKey, string> = {
   'about.cap.c3.title': '編曲と公開',
   'about.cap.c3.m1.name': 'ボーカル編曲',
   'about.cap.c3.m1.desc': '数字譜入力、強弱記号から声門下圧へのマッピング、ピアノロール微調整、子音先行スケジューリング、デジタル導波管伴奏、音高変更歌唱に対応します。',
-  'about.cap.c3.m2.name': 'ステージ編集',
+  'about.cap.c3.m2.name': '動画編集',
   'about.cap.c3.m2.desc': 'V0–V3 映像レイヤーと A1–A12 ボーカル／A3 伴奏ミキサーを同一時間軸で編集し、同期二段字幕（歌詞 + IPA）付き動画として書き出せます。',
   'about.cap.c3.m3.name': '発音カード工房',
   'about.cap.c3.m3.desc': '自由分割レイアウトで音響図表を配置し、ブラウザーまたはローカルエンコーダーから高精細 PNG / GIF / MP4 発音カードを書き出します。',
@@ -1164,19 +1164,19 @@ const core: Record<CoreMessageKey, string> = {
   'exportOpt.vcproj.data2': 'クリップ配下に音節・単音区間・声道構形・発声型アンカー・F0 制御、さらにタイムライン・レイヤー・キーフレームを記録します。',
   'exportOpt.vcproj.data3': '素材表（assets）は参照情報のみを保持します。外部から取り込んだ録音・映像・画像は別途保管してください。',
   'exportOpt.vcproj.use': '作業状態のバックアップ、別端末への引き継ぎ、後日の再編集に使用します。',
-  'exportOpt.vcproj.reimport': '「音声合成」のライブラリ／タイムラインへドラッグ＆ドロップするか、「ステージ編集 → メディア → 取り込む」から開きます。',
+  'exportOpt.vcproj.reimport': '「音声合成」のライブラリ／タイムラインへドラッグ＆ドロップするか、「動画編集 → メディア → 取り込む」から開きます。',
 
   'exportOpt.srt.label': 'タイムライン字幕',
   'exportOpt.srt.detail': '字幕クリップの分割・移動・元位置を反映して書き出し',
   'exportOpt.srt.format': 'SubRip プレーンテキスト字幕です。番号・開始終了時刻・字幕文字列を含みます。',
-  'exportOpt.srt.data1': 'ステージ編集上の可視音節を取得し、字幕レイヤーの IPA 表示が有効な場合は IPA を併記します。',
+  'exportOpt.srt.data1': '動画編集上の可視音節を取得し、字幕レイヤーの IPA 表示が有効な場合は IPA を併記します。',
   'exportOpt.srt.use': '外部字幕対応プレーヤーや動画編集ソフトで動画と一緒に読み込めます。',
   'exportOpt.srt.reimport': '現在 SRT の直接取り込みには未対応です。字幕を再編集する場合は .vcproj を保存・再読込してください。',
 
   'exportOpt.ass.label': 'カラオケ字幕',
   'exportOpt.ass.detail': '字幕タイミングと音節ごとの持続時間を保持',
   'exportOpt.ass.format': 'Advanced SubStation Alpha 字幕です。解像度・スタイル・カラオケ時間タグを含みます。',
-  'exportOpt.ass.data1': 'ステージ編集の可視音節と持続時間を出力し、IPA 表示が有効な場合は音標を付記します。',
+  'exportOpt.ass.data1': '動画編集の可視音節と持続時間を出力し、IPA 表示が有効な場合は音標を付記します。',
   'exportOpt.ass.use': 'ASS カラオケ対応プレーヤーや Aegisub などの字幕エディターで利用できます。',
   'exportOpt.ass.reimport': '現在 ASS の直接取り込みには未対応です。再編集には .vcproj をご使用ください。',
 
@@ -1223,7 +1223,7 @@ const core: Record<CoreMessageKey, string> = {
   'exportOpt.wav.format': '16-bit PCM WAV。試聴バッファーのサンプルレートとチャンネル数を維持します。',
   'exportOpt.wav.data1': '直近に合成・読込・編集された試聴バッファーの波形をそのまま書き出します。',
   'exportOpt.wav.use': 'Praat や音声エディターで開き、対応する TextGrid と照合できます。',
-  'exportOpt.wav.reimport': '「音声合成」のタイムラインツールバーへドロップするか、「ステージ編集 → メディア → 取り込む」で素材追加できます。',
+  'exportOpt.wav.reimport': '「音声合成」のタイムラインツールバーへドロップするか、「動画編集 → メディア → 取り込む」で素材追加できます。',
 
   // Workbench Store
   'workbench.untitledProject': '無題のプロジェクト',

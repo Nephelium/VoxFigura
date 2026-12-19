@@ -2,6 +2,7 @@ import {
   activePhonationAnchorAt,
   heldPhonationAt,
   msToSamples,
+  samplesToMs,
   SAMPLE_RATE_HZ,
   type Clip,
   type PhonationAnchor,
@@ -18,7 +19,7 @@ import {
 } from '@/data/voqs-library';
 import { getFullPoseForIpa } from './research-utils';
 import { nasalPoseIpa, neuralSpanLookupIpa, phoneTraits, poseLookupIpa, splitDiphthongParts, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
-import { segmentVoicingStartSmp } from '@/data/speech-timing';
+import { aspiratedFricativeSplitMs, segmentVoicingStartSmp } from '@/data/speech-timing';
 import { absolutePianoNotes, evaluateControlPitch, isArrangedNote } from './control-pitch';
 import { interpolateTrackFrame, stopPhaseBoundaries, type AnnotationTractFrame } from './annotation-edit';
 
@@ -610,10 +611,22 @@ export function buildAnnotationSynthesis(
     if (row && referencePose) nativeTractIndices.forEach((col, i) => (referencePose[col] = row[i]));
 
     const phase = phone ? stopPhaseBoundaries(phone) : null;
+    const fricAspSplit = !phase && phone && phone.role !== 'rest' && phone.role !== 'aspiration'
+      ? aspiratedFricativeSplitMs(phone.ipa, samplesToMs(phone.end_smp - phone.start_smp))
+      : null;
+    const fricAspEndSmp =
+      fricAspSplit && phone
+        ? Math.min(phone.end_smp - 1, Math.max(phone.start_smp + 1, phone.start_smp + msToSamples(fricAspSplit.frication_ms)))
+        : undefined;
     let tract = staticPose;
     if (phase && (!referencePose || manualPose) && sample >= phase.releaseStart) {
       const endpoint = (nextPhone && protectedPoses.get(nextPhone.id)?.params) ?? nextPhone?.params ?? fallback.releaseTract;
       const u = Math.min(1, (sample - phase.releaseStart) / Math.max(1, phase.releaseEnd - phase.releaseStart));
+      tract = staticPose.map((value, i) => value + u * ((endpoint[i] ?? value) - value));
+    } else if (fricAspSplit && fricAspEndSmp !== undefined && phone && (!referencePose || manualPose) && sample >= fricAspEndSmp) {
+      // Aspirated oral fricative post-frication aspiration phase: open oral constriction smoothly toward next vowel/neutral.
+      const endpoint = (nextPhone && protectedPoses.get(nextPhone.id)?.params) ?? nextPhone?.params ?? fallback.releaseTract;
+      const u = Math.min(1, (sample - fricAspEndSmp) / Math.max(1, phone.end_smp - fricAspEndSmp));
       tract = staticPose.map((value, i) => value + u * ((endpoint[i] ?? value) - value));
     }
     const lateral = phone && lateralGestures?.get(phone.id);
@@ -651,7 +664,12 @@ export function buildAnnotationSynthesis(
     const highPitchFactor = !voiceLocked && frameF0 > 200 ? Math.min(1, (frameF0 - 200) / 240) : 0;
     const effXb = g.xb_cm * (1 - 0.32 * highPitchFactor);
     const effXt = g.xt_cm * (1 - 0.35 * highPitchFactor);
-    const voicingOn = timedVoice ? sample >= timedVoice.start : phone?.voiced !== false;
+    const voicingOn =
+      fricAspSplit && fricAspEndSmp !== undefined && sample >= fricAspEndSmp
+        ? fricAspSplit.isMurmured
+        : timedVoice
+          ? sample >= timedVoice.start
+          : phone?.voiced !== false;
     const opening = timedVoice && !voicingOn ? (timedVoice.nasal ? 0.18 : 0) : undefined;
     const ordinaryGlottis = [
       opening ?? effXb,
@@ -841,6 +859,23 @@ export function buildAnnotationSynthesis(
         if (phone.role === 'rest') return makeSpan(phone.start_smp, phone.end_smp, 'silence', false);
         if (!stop) {
           const voiced = controlledVoicing.get(phone.id)?.nasal || phone.voiced;
+          const fricSplit =
+            phone.role !== 'aspiration'
+              ? aspiratedFricativeSplitMs(phone.ipa, samplesToMs(phone.end_smp - phone.start_smp))
+              : null;
+          if (fricSplit && phone.end_smp - phone.start_smp >= msToSamples(20)) {
+            const fricEnd = Math.min(
+              phone.end_smp - 1,
+              Math.max(phone.start_smp + 1, phone.start_smp + msToSamples(fricSplit.frication_ms)),
+            );
+            const rawLookup = phoneUsesModel ? neuralSpanLookupIpa(phone.ipa) : poseLookupIpa(phone.ipa);
+            const baseFricIpa = rawLookup.replace(/[ʰʱ]+/gu, '') || rawLookup;
+            const aspTailIpa = fricSplit.isMurmured ? 'ɦ' : 'h';
+            return [
+              ...makeSpan(phone.start_smp, fricEnd, 'normal', fricSplit.isMurmured ? voiced : false, baseFricIpa),
+              ...makeSpan(fricEnd, phone.end_smp, 'normal', fricSplit.isMurmured, aspTailIpa),
+            ];
+          }
           if (phone.role !== 'aspiration' && phoneUsesModel && !useReference) {
             const dipParts = splitDiphthongParts(phone.ipa);
             if (dipParts.length >= 2 && (phone.end_smp - phone.start_smp) >= msToSamples(40)) {
@@ -866,7 +901,13 @@ export function buildAnnotationSynthesis(
             voiced,
           );
         }
-        const closureEnd = traits.unreleased ? phone.end_smp : stop.releaseStart;
+        const isLastNonRestSeg =
+          segIdx === syllable.segments.length - 1 ||
+          syllable.segments.slice(segIdx + 1).every((s) => s.role === 'rest');
+        const effectiveUnreleased =
+          traits.unreleased ||
+          (isLastNonRestSeg && (syllable.coda_release === 'glottal' || syllable.coda_release === 'unreleased'));
+        const closureEnd = effectiveUnreleased ? phone.end_smp : stop.releaseStart;
         const prevoice = controlledVoicing.get(phone.id)?.start;
         const closureSpans = prevoice === undefined
           ? makeSpan(phone.start_smp, closureEnd, 'closure', phone.voiced)
@@ -874,7 +915,7 @@ export function buildAnnotationSynthesis(
               ...makeSpan(phone.start_smp, prevoice, 'closure', false),
               ...makeSpan(prevoice, closureEnd, 'closure', true),
             ];
-        if (traits.unreleased) return closureSpans;
+        if (effectiveUnreleased) return closureSpans;
         const release = traits.releaseMode === 'nasal'
           ? 'nasal_release'
           : traits.releaseMode === 'lateral'

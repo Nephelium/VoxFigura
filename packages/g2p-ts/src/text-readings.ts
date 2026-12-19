@@ -81,6 +81,12 @@ export interface ReadingRow {
   leadingPauseTimed?:boolean;
   explicitTimedPause?:boolean;
   language?:'zh'|'en'|'ja'|'ko'|'yue'|'ltc'|'es'|'ipa';phraseEnd?:boolean;
+  /** Distinguish user-authored direct IPA tokens from G2P/lexicon text outputs. */
+  inputOrigin?: 'text' | 'direct_ipa';
+  /** True when produced from a Sinitic dialect lexicon (e.g. `sinitic-dialects-v1`), distinct from bare IPA. */
+  isSiniticDialect?: boolean;
+  /** Active `【...】` bracket language directive in effect when this row was produced. */
+  bracketLangTag?: BracketLanguageTag;
   /** Explicit prosody language hint set by a preceding `【中文】`/`【英语】`/etc. bracket directive. */
   prosodyLangHint?: ProsodyLangHint;
   /** True when the phrase following this row ends with `?` or `？`. */
@@ -486,7 +492,7 @@ export function reviewText(
   const activeProsodyHint = (): ProsodyLangHint | undefined => {
     if (!activeLangTag || activeLangTag === 'auto') return undefined;
     if (activeLangTag === 'yue') return 'zh';
-    if (activeLangTag === 'es' || activeLangTag === 'ltc') return 'ipa';
+    if (activeLangTag === 'es' || activeLangTag === 'ltc' || activeLangTag === 'other') return 'ipa';
     return activeLangTag;
   };
   const effectivePrimaryLang = (): LyricsLanguage | undefined => {
@@ -534,9 +540,19 @@ export function reviewText(
   let leadingPauseTimed = false;
   function row(word:string,choices:string[],language?:ReadingRow['language'],extra?:Partial<ReadingRow>){
     const clean=[...new Set(choices.filter(v=>v&&v!=='?'))];
-    rows.push({word,choices:clean,ipa:clean[0]??'',pause:0,language,...extra});
+    rows.push({
+      word,
+      choices:clean,
+      ipa:clean[0]??'',
+      pause:0,
+      language,
+      inputOrigin: 'text',
+      ...(activeLangTag ? { bracketLangTag: activeLangTag } : {}),
+      ...extra,
+    });
   }
   function pushEnglishVariants(word: string, sylVariants: string[][], sentenceFinal: boolean, sourceWord = word) {
+    const targetLang: ReadingRow['language'] = activeLangTag === 'other' ? 'ipa' : 'en';
     // CMUdict puts acronym B.A. (`ˌbiˈeɪ`) ahead of the syllable `ba` (`ˈbɑ`).
     // Keep the acronym reading first only when explicitly capitalized (`BA` / `BA's` / `BAs`).
     const lowerWord = word.toLowerCase();
@@ -558,7 +574,7 @@ export function reviewText(
         const perSylChoices = sylVariants
           .filter((v) => v.length === primary.length)
           .map((v) => v[sIdx]);
-        row(labels[sIdx] ?? word, perSylChoices.length ? perSylChoices : [sylIpa], 'en', {
+        row(labels[sIdx] ?? word, perSylChoices.length ? perSylChoices : [sylIpa], targetLang, {
           sourceWord,
           syllableIndex: sIdx,
           syllableCount: primary.length,
@@ -567,7 +583,7 @@ export function reviewText(
       return;
     }
     const joinedChoices = sylVariants.map((s) => s.join(''));
-    row(word, joinedChoices, 'en', { sourceWord, syllableIndex: 0, syllableCount: 1 });
+    row(word, joinedChoices, targetLang, { sourceWord, syllableIndex: 0, syllableCount: 1 });
   }
   function lastBarePhone(): string | undefined {
     const prev = rows.at(-1);
@@ -708,7 +724,9 @@ export function reviewText(
         choices:[inner],
         pause:0,
         language:'ipa',
+        inputOrigin: 'direct_ipa',
         linkedToNext,
+        ...(activeLangTag ? { bracketLangTag: activeLangTag } : {}),
         ...(hint ? { prosodyLangHint: hint } : {}),
       });
       continue;
@@ -785,6 +803,7 @@ export function reviewText(
         const primaryIpa = personalEntry.choices[0] ?? '';
         const personalHint: ProsodyLangHint | undefined =
           language === 'ko' ? 'ko' : language === 'ipa' ? 'ipa' : activeProsodyHint();
+        const personalIsSinitic = Boolean(matchedBucketLang === 'ipa' && siniticHanActive());
         if (language === 'en' && splitEn && primaryIpa.includes('.')) {
           const sylParts = primaryIpa.split('.').filter(Boolean);
           const labels = splitEnglishWordDisplay(joinedWord, sylParts.length);
@@ -805,14 +824,21 @@ export function reviewText(
                 sourceWord: joinedWord,
                 syllableIndex: sIdx,
                 syllableCount: sylParts.length,
+                ...(personalIsSinitic ? { isSiniticDialect: true } : {}),
                 ...(personalHint ? { prosodyLangHint: personalHint } : {}),
               });
             });
           } else {
-            row(joinedWord, personalEntry.choices, language, personalHint ? { prosodyLangHint: personalHint } : undefined);
+            row(joinedWord, personalEntry.choices, language, {
+              ...(personalIsSinitic ? { isSiniticDialect: true } : {}),
+              ...(personalHint ? { prosodyLangHint: personalHint } : {}),
+            });
           }
         } else {
-          row(joinedWord, personalEntry.choices, language, personalHint ? { prosodyLangHint: personalHint } : undefined);
+          row(joinedWord, personalEntry.choices, language, {
+            ...(personalIsSinitic ? { isSiniticDialect: true } : {}),
+            ...(personalHint ? { prosodyLangHint: personalHint } : {}),
+          });
         }
         i += personalEntry.parts.length - 1;
         continue;
@@ -980,10 +1006,16 @@ export function reviewText(
           const ch = hanChars[k];
           const choices = diaPerChar[k] ?? [];
           if (choices.length) {
-            row(ch, [...choices], 'ipa', { prosodyLangHint: 'ipa' });
+            row(ch, [...choices], 'ipa', {
+              prosodyLangHint: 'ipa',
+              inputOrigin: 'text',
+              isSiniticDialect: true,
+            });
           } else {
             row(ch, [], 'ipa', {
               prosodyLangHint: 'ipa',
+              inputOrigin: 'text',
+              isSiniticDialect: true,
               missingInLexicon: true,
               missingSchemeId: siniticLex.id,
             });

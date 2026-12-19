@@ -339,7 +339,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(dialectCases[1].sandhiTones).toEqual(['35', '51', '35', '51']);
     expect(dialectCases[2].sandhiTones).toEqual(['44', '33', '21']);
     expect(dialectCases[3].checkedFlags).toEqual([true, false, true, false]);
-    expect(dialectCases[3].durScales).toEqual([0.5, 1, 0.5, 1]);
+    expect(dialectCases[3].durScales).toEqual([0.7, 1, 0.7, 1]);
 
     const wavHeader = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]).buffer;
     const mp3Id3 = new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0, 0, 0]).buffer;

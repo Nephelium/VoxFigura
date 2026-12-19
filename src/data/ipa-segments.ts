@@ -582,6 +582,9 @@ export function phoneTraits(raw: string) {
         ? 'lateral'
         : 'oral';
 
+  const rawAspCount = (raw.match(/[ʰʱ]/gu) ?? []).length;
+  const aspirationLevel: 0 | 1 | 2 = rawAspCount >= 2 ? 2 : rawAspCount === 1 ? 1 : 0;
+
   return {
     base,
     vowel: !!first && vowels.includes(first),
@@ -591,7 +594,8 @@ export function phoneTraits(raw: string) {
     nasal: !!first && nasals.includes(first),
     sonorant: sonorants.has(first),
     voiced,
-    aspirated: /[ʰʱ]/u.test(raw),
+    aspirated: aspirationLevel > 0,
+    aspirationLevel,
     breathy,
     creaky,
     nasalized: text.includes('\u0303'),
@@ -780,20 +784,72 @@ export function resolveVoicingCounterpart(raw: string): string {
   return raw;
 }
 
+/** Fold repeated aspiration marks (`ʰʰ` -> `ʰ`, `ʱʱ` -> `ʱ`) for canonical pose/engine lookup while keeping timeline spelling intact. */
+function foldRepeatedAspiration(ipa: string): string {
+  return ipa.replace(/ʰ{2,}/gu, 'ʰ').replace(/ʱ{2,}/gu, 'ʱ');
+}
+
 /** Canonical symbol used for pose and synthesis lookup while keeping written annotation spelling intact. */
 export function poseLookupIpa(ipa: string): string {
-  const withoutTones = stripIpaToneDiacritics(ipa)
-    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
-    .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘]/gu, '');
+  const withoutTones = foldRepeatedAspiration(
+    stripIpaToneDiacritics(ipa)
+      .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
+      .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘]/gu, ''),
+  );
   return canonicalizeAffricateIpa(nasalPoseIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(withoutTones))));
 }
 
 /** Neural-engine span IPA lookup that preserves nasal devoicing rings (`m̥, n̥, ŋ̊`) while normalizing tones/affricates. */
 export function neuralSpanLookupIpa(ipa: string): string {
-  const withoutTones = stripIpaToneDiacritics(ipa)
-    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
-    .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘]/gu, '');
+  const withoutTones = foldRepeatedAspiration(
+    stripIpaToneDiacritics(ipa)
+      .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
+      .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘]/gu, ''),
+  );
   return canonicalizeAffricateIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(withoutTones)));
+}
+
+/**
+ * True when the final phone of a syllable is a coda glottal stop `ʔ` preceded by a vowel
+ * or syllabic sonorant nucleus (excludes syllable-initial hard-attack `ʔ`, standalone `[ʔ]`,
+ * and intervocalic `ʔ` inside a multi-vowel token).
+ */
+export function isSyllableFinalGlottalStop(phones: readonly string[]): boolean {
+  if (phones.length < 2) return false;
+  const lastTraits = phoneTraits(phones[phones.length - 1]);
+  if (lastTraits.base !== 'ʔ' || lastTraits.vowel) return false;
+  for (let i = 0; i < phones.length - 1; i++) {
+    const t = phoneTraits(phones[i]);
+    if ((t.vowel && !t.nonSyllabic) || t.syllabic) return true;
+  }
+  return false;
+}
+
+/**
+ * Resolve syllable-level `coda_release` (`'glottal' | 'unreleased' | undefined`):
+ *  - Cross-linguistic coda `ʔ` (preceded by a vocalic/syllabic nucleus) -> `'glottal'`
+ *  - Explicit unreleased mark `̚` on any coda stop -> `'unreleased'`
+ *  - Bare `-p/-t/-k/-q` coda when `allowImplicitStopCoda` is true (Sinitic dialects / Cantonese / MC / toned IPA) -> `'unreleased'`
+ */
+export function resolveCodaReleaseForSyllable(
+  phones: readonly string[],
+  options?: { checked?: boolean; allowImplicitStopCoda?: boolean },
+): 'glottal' | 'unreleased' | undefined {
+  if (!phones.length) return undefined;
+  if (isSyllableFinalGlottalStop(phones)) return 'glottal';
+  const lastTraits = phoneTraits(phones[phones.length - 1]);
+  if (lastTraits.stop && lastTraits.unreleased) return 'unreleased';
+  if (
+    options?.checked &&
+    options?.allowImplicitStopCoda &&
+    phones.length >= 2 &&
+    lastTraits.stop &&
+    !lastTraits.affricate &&
+    ['p', 't', 'k', 'q'].includes(lastTraits.base)
+  ) {
+    return 'unreleased';
+  }
+  return undefined;
 }
 
 /**
@@ -930,7 +986,7 @@ export interface ParsedIpaSuprasegmentals {
  */
 export function parseIpaSuprasegmentals(
   raw: string,
-  options?: { allowAsciiDigits?: boolean; isUnstressedEnglish?: boolean },
+  options?: { allowAsciiDigits?: boolean; isUnstressedEnglish?: boolean; allowImplicitChecked?: boolean },
 ): ParsedIpaSuprasegmentals {
   const trimmed = raw.trim().replace(/^[\[/]+|[\]/]+$/gu, '');
   const linkedAfter = trimmed.includes('‿');
@@ -1004,11 +1060,17 @@ export function parseIpaSuprasegmentals(
   const phones = splitPhoneNotation(trimmed);
   const lastPhone = phones.at(-1) ?? '';
   const lastTraits = lastPhone ? phoneTraits(lastPhone) : null;
-  const checked = Boolean(
+  const hasStopCoda = Boolean(
     lastTraits &&
       ((lastTraits.stop && lastTraits.unreleased) ||
-        (phones.length >= 2 && !lastTraits.vowel && ['p', 't', 'k', 'q', 'ʔ'].includes(lastTraits.base))),
+        (phones.length >= 2 && !lastTraits.vowel && !lastTraits.affricate && ['p', 't', 'k', 'q', 'ʔ'].includes(lastTraits.base))),
   );
+  const checked =
+    options?.allowImplicitChecked === false
+      ? false
+      : options?.allowImplicitChecked === true
+        ? hasStopCoda
+        : Boolean(effectiveTone) && hasStopCoda;
 
   let durationScale = 1.0;
   let pressureDeltaPa = 0;

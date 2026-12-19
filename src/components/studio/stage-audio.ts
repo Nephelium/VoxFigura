@@ -81,16 +81,44 @@ const phraseSyllables = (phrase: Clip) => phrase.syllable_order.flatMap(id => ph
 const canSynthesize = (phrase: Clip | undefined): phrase is Clip => Boolean(phrase && phraseSyllables(phrase)
   .some(syllable => syllable.segments.some(phone => phone.ipa.trim() && phone.end_smp > phone.start_smp)));
 
-export function stageAudioLimit(project: VcProject, activeClipId: string, clips: readonly NleClip[]) {
+export type StageAudioIssueReason = 'relink' | 'resend' | 'noPhones';
+export interface StageAudioIssue {
+  clipId: string;
+  label: string;
+  track: NleClip['track'];
+  reason: StageAudioIssueReason;
+}
+
+/** Lists every audible clip that has neither linked PCM nor synthesizable phones. */
+export function stageAudioIssues(project: VcProject, activeClipId: string, clips: readonly NleClip[]): StageAudioIssue[] {
+  const issues: StageAudioIssue[] = [];
   for (const clip of clips) {
     if (!isStageAudioTrack(clip.track) || clip.muted || clip.gain === 0) continue;
     if (clip.assetId && sessionMedia.get(clip.assetId)?.audio) continue;
     if (isStageVocalTrack(clip.track) && canSynthesize(getStagePhrase(project, activeClipId, clip))) continue;
-    return clip.assetId
-      ? t('studio.stageAudio.relinkClip', { label: clip.label })
-      : t('studio.stageAudio.noAudioOrPhones', { label: clip.label });
+    const reason: StageAudioIssueReason = !clip.assetId ? 'noPhones'
+      : clip.arranged || clip.arrangerOrigin || clip.arrangementVoiceId ? 'resend' : 'relink';
+    issues.push({ clipId: clip.id, label: clip.label, track: clip.track, reason });
   }
-  return '';
+  return issues;
+}
+
+export function stageAudioIssueMessage(issue: StageAudioIssue): string {
+  if (issue.reason === 'resend') return t('studio.stageAudio.resendFromArranger', { label: issue.label });
+  if (issue.reason === 'relink') return t('studio.stageAudio.relinkClip', { label: issue.label });
+  return t('studio.stageAudio.noAudioOrPhones', { label: issue.label });
+}
+
+/** Short, list-style label summary for toasts and the export dialog. */
+export function stageAudioIssueLabels(issues: readonly StageAudioIssue[], limit = 3): string {
+  const names = issues.slice(0, limit).map(issue => t('studio.stageAudio.missingLabel', { label: issue.label }));
+  const joined = names.join(t('studio.stageAudio.missingLabelSeparator'));
+  return issues.length > limit ? t('studio.stageAudio.missingLabelsMore', { labels: joined, count: issues.length }) : joined;
+}
+
+export function stageAudioLimit(project: VcProject, activeClipId: string, clips: readonly NleClip[]) {
+  const first = stageAudioIssues(project, activeClipId, clips)[0];
+  return first ? stageAudioIssueMessage(first) : '';
 }
 
 function captureAudioState(store: WorkbenchStore, project: VcProject, activeClipId: string, clips: readonly NleClip[]) {
@@ -275,9 +303,11 @@ async function resolveStageSound(
   const committed = clip.assetId && state.project.assets[clip.assetId]?.role === 'studio_synthesis';
   if (!canSynthesize(phrase)) {
     if (raw && !forceRender) return { buffer: raw, sourceOriginSmp: 0 };
-    throw new Error(clip.assetId
-      ? t('studio.stageAudio.relinkClip', { label: clip.label })
-      : t('studio.stageAudio.noPhones', { label: clip.label }));
+    if (clip.assetId) {
+      const reason: StageAudioIssueReason = clip.arranged || clip.arrangerOrigin || clip.arrangementVoiceId ? 'resend' : 'relink';
+      throw new Error(stageAudioIssueMessage({ clipId: clip.id, label: clip.label, track: clip.track, reason }));
+    }
+    throw new Error(t('studio.stageAudio.noPhones', { label: clip.label }));
   }
   const notes = raw && !committed && phrase.source?.transcription !== 'jianpu-arranger'
     ? absolutePianoNotes(phraseSyllables(phrase), state.project.voices[phrase.voice_id ?? '']?.f0_ref_hz ?? 220)
@@ -335,13 +365,14 @@ export function stageSoundForClip(store: WorkbenchStore, clip: NleClip, forceRen
 
 export async function prepareStageAudio(
   store: WorkbenchStore, project: VcProject, activeClipId: string, clips: readonly NleClip[],
-  fromSmp: number, signal?: AbortSignal,
+  fromSmp: number, signal?: AbortSignal, options: { skipClipIds?: ReadonlySet<string> } = {},
 ): Promise<StageAudioPart[]> {
   const state = captureAudioState(store, project, activeClipId, clips);
   const parts: StageAudioPart[] = [];
   for (const clip of clips) {
     signal?.throwIfAborted();
     if (!isStageAudioTrack(clip.track) || clip.muted || clip.gain === 0 || clip.endSmp <= fromSmp) continue;
+    if (options.skipClipIds?.has(clip.id)) continue;
     const { buffer, sourceOriginSmp } = await resolveStageSound(state, clip, signal);
     const startSmp = Math.max(clip.startSmp, fromSmp, clip.startSmp + sourceOriginSmp - clip.sourceStartSmp);
     const offsetSmp = startSmp - clip.startSmp + clip.sourceStartSmp - sourceOriginSmp;

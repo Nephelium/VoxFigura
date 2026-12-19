@@ -427,7 +427,7 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(narrow).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'ɹ̺ɹ̠̩˥˩', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
   });
 
-  it('loads all 20 historical Chinese schemes cleanly and keeps dormant beijing-2075 rules intact', async () => {
+  it('loads all 21 historical Chinese schemes cleanly and keeps dormant beijing-2075 rules intact', async () => {
     const schemeIds: HistoricalChineseSchemeId[] = [
       'pboc',
       'sagart2019-oc',
@@ -439,6 +439,7 @@ describe('@vocalcut/g2p pure runtime', () => {
       'unt',
       'msoeg',
       'polyhedron',
+      'polyhedron-2014',
       'zhengzhang',
       'panwuyun',
       'wangli',
@@ -450,7 +451,7 @@ describe('@vocalcut/g2p pure runtime', () => {
       'zhongyuan',
       'onp',
     ];
-    expect(HISTORICAL_CHINESE_SCHEMES).toHaveLength(20);
+    expect(HISTORICAL_CHINESE_SCHEMES).toHaveLength(21);
     expect(HISTORICAL_CHINESE_SCHEMES.map((s) => s.id)).toEqual(schemeIds);
 
     const lexicons = await Promise.all(schemeIds.map((id) => loadHistoricalChineseDictionary(id)));
@@ -471,7 +472,7 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(applyBeijing2075ToneSandhi(['sɪɹ̃˥˧', 't͡sɜɛ̯˥˧'])).toEqual(['sɪɹ̃˥', 't͡sɜɛ̯˥˧']);
 
     const qieyunIds: HistoricalChineseSchemeId[] = [
-      'unt', 'msoeg', 'polyhedron', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren',
+      'unt', 'msoeg', 'polyhedron', 'polyhedron-2014', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren',
       'high-tang', 'mid-tang', 'n-song', 'mongol', 'zhongyuan', 'onp',
     ];
     for (const sid of qieyunIds) {
@@ -479,7 +480,7 @@ describe('@vocalcut/g2p pure runtime', () => {
       expect(lex.positions.size, `${sid} positions`).toBeGreaterThanOrEqual(3800);
       expect(lex.chars.size, `${sid} chars`).toBeGreaterThan(20000);
       expect(lex.words.size, `${sid} words`).toBeGreaterThan(1000);
-      for (const ch of ['天', '地', '人', '风', '風', '月', '白', '日', '间', '閒', '云', '雲', '为', '爲', '发', '發', '一', '不']) {
+      for (const ch of ['天', '地', '人', '风', '風', '月', '白', '日', '间', '閒', '云', '雲', '为', '爲', '发', '發', '一', '不', '剑', '魂', '倘', '你', '着', '韩', '烹', '勾']) {
         const details = lookupHistoricalCharDetails(ch, lex);
         expect(details.length, `${lex.schemeId} char ${ch}`).toBeGreaterThan(0);
       }
@@ -490,12 +491,13 @@ describe('@vocalcut/g2p pure runtime', () => {
     }
 
     // Qieyun + Tang/Song entering coda unreleased checks
-    for (const sid of ['unt', 'msoeg', 'polyhedron', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren', 'high-tang', 'mid-tang', 'n-song'] as const) {
+    for (const sid of ['unt', 'msoeg', 'polyhedron', 'polyhedron-2014', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren', 'high-tang', 'mid-tang', 'n-song'] as const) {
       const enteringDay = lookupHistoricalCharDetails('日', byId[sid])[0]?.ipa ?? '';
       expect(enteringDay, `${sid} entering 日`).toMatch(/[ptkq]̚[˥˦˧˨˩]+$/u);
     }
 
-    // Tone system checks: unt/msoeg/polyhedron/zhengzhang/wangli/karlgren use 8-tone yin-yang split,
+    // Tone system checks: unt/msoeg/polyhedron-2014/zhengzhang/wangli/karlgren use 8-tone yin-yang split,
+    // polyhedron (2022) uses L19 tones (平˧/˨ 上˥/˦ 去˦˩/˨˩ 入˧/˨),
     // panwuyun preserves 4 tones (平˧ 上˧˥ 去˥˩ 入˧) with U+A70A normalized to ˧
     const pan = byId.panwuyun;
     expect(lookupHistoricalCharDetails('天', pan)[0]?.ipa.endsWith('˧')).toBe(true);
@@ -504,7 +506,7 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(lookupHistoricalCharDetails('日', pan)[0]?.ipa.endsWith('˧')).toBe(true);
     expect(lookupHistoricalCharDetails('日', pan)[0]?.ipa).not.toContain('\uA70A');
 
-    for (const sid of ['unt', 'msoeg', 'polyhedron', 'zhengzhang', 'wangli', 'karlgren'] as const) {
+    for (const sid of ['unt', 'msoeg', 'polyhedron-2014', 'zhengzhang', 'wangli', 'karlgren'] as const) {
       const lex = byId[sid];
       // 透母清平 '天' -> ˦, 並母濁入 '白' -> ˨, 定母濁去 '地' -> ˨˩
       expect(lookupHistoricalCharDetails('天', lex)[0]?.ipa.endsWith('˦'), `${sid} 天`).toBe(true);
@@ -517,10 +519,30 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(msoegRising?.ipa).toBe('dʑɯɑɴ˨˥');
     expect(msoegRising?.extraNote).toBe('原生：dʑɯɑɴʔ');
 
-    // polyhedron uses tutorial practical IPA (b/d/ɡ without ʱ, no -ɯ-/-ɣ- Div II glides) + Kox-yonh in extraNote
-    const polyWhite = lookupHistoricalCharDetails('白', byId.polyhedron)[0];
-    expect(polyWhite?.ipa).toBe('bak̚˨');
-    expect(polyWhite?.extraNote).toBe('古韻羅馬字：brak');
+    // polyhedron (2022 Col H + L19–L22 updates) vs polyhedron-2014 (Col G + early tutorial)
+    const poly22White = lookupHistoricalCharDetails('白', byId.polyhedron)[0];
+    expect(poly22White?.ipa).toBe('bɯ̯ak̚˨');
+    expect(poly22White?.extraNote).toBe('古韻羅馬字：brak');
+    expect(lookupHistoricalCharDetails('吾', byId.polyhedron)[0]?.ipa).toBe('ɴo˧');
+    expect(lookupHistoricalCharDetails('古', byId.polyhedron)[0]?.ipa).toBe('qo˥');
+    expect(lookupHistoricalCharDetails('雲', byId.polyhedron)[0]?.ipa).toBe('ɰʉn˧');
+    expect(lookupHistoricalCharDetails('常', byId.polyhedron)[0]?.ipa).toBe('dʑɨ̯ɑŋ˨');
+    expect(lookupHistoricalCharDetails('船', byId.polyhedron)[0]?.ipa).toBe('ʑɥɛn˨');
+    expect(lookupHistoricalCharDetails('侯', byId.polyhedron)[0]?.ipa).toBe('ʁu˨');
+    expect(lookupHistoricalCharDetails('酒', byId.polyhedron)[0]?.ipa).toBe('tsɨ̯ʉ˥');
+    expect(lookupHistoricalCharDetails('天', byId.polyhedron)[0]?.ipa).toBe('tʰen˧');
+    expect(lookupHistoricalCharDetails('地', byId.polyhedron)[0]?.ipa).toBe('di˨˩');
+
+    const poly14White = lookupHistoricalCharDetails('白', byId['polyhedron-2014'])[0];
+    expect(poly14White?.ipa).toBe('bɯɐk̚˨');
+    expect(poly14White?.extraNote).toBe('古韻羅馬字：brak');
+    expect(lookupHistoricalCharDetails('吾', byId['polyhedron-2014'])[0]?.ipa).toBe('ŋo˦');
+    expect(lookupHistoricalCharDetails('古', byId['polyhedron-2014'])[0]?.ipa).toBe('ko˦˥');
+    expect(lookupHistoricalCharDetails('雲', byId['polyhedron-2014'])[0]?.ipa).toBe('ɥʉn˦');
+    expect(lookupHistoricalCharDetails('常', byId['polyhedron-2014'])[0]?.ipa).toBe('dʑjɑŋ˨');
+    expect(lookupHistoricalCharDetails('船', byId['polyhedron-2014'])[0]?.ipa).toBe('ʑɥɛn˨');
+    expect(lookupHistoricalCharDetails('侯', byId['polyhedron-2014'])[0]?.ipa).toBe('ɦɯu˨');
+    expect(lookupHistoricalCharDetails('酒', byId['polyhedron-2014'])[0]?.ipa).toBe('tsjɯu˦˥');
 
     // Post-Qieyun checks: mongol (untoned + 'Phags-pa note), zhongyuan (4-tone Chao bars + 又讀), onp (Chao tones, bare ʔ, 注音)
     for (const reading of byId.mongol.readings.values()) {

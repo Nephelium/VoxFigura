@@ -1,5 +1,5 @@
 /**
- * Offline Historical Chinese 20-scheme chronological phonological dictionaries:
+ * Offline Historical Chinese 21-scheme chronological phonological dictionaries:
  *   Old Chinese & Later Han (char-table shards, CC BY 4.0 / CC0 + Apache-2.0 rule-derived):
  *     - `pboc`          : PBOC（基於文獻的上古漢語, Qwert-ly/xtext）
  *     - `sagart2019-oc` : 沙加爾等核心詞 (Sagart et al. 2019 PNAS / lexibank/sagartst, CC BY 4.0)
@@ -9,7 +9,7 @@
  *     - `zhengzhang-oc` : 鄭張尚芳上古擬音（規則推導）
  *     - `schuessler-lhan`: 許思萊東漢後漢音 (LHan, Lexibank/CLDF)
  *   Middle Chinese (Qieyun / Guangyun, CC0 / MIT):
- *     - `unt`, `msoeg`, `polyhedron`, `zhengzhang`, `panwuyun`, `wangli`, `karlgren`
+ *     - `unt`, `msoeg`, `polyhedron`, `polyhedron-2014`, `zhengzhang`, `panwuyun`, `wangli`, `karlgren`
  *   Post-Qieyun Historical Extrapolations (MIT, nk2028/tshet-uinh-examples):
  *     - `high-tang`, `mid-tang`, `n-song`, `mongol`, `zhongyuan`, `onp`
  *
@@ -29,6 +29,7 @@ export type HistoricalChineseSchemeId =
   | 'unt'
   | 'msoeg'
   | 'polyhedron'
+  | 'polyhedron-2014'
   | 'zhengzhang'
   | 'panwuyun'
   | 'wangli'
@@ -137,10 +138,19 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'polyhedron',
     dictId: 'builtin:ltc-polyhedron',
-    name: '中古汉语 · Polyhedron 古韵实用拟音',
-    shortLabel: '古韵拟音',
-    description: '依《中古汉语语音教程》实用读音（平浊无气 b/d/ɡ、无深二等介音），附注古韵罗马字',
-    defaultAliases: ['古韵拟音', '古韵', 'polyhedron'],
+    name: '中古汉语 · Polyhedron 古韵拟音（2022）',
+    shortLabel: '古韵 2022',
+    description: '依 Polyhedron 官方《切韵拼音汇集》2022 拟音与《中古汉语语音教程》第 19–22 课最新更新（见非三小舌 q/qʰ/ɴ、匣 ʁ、云 ɰ、三等 C 类央介音 ɨ̯/ʉ̯、梗摄实读 -ŋ/-k̚、高短上声），附注古韵罗马字',
+    defaultAliases: ['古韵拟音', '古韵', 'polyhedron', '古韵2022', 'polyhedron2022'],
+    storageKind: 'qieyun',
+  },
+  {
+    id: 'polyhedron-2014',
+    dictId: 'builtin:ltc-polyhedron-2014',
+    name: '中古汉语 · Polyhedron 古韵拟音（2014）',
+    shortLabel: '古韵 2014',
+    description: '依 Polyhedron 官方《切韵拼音汇集》2014 拟音与《中古汉语语音教程》早期教程（舌根音 k/kʰ/ŋ/ɦ、零声母云母、二等 ɯ/u 介音、梗摄实读 -ŋ/-k̚、早期升调上声），附注古韵罗马字',
+    defaultAliases: ['古韵2014', 'polyhedron2014', 'polyhedron-2014'],
     storageKind: 'qieyun',
   },
   {

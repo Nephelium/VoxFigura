@@ -63,7 +63,7 @@ import { companionGroupRootId, companionOf, companionPeersOf, copyStageAudio, cr
 import { openStageDirectory, STAGE_DIRECTORY_DRAG_TYPE, stageFolderFromFiles, supportsStageDirectoryPicker, type StageDirectoryFile, type StageDirectoryFolder } from './stage-directory';
 import { readTextGridFile, clipFromTextGrid } from '@/data/textgrid-alignment';
 import { denoiseFile } from '@/data/denoise';
-import { importMedia, mediaUrl, pruneSessionMedia, studioAudioContext, sessionMedia } from './studio-media';
+import { holdSessionMedia, importMedia, mediaUrl, pruneSessionMedia, studioAudioContext, sessionMedia, type SessionMediaHold } from './studio-media';
 import {
   baseLayerTransform, DEFAULT_SUBTITLE_CAPTION_FX, DEFAULT_TRANSFORMS, drawScene,
   hasLaneTransformOverride, readSubtitleCaptionFx, releaseStageVideoCache, subtitleCaptionFxKeys, visualLimit,
@@ -101,7 +101,10 @@ import {
   stageBeatGridKeys,
   type StageBeatGrid,
 } from './stage-beat-sync';
-import { getStagePhrase, prepareStageAudio, scheduleStageAudio, stageSoundForClip, visualSynthesisMotion } from './stage-audio';
+import {
+  getStagePhrase, prepareStageAudio, scheduleStageAudio, stageAudioIssueLabels, stageAudioIssueMessage, stageAudioIssues,
+  stageSoundForClip, visualSynthesisMotion,
+} from './stage-audio';
 import { applyDuetScorebook, importLegacyDuet, pruneDuetScenes } from './legacy-duet';
 import AudioWaveform from './AudioWaveform.vue';
 import StageClipGain from './StageClipGain.vue';
@@ -186,6 +189,10 @@ const nleH = ref(316);
 const mediaBinRef = ref<InstanceType<typeof StageMediaBin> | null>(null);
 const stageMonitorRef = ref<InstanceType<typeof StageMonitor> | null>(null);
 const subtitleLyricInputRef = ref<HTMLInputElement | null>(null);
+const topTitleInputRef = ref<HTMLInputElement | null>(null);
+const inspectorTitleInputRef = ref<HTMLInputElement | null>(null);
+const titleLocateFlash = ref<'inspector' | 'top' | null>(null);
+let titleLocateTimer: ReturnType<typeof setTimeout> | null = null;
 
 const assetKindMap: Partial<Record<AssetRef['kind'], StudioAssetKind>> = { audio: 'audio', video: 'video', image: 'sprite', spritesheet: 'sprite', score: 'jianpu' };
 const assetKinds = computed<Record<StudioAssetKind, string>>(() => ({
@@ -208,6 +215,9 @@ const assets = computed(() => {
     const url = mediaUrl(asset);
     const linked = url || media?.audio;
     const linkedPhrase = kind === 'audio' ? Object.values(project.clips).find(c => c.asset_id === id) : undefined;
+    // Arranger renders have no original file on disk, so they can only be restored by resending.
+    const fromArranger = !linked && kind === 'audio' && (asset.role === 'studio_accompaniment'
+      || nleClips.value.some(c => c.assetId === id && (c.arranged || c.arrangerOrigin || c.arrangementVoiceId)));
     const sourceKind: VocalSourceKind | undefined = kind === 'audio'
       ? media?.sourceKind
         ?? media?.transferred?.sourceKind
@@ -215,7 +225,7 @@ const assets = computed(() => {
         ?? inferPhraseSourceKind(linkedPhrase, Boolean(media?.transferred?.rowsPa?.length))
       : undefined;
     list.push({ id, name: asset.path.split(/[\\/]/).pop() || asset.id, kind, url, content, durationSmp: asset.duration_smp, sourceKind,
-      detail: !linked && !content ? t('studio.stage.relinkOriginalFile') : kind === 'jianpu' ? t('studio.stage.projectScore') : asset.width_px ? asset.width_px + ' × ' + asset.height_px : asset.duration_smp ? formatTimecode(asset.duration_smp) : assetKinds.value[kind] });
+      detail: !linked && !content ? (fromArranger ? t('studio.stage.resendFromArrangerHint') : t('studio.stage.relinkOriginalFile')) : kind === 'jianpu' ? t('studio.stage.projectScore') : asset.width_px ? asset.width_px + ' × ' + asset.height_px : asset.duration_smp ? formatTimecode(asset.duration_smp) : assetKinds.value[kind] });
   }
   return list;
 });
@@ -1219,6 +1229,52 @@ function onStageSubtitleDblClick(clipId?: string): void {
   });
 }
 
+function triggerTitleLocateFlash(target: 'inspector' | 'top'): void {
+  if (titleLocateTimer) clearTimeout(titleLocateTimer);
+  titleLocateFlash.value = null;
+  void nextTick(() => {
+    titleLocateFlash.value = target;
+    titleLocateTimer = setTimeout(() => {
+      titleLocateFlash.value = null;
+      titleLocateTimer = null;
+    }, 1200);
+  });
+}
+
+function onStageTitleLocate(): void {
+  focusedAssetId.value = null;
+  inspectStageActor('v0');
+  inspectorVisualTab.value = 'main';
+  void nextTick(() => {
+    const inspectorInput = inspectorTitleInputRef.value;
+    const inspectorVisible = Boolean(
+      inspectorInput
+      && inspectorInput.isConnected
+      && inspectorInput.getBoundingClientRect().width > 0
+      && inspectorInput.getBoundingClientRect().height > 0,
+    );
+    if (inspectorInput && inspectorVisible) {
+      const reducedMotion = typeof window !== 'undefined'
+        && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      inspectorInput.scrollIntoView({
+        block: 'center',
+        inline: 'nearest',
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+      inspectorInput.focus({ preventScroll: true });
+      inspectorInput.select();
+      triggerTitleLocateFlash('inspector');
+      return;
+    }
+    const topInput = topTitleInputRef.value;
+    if (topInput) {
+      topInput.focus();
+      topInput.select();
+      triggerTitleLocateFlash('top');
+    }
+  });
+}
+
 function tractLabelForClip(clipId?: string): string {
   if (!clipId) return t('studio.monitor.v1Actor');
   const group = companionGroupMap.value.get(clipId);
@@ -1251,11 +1307,22 @@ async function receiveWorkspaceAudio() {
 }
 
 async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>) {
+  const hold = holdSessionMedia();
+  try {
+    await commitArrangementStems(stems, hold);
+  } finally {
+    // Release the import guard, then reclaim media that never made it into the project.
+    hold.release();
+    pruneSessionMedia(store.getRestorableAssetIds());
+  }
+}
+
+async function commitArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>, hold: SessionMediaHold) {
   const id=store.project.value.id;
   const start=store.playheadSmp.value;
   if(stems.length>12) throw new Error(t('studio.stage.errMax12Tracks'));
   const assets=[];
-  for(const stem of stems) assets.push(await importMedia(stem.file,stem.audio));
+  for(const stem of stems) assets.push(await importMedia(stem.file,stem.audio,hold));
   if(!stageMounted || id!==store.project.value.id) return;
   const project:VcProject=JSON.parse(JSON.stringify(store.project.value));
   const layer=stageLayer(project,'v0');
@@ -1293,10 +1360,7 @@ async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>
     ));
   }
   const collision=placementCollision(before,sequence);
-  if(collision) {
-    pruneSessionMedia(store.getRestorableAssetIds());
-    throw new Error(collisionMessage(collision));
-  }
+  if(collision) throw new Error(collisionMessage(collision));
   layer.keys={...layer.keys,nle_audio_tracks:stageAudioTrackKeys(tracks,existingRemovedDefaultTracks(project)),nle_meta:timelineKeys(sequence)};
   const stemSubLayer = stageLayer(project, 'v3');
   if (stemSubLayer) {
@@ -1315,18 +1379,25 @@ async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>
 }
 
 async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
+  const hold = holdSessionMedia();
+  try {
+    await commitWorkspaceAudio(transfer, hold);
+  } finally {
+    hold.release();
+    pruneSessionMedia(store.getRestorableAssetIds());
+  }
+}
+
+async function commitWorkspaceAudio(transfer: WorkspaceAudio, hold: SessionMediaHold) {
   const originalId = store.project.value.id;
   const insertionSmp = store.playheadSmp.value;
   if (transfer.stageOrigin && transfer.stageOrigin.projectId !== originalId) throw new Error(t('studio.stage.errOtherProject'));
   const accompaniment = transfer.arrangement?.accompaniment;
   const [asset, accompanimentAsset] = await Promise.all([
-    importMedia(transfer.file, transfer.renderedAudio),
-    accompaniment ? importMedia(accompaniment.file, accompaniment.audio) : undefined,
+    importMedia(transfer.file, transfer.renderedAudio, hold),
+    accompaniment ? importMedia(accompaniment.file, accompaniment.audio, hold) : undefined,
   ]);
-  if (!stageMounted) {
-    pruneSessionMedia(store.getRestorableAssetIds());
-    return;
-  }
+  if (!stageMounted) return;
   if (originalId !== store.project.value.id) throw new Error(t('studio.stage.errProjectSwitched'));
   if (asset.kind !== 'audio' || !asset.duration_smp) throw new Error(t('studio.stage.errAudioOnly'));
   const current = store.project.value;
@@ -1465,10 +1536,7 @@ async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
     });
   }
   const collision = placementCollision(sequence, final);
-  if (collision) {
-    pruneSessionMedia(store.getRestorableAssetIds());
-    throw new Error(collisionMessage(collision));
-  }
+  if (collision) throw new Error(collisionMessage(collision));
   layer.keys = { ...layer.keys, nle_meta: timelineKeys(final) };
   let autoHidSubtitles = false;
   const subtitleLayer = stageLayer(project, 'v3');
@@ -1619,19 +1687,22 @@ async function ingestStudioFiles(files: FileList | File[]) {
         store.importProjectJson(await file.text());
         continue;
       }
-      const item = await importMedia(file);
-      const project: VcProject = JSON.parse(JSON.stringify(store.project.value));
-      const known = Boolean(project.assets[item.id]);
-      project.assets[item.id] = item;
-      if (!known) project.asset_order.push(item.id);
-      const labeled = item.kind === 'score' ? applyDuetScorebook(project,nleClips.value,sessionMedia.get(item.id)?.content ?? '') : 0;
-      if (!known || labeled) {
-        const result = store.executeCommand({ type: 'project.replace', label: t('studio.stage.cmdImportFile', { name: file.name }), payload: { project } });
-        if (!result.ok) throw new Error(result.error?.hint ?? t('studio.stage.errAddAssetToProject'));
-      }
-      importedIds.push(item.id);
-      focusedAssetId.value = item.id;
-      store.pushToast((known ? t('studio.stage.toastLinkedFile', { name: file.name }) : t('studio.stage.toastImportedFile', { name: file.name })) + (labeled ? t('studio.stage.toastWithOrigScore', { count: labeled }) : ''), 'success');
+      const hold = holdSessionMedia();
+      try {
+        const item = await importMedia(file, undefined, hold);
+        const project: VcProject = JSON.parse(JSON.stringify(store.project.value));
+        const known = Boolean(project.assets[item.id]);
+        project.assets[item.id] = item;
+        if (!known) project.asset_order.push(item.id);
+        const labeled = item.kind === 'score' ? applyDuetScorebook(project,nleClips.value,sessionMedia.get(item.id)?.content ?? '') : 0;
+        if (!known || labeled) {
+          const result = store.executeCommand({ type: 'project.replace', label: t('studio.stage.cmdImportFile', { name: file.name }), payload: { project } });
+          if (!result.ok) throw new Error(result.error?.hint ?? t('studio.stage.errAddAssetToProject'));
+        }
+        importedIds.push(item.id);
+        focusedAssetId.value = item.id;
+        store.pushToast((known ? t('studio.stage.toastLinkedFile', { name: file.name }) : t('studio.stage.toastImportedFile', { name: file.name })) + (labeled ? t('studio.stage.toastWithOrigScore', { count: labeled }) : ''), 'success');
+      } finally { hold.release(); }
     } catch (e) { store.pushToast(file.name + ' · ' + (e instanceof Error ? e.message : t('studio.stage.readFailed')), 'warning'); }
   }
   for(const gridFile of grids){
@@ -2346,6 +2417,7 @@ const liveVideoFrame = shallowRef<HTMLVideoElement | HTMLCanvasElement | null>(n
 const sceneError = ref('');
 const subtitleBounds = ref<StageCaptionBounds[]>([]);
 const tractBounds = ref<StageCaptionBounds[]>([]);
+const titleBounds = ref<StageCaptionBounds | null>(null);
 const transportFocus = shallowRef<NleClip | null>(null);
 const transportRunning = ref(false);
 const monitorSequence = computed(() => {
@@ -2422,6 +2494,18 @@ async function refreshStageCanvas() {
         },
         onTractBounds(bounds) {
           if (bounds.length || tractBounds.value.length) tractBounds.value = bounds;
+        },
+        onTitleBounds(bounds) {
+          const prev = titleBounds.value;
+          if (!bounds && !prev) return;
+          if (
+            bounds && prev
+            && Math.abs(bounds.left - prev.left) < 1e-4
+            && Math.abs(bounds.top - prev.top) < 1e-4
+            && Math.abs(bounds.right - prev.right) < 1e-4
+            && Math.abs(bounds.bottom - prev.bottom) < 1e-4
+          ) return;
+          titleBounds.value = bounds;
         },
       });
     if (current()) sceneError.value = '';
@@ -4188,7 +4272,16 @@ async function toggleStagePlay(focus?: NleClip) {
     const mixed = focus ? [{ ...focus, muted: false }] : mixStageTrackSettings(project, nleClips.value);
     const start = focus?.startSmp ?? (store.playheadSmp.value >= duration.value ? 0 : store.playheadSmp.value);
     const end = focus?.endSmp ?? duration.value;
-    const parts = await prepareStageAudio(store, project, store.activeClipId.value, mixed, start, controller.signal);
+    // Check linkage up front so a missing clip neither blocks the other tracks nor waits behind a long re-render.
+    const missingAudio = stageAudioIssues(project, store.activeClipId.value, mixed);
+    if (focus && missingAudio.length) throw new Error(stageAudioIssueMessage(missingAudio[0]));
+    if (missingAudio.length) {
+      store.pushToast(t('studio.stageAudio.playbackSkippedMissing', {
+        count: missingAudio.length, labels: stageAudioIssueLabels(missingAudio),
+      }), 'warning', 6000);
+    }
+    const parts = await prepareStageAudio(store, project, store.activeClipId.value, mixed, start, controller.signal,
+      { skipClipIds: new Set(missingAudio.map(issue => issue.clipId)) });
     if (version !== playVersion) return;
     const origin = context.currentTime + .025;
     scheduledAudio = scheduleStageAudio(context, context.destination, parts, origin, start);
@@ -4514,6 +4607,10 @@ onBeforeUnmount(() => {
   releaseStageVideoCache();
   pruneSessionMedia(store.getRestorableAssetIds());
   unbindStageListeners();
+  if (titleLocateTimer) {
+    clearTimeout(titleLocateTimer);
+    titleLocateTimer = null;
+  }
   stageTourAbort?.abort();
   stageTourAbort = null;
 });
@@ -4540,7 +4637,9 @@ onBeforeUnmount(() => {
         <label class="ss-title-label" for="ss-stage-title-input">{{ t('studio.stage.ui.stageTitle') }}</label>
         <input
           id="ss-stage-title-input"
+          ref="topTitleInputRef"
           class="inp ss-title-input"
+          :class="{ 'is-locate-flash': titleLocateFlash === 'top' }"
           type="text"
           maxlength="24"
           :placeholder="t('studio.stage.ui.stageTitlePlaceholder')"
@@ -4648,6 +4747,7 @@ onBeforeUnmount(() => {
         :selected-nle-clip-id="selectedNleClipId"
         :tract-bounds="tractBounds"
         :subtitle-bounds="subtitleBounds"
+        :title-bounds="titleBounds"
         :tract-label-for-clip="tractLabelForClip"
         :active-v1-ipa="activeV1Pose.segment?.ipa"
         :resizing-target="resizingTarget"
@@ -4664,6 +4764,7 @@ onBeforeUnmount(() => {
         @actor-context-menu="openStageActorContextMenu"
         @actor-nudge="nudgeStageActor"
         @subtitle-dbl-click="onStageSubtitleDblClick"
+        @title-click="onStageTitleLocate"
         @video-frame="onStageVideoFrame"
         @seek="seek"
         @step="step"
@@ -5029,12 +5130,16 @@ onBeforeUnmount(() => {
                   <template v-if="cinemaFx.look === 'figura'">
                     <label class="stage-track-setting">{{ t('studio.stage.ui.rightTitleLabel') }}
                       <input
+                        ref="inspectorTitleInputRef"
                         class="inp"
+                        :class="{ 'is-locate-flash': titleLocateFlash === 'inspector' }"
                         maxlength="24"
+                        :aria-label="t('studio.stage.ui.rightTitleLabel')"
                         :placeholder="t('studio.stage.ui.rightTitlePlaceholder')"
                         :value="cinemaFx.lookTitle"
                         @input="onStageTitleInput"
                         @change="onStageTitleCommit"
+                        @keydown.enter="($event.target as HTMLInputElement).blur()"
                       />
                     </label>
                     <label class="stage-track-setting">{{ t('studio.stage.ui.rightSealLabel') }}
@@ -6703,6 +6808,12 @@ onBeforeUnmount(() => {
 .ss-title-field { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 260px; margin-left: 4px; }
 .ss-title-label { font-size: 0.875rem; color: var(--muted); white-space: nowrap; flex: none; }
 .ss-title-input { width: 100%; min-width: 128px; min-height: 24px; height: 26px; padding: 2px 8px; font-size: 0.916667rem; }
+.inp.is-locate-flash {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 34%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  transition: border-color var(--dur-med) var(--ease-out-expo), box-shadow var(--dur-med) var(--ease-out-expo), background-color var(--dur-med) var(--ease-out-expo);
+}
 .ss-toolbar-spacer { flex: 1; }
 .ss-body-row { padding: 0; gap: 0; }
 .ss-stage-panel { padding: 0; min-height: 170px; align-items: stretch; justify-content: stretch; }

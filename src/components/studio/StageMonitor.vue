@@ -31,6 +31,7 @@ const props = defineProps<{
   selectedNleClipId: string | null;
   tractBounds: readonly StageCaptionBounds[];
   subtitleBounds: readonly StageCaptionBounds[];
+  titleBounds?: StageCaptionBounds | null;
   tractLabelForClip: (clipId?: string) => string;
   activeV1Ipa?: string;
   resizingTarget: KeyframedTrackId | null;
@@ -51,6 +52,7 @@ const emit = defineEmits<{
   actorContextMenu: [target: KeyframedTrackId, event: MouseEvent, clipId?: string];
   actorNudge: [target: KeyframedTrackId, dxPct: number, dyPct: number, clipId?: string];
   subtitleDblClick: [clipId?: string];
+  titleClick: [];
   videoFrame: [source: HTMLVideoElement | HTMLCanvasElement | null];
   seek: [smp: number];
   step: [frames: number];
@@ -168,6 +170,17 @@ defineExpose({
             class="stage-snap-guide is-horizontal"
             :style="{ top: `${snapGuides.yPct}%` }"
             aria-hidden="true"
+          />
+
+          <!-- Clickable Poster Title Hotspot (placed below V1/V2/V3 actors so drags always win on overlap) -->
+          <button
+            v-if="titleBounds"
+            type="button"
+            class="stage-title-hotspot"
+            :style="boundsBox(titleBounds)"
+            :aria-label="t('studio.monitor.editTitleAria')"
+            :title="t('studio.monitor.editTitleTooltip')"
+            @click.stop="emit('titleClick')"
           />
 
           <!-- V1 Vocal Tract Actor(s) -->
@@ -402,6 +415,26 @@ defineExpose({
 }
 .stage-snap-guide.is-vertical { top: 0; bottom: 0; width: 1px; transform: translateX(-0.5px); }
 .stage-snap-guide.is-horizontal { left: 0; right: 0; height: 1px; transform: translateY(-0.5px); }
+
+.stage-title-hotspot {
+  position: absolute;
+  padding: 0;
+  border: 1.5px dashed transparent;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  cursor: text;
+  transition: border-color var(--dur-fast), background-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.stage-title-hotspot:hover {
+  border-color: color-mix(in srgb, var(--accent) 75%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.stage-title-hotspot:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
+}
 
 .stage-actor {
   position: absolute;

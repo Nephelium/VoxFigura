@@ -32,8 +32,10 @@ import {
   visualLimit,
 } from '@/components/studio/stage-scene';
 import { drawStageCaption } from '@/components/studio/stage-caption';
+import { computeFiguraTitleBounds } from '@/components/studio/stage-figura';
 import { renderWithCanvasTransition } from '@/components/studio/stage-transitions';
-import { sessionMedia } from '@/components/studio/studio-media';
+import { holdSessionMedia, pruneSessionMedia, sessionMedia } from '@/components/studio/studio-media';
+import { stageAudioIssues, stageAudioLimit } from '@/components/studio/stage-audio';
 import { audioBufferFile, audioBufferFileAsync, sendWorkspaceAudio, takeWorkspaceAudio, workspaceTransferVersion } from '@/data/workspace-transfer';
 import { placeMedia } from '@/components/ai/project-tools';
 
@@ -355,6 +357,66 @@ describe('Studio stage audit fixes & upgrades', () => {
     }
   });
 
+  it('keeps session media registered by importMedia before the project.replace that adds its asset', () => {
+    const store = useWorkbenchStore();
+    store.executeCommand({ type: 'project.replace', payload: { project: createInitialProject() } });
+    const ids = ['media_fresh_vocal', 'media_fresh_xiao', 'media_fresh_pipa'];
+    try {
+      // Mirrors StudioStageView: importMedia() registers PCM first, then one project.replace adds the assets.
+      for (const id of ids) sessionMedia.set(id, { url: 'mem:' + id, audio: {} as AudioBuffer });
+      const next = JSON.parse(JSON.stringify(store.project.value)) as VcProject;
+      for (const id of ids) {
+        next.assets[id] = { id, kind: 'audio', path: id + '.wav', sha256: 'c'.repeat(64), duration_smp: 48000 };
+        next.asset_order.push(id);
+      }
+      expect(store.executeCommand({ type: 'project.replace', payload: { project: next } }).ok).toBe(true);
+      expect(ids.filter(id => sessionMedia.get(id)?.audio)).toEqual(ids);
+    } finally {
+      for (const id of ids) sessionMedia.delete(id);
+    }
+  });
+
+  it('prunes orphan session media after commands while honoring import holds', () => {
+    const store = useWorkbenchStore();
+    store.executeCommand({ type: 'project.replace', payload: { project: createInitialProject() } });
+    sessionMedia.set('orphan_held', { url: 'mem:held' });
+    sessionMedia.set('orphan_free', { url: 'mem:free' });
+    const hold = holdSessionMedia(['orphan_held']);
+    try {
+      const same = JSON.parse(JSON.stringify(store.project.value)) as VcProject;
+      expect(store.executeCommand({ type: 'project.replace', payload: { project: same } }).ok).toBe(true);
+      expect(sessionMedia.has('orphan_held')).toBe(true);
+      expect(sessionMedia.has('orphan_free')).toBe(false);
+      hold.release();
+      hold.release();
+      pruneSessionMedia(store.getRestorableAssetIds());
+      expect(sessionMedia.has('orphan_held')).toBe(false);
+    } finally {
+      hold.release();
+      sessionMedia.delete('orphan_held');
+      sessionMedia.delete('orphan_free');
+    }
+  });
+
+  it('lists every missing audible clip and tells arranger renders to be resent', () => {
+    const project = createInitialProject();
+    const clips = [
+      makeClip('xiao', 'a2', 0, 48000, { assetId: 'media_missing_xiao', arranged: true }),
+      makeClip('pipa', 'a3', 0, 48000, { assetId: 'media_missing_pipa' }),
+      makeClip('linked', 'a3', 48000, 96000, { assetId: 'media_linked' }),
+      makeClip('muted', 'a3', 96000, 144000, { assetId: 'media_missing_muted', muted: true }),
+    ];
+    sessionMedia.set('media_linked', { url: 'mem:linked', audio: {} as AudioBuffer });
+    try {
+      const issues = stageAudioIssues(project, project.clip_order[0], clips);
+      expect(issues.map(issue => [issue.clipId, issue.reason])).toEqual([['xiao', 'resend'], ['pipa', 'relink']]);
+      expect(stageAudioLimit(project, project.clip_order[0], clips)).not.toBe('');
+      expect(stageAudioIssues(project, project.clip_order[0], clips.slice(2))).toEqual([]);
+    } finally {
+      sessionMedia.delete('media_linked');
+    }
+  });
+
   it('hides V3 subtitles by default for speech-synthesis studio transfers on fresh timelines while preserving explicit edits and singing arrangements', () => {
     // Fresh empty timeline: speech synthesis turns V3 OFF by default
     expect(resolveInitialSubtitleVisibility(true, [], {
@@ -577,5 +639,39 @@ describe('Studio stage audit fixes & upgrades', () => {
       fetchSpy.mockRestore();
       resetDownloadDirectoryCache();
     }
+  });
+
+  it('computes normalized Figura title bounds for singing/speech, CJK/Latin, and empty titles', () => {
+    const cjkSing = computeFiguraTitleBounds(1280, 720, '琵琶行');
+    expect(cjkSing.left).toBeGreaterThan(0.7);
+    expect(cjkSing.right).toBeLessThanOrEqual(1);
+    expect(cjkSing.top).toBeGreaterThan(0);
+    expect(cjkSing.bottom).toBeLessThanOrEqual(1);
+    expect(cjkSing.right - cjkSing.left).toBeGreaterThan(0.15);
+    expect(cjkSing.bottom - cjkSing.top).toBeGreaterThan(0.4);
+
+    // Resolution-invariant normalized box between playback (960x540) and paused (1280x720)
+    const cjkHalf = computeFiguraTitleBounds(960, 540, '琵琶行');
+    expect(Math.abs(cjkHalf.left - cjkSing.left)).toBeLessThan(0.01);
+    expect(Math.abs(cjkHalf.right - cjkSing.right)).toBeLessThan(0.01);
+    expect(Math.abs(cjkHalf.top - cjkSing.top)).toBeLessThan(0.01);
+    expect(Math.abs(cjkHalf.bottom - cjkSing.bottom)).toBeLessThan(0.01);
+
+    // Speech layout sits narrower on the right edge than singing layout
+    const cjkSpeech = computeFiguraTitleBounds(1280, 720, '普通话朗读', { speechLayout: true, seal: '普通话' });
+    expect(cjkSpeech.left).toBeGreaterThan(cjkSing.left);
+    expect(cjkSpeech.bottom).toBeLessThanOrEqual(0.92);
+
+    // Non-CJK rotated Latin title stays clamped inside [0, 1]
+    const latin = computeFiguraTitleBounds(1280, 720, 'VoxFigura Phonetics Demo', { speechLayout: false }, 380);
+    expect(latin.left).toBeGreaterThan(0.7);
+    expect(latin.right).toBeLessThanOrEqual(1);
+    expect(latin.top).toBeGreaterThanOrEqual(0);
+    expect(latin.bottom).toBeLessThanOrEqual(1);
+
+    // Blank title still covers the moon so users can click to enter a title
+    const blank = computeFiguraTitleBounds(1280, 720, '');
+    expect(blank.right - blank.left).toBeGreaterThan(0.18);
+    expect(blank.bottom - blank.top).toBeGreaterThan(0.35);
   });
 });

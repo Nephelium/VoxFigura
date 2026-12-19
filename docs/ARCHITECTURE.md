@@ -92,8 +92,8 @@ flowchart TD
    前端歌词/TextGrid → `Text2Prosody-Lite` v3（8 语种含长音对比，保留显式 `sil` 与 F0 knots）+ `@vocalcut/g2p` → `buildAnnotationSynthesis`（`200 Hz` 控制轨、显式静音、构型目标与手动锁定）→ `/api/vtl/synthesize` → `keyframe_lite.apply_annotation_trajectory`（3 阶临界阻尼 qTA 基线与 `PoseBank` 相位目标）→ `IPA2Tract-Lite` v4 → VTL 2.4（48 kHz）或 `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz 升采样至 48 kHz）。
 3. **链路 C · 单构型、连续统与持音试听**：
    IPA / extIPA / VoQS 构型 → `resolveVtlPose` → `/api/vtl/pose`（VTL `lease`）；连续统网格 → `/api/vtl/batch-contours` + `/api/vtl/synthesize` 或 `/api/m27/resynthesize`；发音探索持音试听 → `/api/m27/hold-preview`（补齐高通与斜坡）。
-4. **链路 D · 编曲简谱与舞台成片**：
-   歌词 + 通用文本简谱 / 多轨 MIDI（默认多轨示范曲目为《琵琶行》`pipa-xing-example.ts`，支持按音符 `tremolo` 轮指/摇指与分段器乐伴奏；《长恨歌》与纯 MIDI 示范保留于示例列表）→ `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍，钢琴卷帘由 `piano-roll-window.ts` 执行滞回横向视口虚拟化与恒速网格合并）→ `arranger-audio.ts` 分段窗口合成（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗、80 ms 余弦交叉淡入淡出接缝、跳过纯器乐/静音间奏窗、48 窗 / 360 s 上限的按窗哈希 LRU 缓存，以及任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染与 `AbortController` 单飞取消）→ 舞台合成视频导出（默认「声形海报 `figura`」风格，经 `stage-figura.ts` / `stage-fx.ts` / `stage-scene.ts` / `stage-caption.ts` 以纯 Canvas 2D + 序列化 SVG 与固定导出色表保证预览与成片一致；桌面支持 FFmpeg MP4 / WebM，静态网页自动选用原生 WebM 与 WAV）。
+4. **链路 D · 编曲简谱与剪辑成片**：
+   歌词 + 通用文本简谱 / 多轨 MIDI（默认多轨示范曲目为《琵琶行》`pipa-xing-example.ts`，支持按音符 `tremolo` 轮指/摇指与分段器乐伴奏；《长恨歌》与纯 MIDI 示范保留于示例列表）→ `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍，钢琴卷帘由 `piano-roll-window.ts` 执行滞回横向视口虚拟化与恒速网格合并）→ `arranger-audio.ts` 分段窗口合成（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗、80 ms 余弦交叉淡入淡出接缝、跳过纯器乐/静音间奏窗、48 窗 / 360 s 上限的按窗哈希 LRU 缓存，以及任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染与 `AbortController` 单飞取消）→ 画面合成视频导出（默认「声形海报 `figura`」风格，经 `stage-figura.ts` / `stage-fx.ts` / `stage-scene.ts` / `stage-caption.ts` 以纯 Canvas 2D + 序列化 SVG 与固定导出色表保证预览与成片一致；桌面支持 FFmpeg MP4 / WebM，静态网页自动选用原生 WebM 与 WAV）。
 5. **链路 E · 方言提取、降噪与双人声音迁移**：
    方言音频 → `SwiftF0` → 词条变调；降噪 → `DPDFNet`；双人迁移 → `M33VoiceMorphEngine` / `VoiceMorphBridge`（复用 `M27Bridge` 共享池，基于 33 维声道声源与 512 维音色向量平滑调制与跨人移植）。
 

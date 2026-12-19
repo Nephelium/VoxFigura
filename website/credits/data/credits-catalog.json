@@ -1,5 +1,5 @@
 {
-  "version": "1.1.5",
+  "version": "1.1.6",
   "updated": "2026-12-19",
   "ui": {
     "zh-CN": {
@@ -483,7 +483,7 @@
     },
     "dsp_media": {
       "zh-CN": "音视频编码、乐器波导与剪辑算法",
-      "en": "Media, Waveguides & Stage Algorithms",
+      "en": "Media, Waveguides & Video Algorithms",
       "ja": "音声映像・物理導波管・演出算法"
     },
     "lineage_standards": {
@@ -2522,11 +2522,11 @@
       "id": "REF-POLYHEDRON-MC",
       "category": "references",
       "subgroup": "historical_phonology",
-      "year": "n.d.",
+      "year": "2014 / 2022–2026",
       "title": {
-        "zh-CN": "Polyhedron 古韵实用拟音与中古汉语拼音（《中古汉语语音教程》）",
-        "en": "Polyhedron Practical Qieyun Transcription & Middle Chinese Romanization",
-        "ja": "Polyhedron 古韻実用擬音および中古漢語拼音（『中古漢語語音教程』）"
+        "zh-CN": "Polyhedron 中古拟音（2014 / 2022）与中古汉语拼音（《切韵拼音汇集》与《中古汉语语音教程》）",
+        "en": "Polyhedron Middle Chinese Reconstructions (2014 / 2022) & Romanization",
+        "ja": "Polyhedron 中古擬音（2014 / 2022）および中古漢語拼音（『切韻拼音彙集』『中古漢語語音教程』）"
       },
       "authors": {
         "zh-CN": "Polyhedron（biopolyhedron / 古韵）",
@@ -2538,13 +2538,13 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "社区中古汉语教学实用拟音与古韵罗马字方案（非同行评议，源自维基用户页与《中古汉语语音教程》），经 nk2028/obsolete-romanizations-examples（Ayaka & unt 实现）接入 VoxFigura 的 Polyhedron 预设。",
-        "en": "Non-peer-reviewed community practical Middle Chinese system and romanization (from Polyhedron’s Wikipedia user page and instructional course), integrated via nk2028/obsolete-romanizations-examples (implemented by Ayaka & unt) for VoxFigura’s Polyhedron preset.",
-        "ja": "コミュニティによる中古漢語実用擬音・古韻ローマ字案（非査読の解説ページ・動画講座に基づく）であり、nk2028/obsolete-romanizations-examples（Ayaka & unt 実装）経由で VoxFigura の Polyhedron 方式に採用しています。"
+        "zh-CN": "社区中古汉语教学拟音与古韵罗马字方案（非同行评议），依 Polyhedron 官方《切韵拼音汇集》2014 与 2022 两版 IPA 及《中古汉语语音教程》全集（含第 19–22 课最新更新）重校分列为 2014 与 2022 两套词典，罗马字附注经 nk2028/obsolete-romanizations-examples（Ayaka & unt 实现）接入。",
+        "en": "Non-peer-reviewed community Middle Chinese reconstructions and romanization, split into 2014 and 2022 presets directly from Polyhedron's official Qieyun IPA tables and instructional course (including Lessons 19–22 updates), with romanization notes via nk2028/obsolete-romanizations-examples (Ayaka & unt).",
+        "ja": "コミュニティによる中古漢語擬音・古韻ローマ字案（非査読）であり、Polyhedron 公式『切韻拼音彙集』の 2014 年版・2022 年版 IPA および動画講座全編（第 19–22 回更新を含む）に基づき 2014・2022 の二系統として収録しています（ローマ字注記は nk2028/obsolete-romanizations-examples 経由）。"
       },
-      "citation": "POLYHEDRON. 中古汉语拼音与古韵实用拟音[EB/OL]. [2026-12-18]. https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3.",
+      "citation": "POLYHEDRON. 切韵拼音汇集（2014 / 2022 中古拟音）与中古汉语语音教程[EB/OL]. [2026-12-19]. https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3.",
       "bibtexKey": "polyhedron_mc",
-      "bibtex": "@misc{polyhedron_mc,\n  author       = {{Polyhedron (biopolyhedron)}},\n  title        = {中古汉语拼音与古韵实用拟音 (Practical Qieyun Transcription and Middle Chinese Romanization)},\n  howpublished = {Wikipedia user page and instructional video series; community scheme, not peer-reviewed},\n  year         = {2020},\n  note         = {Undated ongoing web resource; integrated via nk2028/obsolete-romanizations-examples (polyhedron.js by Ayaka and unt)},\n  url          = {https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3}\n}",
+      "bibtex": "@misc{polyhedron_mc,\n  author       = {{Polyhedron (biopolyhedron)}},\n  title        = {切韵拼音汇集与中古汉语语音教程 (Polyhedron 2014 & 2022 Middle Chinese Reconstructions and Romanization)},\n  howpublished = {Official Google Sheet, Wikipedia user page, and instructional video series (Lessons 1–22); community scheme, not peer-reviewed},\n  year         = {2022},\n  note         = {Includes 2014 & 2022 IPA columns plus 2023–2026 Lesson 19–22 video updates; romanization via nk2028/obsolete-romanizations-examples (polyhedron.js by Ayaka and unt)},\n  url          = {https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3}\n}",
       "links": [
         {
           "kind": "homepage",
@@ -3045,9 +3045,9 @@
         "mit"
       ],
       "role": {
-        "zh-CN": "驱动 VoxFigura 科研工作台、发音探索、国际音标表 Plus、声乐编曲与剪辑舞台全部响应式界面架构。",
-        "en": "Reactive UI framework powering the entire VoxFigura workbench, Pronunciation Explorer, IPA Chart Plus, Vocal Arranger, and Video Stage.",
-        "ja": "VoxFigura の音声合成・発音エクスプローラー・国際音声記号表 Plus・ボーカル編曲・動画編集ステージのリアクティブ UI 全体を支えるフレームワークです。"
+        "zh-CN": "驱动 VoxFigura 科研工作台、发音探索、国际音标表 Plus、声乐编曲与多轨剪辑全部响应式界面架构。",
+        "en": "Reactive UI framework powering the entire VoxFigura workbench, Pronunciation Explorer, IPA Chart Plus, Vocal Arranger, and Video Editor.",
+        "ja": "VoxFigura の音声合成・発音エクスプローラー・国際音声記号表 Plus・ボーカル編曲・動画編集のリアクティブ UI 全体を支えるフレームワークです。"
       },
       "citation": "VUE.JS CONTRIBUTORS. Vue.js 3[CP/OL]. https://github.com/vuejs/core.",
       "bibtexKey": "vuejs2025core",
@@ -3203,8 +3203,8 @@
       ],
       "role": {
         "zh-CN": "渲染 VoxFigura 独立声道组件包中的三维声道解剖模型（r180）以及声道动态重建中的实时三维透视人头（r172）与交互轨道相机。",
-        "en": "Renders the interactive 3D vocal-tract anatomy model in vocal-tract-view (r180) and the real-time 3D translucent head stage (r172) with OrbitControls.",
-        "ja": "vocal-tract-view の三次元声道解剖モデル（r180）およびリアルタイム三次元透視頭部ステージ（r172）の描画とカメラ操作を担います。"
+        "en": "Renders the interactive 3D vocal-tract anatomy model in vocal-tract-view (r180) and the real-time 3D translucent head view (r172) with OrbitControls.",
+        "ja": "vocal-tract-view の三次元声道解剖モデル（r180）およびリアルタイム三次元透視頭部ビュー（r172）の描画とカメラ操作を担います。"
       },
       "citation": "THREE.JS AUTHORS. Three.js (r180 & r172)[CP/OL]. https://github.com/mrdoob/three.js.",
       "bibtexKey": "threejs2025",
@@ -3783,7 +3783,7 @@
       ],
       "role": {
         "zh-CN": "驱动桌面免安装包内的本地 1080p MP4 / WebM 教学视频封装、发音卡动态音视频编码及高精度音频转码。",
-        "en": "Powers local 1080p MP4/WebM stage exports, animated Phonetic Card encoding, and high-precision audio transcoding in desktop builds.",
+        "en": "Powers local 1080p MP4/WebM video exports, animated Phonetic Card encoding, and high-precision audio transcoding in desktop builds.",
         "ja": "デスクトップ版における 1080p MP4/WebM 動画書き出し、動的発音カード生成、および高精度音声変換を支えています。"
       },
       "citation": "FFMPEG CONTRIBUTORS. FFmpeg[CP/OL]. https://ffmpeg.org/.\nIMAGEIO CONTRIBUTORS. imageio-ffmpeg 0.8.1[CP/OL]. https://github.com/imageio/imageio-ffmpeg.",
@@ -3930,9 +3930,9 @@
         "apache"
       ],
       "role": {
-        "zh-CN": "参考其电影缓动、全局运镜、转场、舞台调色后处理与节拍网格检测算法，以纯 TypeScript 与 Canvas 2D 原生重写于 VoxFigura 剪辑舞台（零 React/Remotion 依赖，未复制任何音频素材）。",
-        "en": "Inspired camera motion easing, transitions, stage grading, and beat-grid synchronization rewritten cleanly in pure TypeScript and Canvas 2D for VoxFigura’s Video Stage (no React/Remotion runtime or third-party audio copied).",
-        "ja": "動画編集ステージにおけるカメラワーク・トランジション・色調補正・拍グリッド検出アルゴリズムの着想源であり、純粋な TypeScript と Canvas 2D で独自に再実装しています。"
+        "zh-CN": "参考其电影缓动、全局运镜、转场、画面调色后处理与节拍网格检测算法，以纯 TypeScript 与 Canvas 2D 原生重写于 VoxFigura 剪辑台（零 React/Remotion 依赖，未复制任何音频素材）。",
+        "en": "Inspired camera motion easing, transitions, visual grading, and beat-grid synchronization rewritten cleanly in pure TypeScript and Canvas 2D for VoxFigura’s Video Editor (no React/Remotion runtime or third-party audio copied).",
+        "ja": "動画編集におけるカメラワーク・トランジション・色調補正・拍グリッド検出アルゴリズムの着想源であり、純粋な TypeScript と Canvas 2D で独自に再実装しています。"
       },
       "citation": "VINCENTWEI1021. video-shotcraft[CP/OL]. https://github.com/Vincentwei1021/video-shotcraft.",
       "bibtexKey": "vincentwei2025shotcraft",

@@ -1,5 +1,8 @@
-import { SAMPLE_RATE_HZ, msToSamples, type Clip, type F0PinSegment, type PhonationAnchor, type RetimeResult, type SegmentAnchor, type Syllable, type VcProject } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, msToSamples, samplesToMs, type Clip, type F0PinSegment, type PhonationAnchor, type RetimeResult, type SegmentAnchor, type StopTiming, type Syllable, type VcProject } from '@vocalcut/core';
 import { t } from '@/i18n';
+import { phoneTraits } from '@/data/ipa-segments';
+import { aspiratedFricativeSplitMs } from '@/data/speech-timing';
+import { resolveEqualDurationMode, type EqualSyllableDurationConfig } from '@/data/consonant-timing';
 
 const BRACKETED_IPA_RE = /^([\[［])(.*)([\]］])$/u;
 const LEADING_PROSODY_RE = /^([ˈˌꜛꜜ]+)/u;
@@ -1262,12 +1265,221 @@ export function pasteAnnotationClipboard(
   };
 }
 
-export function stopPhaseBoundaries(phone: SegmentAnchor) {
-  const timing = phone.stop_timing;
+export function stopPhaseBoundaries(phone: SegmentAnchor, overrideTiming?: StopTiming) {
+  const timing = overrideTiming ?? phone.stop_timing;
   if (!timing) return null;
   const releaseStart = Math.min(phone.end_smp, phone.start_smp + msToSamples(timing.closure_ms));
   const releaseEnd = Math.min(phone.end_smp, releaseStart + msToSamples(timing.release_ms));
   return { releaseStart, releaseEnd };
+}
+
+export type StopSplitClampReason = 'closure_floor' | 'release_floor' | 'release_cap';
+
+export interface StopSplitDragResult {
+  stop_timing: StopTiming;
+  clampedReason?: StopSplitClampReason;
+}
+
+/**
+ * Compute updated `StopTiming` when manually dragging the internal closure | release(+aspiration)
+ * split handle inside a stop/affricate segment (single-segment invariant: total duration stays fixed).
+ * Enforces rigid physical bounds (closure >= 10 ms, release >= 1 ms, release <= 50 ms, aspiration <= 1000 ms)
+ * and marks `auto_generated: false` so subsequent automatic timing guards preserve the manual split.
+ */
+export function computeStopSplitDragTiming(
+  phone: Pick<SegmentAnchor, 'ipa' | 'start_smp' | 'end_smp' | 'voiced' | 'stop_timing'>,
+  requestedClosureMs: number,
+  priorOverride?: StopTiming,
+): StopSplitDragResult | null {
+  const totalMs = samplesToMs(Math.max(1, phone.end_smp - phone.start_smp));
+  if (!Number.isFinite(requestedClosureMs) || totalMs < 11 - 1e-6) return null;
+  const prior: StopTiming = priorOverride ?? phone.stop_timing ?? {
+    closure_ms: Math.max(10, Number((totalMs * 0.6).toFixed(1))),
+    release_ms: 1,
+    aspiration_ms: 0,
+    vot_ms: 0,
+    auto_generated: true,
+  };
+  const traits = phoneTraits(phone.ipa);
+  const hasAspiration = traits.aspirated || prior.aspiration_ms > 0;
+  const isAffricate = traits.affricate;
+
+  const minRelease = 1;
+  const maxRelease = 50;
+  const maxAspiration = 1000;
+  const minClosureFromFloor = 10;
+  const minClosureFromPostCap = hasAspiration
+    ? Math.max(minClosureFromFloor, totalMs - (maxRelease + maxAspiration))
+    : Math.max(minClosureFromFloor, totalMs - maxRelease);
+  const maxClosure = Math.max(minClosureFromFloor, totalMs - minRelease);
+
+  let clampedReason: StopSplitClampReason | undefined;
+  let closureMs = requestedClosureMs;
+  if (closureMs > maxClosure + 1e-6) {
+    closureMs = maxClosure;
+    clampedReason = 'release_floor';
+  } else if (closureMs < minClosureFromFloor - 1e-6) {
+    closureMs = minClosureFromFloor;
+    clampedReason = 'closure_floor';
+  } else if (closureMs < minClosureFromPostCap - 1e-6) {
+    closureMs = minClosureFromPostCap;
+    clampedReason = 'release_cap';
+  }
+
+  closureMs = Number(Math.max(minClosureFromFloor, Math.min(maxClosure, closureMs)).toFixed(1));
+  const postMs = Math.max(minRelease, Number((totalMs - closureMs).toFixed(1)));
+
+  let releaseMs: number;
+  let aspirationMs: number;
+  if (!hasAspiration) {
+    releaseMs = Number(Math.max(minRelease, Math.min(maxRelease, postMs)).toFixed(1));
+    aspirationMs = 0;
+  } else if (isAffricate) {
+    const origPost = prior.release_ms + prior.aspiration_ms;
+    const relRatio = origPost > 0 ? Math.max(0.05, Math.min(0.95, prior.release_ms / origPost)) : (0.38 / (0.38 + 0.43));
+    releaseMs = Number(Math.max(minRelease, Math.min(maxRelease, postMs, postMs * relRatio)).toFixed(1));
+    aspirationMs = Number(Math.max(0, Math.min(maxAspiration, postMs - releaseMs)).toFixed(1));
+  } else {
+    // Aspirated plosive: keep transient burst duration steady so dragging wider grows true aspiration.
+    const burstAnchor = Math.max(minRelease, Math.min(maxRelease, prior.release_ms));
+    releaseMs = Number(Math.min(postMs, burstAnchor).toFixed(1));
+    aspirationMs = Number(Math.max(0, Math.min(maxAspiration, postMs - releaseMs)).toFixed(1));
+  }
+
+  const votMs = prior.vot_ms < 0
+    ? Number((-Math.min(closureMs, Math.abs(prior.vot_ms))).toFixed(1))
+    : Number((releaseMs + aspirationMs).toFixed(1));
+
+  return {
+    stop_timing: {
+      ...prior,
+      closure_ms: closureMs,
+      release_ms: releaseMs,
+      aspiration_ms: aspirationMs,
+      vot_ms: votMs,
+      auto_generated: false,
+    },
+    ...(clampedReason ? { clampedReason } : {}),
+  };
+}
+
+export function isUnreleasedStopSegmentInSyllable(
+  phone: Pick<SegmentAnchor, 'id' | 'ipa' | 'role'>,
+  syllable?: Pick<Syllable, 'coda_release' | 'segments'>,
+): boolean {
+  if (phoneTraits(phone.ipa).unreleased) return true;
+  if (!syllable || (syllable.coda_release !== 'glottal' && syllable.coda_release !== 'unreleased')) return false;
+  const idx = syllable.segments.findIndex((s) => s.id === phone.id);
+  if (idx < 0) return false;
+  return syllable.segments.slice(idx + 1).every((s) => s.role === 'rest');
+}
+
+export function isAspiratedOralFricativeSegment(phone: Pick<SegmentAnchor, 'ipa' | 'role' | 'stop_timing'>): boolean {
+  if (phone.role === 'rest' || phone.stop_timing) return false;
+  const traits = phoneTraits(phone.ipa);
+  if (!traits.fricative || !traits.aspirated || traits.stop || traits.affricate) return false;
+  const first = traits.base[0] ?? '';
+  return first !== 'h' && first !== 'ɦ' && first !== 'ʔ';
+}
+
+export interface LiveSpeechTimingPlanInput {
+  hasCompiledSessionMeta: boolean;
+  isTextGridImported: boolean;
+  nextEqual: EqualSyllableDurationConfig;
+  prevEqual: EqualSyllableDurationConfig;
+  hadValidSkeleton: boolean;
+}
+
+export interface LiveSpeechTimingPlan {
+  usePolicy: boolean;
+  aspirationGuard: boolean;
+  effectiveEqual: EqualSyllableDurationConfig;
+}
+
+/**
+ * Decide whether a live speech-rate or equal-duration change should run through `applySpeechTimingPolicy`
+ * or preserve baked durations via `rescaleClipForSpeechRate`.
+ *
+ * When a saved project or dictionary entry is loaded without fresh compilation metadata
+ * (`hasCompiledSessionMeta === false`), leaving the equal-duration selector in `'auto'` must NEVER
+ * flatten baked natural Mandarin/English/Japanese durations or retroactively inject the aspiration guard.
+ */
+export function resolveLiveSpeechTimingPlan(input: LiveSpeechTimingPlanInput): LiveSpeechTimingPlan {
+  const nextMode = resolveEqualDurationMode(input.nextEqual);
+  const prevMode = resolveEqualDurationMode(input.prevEqual);
+  const effectiveEqual: EqualSyllableDurationConfig =
+    !input.hasCompiledSessionMeta && nextMode === 'auto'
+      ? { ...input.nextEqual, mode: 'off', enabled: false }
+      : input.nextEqual;
+  const aspirationGuard = input.hasCompiledSessionMeta && !input.isTextGridImported;
+  const usePolicy =
+    aspirationGuard ||
+    nextMode === 'on' ||
+    prevMode === 'on' ||
+    (input.hasCompiledSessionMeta && (nextMode !== 'off' || prevMode !== 'off')) ||
+    input.hadValidSkeleton;
+  return {
+    usePolicy,
+    aspirationGuard,
+    effectiveEqual,
+  };
+}
+
+export interface StopPhaseVisualLayout {
+  release?: { leftPct: number; widthPct: number };
+  aspiration?: { leftPct: number; widthPct: number; kind: 'stop' | 'fricative'; fricMs?: number; aspMs: number };
+  splitLeftPct?: number;
+}
+
+export function computeStopPhaseVisualLayout(
+  phone: SegmentAnchor,
+  syllable?: Pick<Syllable, 'coda_release' | 'segments'>,
+  overrideTiming?: StopTiming,
+): StopPhaseVisualLayout {
+  const span = Math.max(1, phone.end_smp - phone.start_smp);
+  const timing = overrideTiming ?? phone.stop_timing;
+  if (timing) {
+    const unreleased = isUnreleasedStopSegmentInSyllable(phone, syllable);
+    const phases = stopPhaseBoundaries(phone, timing);
+    if (!phases) return {};
+    const relLeft = (100 * (phases.releaseStart - phone.start_smp)) / span;
+    const relWidth = (100 * (phases.releaseEnd - phases.releaseStart)) / span;
+    const aspLeft = (100 * (phases.releaseEnd - phone.start_smp)) / span;
+    const aspWidth = Math.max(0, 100 - aspLeft);
+    return {
+      release: { leftPct: relLeft, widthPct: relWidth },
+      ...(!unreleased && timing.aspiration_ms > 0 && aspWidth > 0
+        ? {
+            aspiration: {
+              leftPct: aspLeft,
+              widthPct: aspWidth,
+              kind: 'stop' as const,
+              aspMs: timing.aspiration_ms,
+            },
+          }
+        : {}),
+      ...(!unreleased ? { splitLeftPct: relLeft } : {}),
+    };
+  }
+  if (isAspiratedOralFricativeSegment(phone)) {
+    const totalMs = samplesToMs(span);
+    const split = aspiratedFricativeSplitMs(phone.ipa, totalMs);
+    if (!split) return {};
+    const aspLeft = Math.max(0, Math.min(100, (100 * split.frication_ms) / Math.max(1, totalMs)));
+    const aspWidth = Math.max(0, 100 - aspLeft);
+    if (aspWidth > 0) {
+      return {
+        aspiration: {
+          leftPct: aspLeft,
+          widthPct: aspWidth,
+          kind: 'fricative',
+          fricMs: split.frication_ms,
+          aspMs: split.aspiration_ms,
+        },
+      };
+    }
+  }
+  return {};
 }
 
 export interface AnnotationTractFrame {

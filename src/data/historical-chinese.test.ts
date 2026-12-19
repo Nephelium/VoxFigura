@@ -44,6 +44,9 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
     expect(resolveBracketDirective('【unt切韵】')?.dictionaryId).toBe('builtin:ltc-unt');
     expect(resolveBracketDirective('【polyhedron】')?.dictionaryId).toBe('builtin:ltc-polyhedron');
     expect(resolveBracketDirective('【Polyhedron】')?.dictionaryId).toBe('builtin:ltc-polyhedron');
+    expect(resolveBracketDirective('【古韵2022】')?.dictionaryId).toBe('builtin:ltc-polyhedron');
+    expect(resolveBracketDirective('【polyhedron2014】')?.dictionaryId).toBe('builtin:ltc-polyhedron-2014');
+    expect(resolveBracketDirective('【古韵2014】')?.dictionaryId).toBe('builtin:ltc-polyhedron-2014');
     expect(resolveBracketDirective('【郑张】')?.dictionaryId).toBe('builtin:ltc-zhengzhang');
 
     const ltcDir = resolveBracketDirective('【中古】');
@@ -143,7 +146,7 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
     }
   });
 
-  it('resolves EVERY unique phoneme emitted across all 20 active schemes in JD2 without unknown [ə] fallback', async () => {
+  it('resolves EVERY unique phoneme emitted across all 21 active schemes in JD2 without unknown [ə] fallback', async () => {
     vi.stubGlobal('fetch', async (url: string | URL) => {
       const cleanRel = String(url).replace(/^\//, '');
       const filePath = path.resolve(process.cwd(), 'public', cleanRel);
@@ -164,7 +167,7 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
       expect(pose.matchedName, `${special} should not fall back to schwa`).not.toBe('ə');
     }
 
-    // Scan every unique phoneme from all 20 active compressed shards listed in manifest.json (13 Qieyun + 7 char-table)
+    // Scan every unique phoneme from all 21 active compressed shards listed in manifest.json (14 Qieyun + 7 char-table)
     const rootDir = path.resolve(process.cwd(), 'public/vocal-tract/assets/mc-qieyun-v1');
     const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8')) as {
       qieyunSchemes: string[];
@@ -191,7 +194,7 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
       }
       scannedFiles.add(`${relDir}/${fname}`);
     }
-    expect(scannedFiles.size).toBe(20);
+    expect(scannedFiles.size).toBe(21);
 
     // Also keep creaky tone parsing & dormant 2075 Beijing IPA pose coverage verified
     const w02Ok = await preloadPtbIpaPresets('W02');

@@ -180,16 +180,44 @@ function parseCsvRows(text) {
 function loadOpenCcCharMaps() {
   const openccDir = path.join(ROOT, '.cache', 'mc-qieyun-build', 'upstream', 'nk2028__opencc-data', 'data');
   const t2s = new Map();
+  const t2sAll = new Map(); // char -> Set(altSimplifiedOrVariant)
   const s2t = new Map();
-  for (const fname of ['TSCharacters.txt']) {
+  const addAlias = (from, to) => {
+    if (!from || !to || from === to || [...from].length !== 1 || [...to].length !== 1) return;
+    let set = t2sAll.get(from);
+    if (!set) {
+      set = new Set();
+      t2sAll.set(from, set);
+    }
+    set.add(to);
+  };
+  for (const fname of ['TSCharacters.txt', 'TSCharactersExt.txt']) {
     const p = path.join(openccDir, fname);
     if (!fs.existsSync(p)) continue;
     for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/u)) {
       if (!line || line.startsWith('#')) continue;
       const [trad, rhs] = line.split('\t');
       if (!trad || !rhs) continue;
-      const firstSimp = rhs.trim().split(/\s+/u)[0];
+      const cands = rhs.trim().split(/\s+/u).filter(Boolean);
+      const firstSimp = cands[0];
       if (firstSimp && firstSimp !== trad && !t2s.has(trad)) t2s.set(trad, firstSimp);
+      for (const c of cands) addAlias(trad, c);
+    }
+  }
+  for (const fname of ['TWVariants.txt', 'HKVariants.txt']) {
+    const p = path.join(openccDir, fname);
+    if (!fs.existsSync(p)) continue;
+    for (const line of fs.readFileSync(p, 'utf8').split(/\r?\n/u)) {
+      if (!line || line.startsWith('#')) continue;
+      const [std, rhs] = line.split('\t');
+      if (!std || !rhs) continue;
+      for (const v of rhs.trim().split(/\s+/u).filter(Boolean)) {
+        // Bidirectional regional variant link (e.g. 著 <-> 着, 衛 <-> 衞)
+        addAlias(std, v);
+        addAlias(v, std);
+        const mappedStd = t2s.get(std) ?? std;
+        if (!t2s.has(v) && mappedStd !== v) t2s.set(v, mappedStd);
+      }
     }
   }
   const stPath = path.join(openccDir, 'STCharacters.txt');
@@ -198,11 +226,99 @@ function loadOpenCcCharMaps() {
       if (!line || line.startsWith('#')) continue;
       const [simp, rhs] = line.split('\t');
       if (!simp || !rhs) continue;
-      const firstTrad = rhs.trim().split(/\s+/u)[0];
+      const cands = rhs.trim().split(/\s+/u).filter(Boolean);
+      const firstTrad = cands[0];
       if (firstTrad && firstTrad !== simp && !s2t.has(simp)) s2t.set(simp, firstTrad);
+      for (const t of cands) addAlias(t, simp);
     }
   }
-  return { t2s, s2t };
+  return { t2s, t2sAll, s2t };
+}
+
+function collectSimplifiedAliasesForWord(word, t2s, t2sAll) {
+  const out = [];
+  const primary = toSimplified(word, t2s);
+  if (primary && primary !== word) out.push(primary);
+  const chars = Array.from(word);
+  if (chars.length === 1 && t2sAll) {
+    const extras = t2sAll.get(chars[0]);
+    if (extras) {
+      for (const alt of extras) {
+        if (alt && alt !== word && !out.includes(alt)) out.push(alt);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Emit original entries plus merged Simplified/Variant aliases without dropping readings
+ * on 1-to-many Simplified collisions (e.g. 發+髮 -> 发, 後+后 -> 后, 麵+面 -> 面).
+ */
+function emitDialectLinesWithMergedAliases(entriesIter, t2s, t2sAll) {
+  const primaryMap = new Map(); // word -> { ipas: string[], notes: string[], simpNote: string }
+  for (const { word, ipas, note } of entriesIter) {
+    const simp = toSimplified(word, t2s);
+    primaryMap.set(word, {
+      ipas: [...ipas],
+      notes: note ? [note] : [],
+      simpNote: simp && simp !== word ? `简:${simp}` : '',
+    });
+  }
+  const aliasMap = new Map(); // aliasWord -> { ipas: string[], sources: string[], notes: string[] }
+  const mergeInto = (targetWord, srcWord, ipas, note) => {
+    const existingPrimary = primaryMap.get(targetWord);
+    if (existingPrimary) {
+      // Only merge single-char 1-to-many collisions (e.g. 後 -> 后, 麵 -> 面) to preserve multi-char exact entries
+      if (Array.from(targetWord).length === 1 && Array.from(srcWord).length === 1) {
+        let addedAny = false;
+        for (const ipa of ipas) {
+          if (!existingPrimary.ipas.includes(ipa)) {
+            existingPrimary.ipas.push(ipa);
+            addedAny = true;
+          }
+        }
+        if (addedAny) {
+          const tag = `兼繁:${srcWord}`;
+          if (!existingPrimary.notes.includes(tag)) existingPrimary.notes.push(tag);
+        }
+      }
+      return;
+    }
+    let rec = aliasMap.get(targetWord);
+    if (!rec) {
+      rec = { ipas: [], sources: [], notes: [] };
+      aliasMap.set(targetWord, rec);
+    }
+    let addedAny = false;
+    for (const ipa of ipas) {
+      if (!rec.ipas.includes(ipa)) {
+        rec.ipas.push(ipa);
+        addedAny = true;
+      }
+    }
+    if (!rec.sources.includes(srcWord)) rec.sources.push(srcWord);
+    if (addedAny && note && rec.notes.length < 2 && !rec.notes.includes(note)) {
+      rec.notes.push(note);
+    }
+  };
+  for (const [word, rec] of primaryMap.entries()) {
+    const baseNote = rec.notes[0] ?? '';
+    for (const alias of collectSimplifiedAliasesForWord(word, t2s, t2sAll)) {
+      mergeInto(alias, word, rec.ipas, baseNote);
+    }
+  }
+  const outLines = [];
+  for (const [word, rec] of primaryMap.entries()) {
+    const parts = [...rec.notes, ...(rec.simpNote ? [rec.simpNote] : [])].filter(Boolean);
+    outLines.push(`${word}\t${rec.ipas.join('|')}\t${parts.join(' · ')}`);
+  }
+  for (const [alias, rec] of aliasMap.entries()) {
+    const head = `繁:${rec.sources.slice(0, 3).join('/')}`;
+    const tail = rec.notes[0] ? ` · ${rec.notes[0]}` : '';
+    outLines.push(`${alias}\t${rec.ipas.join('|')}\t${head}${tail}`);
+  }
+  return outLines;
 }
 
 function toSimplified(text, t2s) {
@@ -267,11 +383,11 @@ const TAILO_NASAL_FINALS = new Map([
 
 const TAILO_FINALS = new Map([
   ['a', 'a'], ['ah', 'aʔ'], ['ap', 'ap̚'], ['at', 'at̚'], ['ak', 'ak̚'],
-  ['am', 'am'], ['an', 'an'], ['ang', 'aŋ'], ['ai', 'ai'], ['au', 'au'],
+  ['am', 'am'], ['an', 'an'], ['ang', 'aŋ'], ['ai', 'ai'], ['aih', 'aiʔ'], ['au', 'au'], ['auh', 'auʔ'],
   ['e', 'e'], ['eh', 'eʔ'], ['ee', 'ɛ'], ['eeh', 'ɛʔ'],
   ['i', 'i'], ['ih', 'iʔ'], ['ip', 'ip̚'], ['it', 'it̚'], ['ik', 'ɪk̚'],
   ['im', 'im'], ['in', 'in'], ['ing', 'ɪŋ'], ['ir', 'ɨ'], ['er', 'ə'], ['erh', 'əʔ'],
-  ['o', 'ɤ'], ['oh', 'ɤʔ'], ['oo', 'ɔ'], ['ooh', 'ɔʔ'], ['om', 'ɔm'], ['ong', 'ɔŋ'], ['ok', 'ɔk̚'],
+  ['o', 'ɤ'], ['oh', 'ɤʔ'], ['oo', 'ɔ'], ['ooh', 'ɔʔ'], ['om', 'ɔm'], ['op', 'ɔp̚'], ['ong', 'ɔŋ'], ['ok', 'ɔk̚'],
   ['u', 'u'], ['uh', 'uʔ'], ['ui', 'ui'], ['un', 'un'], ['ut', 'ut̚'],
   ['m', 'm̩'], ['mh', 'm̩ʔ'], ['ng', 'ŋ̩'], ['ngh', 'ŋ̩ʔ'],
   ['ia', 'ia'], ['iah', 'iaʔ'], ['iap', 'iap̚'], ['iat', 'iɛt̚'], ['iak', 'iak̚'],
@@ -414,7 +530,7 @@ function tailoPhraseToIpa(kipRaw) {
   return outSyllables.length ? outSyllables.join(' ') : null;
 }
 
-function buildChhoeTaigiShard(csvText, wordColName, kipColName, hanLoColName, t2s) {
+function buildChhoeTaigiShard(csvText, wordColName, kipColName, hanLoColName, t2s, t2sAll) {
   const rows = parseCsvRows(csvText);
   const header = rows[0];
   const kipIdx = header.indexOf(kipColName);
@@ -481,27 +597,23 @@ function buildChhoeTaigiShard(csvText, wordColName, kipColName, hanLoColName, t2
     }
   }
 
-  // Add Simplified Hanzi lookup aliases (preserving original headword order)
-  const outLines = [];
-  for (const [word, rec] of wordMap.entries()) {
-    const simp = toSimplified(word, t2s);
-    const simpNote = simp && simp !== word ? `简:${simp}` : '';
-    const note = [...rec.notes, ...(simpNote ? [simpNote] : [])].filter(Boolean).join('；');
-    outLines.push(`${word}\t${rec.ipas.join('|')}\t${note}`);
-  }
-  for (const [word, rec] of wordMap.entries()) {
-    const simp = toSimplified(word, t2s);
-    if (simp && !wordMap.has(simp)) {
-      outLines.push(`${simp}\t${rec.ipas.join('|')}\t繁:${word}${rec.notes[0] ? ` · ${rec.notes[0]}` : ''}`);
-    }
-  }
+  // Add Simplified/Variant Hanzi lookup aliases with merged 1-to-many collision support
+  const outLines = emitDialectLinesWithMergedAliases(
+    [...wordMap.entries()].map(([word, rec]) => ({
+      word,
+      ipas: rec.ipas,
+      note: rec.notes.filter(Boolean).join('；'),
+    })),
+    t2s,
+    t2sAll,
+  );
   return { outLines, totalSeen, convertedCount, charCount: charCounts.size, wordCount: wordMap.size };
 }
 
 // ============================================================================
 // 2. Meihui Hakka (`syndict/hakka` raw TSVs: char_table 6-tone vs forms 8-slot)
 // ============================================================================
-const HAKKA_CHAR_TONES = { '1': '44', '2': '11', '3': '31', '4': '53', '5': '2', '6': '5', '0': '3' };
+const HAKKA_CHAR_TONES = { '1': '44', '2': '11', '3': '31', '4': '53', '5': '2', '6': '5', '8': '5', '0': '3' };
 const HAKKA_FORMS_TONES = { '1': '44', '2': '11', '3': '31', '5': '53', '7': '2', '8': '5', '0': '3' };
 
 const HAKKA_INITIALS = [
@@ -521,20 +633,20 @@ const HAKKA_FINALS = new Map([
   ['ai', 'ai'], ['au', 'au'], ['ao', 'au'], ['eu', 'eu'], ['oi', 'ɔi'],
   ['iai', 'iai'], ['iau', 'iau'], ['ieu', 'ieu'], ['ioi', 'iɔi'],
   ['uai', 'uai'], ['iui', 'iui'],
-  ['am', 'am'], ['em', 'em'], ['im', 'im'], ['iam', 'iam'],
+  ['am', 'am'], ['em', 'em'], ['im', 'im'], ['iim', 'im'], ['iam', 'iam'],
   ['an', 'an'], ['en', 'en'], ['in', 'in'], ['on', 'ɔn'], ['un', 'un'],
   ['ian', 'iɛn'], ['ien', 'iɛn'], ['iun', 'iun'], ['ion', 'iɔn'],
-  ['uan', 'uan'], ['uen', 'uɛn'],
+  ['uan', 'uan'], ['uen', 'uɛn'], ['uon', 'uɔn'],
   ['ang', 'aŋ'], ['ong', 'ɔŋ'], ['ung', 'uŋ'],
   ['iang', 'iaŋ'], ['iong', 'iɔŋ'], ['iung', 'iuŋ'],
   ['uang', 'uaŋ'], ['uong', 'uɔŋ'],
-  ['ab', 'ap̚'], ['eb', 'ep̚'], ['ib', 'ip̚'], ['iab', 'iap̚'],
+  ['ab', 'ap̚'], ['eb', 'ep̚'], ['ib', 'ip̚'], ['iab', 'iap̚'], ['ieb', 'iɛp̚'],
   ['ad', 'at̚'], ['ed', 'et̚'], ['id', 'it̚'], ['od', 'ɔt̚'], ['ud', 'ut̚'],
   ['iad', 'iɛt̚'], ['ied', 'iɛt̚'], ['iud', 'iut̚'], ['iod', 'iɔt̚'],
   ['uad', 'uat̚'], ['ued', 'uɛt̚'],
   ['ag', 'ak̚'], ['og', 'ɔk̚'], ['ug', 'uk̚'],
   ['iag', 'iak̚'], ['iog', 'iɔk̚'], ['iug', 'iuk̚'],
-  ['uag', 'uak̚'],
+  ['uag', 'uak̚'], ['uog', 'uɔk̚'],
 ]);
 
 function hakkaSyllableToIpa(rawSyl, toneMap, stats) {
@@ -551,8 +663,8 @@ function hakkaSyllableToIpa(rawSyl, toneMap, stats) {
     return null;
   }
   const toneStr = digitsToChao(chaoDigits);
-  if (s === 'm' || s === 'ng') {
-    const base = s === 'm' ? 'm̩' : 'ŋ̩';
+  if (s === 'm' || s === 'n' || s === 'ng') {
+    const base = s === 'm' ? 'm̩' : (s === 'n' ? 'n̩' : 'ŋ̩');
     return cleanIpaString(base + toneStr);
   }
 
@@ -585,7 +697,7 @@ function hakkaSyllableToIpa(rawSyl, toneMap, stats) {
   return cleanIpaString(ipaIni + ipaFin + toneStr);
 }
 
-function buildMeihuiHakkaShard(charTsv, formsTsv, t2s) {
+function buildMeihuiHakkaShard(charTsv, formsTsv, t2s, t2sAll) {
   const stats = { badTones: {}, unmappedFinals: {}, unmappedCount: 0, totalForms: 0, totalChars: 0 };
   const entries = new Map(); // word -> { ipas: [], grade: number, note: string }
   const gradeScore = { '甲': 4, '乙': 3, '丙': 2, '': 1 };
@@ -622,6 +734,7 @@ function buildMeihuiHakkaShard(charTsv, formsTsv, t2s) {
   }
 
   // 2) Single-char lexicon (`meihui_char_table.tsv` uses 6-tone numbering 1..6!)
+  // Split grouped variant headwords (e.g. `青靑`, `般搬`, `劔劍`) into individual single-char entries.
   const charRows = charTsv.split(/\r?\n/u).slice(1).filter(Boolean);
   for (const ln of charRows) {
     const cols = ln.split('\t');
@@ -635,7 +748,9 @@ function buildMeihuiHakkaShard(charTsv, formsTsv, t2s) {
       stats.unmappedCount++;
       continue;
     }
-    add(hanzi, ipa, py);
+    for (const ch of Array.from(hanzi)) {
+      add(ch, ipa, py);
+    }
   }
 
   const failRate = stats.unmappedCount / Math.max(1, stats.totalForms + stats.totalChars);
@@ -643,18 +758,11 @@ function buildMeihuiHakkaShard(charTsv, formsTsv, t2s) {
     throw new Error(`Hakka mapping fail rate too high (${(failRate * 100).toFixed(2)}%): ${JSON.stringify(stats)}`);
   }
 
-  const outLines = [];
-  for (const [word, rec] of entries.entries()) {
-    const simp = toSimplified(word, t2s);
-    const note = simp && simp !== word ? `${rec.note} · 简:${simp}` : rec.note;
-    outLines.push(`${word}\t${rec.ipas.join('|')}\t${note}`);
-  }
-  for (const [word, rec] of entries.entries()) {
-    const simp = toSimplified(word, t2s);
-    if (simp && !entries.has(simp)) {
-      outLines.push(`${simp}\t${rec.ipas.join('|')}\t繁:${word} · ${rec.note}`);
-    }
-  }
+  const outLines = emitDialectLinesWithMergedAliases(
+    [...entries.entries()].map(([word, rec]) => ({ word, ipas: rec.ipas, note: rec.note })),
+    t2s,
+    t2sAll,
+  );
   return { outLines, stats };
 }
 
@@ -1215,9 +1323,10 @@ function shupinChengduTokenToIpa(rawTok) {
     .replace(/^sv/u, 'xu')
     .replace(/^hu([1-5])$/u, 'fu$1');
 
-  const tm = /^([a-zü]+)([0-4])$/u.exec(t);
+  const tm = /^([a-zü]+)([0-4]?)$/u.exec(t);
   if (!tm) return null;
-  const [, body, toneKey] = tm;
+  const [, body, rawToneKey] = tm;
+  const toneKey = rawToneKey || '0';
   const toneBar = CHENGDU_TONE_MAP[toneKey];
   if (!toneBar) return null;
 
@@ -1302,7 +1411,7 @@ function parseShupinWeight(rawCol2, rawTokens) {
   return hasVariantPrefix ? baseWeight - 60 : baseWeight;
 }
 
-function buildChengduShupinShard(dictYamlText, t2s) {
+function buildChengduShupinShard(dictYamlText, t2s, t2sAll) {
   const lines = dictYamlText.split(/\r?\n/u);
   const entries = new Map();
   let inBody = false;
@@ -1374,20 +1483,15 @@ function buildChengduShupinShard(dictYamlText, t2s) {
     const merged = tradList.map((t) => ({ ...t })).concat(taggedSimp);
     entries.set(simp, merged);
   }
-  const outLines = [];
-  for (const [word, list] of entries.entries()) {
-    const simp = toSimplified(word, t2s);
-    const baseNote = list.map((x) => x.note).slice(0, 3).join(' / ');
-    const note = simp && simp !== word ? `${baseNote} · 简:${simp}` : baseNote;
-    outLines.push(`${word}\t${list.map((x) => x.ipa).join('|')}\t${note}`);
-  }
-  for (const [word, list] of entries.entries()) {
-    const simp = toSimplified(word, t2s);
-    if (simp && !entries.has(simp)) {
-      const baseNote = list.map((x) => x.note).slice(0, 3).join(' / ');
-      outLines.push(`${simp}\t${list.map((x) => x.ipa).join('|')}\t繁:${word} · ${baseNote}`);
-    }
-  }
+  const outLines = emitDialectLinesWithMergedAliases(
+    [...entries.entries()].map(([word, list]) => ({
+      word,
+      ipas: list.map((x) => x.ipa),
+      note: list.map((x) => x.note).slice(0, 3).join(' / '),
+    })),
+    t2s,
+    t2sAll,
+  );
   return { outLines, totalRows, unmappedCount };
 }
 
@@ -1599,7 +1703,7 @@ function splitWikiPronToIpa(word, rawPhon) {
   return converted.join(' ');
 }
 
-function buildWikiPronShard(tsvText, t2s, defaultNote) {
+function buildWikiPronShard(tsvText, t2s, defaultNote, t2sAll) {
   const entries = new Map();
   let totalRows = 0;
   let skippedMisaligned = 0;
@@ -1620,18 +1724,11 @@ function buildWikiPronShard(tsvText, t2s, defaultNote) {
     const arr = entries.get(word);
     if (!arr.includes(ipa)) arr.push(ipa);
   }
-  const outLines = [];
-  for (const [word, ipas] of entries.entries()) {
-    const simp = toSimplified(word, t2s);
-    const note = simp && simp !== word ? `${defaultNote} · 简:${simp}` : defaultNote;
-    outLines.push(`${word}\t${ipas.join('|')}\t${note}`);
-  }
-  for (const [word, ipas] of entries.entries()) {
-    const simp = toSimplified(word, t2s);
-    if (simp && !entries.has(simp)) {
-      outLines.push(`${simp}\t${ipas.join('|')}\t繁:${word} · ${defaultNote}`);
-    }
-  }
+  const outLines = emitDialectLinesWithMergedAliases(
+    [...entries.entries()].map(([word, ipas]) => ({ word, ipas, note: defaultNote })),
+    t2s,
+    t2sAll,
+  );
   return { outLines, totalRows, skippedMisaligned };
 }
 
@@ -1641,7 +1738,8 @@ function buildWikiPronShard(tsvText, t2s, defaultNote) {
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   fs.mkdirSync(LIC_DIR, { recursive: true });
-  const { t2s, s2t } = loadOpenCcCharMaps();
+  const { t2s, t2sAll, s2t } = loadOpenCcCharMaps();
+  void s2t;
 
   console.log('[1/4] Fetching curated upstream license texts...');
   const [cc0Text, syndictLicData, wikipronApache, shupinGpl, beidaLic] = await Promise.all([
@@ -1677,8 +1775,8 @@ async function main() {
   console.log('[2/8] Building Taiwanese Hokkien (#7 CC0 + #1 CC BY-SA 4.0)...');
   const itaigiCsv = await fetchPinned('chhoetaigi', 'ChhoeTaigiDatabase/ChhoeTaigi_iTaigiHoataiTuichiautian.csv');
   const taihoaCsv = await fetchPinned('chhoetaigi', 'ChhoeTaigiDatabase/ChhoeTaigi_TaihoaSoanntengTuichiautian.csv');
-  const itaigiBuilt = buildChhoeTaigiShard(itaigiCsv, 'HoaBun', 'KipInput', 'HanLoTaibunKip', t2s);
-  const taihoaBuilt = buildChhoeTaigiShard(taihoaCsv, 'HoaBun', 'KipInput', 'HanLoTaibunKip', t2s);
+  const itaigiBuilt = buildChhoeTaigiShard(itaigiCsv, 'HoaBun', 'KipInput', 'HanLoTaibunKip', t2s, t2sAll);
+  const taihoaBuilt = buildChhoeTaigiShard(taihoaCsv, 'HoaBun', 'KipInput', 'HanLoTaibunKip', t2s, t2sAll);
   manifestShards['nan-tw-itaigi.tsv.gz'] = {
     ...writeGzipShard('nan-tw-itaigi.tsv.gz', itaigiBuilt.outLines),
     dialectId: 'nan-tw',
@@ -1707,7 +1805,7 @@ async function main() {
   console.log('[3/8] Building Meihui Hakka (`syndict/hakka` raw data)...');
   const hakkaChars = await fetchPinned('hakka', 'data/meihui_char_table.tsv');
   const hakkaForms = await fetchPinned('hakka', 'data/meihui_forms.tsv');
-  const hakkaBuilt = buildMeihuiHakkaShard(hakkaChars, hakkaForms, t2s);
+  const hakkaBuilt = buildMeihuiHakkaShard(hakkaChars, hakkaForms, t2s, t2sAll);
   manifestShards['hak-mh.tsv.gz'] = {
     ...writeGzipShard('hak-mh.tsv.gz', hakkaBuilt.outLines),
     dialectId: 'hak-mh',
@@ -1729,7 +1827,7 @@ async function main() {
   ];
   for (const spec of WIKIPRON_SPECS) {
     const raw = await fetchPinned('wikipron', spec.src);
-    const built = buildWikiPronShard(raw, t2s, spec.note);
+    const built = buildWikiPronShard(raw, t2s, spec.note, t2sAll);
     const dropRate = built.skippedMisaligned / Math.max(1, built.totalRows);
     console.log(`  ${spec.id}: ${built.outLines.length} rows (raw=${built.totalRows}, skipped=${built.skippedMisaligned}, ${(dropRate * 100).toFixed(1)}%)`);
     if (dropRate > 0.15) {
@@ -1751,7 +1849,7 @@ async function main() {
   // 5. Chengdu Shupin (`Papnas/shupin`, GPL-3.0)
   console.log('[5/5] Building Chengdu Sichuanese (`Papnas/shupin`, GPL-3.0)...');
   const shupinDict = await fetchPinned('shupin', 'shupin.dict.yaml');
-  const shupinBuilt = buildChengduShupinShard(shupinDict, t2s);
+  const shupinBuilt = buildChengduShupinShard(shupinDict, t2s, t2sAll);
   manifestShards['cmn-cd.tsv.gz'] = {
     ...writeGzipShard('cmn-cd.tsv.gz', shupinBuilt.outLines),
     dialectId: 'cmn-cd',

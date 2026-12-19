@@ -77,7 +77,8 @@ describe('lisao-lab lexicon hub & pure-TS SQLite3 FTS5 reader', () => {
     expect(res.historicalCount).toBeGreaterThanOrEqual(14);
     expect(res.dialectCount).toBeGreaterThanOrEqual(5);
     expect(res.items.some((it) => it.id === 'builtin_hist_pboc' && it.title === '知乎新派上古')).toBe(true);
-    expect(res.items.some((it) => it.id === 'builtin_hist_polyhedron' && it.seal === 'Polyhedron')).toBe(true);
+    expect(res.items.some((it) => it.id === 'builtin_hist_polyhedron' && it.seal === 'Polyhedron 2022')).toBe(true);
+    expect(res.items.some((it) => it.id === 'builtin_hist_polyhedron-2014' && it.seal === 'Polyhedron 2014')).toBe(true);
     expect(res.items.find((it) => it.id === 'builtin_hist_high-tang')?.subtitle).toContain('unt');
     expect(res.items.find((it) => it.id === 'builtin_hist_mid-tang')?.subtitle).toContain('unt');
     expect(res.items.find((it) => it.id === 'builtin_hist_n-song')?.subtitle).toContain('unt');

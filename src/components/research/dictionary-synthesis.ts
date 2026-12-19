@@ -40,6 +40,7 @@ import {
   parseIpaSuprasegmentals,
   phoneTraits,
   poseLookupIpa,
+  resolveCodaReleaseForSyllable,
   writtenToneLevels,
 } from '@/data/ipa-segments';
 import {
@@ -54,11 +55,17 @@ import { bareIpa, dictionaryIpaUnits, type DictionaryRow } from '@/data/pronunci
 import { extractMixedProsodyRuns, mapProsodyRunDurationsMs, mapProsodyRunPhoneDurationsMs, mapProsodyRunPitchToTimeline, predictSpeechProsody, textProsodyEnabled } from '@/data/prosody-model';
 import { DEFAULT_TRACT_EXTRAS } from '@/data/ptb-ipa-presets';
 import {
+  CHECKED_RIME_DURATION_SCALE,
+  applyCheckedRimeShortening,
+  classifySyllableSourceKind,
   computePhraseDeclinationSt,
   connectedRuleDurationScale,
   isSegmentVoicedAt,
+  isSiniticCheckedSyllable,
   resolveSyllableToneAnchors,
   speechPhoneDurations,
+  speechStopTiming,
+  type SyllableSourceKind,
 } from '@/data/speech-timing';
 import {
   formatUserLexiconIpa,
@@ -207,20 +214,32 @@ export function computeDictionarySyllableDurationMs(params: {
     mode === 'syllable'
       ? (timing?.citationSyllableMs ?? DICTIONARY_DEFAULT_SYLLABLE_MS)
       : (timing?.flowSyllableMs ?? DICTIONARY_FLOW_SYLLABLE_MS);
+  if (checked) {
+    // Checked entering tone: keep onset untouched (1.0×), shorten rime portion (~0.70×).
+    const priors = speechPhoneDurations(phones);
+    const totalPrior = priors.reduce((a, b) => a + b, 0) || 1;
+    const onsetEnd = phones.findIndex((sym) => {
+      const t = phoneTraits(sym);
+      return (t.vowel && !t.nonSyllabic) || t.syllabic;
+    });
+    const onsetShare =
+      onsetEnd > 0
+        ? priors.slice(0, onsetEnd).reduce((a, b) => a + b, 0) / totalPrior
+        : 0;
+    const rimeScale = mode === 'syllable' ? 0.72 : CHECKED_RIME_DURATION_SCALE;
+    const effectiveFactor = onsetShare + (1 - onsetShare) * rimeScale;
+    return Math.max(minFloorMs, Math.round(base * effectiveFactor * rateScale));
+  }
   const factor =
     mode === 'syllable'
-      ? checked
-        ? 0.68
-        : neutralTone
-          ? 0.72
-          : 1.0
-      : checked
-        ? 0.65
-        : neutralTone
-          ? 0.62
-          : isFinal
-            ? 1.12
-            : 1.0;
+      ? neutralTone
+        ? 0.72
+        : 1.0
+      : neutralTone
+        ? 0.62
+        : isFinal
+          ? 1.12
+          : 1.0;
   return Math.max(minFloorMs, Math.round(base * factor * rateScale));
 }
 
@@ -241,6 +260,7 @@ export interface CompiledClipFragment {
   f0Pins: Array<{ id: string; points: F0PinPoint[] }>;
   voqsAnchors: PhonationAnchor[];
   badge: string;
+  syllableSourceKinds?: Record<string, SyllableSourceKind>;
 }
 
 const DEFAULT_PRESSURE_ENVELOPE: ReadonlyArray<{ u: number; pressure_pa: number }> = [
@@ -984,11 +1004,14 @@ function appendDialectRowsToFragment(
     const sylId = mode === 'syllable' ? `s${idx + 1}_${idPrefix}_syl_${idx + 1}` : `${idPrefix}_syl_${idx + 1}`;
     const userEntry = userEntries[idx];
     const ipa = phoneRows[idx];
-    const phoneDurations = speechPhoneDurations(
+    const rawPhoneDurations = speechPhoneDurations(
       ipa,
       mode === 'flow' && rows[idx - 1]?.pause === 0 ? phoneRows[idx - 1].at(-1) : undefined,
       mode === 'flow' && row.pause === 0 ? phoneRows[idx + 1]?.[0] : undefined,
     );
+    const phoneDurations = row.checked
+      ? applyCheckedRimeShortening(ipa, rawPhoneDurations, CHECKED_RIME_DURATION_SCALE)
+      : rawPhoneDurations;
     const minFloorMs = Math.max(55, stopSafeSyllableFloorMs(ipa));
     const neutralTone = Boolean(row.neutralTone ?? parseIpaSuprasegmentals(row.ipa, { allowAsciiDigits: true }).neutralTone);
     const durMs = userEntry?.preferredDurationMs
@@ -1005,7 +1028,7 @@ function appendDialectRowsToFragment(
           })
         : options.uniformSyllableMs && options.uniformSyllableMs > 0
           ? Math.max(minFloorMs, Math.round(options.uniformSyllableMs * rateScale))
-          : estimateSyllableNaturalDurationMs(ipa, row.durScale, rateScale, phoneDurations);
+          : estimateSyllableNaturalDurationMs(ipa, row.checked ? 1.0 : row.durScale, rateScale, phoneDurations);
     const durSmp = msToSamples(durMs);
     const startSmp = cursor;
     const endSmp = startSmp + durSmp;
@@ -1023,11 +1046,15 @@ function appendDialectRowsToFragment(
         segmentPoses: userEntry?.segmentPoses,
       },
     );
-    if (row.checked && segments.at(-1)?.role === 'coda' && segments.at(-1)?.stop_timing) {
-      const timing = segments.at(-1)!.stop_timing!;
-      timing.release_ms = 1;
-      timing.aspiration_ms = 0;
-      if (timing.vot_ms > 1) timing.vot_ms = 1;
+    const codaRelease = resolveCodaReleaseForSyllable(ipa, {
+      checked: row.checked,
+      allowImplicitStopCoda: row.checked,
+    });
+    const lastSeg = segments.at(-1);
+    if ((codaRelease === 'glottal' || codaRelease === 'unreleased' || (row.checked && lastSeg?.role === 'coda')) && lastSeg?.stop_timing) {
+      lastSeg.stop_timing = speechStopTiming(lastSeg.ipa, samplesToMs(lastSeg.end_smp - lastSeg.start_smp), {
+        unreleased: true,
+      });
     }
 
     const toneLevels = userEntry?.toneLevels ?? row.levels;
@@ -1080,6 +1107,8 @@ function appendDialectRowsToFragment(
       end_smp: endSmp,
       nucleus_index: Math.max(0, segments.findIndex((segment) => segment.role === 'nucleus')),
       tone_levels: toneLevels || undefined,
+      ...(row.checked ? { checked: true } : {}),
+      ...(codaRelease ? { coda_release: codaRelease } : {}),
       anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
       segments,
       targets: buildSyllableQtaTargets(sylId, startSmp, endSmp, {
@@ -1121,6 +1150,10 @@ function appendDialectRowsToFragment(
     ...buildPhonationAnchorsFromVoqsSyllables(voqsSyllableItems),
     ...voqsAnchors,
   ]);
+  const dialectSourceKinds: Record<string, SyllableSourceKind> = {};
+  for (const sid of syllableOrder) {
+    dialectSourceKinds[sid] = 'untrained_lang';
+  }
 
   return {
     syllableOrder,
@@ -1129,6 +1162,7 @@ function appendDialectRowsToFragment(
     f0Pins,
     voqsAnchors: mergedVoqsAnchors,
     badge: t('research.dict.synth.profileBadge', { name: profile.name, count: syllableOrder.length }),
+    syllableSourceKinds: dialectSourceKinds,
   };
 }
 
@@ -1448,15 +1482,40 @@ export async function buildDictionaryEntryCompiledData(params: {
     };
   });
 
-  const phoneDurationsList = parsedUnits.map((item, idx) =>
-    speechPhoneDurations(
+  const isSiniticDictCheckedDomain =
+    sourceKind === 'cantonese' ||
+    sourceKind === 'sinitic' ||
+    sourceKind === 'dialect' ||
+    sourceKind === 'preset' ||
+    sourceKind === 'historical' ||
+    entry?.language === 'yue' ||
+    entry?.language === 'ltc';
+
+  const checkedUnits = parsedUnits.map((item) =>
+    isSiniticCheckedSyllable({
+      phones: item.phones,
+      effectiveTone: item.effectiveTone,
+      language: entry?.language ?? lang,
+      isSiniticDialect: sourceKind === 'sinitic',
+      isDialectProfile: sourceKind === 'dialect' || sourceKind === 'preset',
+      activeLtcStd: entry?.standard,
+      explicitChecked: item.supraseg.checked && isSiniticDictCheckedDomain,
+    }),
+  );
+
+  const phoneDurationsList = parsedUnits.map((item, idx) => {
+    const rawDurs = speechPhoneDurations(
       item.phones,
       mode === 'flow' && idx > 0 ? parsedUnits[idx - 1].phones.at(-1) : undefined,
       mode === 'flow' && idx + 1 < parsedUnits.length ? parsedUnits[idx + 1].phones[0] : undefined,
-    ),
-  );
+    );
+    return checkedUnits[idx]
+      ? applyCheckedRimeShortening(item.phones, rawDurs, CHECKED_RIME_DURATION_SCALE)
+      : rawDurs;
+  });
   const naturalWeightsMs = parsedUnits.map((item, idx) => {
-    const scale = connectedRuleDurationScale(item.phones, item.supraseg.durationScale, lang);
+    const unCheckedScale = item.supraseg.checked ? item.supraseg.durationScale / 0.65 : item.supraseg.durationScale;
+    const scale = connectedRuleDurationScale(item.phones, unCheckedScale, lang);
     return estimateSyllableNaturalDurationMs(item.phones, scale, rateScale, phoneDurationsList[idx]);
   });
 
@@ -1561,11 +1620,12 @@ export async function buildDictionaryEntryCompiledData(params: {
     const clampedJaFlowMs = isFinalNonLongJaMora
       ? Math.min(rawJaFlowMs, Math.round(195 * rateScale))
       : rawJaFlowMs;
+    const isCheckedUnit = checkedUnits[idx];
     const minFloorMs = Math.max(55, stopSafeSyllableFloorMs(item.phones));
     const rbtDurMs = computeDictionarySyllableDurationMs({
       phones: item.phones,
       mode,
-      checked: item.supraseg.checked,
+      checked: isCheckedUnit,
       neutralTone: item.neutralTone,
       isFinal: idx === parsedUnits.length - 1,
       rateScale,
@@ -1596,11 +1656,15 @@ export async function buildDictionaryEntryCompiledData(params: {
       },
     );
 
-    if (item.supraseg.checked && segments.at(-1)?.stop_timing) {
-      const st = segments.at(-1)!.stop_timing!;
-      st.release_ms = 1;
-      st.aspiration_ms = 0;
-      if (st.vot_ms > 1) st.vot_ms = 1;
+    const codaRelease = resolveCodaReleaseForSyllable(item.phones, {
+      checked: isCheckedUnit,
+      allowImplicitStopCoda: isCheckedUnit,
+    });
+    const lastSeg = segments.at(-1);
+    if ((codaRelease === 'glottal' || codaRelease === 'unreleased' || isCheckedUnit) && lastSeg?.stop_timing) {
+      lastSeg.stop_timing = speechStopTiming(lastSeg.ipa, samplesToMs(lastSeg.end_smp - lastSeg.start_smp), {
+        unreleased: true,
+      });
     }
 
     const pressure = validateSavedPressurePoints(singleEntry?.pressure);
@@ -1618,6 +1682,8 @@ export async function buildDictionaryEntryCompiledData(params: {
       start_smp: startSmp,
       end_smp: endSmp,
       tone_levels: item.effectiveTone,
+      ...(isCheckedUnit ? { checked: true } : {}),
+      ...(codaRelease ? { coda_release: codaRelease } : {}),
       anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
       segments,
       targets: buildSyllableQtaTargets(sylId, startSmp, endSmp, {
@@ -1626,7 +1692,7 @@ export async function buildDictionaryEntryCompiledData(params: {
         declinationSt: declinationsSt[idx] ?? 0,
         fRefHz: fRef,
         voiced: segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1)),
-        checked: item.supraseg.checked,
+        checked: isCheckedUnit,
         neutralTone: item.neutralTone,
         voicedStartSmp: toneAnchors.voicedStartSmp,
       }),
@@ -1670,6 +1736,18 @@ export async function buildDictionaryEntryCompiledData(params: {
     }
   }
 
+  const entrySourceKind = classifySyllableSourceKind({
+    inputOrigin: 'text',
+    language: entry?.language ?? lang,
+    isSiniticDialect: sourceKind === 'sinitic',
+    isDialectProfile: sourceKind === 'dialect' || sourceKind === 'preset',
+    isUntrainedExternalDict: isUntrainedDictEntry,
+  });
+  const entrySourceKinds: Record<string, SyllableSourceKind> = {};
+  for (const sid of syllableOrder) {
+    entrySourceKinds[sid] = entrySourceKind;
+  }
+
   return {
     syllableOrder,
     syllables,
@@ -1677,6 +1755,7 @@ export async function buildDictionaryEntryCompiledData(params: {
     f0Pins,
     voqsAnchors,
     badge: t('research.dict.synth.profileBadge', { name: row.word, count: syllableOrder.length }),
+    syllableSourceKinds: entrySourceKinds,
   };
 }
 

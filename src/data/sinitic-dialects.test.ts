@@ -97,9 +97,15 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
     const hakMh = await loadSiniticDialectDictionary('hak-mh');
     const hakSample = [...hakMh.chars.values()].flat();
     expect(hakSample.some((ipa) => /[t͡]?ʃ|p̚|t̚|k̚/u.test(ipa))).toBe(true);
+    // Regression checks for grouped variant splitting (青般剑) & uon/uog finals (官冠观郭)
+    for (const ch of ['青', '般', '剑', '官', '冠', '观', '郭']) {
+      expect(hakMh.chars.get(ch)?.length, `hak-mh char ${ch}`).toBeGreaterThan(0);
+    }
 
     const cmnCd = await loadSiniticDialectDictionary('cmn-cd');
     expect(cmnCd.catalogOnly).toBeFalsy();
+    expect(cmnCd.chars.get('嘛')?.length).toBeGreaterThan(0);
+    expect(cmnCd.chars.get('硷')?.length).toBeGreaterThan(0);
     expect(lookupSiniticDialectHanRun('日好上儿', cmnCd).map((list) => list[0])).toEqual([
       'ʐʅ˨˩',
       'xau˥˧',
