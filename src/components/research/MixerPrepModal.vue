@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { t } from '@/i18n';
+import { resolvePlaybackWindow } from '@/data/playback-transport';
 import { parseTextGrid, SAMPLE_RATE_HZ, stringifyTextGrid, type TextGridDocument } from '@vocalcut/core';
 import type { M27AlignmentLanguage } from '@vocalcut/model-adapters';
 import { alignRecording } from './recording-alignment';
@@ -711,10 +712,17 @@ function onWavePointerMove(ev: PointerEvent) {
 
 function onWavePointerUp(ev?: PointerEvent) {
   if (waveDragMode === 'none') return;
+  const wasSweep = waveDragMode === 'sweep';
   waveDragMode = 'none';
+  const dur = Math.max(0, currentDraft.value.duration);
   if (selStart.value !== null && selEnd.value !== null && selEnd.value - selStart.value < 0.015) {
     selStart.value = null;
     selEnd.value = null;
+    if (wasSweep) {
+      playheadSec.value = Math.max(0, Math.min(dur, waveAnchorSec));
+    }
+  } else if (wasSweep && selStart.value !== null) {
+    playheadSec.value = selStart.value;
   }
   const canvas = waveCanvas.value;
   if (canvas && ev && canvas.hasPointerCapture(ev.pointerId)) {
@@ -724,7 +732,11 @@ function onWavePointerUp(ev?: PointerEvent) {
 
 let playVoiceBus: ReturnType<typeof createVoicePlaybackBus> | null = null;
 
-function stopPlayback() {
+function stopPlayback(clearPlayhead = true) {
+  if (!clearPlayhead && playing.value && playSource && audioCtx) {
+    const cur = playOffsetSec + Math.max(0, audioCtx.currentTime - playStartCtxTime);
+    playheadSec.value = Math.max(playOffsetSec, Math.min(playStopAtSec, cur));
+  }
   window.cancelAnimationFrame(playRaf);
   playRaf = 0;
   if (playSource) {
@@ -741,13 +753,15 @@ function stopPlayback() {
     playVoiceBus = null;
   }
   playing.value = false;
-  playheadSec.value = null;
+  if (clearPlayhead) {
+    playheadSec.value = null;
+  }
 }
 
 async function playRange(fromSec: number, toSec?: number) {
   const file = currentDraft.value.file;
   if (!file) return;
-  stopPlayback();
+  stopPlayback(false);
   try {
     if (!audioCtx) audioCtx = new AudioContext();
     if (audioCtx.state === 'suspended') await audioCtx.resume();
@@ -768,16 +782,21 @@ async function playRange(fromSec: number, toSec?: number) {
     playStartCtxTime = audioCtx.currentTime;
     playOffsetSec = start;
     playStopAtSec = end;
+    playheadSec.value = start;
     playing.value = true;
     src.onended = () => {
-      if (playSource === src) stopPlayback();
+      if (playSource === src) {
+        playheadSec.value = playStopAtSec;
+        stopPlayback(false);
+      }
     };
     src.start(0, start, Math.max(0.02, end - start));
     const step = () => {
       if (!playing.value || !audioCtx) return;
       const cur = playOffsetSec + (audioCtx.currentTime - playStartCtxTime);
       if (cur >= playStopAtSec) {
-        stopPlayback();
+        playheadSec.value = playStopAtSec;
+        stopPlayback(false);
         return;
       }
       playheadSec.value = cur;
@@ -788,6 +807,27 @@ async function playRange(fromSec: number, toSec?: number) {
     statusFailed.value = true;
     statusText.value = err instanceof Error ? err.message : t('research.mixer.prep.errPlay');
   }
+}
+
+async function togglePlay(useSelection: boolean) {
+  if (playing.value) {
+    stopPlayback(false);
+    return;
+  }
+  const dur = currentDraft.value.duration;
+  if (!currentDraft.value.file || dur <= 0) return;
+  const sel = useSelection && hasSelection.value && selStart.value !== null && selEnd.value !== null
+    ? { start: selStart.value, end: selEnd.value }
+    : null;
+  const win = resolvePlaybackWindow({
+    playhead: playheadSec.value ?? 0,
+    totalStart: 0,
+    totalEnd: dur,
+    selection: sel,
+    nearEndTolerance: 0.04,
+  });
+  if (!win) return;
+  await playRange(win.start, win.end);
 }
 
 function pushUndoSnapshot(slot: PrepSlotDraft) {
@@ -1238,6 +1278,14 @@ function handleModalKeydown(ev: KeyboardEvent) {
     emit('close');
     return;
   }
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.code === 'Space' && !isEditableTarget(ev.target) && !(ev.target instanceof HTMLButtonElement)) {
+    if (currentDraft.value.file) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      void togglePlay(hasSelection.value);
+    }
+    return;
+  }
   if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey) {
     if (key === 'x' && !isEditableTarget(ev.target)) {
       if (hasSelection.value && currentDraft.value.file) {
@@ -1380,7 +1428,7 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="btn xs"
-                    @click="playing ? stopPlayback() : playRange(0)"
+                    @click="togglePlay(false)"
                   >
                     <IconSvg :name="playing ? 'stop' : 'play'" :size="11" />
                     <span>{{ playing ? t('common.stop') : t('research.mixer.prep.playAll') }}</span>
@@ -1389,7 +1437,7 @@ onBeforeUnmount(() => {
                     type="button"
                     class="btn xs"
                     :disabled="!hasSelection"
-                    @click="selStart !== null && selEnd !== null && playRange(selStart, selEnd)"
+                    @click="togglePlay(true)"
                   >
                     <IconSvg name="volume" :size="11" />
                     <span>{{ t('research.mixer.prep.playSel') }}</span>

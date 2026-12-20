@@ -32,6 +32,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import { publishPanelSnapshot } from '@/data/panel-snapshots';
+import { resolvePlaybackWindow } from '@/data/playback-transport';
 import {
   getSavedCorpusDirectory, pickCorpusDirectory, readCorpusDirectory, saveCorpusDirectory,
   supportsCorpusDirectoryPicker, type CorpusDirectoryHandle, type CorpusFile,
@@ -5853,6 +5854,48 @@ function showSynthesizedRecording(): void {
   else annotationPlaybackSource.value = 'synthesis';
 }
 
+function resolveActiveTransportSelection(): { start: number; end: number } | null {
+  const timeRange = timelineTimeRangeSmp.value;
+  if (timeRange && timeRange.endSmp - timeRange.startSmp >= msToSamples(15)) {
+    return { start: timeRange.startSmp, end: timeRange.endSmp };
+  }
+  const clip = activeClip.value;
+  if (!clip) return null;
+  const selPhoneIds = store.selectedPhonemeIds.value;
+  if (selPhoneIds.length > 1) {
+    const idSet = new Set(selPhoneIds);
+    let minSmp = Infinity;
+    let maxSmp = -Infinity;
+    for (const sid of clip.syllable_order) {
+      const syl = clip.syllables[sid];
+      if (!syl) continue;
+      for (const seg of syl.segments) {
+        if (!idSet.has(seg.id)) continue;
+        if (seg.start_smp < minSmp) minSmp = seg.start_smp;
+        if (seg.end_smp > maxSmp) maxSmp = seg.end_smp;
+      }
+    }
+    if (Number.isFinite(minSmp) && maxSmp - minSmp >= msToSamples(15)) {
+      return { start: minSmp, end: maxSmp };
+    }
+  }
+  const selSylIds = timelineSelectedSyllableIds.value;
+  if (selSylIds.length > 1) {
+    let minSmp = Infinity;
+    let maxSmp = -Infinity;
+    for (const sid of selSylIds) {
+      const syl = clip.syllables[sid];
+      if (!syl) continue;
+      if (syl.start_smp < minSmp) minSmp = syl.start_smp;
+      if (syl.end_smp > maxSmp) maxSmp = syl.end_smp;
+    }
+    if (Number.isFinite(minSmp) && maxSmp - minSmp >= msToSamples(15)) {
+      return { start: minSmp, end: maxSmp };
+    }
+  }
+  return null;
+}
+
 async function toggleTransportPlay(): Promise<void> {
   const intent = ++annotationPlaybackIntent;
   if (store.isPlaying.value) {
@@ -5860,11 +5903,47 @@ async function toggleTransportPlay(): Promise<void> {
     return;
   }
   const nearEndSmp = msToSamples(80);
-  let restartFromStart = false;
+  const sel = resolveActiveTransportSelection();
+
   if (annotationPlaybackSource.value === 'synthesis') {
     const clip = activeClip.value;
+    const cachedRender = displayedAnnotationRender.value;
+    if (hasSynthesizedRecording.value && cachedRender) {
+      const start = cachedRender.start;
+      const end = start + Math.round(cachedRender.buffer.duration * SAMPLE_RATE_HZ);
+      const win = resolvePlaybackWindow({
+        playhead: store.playheadSmp.value,
+        totalStart: start,
+        totalEnd: end,
+        selection: sel,
+        nearEndTolerance: nearEndSmp,
+      });
+      if (!win) return;
+      maybeShowFirstUserSynthesisNotice();
+      await store.playAudioBuffer(cachedRender.buffer, {
+        playheadStartSmp: win.start,
+        offsetSeconds: Math.max(0, (win.start - start) / SAMPLE_RATE_HZ),
+        durationSeconds: Math.max(0.01, (win.end - win.start) / SAMPLE_RATE_HZ),
+        voiceAutoGain: synthesisGainMode.value === 'peak',
+      });
+      return;
+    }
+
+    if (sel && clip) {
+      const win = resolvePlaybackWindow({
+        playhead: store.playheadSmp.value,
+        totalStart: clip.start_smp,
+        totalEnd: clip.end_smp,
+        selection: sel,
+        nearEndTolerance: nearEndSmp,
+      });
+      if (win) {
+        await playTimelineSelection({ startSmp: win.start, endSmp: win.end, gain: 1 });
+        return;
+      }
+    }
+
     const playFromStart = !clip || store.playheadSmp.value <= clip.start_smp + msToSamples(40) || store.playheadSmp.value >= clip.end_smp - nearEndSmp;
-    restartFromStart = playFromStart;
     const rendered = await renderCurrentAnnotation(
       playFromStart && clip ? {
         playheadStartSmp: clip.start_smp,
@@ -5877,15 +5956,23 @@ async function toggleTransportPlay(): Promise<void> {
     maybeShowFirstUserSynthesisNotice();
     if (store.consumeStreamPlayed(rendered.buffer)) return;
   }
+
   const buffer = store.annotationAudioBuffer.value;
   if (!buffer) return;
   const start = store.annotationAudioOffsetSmp.value;
   const end = start + Math.round(buffer.duration * SAMPLE_RATE_HZ);
-  const current = store.playheadSmp.value;
-  const sample = !restartFromStart && current >= start && current < end - nearEndSmp ? current : start;
+  const win = resolvePlaybackWindow({
+    playhead: store.playheadSmp.value,
+    totalStart: start,
+    totalEnd: end,
+    selection: sel,
+    nearEndTolerance: nearEndSmp,
+  });
+  if (!win) return;
   await store.playAudioBuffer(buffer, {
-    playheadStartSmp: sample,
-    offsetSeconds: (sample - start) / SAMPLE_RATE_HZ,
+    playheadStartSmp: win.start,
+    offsetSeconds: Math.max(0, (win.start - start) / SAMPLE_RATE_HZ),
+    durationSeconds: Math.max(0.01, (win.end - win.start) / SAMPLE_RATE_HZ),
     voiceAutoGain: synthesisGainMode.value === 'peak',
   });
 }
@@ -5905,6 +5992,7 @@ const batchPhoneBtnRef = ref<HTMLButtonElement | null>(null);
 const batchPhonePopoverRef = ref<InstanceType<typeof ResearchPhonemeBatchPopover> | null>(null);
 const batchPhoneMenuStyle = ref<ReturnType<typeof positionDictionaryPopover>>({});
 const timelineSelectedSyllableIds = ref<string[]>([]);
+const timelineTimeRangeSmp = ref<{ startSmp: number; endSmp: number } | null>(null);
 const experimentSyllableSnapshots = new Map<string, Map<string, Syllable>>();
 const experimentSnapshotRev = ref(0);
 
@@ -8705,6 +8793,7 @@ onBeforeUnmount(() => {
             @playhead-scrub="onTimelinePlayheadScrub"
             @phoneme-focus="onTimelinePhonemeFocus"
             @selection-change="timelineSelectedSyllableIds = $event"
+            @time-range-change="timelineTimeRangeSmp = $event"
           />
         </div>
       </section>

@@ -188,7 +188,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '语音合成与标注',
     category: '语音合成',
     rows: [
-      ['播放或暂停整句与选区', 'P / Space'],
+      ['从当前位置播放或暂停（有选区时在选区内播停）', 'P / Space'],
       ['以光标为中心横向缩放时间轴 / 步进缩放', 'Ctrl + 滚轮 · = / -'],
       ['缩放 F0 基频轨纵轴', 'Alt + 滚轮'],
       ['定位播放头至选中块 / 删除选中音素或选区', 'Home · Delete / Backspace'],
@@ -202,7 +202,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '发音探索',
     category: '发音探索',
     rows: [
-      ['播放或暂停当前选中的音标或对照朗读', 'P / Space'],
+      ['从当前位置播放或暂停试听朗读', 'P / Space'],
       ['在正文中设定对比音 A / 对比音 B', '左键点音标 · 右键设 B'],
       ['关闭当前抽屉或浮层', 'Esc'],
     ],
@@ -222,7 +222,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '声道动态重建与发声调音台',
     category: '重建与调音',
     rows: [
-      ['播放或暂停重建音频与调音成品', 'P / Space'],
+      ['从当前位置播放或暂停（有选区时在选区内播停）', 'P / Space'],
       ['发声调音台无缝轮切原声 / 基线 / 调音成品', 'B'],
       ['发声调音台曲线节点微调 / 删点', '↑↓←→ · Del / 右键'],
       ['声道动态重建剪切选中音频 / 撤销剪切', 'Ctrl + X / Ctrl + Z'],
@@ -252,7 +252,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '声乐编曲与简谱',
     category: '声乐编曲',
     rows: [
-      ['播放或暂停合奏与当前轨试听', 'Space'],
+      ['从当前位置播放或暂停合奏与当前轨（有选区时在选区内播停）', 'Space'],
       ['只听当前选中的单字音节', 'Shift + Space'],
       ['把简谱框改动立刻同步到卷帘', 'Ctrl + Enter'],
       ['在空白网格快速加音 / 双击音块改词', '双击空白 · 双击音块'],
@@ -268,7 +268,7 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '多轨剪辑与导出',
     category: '多轨剪辑',
     rows: [
-      ['播放或暂停剪辑时间轴', 'Space'],
+      ['从当前位置播放或暂停剪辑时间轴', 'Space'],
       ['快退 5 帧 / 停止 / 开始播放', 'J / K / L'],
       ['方向键微移 1 帧 / 快移 5 帧', '← / → · Shift + ← / →'],
       ['跳到时间轴起点 / 终点', 'Home / End'],
@@ -341,7 +341,7 @@ const OVERVIEW_GOAL_META: Partial<
     example: '普通话「算」→ 英语「swan」10 步连续过渡',
   },
   dialect: {
-    goal: '管齐个人多音字、20 套古汉语与 4 套旗舰内置方言、《汉字音典》仓库/APK 接入及自建调型变调',
+    goal: '管齐个人多音字、21 套古汉语与 5 套内置方言、《汉字音典》仓库/APK 接入及自建调型变调',
     example: '在汉字音典选点下载或挂载 APK 一键固定，也可写【nulll】/【成都话】/手绘粤语九声',
   },
   card: {
@@ -351,7 +351,7 @@ const OVERVIEW_GOAL_META: Partial<
   },
   arranger: {
     goal: '贴歌词写简谱，或导入 MIDI/VSQX/SVP 让 AI 带着情感开唱',
-    example: '《琵琶行》多轨 JE 谱 + 辅音抢拍 + 琵琶单音轮指',
+    example: '《琵琶行》多轨 JE 谱 + 辅音抢拍与入声韵尾规则 + 琵琶单音轮指',
   },
   stage: {
     goal: '给声道动画配乐、加 3D 完整头模、双行字幕与鼓点卡点出片',

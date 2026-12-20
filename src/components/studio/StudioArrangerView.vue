@@ -15,7 +15,8 @@ import type { VocalSourceKind } from './nle-timeline';
 import type { Instrument } from './instrument-voices';
 import type { EventNote, BeatChange, MeterChange, MidiControl } from './midi-score';
 import { deepCloneVoiceDraftFields } from './arranger-notation-sync';
-import type { ConsonantFloorConfig } from '@/data/consonant-timing';
+import type { CheckedCodaPolicy } from './arranger-checked-coda';
+import type { ConsonantLeadPolicy } from './arranger-consonant-lead';
 
 type TrackKind = 'vocal' | 'instrument';
 
@@ -59,7 +60,8 @@ interface StoredVoiceDraft {
   shimmer?: number;
   vibratoCents?: number;
   consonantLead?: boolean;
-  consonantFloor?: ConsonantFloorConfig;
+  consonantLeadPolicy?: ConsonantLeadPolicy;
+  checkedCodaPolicy?: CheckedCodaPolicy;
   primaryLang?: LyricsLanguage;
   secondaryLang?: LyricsLanguage | '';
   dictionaryId?: string;
@@ -330,14 +332,6 @@ import {
   userLexiconBooks,
 } from '@/data/user-lexicon';
 import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
-import {
-  CONSONANT_FLOOR_MS_RANGE,
-  CONSONANT_FLOOR_RATIO_PCT_RANGE,
-  isConsonantFloorMode,
-  normalizeConsonantFloorConfig,
-  validateConsonantFloorMs,
-  validateConsonantFloorRatioPct,
-} from '@/data/consonant-timing';
 import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis } from '@/data/ipa-pose-sets';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
@@ -415,12 +409,32 @@ import {
   type ArrangerAccompanimentRegion,
 } from './arranger-examples';
 import { compileArrangement, minPhoneSmp, phoneBoundaryLimits, warpReconstructedReference } from './arranger-compile';
+import { resolvePlaybackWindow } from '@/data/playback-transport';
 import {
   buildEditedPhoneBoundaries,
   DEFAULT_EQUALIZE_PHONE_EXCLUDE,
   equalizeSyllableSegments,
   type EqualizePhoneExcludeOptions,
 } from './arranger-phone-timing';
+import {
+  checkedCodaPolicyForPreset,
+  cloneCheckedCodaPolicy,
+  detectCheckedCodaPreset,
+  isCheckedCodaPolicyActive,
+  resolveTrackCheckedCodas,
+  type CheckedCodaAction,
+  type CheckedCodaBeforeConsonantMode,
+  type CheckedCodaPresetId,
+} from './arranger-checked-coda';
+import {
+  cloneConsonantLeadPolicy,
+  consonantLeadPolicyForPreset,
+  detectConsonantLeadPreset,
+  isConsonantLeadPolicyEnabled,
+  resolveConsonantLeadPolicy,
+  summarizeTrackConsonantLead,
+  type ConsonantLeadPresetId,
+} from './arranger-consonant-lead';
 import { planRestoreExperimentIpa } from './arranger-phoneme-batch';
 import {
   applyMissingIpaFix,
@@ -490,11 +504,6 @@ const instrumentOptions = computed(() => {
   void currentLocale.value;
   return instruments.map((opt) => ({ value: opt.value, label: opt.label }));
 });
-const consonantFloorModeOptions = computed(() => [
-  { value: 'off' as const, label: t('studio.arranger.ui.consFloorOff'), badge: t('studio.arranger.ui.consFloorDefault') },
-  { value: 'min_ms' as const, label: t('studio.arranger.ui.consFloorMs'), badge: t('studio.arranger.ui.consFloorMinDur') },
-  { value: 'min_ratio' as const, label: t('studio.arranger.ui.consFloorPct'), badge: t('studio.arranger.ui.consFloorMinRatio') },
-]);
 const FRAME_SMP = SAMPLE_RATE_HZ / 50; // 960 samples @ 48 kHz
 const LEAD_MS = 75;
 const leadingSmp = msToSamples(LEAD_MS + 30);
@@ -1251,6 +1260,16 @@ const equalizeMenuOpen = ref(false);
 const equalizeMenuPos = ref({ left: '12px', top: '120px' });
 const equalizeScope = ref<'range' | 'all'>('all');
 const equalizeExclude = ref<EqualizePhoneExcludeOptions>({ ...DEFAULT_EQUALIZE_PHONE_EXCLUDE });
+const checkedCodaTriggerRef = ref<HTMLElement | null>(null);
+const checkedCodaAnchorEl = shallowRef<HTMLElement | null>(null);
+const checkedCodaPopoverRef = ref<HTMLElement | null>(null);
+const checkedCodaMenuOpen = ref(false);
+const checkedCodaMenuPos = ref({ left: '12px', top: '120px' });
+const consLeadTriggerRef = ref<HTMLElement | null>(null);
+const consLeadAnchorEl = shallowRef<HTMLElement | null>(null);
+const consLeadPopoverRef = ref<HTMLElement | null>(null);
+const consLeadMenuOpen = ref(false);
+const consLeadMenuPos = ref({ left: '12px', top: '120px' });
 const dictTriggerRef = ref<HTMLElement | null>(null);
 const dictPopoverRef = ref<HTMLElement | null>(null);
 const dictMenuOpen = ref(false);
@@ -1864,7 +1883,8 @@ function compileVoicePart(
     leadEnabled: part.consonantLead !== false,
     leadMs: LEAD_MS,
     biasMs: 0,
-    consonantFloor: part.consonantFloor,
+    consonantLeadPolicy: part.consonantLeadPolicy,
+    checkedCodaPolicy: part.checkedCodaPolicy,
     dampingRate: part.dampingRate ?? PORTAMENTO_RATE.initial,
     pitchPins: restrictArrangerPitchPins(part.pitchPins ?? [], notes),
     vibrato: true,
@@ -2334,6 +2354,8 @@ function onWindowPointerDown(e: PointerEvent) {
     && !rollMorePopoverRef.value?.contains(targetEl)
     && !rollMoreTriggerRef.value?.contains(targetEl)
     && !equalizePopoverRef.value?.contains(targetEl)
+    && !checkedCodaPopoverRef.value?.contains(targetEl)
+    && !consLeadPopoverRef.value?.contains(targetEl)
     && !targetEl.closest('.vc-sel-menu')
   ) {
     rollMoreOpen.value = false;
@@ -2346,23 +2368,43 @@ function onWindowPointerDown(e: PointerEvent) {
   ) {
     equalizeMenuOpen.value = false;
   }
+  if (
+    checkedCodaMenuOpen.value
+    && !checkedCodaPopoverRef.value?.contains(targetEl)
+    && !checkedCodaAnchorEl.value?.contains(targetEl)
+    && !checkedCodaTriggerRef.value?.contains(targetEl)
+    && !targetEl.closest('.vc-sel-menu')
+  ) {
+    checkedCodaMenuOpen.value = false;
+  }
+  if (
+    consLeadMenuOpen.value
+    && !consLeadPopoverRef.value?.contains(targetEl)
+    && !consLeadAnchorEl.value?.contains(targetEl)
+    && !consLeadTriggerRef.value?.contains(targetEl)
+  ) {
+    consLeadMenuOpen.value = false;
+  }
 }
 
 function toggleSpaceTransport() {
   if (mixState.value || instrumentPlaying.value || voicePlaybackSource.value || store.isPlaying.value) {
-    if (voicePlaybackAction === 'audition' && store.isPlaying.value) {
-      setPlaybackCursor(store.playheadSmp.value);
-    }
     stopMixPreview();
     stopInstrumentPreview();
     stopVoicePreview();
     return;
   }
-  if (selectedRange.value && rangeHasEnabledTracks.value) {
+  if (selectedRange.value) {
+    if (!rangeHasEnabledTracks.value) {
+      store.pushToast(t('studio.arranger.toastRangeNoPlayable'), 'warning');
+      return;
+    }
     if (rangeHasEnabledVocals.value || parts.value.filter(includedInMix).length > 1) {
       void previewSelectionMix('all');
     } else if (rangeNotes.value.length > 0) {
       void previewInstrument(true);
+    } else {
+      store.pushToast(t('studio.arranger.toastRangeNoPlayable'), 'warning');
     }
     return;
   }
@@ -2399,6 +2441,16 @@ function onArrangerKeyDown(event: KeyboardEvent) {
     }
     if (equalizeMenuOpen.value) {
       equalizeMenuOpen.value = false;
+      event.preventDefault();
+      return;
+    }
+    if (checkedCodaMenuOpen.value) {
+      checkedCodaMenuOpen.value = false;
+      event.preventDefault();
+      return;
+    }
+    if (consLeadMenuOpen.value) {
+      consLeadMenuOpen.value = false;
       event.preventDefault();
       return;
     }
@@ -2440,7 +2492,7 @@ function onArrangerKeyDown(event: KeyboardEvent) {
     return;
   }
   if (store.activeOverlay.value !== 'none' || store.exportModalWorkspace.value || store.referencesModalOpen.value
-    || store.styleLabOpen.value || dictMenuOpen.value || equalizeMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
+    || store.styleLabOpen.value || dictMenuOpen.value || equalizeMenuOpen.value || checkedCodaMenuOpen.value || consLeadMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
     return;
   }
   const focus = event.target;
@@ -4785,15 +4837,12 @@ function updateVoiceControl<T extends VoiceDraft | LyricRow, K extends keyof T>(
   });
 }
 
-const activeConsonantFloor = computed(() => normalizeConsonantFloorConfig(active.value.consonantFloor));
-
 const rollExtrasNeededWidth = computed(() => {
   let need = 368; // tool seg + divider + snap + horizontal padding
   if (pencil.value || lyricPencil.value) need += 84;
   if (parts.value.length > 1) need += 162; // reference track
   if (vocalRows.value.length) {
-    need += 294; // consonantLead checkbox + equalize button + phoneme batch button
-    need += activeConsonantFloor.value.mode !== 'off' ? 236 : 172;
+    need += 412; // consonantLead button + equalize button + checked-coda button + optional restore button
   }
   if (activeRow.value?.phoneBoundaries) need += 134;
   return need;
@@ -4903,11 +4952,225 @@ function toggleEqualizeMenu(event?: MouseEvent) {
   }
   equalizeAnchorEl.value = triggerEl;
   equalizeScope.value = rangeVocalRowIds.value.size > 0 ? 'range' : 'all';
+  checkedCodaMenuOpen.value = false;
+  consLeadMenuOpen.value = false;
   equalizeMenuOpen.value = true;
   void nextTick(() => {
     positionEqualizePopover();
     void nextTick(positionEqualizePopover);
   });
+}
+
+const activeCheckedCodaPolicy = computed<CheckedCodaPolicy>(() =>
+  cloneCheckedCodaPolicy(active.value.checkedCodaPolicy),
+);
+const activeCheckedCodaEnabled = computed(() => isCheckedCodaPolicyActive(activeCheckedCodaPolicy.value));
+const activeCheckedCodaPreset = computed(() => detectCheckedCodaPreset(activeCheckedCodaPolicy.value));
+
+const checkedCodaBeforeConsonantOptions = computed(() => [
+  { value: 'keep' as const, label: t('studio.arranger.coda.actionKeep') },
+  { value: 'omit_all' as const, label: t('studio.arranger.coda.consOmitAll') },
+  { value: 'omit_selected' as const, label: t('studio.arranger.coda.consOmitSelected') },
+]);
+const checkedCodaBeforeVowelOptions = computed(() => [
+  { value: 'keep' as const, label: t('studio.arranger.coda.actionKeep') },
+  { value: 'release' as const, label: t('studio.arranger.coda.vowelRelease') },
+  { value: 'omit' as const, label: t('studio.arranger.coda.actionOmit') },
+]);
+const checkedCodaBeforePauseOptions = computed(() => [
+  { value: 'keep' as const, label: t('studio.arranger.coda.actionKeep') },
+  { value: 'release' as const, label: t('studio.arranger.coda.pauseRelease') },
+  { value: 'omit' as const, label: t('studio.arranger.coda.actionOmit') },
+]);
+
+const activeCheckedCodaSummary = computed(() => {
+  const rows = compiledVocalRows.value;
+  if (!rows.length) {
+    return { totalChecked: 0, omitted: 0, released: 0, kept: 0, liaisonGlottalStripped: 0 };
+  }
+  const notesByRow = new Map<string, { startSmp: number; endSmp: number }>();
+  for (const n of arrangedNotes.value) {
+    const existing = notesByRow.get(n.rowId);
+    if (!existing) {
+      notesByRow.set(n.rowId, { startSmp: n.startSmp, endSmp: n.endSmp });
+    } else {
+      existing.startSmp = Math.min(existing.startSmp, n.startSmp);
+      existing.endSmp = Math.max(existing.endSmp, n.endSmp);
+    }
+  }
+  const gapThresholdSmp = msToSamples(95);
+  const inputs = rows.map((row, idx) => {
+    const isBreath = Boolean(row.breath || /^br$/iu.test(row.char.trim()));
+    const isMuted = !isBreath && Boolean(row.mutedSilence);
+    const curSpan = notesByRow.get(row.id);
+    const nextRow = idx + 1 < rows.length ? rows[idx + 1] : undefined;
+    const nextSpan = nextRow ? notesByRow.get(nextRow.id) : undefined;
+    const breakAfter = !nextRow || !curSpan || !nextSpan || (nextSpan.startSmp - curSpan.endSmp) >= gapThresholdSmp;
+    return {
+      phones: isBreath ? ['h'] : isMuted ? ['sil'] : (row.ipa.trim() ? splitIpaToPhonemes(row.ipa) : []),
+      ipa: row.ipa,
+      language: row.language,
+      tone: row.tone,
+      phraseEnd: row.phraseEnd,
+      breath: isBreath,
+      muted: isMuted,
+      breakAfter,
+    };
+  });
+  return resolveTrackCheckedCodas(inputs, activeCheckedCodaPolicy.value, {
+    readingStandard: effectivePartDictionaryId(active.value),
+    trackLanguage: store.project.value.clips[clipId.value]?.source?.lang,
+  }).summary;
+});
+
+function positionCheckedCodaPopover() {
+  const trigger = checkedCodaAnchorEl.value ?? checkedCodaTriggerRef.value;
+  if (!trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const popW = Math.min(352, window.innerWidth - 24);
+  const popH = Math.min(window.innerHeight - 24, checkedCodaPopoverRef.value?.getBoundingClientRect().height || 420);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const top = rect.bottom + popH + 12 <= window.innerHeight
+    ? rect.bottom + 6
+    : Math.max(12, rect.top - popH - 6);
+  checkedCodaMenuPos.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+}
+
+function toggleCheckedCodaMenu(event?: MouseEvent) {
+  const triggerEl = (event?.currentTarget as HTMLElement | null) ?? checkedCodaTriggerRef.value;
+  if (checkedCodaMenuOpen.value && triggerEl && triggerEl === checkedCodaAnchorEl.value) {
+    checkedCodaMenuOpen.value = false;
+    return;
+  }
+  checkedCodaAnchorEl.value = triggerEl;
+  equalizeMenuOpen.value = false;
+  consLeadMenuOpen.value = false;
+  checkedCodaMenuOpen.value = true;
+  void nextTick(() => {
+    positionCheckedCodaPopover();
+    void nextTick(positionCheckedCodaPopover);
+  });
+}
+
+function commitCheckedCodaPolicy(next: CheckedCodaPolicy) {
+  if (active.value.locked) return;
+  const normalized = cloneCheckedCodaPolicy(next);
+  const stored = isCheckedCodaPolicyActive(normalized) ? normalized : undefined;
+  if (JSON.stringify(active.value.checkedCodaPolicy ?? null) === JSON.stringify(stored ?? null)) return;
+  editArranger(t('studio.arranger.cmdCheckedCodaPolicy'), () => {
+    active.value.checkedCodaPolicy = stored;
+    invalidatePartVoiceCache(active.value);
+    mirrorPrimaryPartToProjectClip();
+  });
+  void nextTick(positionCheckedCodaPopover);
+}
+
+function applyCheckedCodaPreset(preset: CheckedCodaPresetId) {
+  commitCheckedCodaPolicy(checkedCodaPolicyForPreset(preset));
+}
+
+function patchCheckedCodaPolicy(patch: Partial<CheckedCodaPolicy>) {
+  commitCheckedCodaPolicy({ ...activeCheckedCodaPolicy.value, ...patch });
+}
+
+function patchCheckedCodaConsonantFilter(patch: Partial<CheckedCodaPolicy['consonantFilter']>) {
+  const cur = activeCheckedCodaPolicy.value;
+  commitCheckedCodaPolicy({
+    ...cur,
+    consonantFilter: { ...cur.consonantFilter, ...patch },
+  });
+}
+
+const activeConsLeadPolicy = computed<ConsonantLeadPolicy>(() =>
+  resolveConsonantLeadPolicy(active.value.consonantLead !== false, active.value.consonantLeadPolicy),
+);
+const activeConsLeadEnabled = computed(() => isConsonantLeadPolicyEnabled(activeConsLeadPolicy.value));
+const activeConsLeadPreset = computed(() => detectConsonantLeadPreset(activeConsLeadPolicy.value));
+
+const activeConsLeadButtonLabel = computed(() => {
+  const preset = activeConsLeadPreset.value;
+  if (preset === 'off') return t('studio.arranger.ui.consLeadOff');
+  if (preset === 'voiceless_voiced_stops') return t('studio.arranger.ui.consLeadVoicedStops');
+  if (preset === 'all_consonants') return t('studio.arranger.ui.consLeadAll');
+  if (preset === 'custom') return t('studio.arranger.ui.consLeadCustom');
+  return t('studio.arranger.ui.consLead');
+});
+
+const activeConsLeadSummary = computed(() => {
+  const rows = compiledVocalRows.value;
+  if (!rows.length) {
+    return { totalWithOnset: 0, preBeatSyllables: 0, onBeatSyllables: 0, preBeatSegments: 0 };
+  }
+  const inputs = rows.map((row) => {
+    const isBreath = Boolean(row.breath || /^br$/iu.test(row.char.trim()));
+    const isMuted = !isBreath && Boolean(row.mutedSilence);
+    return {
+      phones: isBreath ? ['h'] : isMuted ? ['sil'] : (row.ipa.trim() ? splitIpaToPhonemes(row.ipa) : []),
+      breath: isBreath,
+      muted: isMuted,
+    };
+  });
+  return summarizeTrackConsonantLead(inputs, activeConsLeadPolicy.value);
+});
+
+function positionConsLeadPopover() {
+  const trigger = consLeadAnchorEl.value ?? consLeadTriggerRef.value;
+  if (!trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const popW = Math.min(368, window.innerWidth - 24);
+  const popH = Math.min(window.innerHeight - 24, consLeadPopoverRef.value?.getBoundingClientRect().height || 430);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const top = rect.bottom + popH + 12 <= window.innerHeight
+    ? rect.bottom + 6
+    : Math.max(12, rect.top - popH - 6);
+  consLeadMenuPos.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+}
+
+function toggleConsLeadMenu(event?: MouseEvent) {
+  const triggerEl = (event?.currentTarget as HTMLElement | null) ?? consLeadTriggerRef.value;
+  if (consLeadMenuOpen.value && triggerEl && triggerEl === consLeadAnchorEl.value) {
+    consLeadMenuOpen.value = false;
+    return;
+  }
+  consLeadAnchorEl.value = triggerEl;
+  equalizeMenuOpen.value = false;
+  checkedCodaMenuOpen.value = false;
+  consLeadMenuOpen.value = true;
+  void nextTick(() => {
+    positionConsLeadPopover();
+    void nextTick(positionConsLeadPopover);
+  });
+}
+
+function commitConsLeadPolicy(next: ConsonantLeadPolicy) {
+  if (active.value.locked) return;
+  const normalized = cloneConsonantLeadPolicy(next);
+  const enabled = isConsonantLeadPolicyEnabled(normalized);
+  const preset = detectConsonantLeadPreset(normalized);
+  const nextLeadFlag = enabled;
+  const nextStoredPolicy = !enabled || preset === 'voiceless' ? undefined : normalized;
+  const curLeadFlag = active.value.consonantLead !== false;
+  if (
+    curLeadFlag === nextLeadFlag
+    && JSON.stringify(active.value.consonantLeadPolicy ?? null) === JSON.stringify(nextStoredPolicy ?? null)
+  ) {
+    return;
+  }
+  editArranger(t('studio.arranger.cmdConsLeadPolicy'), () => {
+    active.value.consonantLead = nextLeadFlag;
+    active.value.consonantLeadPolicy = nextStoredPolicy;
+    invalidatePartVoiceCache(active.value);
+    mirrorPrimaryPartToProjectClip();
+  });
+  void nextTick(positionConsLeadPopover);
+}
+
+function applyConsLeadPreset(preset: ConsonantLeadPresetId) {
+  commitConsLeadPolicy(consonantLeadPolicyForPreset(preset));
+}
+
+function patchConsLeadPolicy(patch: Partial<ConsonantLeadPolicy>) {
+  commitConsLeadPolicy({ ...activeConsLeadPolicy.value, ...patch });
 }
 
 function applyEqualizePhoneDurations() {
@@ -4975,44 +5238,6 @@ function resetEqualizePhoneDurations() {
   equalizeMenuOpen.value = false;
   rollMoreOpen.value = false;
   store.pushToast(t('studio.arranger.toastResetPhoneDur', { scope: useRange ? t('studio.arranger.scopeRange') : t('studio.arranger.scopeTrack'), count: targets.length }), 'info', 2000);
-}
-
-function updateArrangerConsonantFloorMode(rawMode: string | number) {
-  const mode = String(rawMode);
-  if (!isConsonantFloorMode(mode)) return;
-  const cur = activeConsonantFloor.value;
-  if (cur.mode === mode) return;
-  const next: ConsonantFloorConfig = { ...cur, mode };
-  updateVoiceControl(active.value, 'consonantFloor', next, t('studio.arranger.cmdConsFloorMode'));
-}
-
-function updateArrangerConsonantFloorValue(event: Event) {
-  const element = event.target as HTMLInputElement;
-  const cur = activeConsonantFloor.value;
-  const value = element.valueAsNumber;
-  if (cur.mode === 'min_ms') {
-    const chk = validateConsonantFloorMs(value);
-    if (!chk.ok) {
-      element.value = String(cur.minMs);
-      store.pushToast(chk.error.hint, 'warning');
-      return;
-    }
-    const rounded = Math.round(chk.value);
-    if (cur.minMs === rounded) return;
-    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minMs: rounded }, t('studio.arranger.cmdConsFloorMs'));
-    return;
-  }
-  if (cur.mode === 'min_ratio') {
-    const chk = validateConsonantFloorRatioPct(value);
-    if (!chk.ok) {
-      element.value = String(cur.minRatioPct);
-      store.pushToast(chk.error.hint, 'warning');
-      return;
-    }
-    const rounded = Math.round(chk.value);
-    if (cur.minRatioPct === rounded) return;
-    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minRatioPct: rounded }, t('studio.arranger.cmdConsFloorPct'));
-  }
 }
 
 function applyPitchStroke(points: F0PinPoint[]) {
@@ -5092,7 +5317,8 @@ function renderSignature(part = active.value) {
     part.flutter,
     part.shimmer,
     part.consonantLead,
-    part.consonantFloor,
+    part.consonantLeadPolicy,
+    part.checkedCodaPolicy,
     part.pitchPins,
     tonic.value,
     bpm.value,
@@ -5865,8 +6091,11 @@ async function sendArrangementStems() {
   }
 }
 
-function stopMixPreview() {
+function stopMixPreview(opts?: { preserveCursor?: boolean; finalSmp?: number }) {
   if (!mixState.value) return;
+  if (opts?.preserveCursor !== false && (opts?.finalSmp !== undefined || playheadSmp.value !== null)) {
+    setPlaybackCursor(opts?.finalSmp ?? playheadSmp.value!);
+  }
   const wasRendering = mixState.value === 'rendering';
   mixRequest?.abort();
   mixRequest = undefined;
@@ -5881,8 +6110,11 @@ function stopMixPreview() {
   playheadSmp.value = null;
 }
 
-function stopInstrumentPreview() {
-  stopMixPreview();
+function stopInstrumentPreview(opts?: { preserveCursor?: boolean; finalSmp?: number }) {
+  if (opts?.preserveCursor !== false && instrumentPlaying.value && (opts?.finalSmp !== undefined || playheadSmp.value !== null)) {
+    setPlaybackCursor(opts?.finalSmp ?? playheadSmp.value!);
+  }
+  stopMixPreview(opts);
   instrumentGeneration++;
   cancelInstrument?.();
   cancelInstrument = undefined;
@@ -6121,7 +6353,8 @@ function strikeKey(midi: number, allowAssign: boolean) {
 }
 
 function setPlaybackCursor(sample: number) {
-  cursorSmp.value = Math.max(0, Math.min(Math.max(1, mixState.value ? mixEndSmp.value : visibleEndSmp.value) - 1, sample));
+  const maxEnd = Math.max(1, visibleEndSmp.value, mixEndSmp.value);
+  cursorSmp.value = Math.max(0, Math.min(maxEnd, Math.round(sample)));
 }
 
 function seekPlayback(sample: number) {
@@ -6217,9 +6450,33 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       store.pushToast(issue, 'warning');
       return;
     }
-    startSmp = seekSmp ?? range.startSmp;
-    endSmp = Math.min(range.endSmp, timing.value.endSmp);
-    const sourceNotes = timing.value.notes.filter((note) => note.endSmp > startSmp && note.startSmp < endSmp);
+    const rawEnd = Math.min(range.endSmp, timing.value.endSmp);
+    const win = seekSmp !== undefined
+      ? {
+          start: Math.max(range.startSmp, Math.min(seekSmp, Math.max(range.startSmp, rawEnd - 1))),
+          end: rawEnd,
+          resumed: true,
+        }
+      : resolvePlaybackWindow({
+          playhead: cursorSmp.value,
+          totalStart: 0,
+          totalEnd: timing.value.endSmp,
+          selection: { start: range.startSmp, end: range.endSmp },
+          nearEndTolerance: msToSamples(80),
+        });
+    if (!win) {
+      store.pushToast(t('studio.arranger.toastRangeNoNotes'), 'warning');
+      return;
+    }
+    startSmp = win.start;
+    endSmp = win.end;
+    if (!win.resumed) setPlaybackCursor(startSmp);
+    let sourceNotes = timing.value.notes.filter((note) => note.endSmp > startSmp && note.startSmp < endSmp);
+    if (!sourceNotes.length && seekSmp === undefined && startSmp > range.startSmp) {
+      startSmp = range.startSmp;
+      setPlaybackCursor(startSmp);
+      sourceNotes = timing.value.notes.filter((note) => note.endSmp > startSmp && note.startSmp < endSmp);
+    }
     if (!sourceNotes.length) {
       store.pushToast(t('studio.arranger.toastRangeNoNotes'), 'warning');
       return;
@@ -6243,9 +6500,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       return;
     }
     endSmp = Math.max(...enabledTracks.map((t) => t.timeline.endSmp));
-    startSmp = Math.min(seekSmp ?? cursorSmp.value, Math.max(0, endSmp - 1));
     const wholeRange = { startSmp: 0, endSmp };
-    const startSec = startSmp / SAMPLE_RATE_HZ;
 
     const explicitTracks = enabledTracks.map((t) => ({
       ...t,
@@ -6270,6 +6525,23 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
           true,
         ),
       })).filter((t) => t.cues.length > 0);
+
+    const cuesEndSmp = targetTracks.reduce(
+      (max, tr) => Math.max(max, ...tr.cues.map((c) => Math.round((c.at + c.duration) * SAMPLE_RATE_HZ))),
+      0,
+    );
+    const effectiveEndSmp = cuesEndSmp > 0 ? Math.min(endSmp, cuesEndSmp) : endSmp;
+    const win = seekSmp !== undefined
+      ? { start: Math.max(0, Math.min(seekSmp, Math.max(0, endSmp - 1))), resumed: true }
+      : resolvePlaybackWindow({
+          playhead: cursorSmp.value,
+          totalStart: 0,
+          totalEnd: Math.max(1, effectiveEndSmp),
+          nearEndTolerance: msToSamples(80),
+        });
+    startSmp = win ? win.start : 0;
+    if (seekSmp === undefined && (!win || !win.resumed)) setPlaybackCursor(startSmp);
+    const startSec = startSmp / SAMPLE_RATE_HZ;
 
     const gainScale = 1 / Math.sqrt(Math.max(1, targetTracks.length));
     cues = targetTracks.flatMap(({ part, gain, cues: trackCues }) => trackCues.flatMap((cue): InstrumentCue[] => {
@@ -6305,7 +6577,7 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
       cues,
       (endSmp - startSmp) / SAMPLE_RATE_HZ,
       (t) => { playheadSmp.value = startSmp + Math.round(t * SAMPLE_RATE_HZ); },
-      stopInstrumentPreview,
+      () => { stopInstrumentPreview({ finalSmp: endSmp }); },
       () => gen === instrumentGeneration,
       reportFailure,
       undefined,
@@ -6587,10 +6859,10 @@ function clipWindowBufferToPlaybackRange(
   return { audio: out, startSmp: clampedStart };
 }
 
-async function previewSelectionMix(mode: 'all' | 'vocals') {
+async function previewSelectionMix(mode: 'all' | 'vocals', seekSmp?: number) {
   const range = selectedRange.value;
   if (!range || range.endSmp <= range.startSmp) return;
-  await previewMix(undefined, mode, range);
+  await previewMix(seekSmp, mode, range);
 }
 
 async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rangeBounds?: ArrangerTimeRange) {
@@ -6627,13 +6899,33 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
     }
   }
   const totalEndSmp = Math.max(...tracks.map((track) => track.timeline.endSmp));
-  const rangeStart = rangeBounds ? Math.max(0, Math.min(rangeBounds.startSmp, Math.max(0, totalEndSmp - 1))) : 0;
-  const boundedEndSmp = rangeBounds
-    ? Math.min(totalEndSmp, Math.max(rangeStart, rangeBounds.endSmp))
-    : totalEndSmp;
-  const boundedStartSmp = rangeBounds
-    ? Math.max(rangeStart, Math.min(seekSmp ?? rangeStart, Math.max(rangeStart, boundedEndSmp - 1)))
-    : Math.min(seekSmp ?? cursorSmp.value, Math.max(0, totalEndSmp - 1));
+  const nearEndSmp = msToSamples(80);
+  let boundedStartSmp: number;
+  let boundedEndSmp: number;
+  if (seekSmp !== undefined) {
+    const rangeStart = rangeBounds ? Math.max(0, Math.min(rangeBounds.startSmp, Math.max(0, totalEndSmp - 1))) : 0;
+    boundedEndSmp = rangeBounds
+      ? Math.min(totalEndSmp, Math.max(rangeStart, rangeBounds.endSmp))
+      : totalEndSmp;
+    boundedStartSmp = rangeBounds
+      ? Math.max(rangeStart, Math.min(seekSmp, Math.max(rangeStart, boundedEndSmp - 1)))
+      : Math.max(0, Math.min(seekSmp, Math.max(0, totalEndSmp - 1)));
+  } else {
+    const win = resolvePlaybackWindow({
+      playhead: cursorSmp.value,
+      totalStart: 0,
+      totalEnd: totalEndSmp,
+      selection: rangeBounds ? { start: rangeBounds.startSmp, end: rangeBounds.endSmp } : null,
+      nearEndTolerance: nearEndSmp,
+    });
+    if (!win) {
+      store.pushToast(t('studio.arranger.toastRangeNoAudible'), 'warning');
+      return;
+    }
+    boundedStartSmp = win.start;
+    boundedEndSmp = win.end;
+    if (!win.resumed) setPlaybackCursor(boundedStartSmp);
+  }
   if (boundedEndSmp <= boundedStartSmp) {
     store.pushToast(t('studio.arranger.toastRangeNoAudible'), 'warning');
     return;
@@ -6851,7 +7143,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
       cues,
       duration,
       (seconds) => { playheadSmp.value = boundedStartSmp + Math.round(seconds * SAMPLE_RATE_HZ); },
-      stopMixPreview,
+      () => { stopMixPreview({ finalSmp: boundedEndSmp }); },
       isCurrent,
       () => {
         stopMixPreview();
@@ -6881,7 +7173,14 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
   }
 }
 
-function stopVoicePreview(all = false) {
+function stopVoicePreview(all = false, opts?: { preserveCursor?: boolean; finalSmp?: number }) {
+  if (opts?.preserveCursor !== false && voicePlaybackAction === 'audition') {
+    if (opts?.finalSmp !== undefined) {
+      setPlaybackCursor(opts.finalSmp);
+    } else if (store.isPlaying.value) {
+      setPlaybackCursor(store.playheadSmp.value);
+    }
+  }
   const abortInFlight = all || rendering.value === 'audition' || rendering.value === 'syllable';
   if (abortInFlight) {
     voiceRequest?.abort();
@@ -7002,6 +7301,20 @@ async function previewAllVocals(seekSmp?: number) {
   await previewMix(seekSmp, 'vocals');
 }
 
+function resolveVoiceAuditionStartSmp(action: VoiceAction, seekSmp: number | undefined, endSmp: number): number {
+  if (action !== 'audition') return 0;
+  if (seekSmp !== undefined) return Math.max(0, Math.min(seekSmp, Math.max(0, endSmp - 1)));
+  const win = resolvePlaybackWindow({
+    playhead: cursorSmp.value,
+    totalStart: 0,
+    totalEnd: Math.max(1, endSmp),
+    nearEndTolerance: msToSamples(80),
+  });
+  if (!win) return 0;
+  if (!win.resumed) setPlaybackCursor(win.start);
+  return win.start;
+}
+
 async function renderVoice(
   action: VoiceAction,
   source?: VocalSourceKind,
@@ -7054,7 +7367,7 @@ async function renderVoice(
   const renderVoiceId = targetVoiceId.value;
   if (source && part.reconstructedRef) part.useReconstructedPose = source === 'audio-reconstruct';
   const useRecon = Boolean(part.reconstructedRef && (source ? source === 'audio-reconstruct' : part.useReconstructedPose !== false));
-  const fromSmp = action === 'audition' ? Math.min(seekSmp ?? cursorSmp.value, Math.max(0, partTimeline.endSmp - 1)) : 0;
+  const fromSmp = resolveVoiceAuditionStartSmp(action, seekSmp, partTimeline.endSmp);
   const outSourceKind: VocalSourceKind = useRecon ? 'audio-reconstruct' : 'ipa-synth';
   if (transport) {
     voicePlaybackAction = action;
@@ -7066,6 +7379,9 @@ async function renderVoice(
     && parts.value.includes(part) && signature === renderSignature(part);
   const ended = () => {
     if (generation !== voicePreviewGeneration) return;
+    if (action === 'audition' && !request.signal.aborted && store.playheadSmp.value > 0) {
+      setPlaybackCursor(store.playheadSmp.value);
+    }
     voicePlaybackAction = undefined;
     voicePlaybackSource.value = undefined;
     voicePlaybackPartId.value = undefined;
@@ -8160,41 +8476,19 @@ onBeforeUnmount(() => {
               </label>
 
               <template v-if="vocalRows.length">
-                <label class="check-inline" :title="t('studio.arranger.ui.consLeadTitle')">
-                  <input
-                    type="checkbox"
-                    :checked="active.consonantLead !== false"
-                    @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, t('studio.arranger.ui.cmdToggleConsLead'))"
-                  />
-                  <span>{{ t('studio.arranger.ui.consLead') }}</span>
-                </label>
-
-                <div
-                  class="consonant-floor-control"
-                  :title="t('studio.arranger.ui.consFloorTitle')"
+                <button
+                  ref="consLeadTriggerRef"
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: consLeadMenuOpen || activeConsLeadEnabled }"
+                  :aria-expanded="consLeadMenuOpen"
+                  aria-haspopup="dialog"
+                  :title="t('studio.arranger.ui.consLeadTitle')"
+                  @click="toggleConsLeadMenu($event)"
                 >
-                  <CustomSelect
-                    :model-value="activeConsonantFloor.mode"
-                    :options="consonantFloorModeOptions"
-                    :aria-label="t('studio.arranger.ui.consFloorModeAria')"
-                    size="xs"
-                    class="consonant-floor-select"
-                    @update:model-value="updateArrangerConsonantFloorMode"
-                  />
-                  <template v-if="activeConsonantFloor.mode !== 'off'">
-                    <input
-                      :value="activeConsonantFloor.mode === 'min_ms' ? activeConsonantFloor.minMs : activeConsonantFloor.minRatioPct"
-                      type="number"
-                      :min="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
-                      :max="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
-                      :step="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
-                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? t('studio.arranger.ui.consFloorMsAria') : t('studio.arranger.ui.consFloorPctAria')"
-                      class="inp consonant-floor-inp mono"
-                      @change="updateArrangerConsonantFloorValue"
-                    />
-                    <span class="consonant-floor-unit mono">{{ activeConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
-                  </template>
-                </div>
+                  <IconSvg name="arrow-left" :size="11" />
+                  <span>{{ activeConsLeadButtonLabel }}</span>
+                </button>
 
                 <button
                   ref="equalizeTriggerRef"
@@ -8209,6 +8503,21 @@ onBeforeUnmount(() => {
                 >
                   <IconSvg name="clock" :size="11" />
                   <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.equalizeRange') : t('studio.arranger.ui.equalize') }}</span>
+                </button>
+
+                <button
+                  ref="checkedCodaTriggerRef"
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: checkedCodaMenuOpen || activeCheckedCodaEnabled }"
+                  :disabled="active.locked || !allEqualizableVocalCount"
+                  :aria-expanded="checkedCodaMenuOpen"
+                  aria-haspopup="dialog"
+                  :title="t('studio.arranger.ui.checkedCodaTitle')"
+                  @click="toggleCheckedCodaMenu($event)"
+                >
+                  <IconSvg name="trim" :size="11" />
+                  <span>{{ t('studio.arranger.ui.checkedCoda') }}</span>
                 </button>
 
                 <button
@@ -8294,41 +8603,16 @@ onBeforeUnmount(() => {
             </label>
 
             <template v-if="vocalRows.length">
-              <label class="check-inline" :title="t('studio.arranger.ui.consLeadTitle')">
-                <input
-                  type="checkbox"
-                  :checked="active.consonantLead !== false"
-                  @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, t('studio.arranger.ui.cmdToggleConsLead'))"
-                />
-                <span>{{ t('studio.arranger.ui.consLeadFull') }}</span>
-              </label>
-
-              <div class="roll-more-field">
-                <span>{{ t('studio.arranger.ui.consFloorLabel') }}</span>
-                <div class="roll-more-row">
-                  <CustomSelect
-                    :model-value="activeConsonantFloor.mode"
-                    :options="consonantFloorModeOptions"
-                    :aria-label="t('studio.arranger.ui.consFloorModeAria')"
-                    size="xs"
-                    class="consonant-floor-select"
-                    @update:model-value="updateArrangerConsonantFloorMode"
-                  />
-                  <template v-if="activeConsonantFloor.mode !== 'off'">
-                    <input
-                      :value="activeConsonantFloor.mode === 'min_ms' ? activeConsonantFloor.minMs : activeConsonantFloor.minRatioPct"
-                      type="number"
-                      :min="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
-                      :max="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
-                      :step="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
-                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? t('studio.arranger.ui.consFloorMsAria') : t('studio.arranger.ui.consFloorPctAria')"
-                      class="inp consonant-floor-inp mono"
-                      @change="updateArrangerConsonantFloorValue"
-                    />
-                    <span class="consonant-floor-unit mono">{{ activeConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
-                  </template>
-                </div>
-              </div>
+              <button
+                type="button"
+                class="btn xs roll-more-full"
+                :class="{ active: consLeadMenuOpen || activeConsLeadEnabled }"
+                :title="t('studio.arranger.ui.consLeadTitle')"
+                @click="toggleConsLeadMenu($event)"
+              >
+                <IconSvg name="arrow-left" :size="11" />
+                <span>{{ activeConsLeadButtonLabel }}</span>
+              </button>
 
               <button
                 type="button"
@@ -8339,6 +8623,18 @@ onBeforeUnmount(() => {
               >
                 <IconSvg name="clock" :size="11" />
                 <span>{{ rangeVocalRowIds.size > 0 ? t('studio.arranger.ui.equalizeMoreRange') : t('studio.arranger.ui.equalizeMore') }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="btn xs roll-more-full"
+                :class="{ active: checkedCodaMenuOpen || activeCheckedCodaEnabled }"
+                :disabled="active.locked || !allEqualizableVocalCount"
+                :title="t('studio.arranger.ui.checkedCodaTitle')"
+                @click="toggleCheckedCodaMenu($event)"
+              >
+                <IconSvg name="trim" :size="11" />
+                <span>{{ t('studio.arranger.ui.checkedCodaMore') }}</span>
               </button>
 
               <button
@@ -9152,6 +9448,367 @@ onBeforeUnmount(() => {
             :disabled="active.locked || targetEqualizeCount === 0"
             @click="applyEqualizePhoneDurations"
           >{{ t('studio.arranger.eq.applyBtn', { count: targetEqualizeCount }) }}</button>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Teleported Checked-Tone Stop Coda Policy Popover -->
+    <Teleport to="body">
+      <div
+        v-if="checkedCodaMenuOpen"
+        ref="checkedCodaPopoverRef"
+        class="equalize-popover checked-coda-popover panel"
+        role="dialog"
+        :aria-label="t('studio.arranger.coda.title')"
+        :style="{ left: checkedCodaMenuPos.left, top: checkedCodaMenuPos.top }"
+      >
+        <div class="equalize-pop-head">
+          <strong>{{ t('studio.arranger.coda.title') }}</strong>
+          <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.coda.closeAria')" @click="checkedCodaMenuOpen = false">
+            <IconSvg name="close" :size="11" />
+          </button>
+        </div>
+
+        <div class="equalize-scope-row">
+          <span class="equalize-sec-label">{{ t('studio.arranger.coda.presetsLabel') }}</span>
+          <div class="seg control-seg xs checked-coda-presets" role="group" :aria-label="t('studio.arranger.coda.presetsAria')">
+            <button
+              type="button"
+              :class="{ active: activeCheckedCodaPreset === 'default' }"
+              :aria-pressed="activeCheckedCodaPreset === 'default'"
+              :disabled="active.locked"
+              @click="applyCheckedCodaPreset('default')"
+            >{{ t('studio.arranger.coda.presetDefault') }}</button>
+            <button
+              type="button"
+              :class="{ active: activeCheckedCodaPreset === 'singing_smooth' }"
+              :aria-pressed="activeCheckedCodaPreset === 'singing_smooth'"
+              :disabled="active.locked"
+              @click="applyCheckedCodaPreset('singing_smooth')"
+            >{{ t('studio.arranger.coda.presetSinging') }}</button>
+            <button
+              type="button"
+              :class="{ active: activeCheckedCodaPreset === 'omit_all' }"
+              :aria-pressed="activeCheckedCodaPreset === 'omit_all'"
+              :disabled="active.locked"
+              @click="applyCheckedCodaPreset('omit_all')"
+            >{{ t('studio.arranger.coda.presetOmitAll') }}</button>
+          </div>
+        </div>
+
+        <div class="checked-coda-summary">
+          <template v-if="activeCheckedCodaSummary.totalChecked > 0">
+            {{ t('studio.arranger.coda.summaryActive', {
+              total: activeCheckedCodaSummary.totalChecked,
+              omitted: activeCheckedCodaSummary.omitted,
+              released: activeCheckedCodaSummary.released,
+              kept: activeCheckedCodaSummary.kept,
+            }) }}
+          </template>
+          <template v-else>
+            {{ t('studio.arranger.coda.summaryEmpty') }}
+          </template>
+        </div>
+
+        <div class="checked-coda-section">
+          <span class="equalize-sec-label">{{ t('studio.arranger.coda.beforeConsLabel') }}</span>
+          <CustomSelect
+            :model-value="activeCheckedCodaPolicy.beforeConsonant"
+            :options="checkedCodaBeforeConsonantOptions"
+            :aria-label="t('studio.arranger.coda.beforeConsAria')"
+            size="xs"
+            class="checked-coda-select"
+            :disabled="active.locked"
+            @update:model-value="patchCheckedCodaPolicy({ beforeConsonant: String($event) as CheckedCodaBeforeConsonantMode })"
+          />
+          <div v-if="activeCheckedCodaPolicy.beforeConsonant === 'omit_selected'" class="checked-coda-subchecks">
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="activeCheckedCodaPolicy.consonantFilter.obstruents"
+                :disabled="active.locked"
+                @change="patchCheckedCodaConsonantFilter({ obstruents: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.filterObstruents') }}</span>
+            </label>
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="activeCheckedCodaPolicy.consonantFilter.fricatives"
+                :disabled="active.locked"
+                @change="patchCheckedCodaConsonantFilter({ fricatives: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.filterFricatives') }}</span>
+            </label>
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="activeCheckedCodaPolicy.consonantFilter.sonorants"
+                :disabled="active.locked"
+                @change="patchCheckedCodaConsonantFilter({ sonorants: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.filterSonorants') }}</span>
+            </label>
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="activeCheckedCodaPolicy.consonantFilter.homorganicOnly"
+                :disabled="active.locked"
+                @change="patchCheckedCodaConsonantFilter({ homorganicOnly: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.filterHomorganic') }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="checked-coda-section">
+          <span class="equalize-sec-label">{{ t('studio.arranger.coda.beforeVowelLabel') }}</span>
+          <CustomSelect
+            :model-value="activeCheckedCodaPolicy.beforeVowel"
+            :options="checkedCodaBeforeVowelOptions"
+            :aria-label="t('studio.arranger.coda.beforeVowelAria')"
+            size="xs"
+            class="checked-coda-select"
+            :disabled="active.locked"
+            @update:model-value="patchCheckedCodaPolicy({ beforeVowel: String($event) as CheckedCodaAction })"
+          />
+          <label v-if="activeCheckedCodaPolicy.beforeVowel !== 'keep'" class="equalize-check checked-coda-indent">
+            <input
+              type="checkbox"
+              :checked="activeCheckedCodaPolicy.treatGlottalOnsetAsVowel"
+              :disabled="active.locked"
+              @change="patchCheckedCodaPolicy({ treatGlottalOnsetAsVowel: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.coda.treatGlottalOnset') }}</span>
+          </label>
+        </div>
+
+        <div class="checked-coda-section">
+          <span class="equalize-sec-label">{{ t('studio.arranger.coda.beforePauseLabel') }}</span>
+          <CustomSelect
+            :model-value="activeCheckedCodaPolicy.beforePause"
+            :options="checkedCodaBeforePauseOptions"
+            :aria-label="t('studio.arranger.coda.beforePauseAria')"
+            size="xs"
+            class="checked-coda-select"
+            :disabled="active.locked"
+            @update:model-value="patchCheckedCodaPolicy({ beforePause: String($event) as CheckedCodaAction })"
+          />
+        </div>
+
+        <div class="checked-coda-targets" role="group" :aria-label="t('studio.arranger.coda.targetsAria')">
+          <span class="equalize-sec-label">{{ t('studio.arranger.coda.targetsLabel') }}</span>
+          <div class="checked-coda-inline-checks">
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="activeCheckedCodaPolicy.applyOralStops"
+                :disabled="active.locked"
+                @change="patchCheckedCodaPolicy({ applyOralStops: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.targetOral') }}</span>
+            </label>
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="activeCheckedCodaPolicy.applyGlottalStop"
+                :disabled="active.locked"
+                @change="patchCheckedCodaPolicy({ applyGlottalStop: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.targetGlottal') }}</span>
+            </label>
+          </div>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeCheckedCodaPolicy.includeNonCheckedStops"
+              :disabled="active.locked"
+              @change="patchCheckedCodaPolicy({ includeNonCheckedStops: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.coda.includeNonChecked') }}</span>
+          </label>
+        </div>
+
+        <p class="equalize-hint">
+          {{ t('studio.arranger.coda.hint') }}
+        </p>
+
+        <div class="equalize-actions">
+          <button
+            v-if="activeCheckedCodaEnabled"
+            type="button"
+            class="btn xs"
+            :disabled="active.locked"
+            @click="applyCheckedCodaPreset('default')"
+          >{{ t('studio.arranger.coda.resetBtn') }}</button>
+          <button
+            type="button"
+            class="btn xs primary"
+            @click="checkedCodaMenuOpen = false"
+          >{{ t('studio.arranger.coda.doneBtn') }}</button>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Teleported Consonant Pre-Beat Policy Popover -->
+    <Teleport to="body">
+      <div
+        v-if="consLeadMenuOpen"
+        ref="consLeadPopoverRef"
+        class="equalize-popover cons-lead-popover panel"
+        role="dialog"
+        :aria-label="t('studio.arranger.lead.title')"
+        :style="{ left: consLeadMenuPos.left, top: consLeadMenuPos.top }"
+      >
+        <div class="equalize-pop-head">
+          <strong>{{ t('studio.arranger.lead.title') }}</strong>
+          <button type="button" class="btn xs icon-only" :aria-label="t('studio.arranger.lead.closeAria')" @click="consLeadMenuOpen = false">
+            <IconSvg name="close" :size="11" />
+          </button>
+        </div>
+
+        <div class="equalize-scope-row">
+          <span class="equalize-sec-label">{{ t('studio.arranger.lead.presetsLabel') }}</span>
+          <div class="cons-lead-presets" role="group" :aria-label="t('studio.arranger.lead.presetsAria')">
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: activeConsLeadPreset === 'off' }"
+              :aria-pressed="activeConsLeadPreset === 'off'"
+              :disabled="active.locked"
+              @click="applyConsLeadPreset('off')"
+            >{{ t('studio.arranger.lead.presetOff') }}</button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: activeConsLeadPreset === 'voiceless' }"
+              :aria-pressed="activeConsLeadPreset === 'voiceless'"
+              :disabled="active.locked"
+              @click="applyConsLeadPreset('voiceless')"
+            >{{ t('studio.arranger.lead.presetVoiceless') }}</button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: activeConsLeadPreset === 'voiceless_voiced_stops' }"
+              :aria-pressed="activeConsLeadPreset === 'voiceless_voiced_stops'"
+              :disabled="active.locked"
+              @click="applyConsLeadPreset('voiceless_voiced_stops')"
+            >{{ t('studio.arranger.lead.presetVoicelessVoicedStops') }}</button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: activeConsLeadPreset === 'all_consonants' }"
+              :aria-pressed="activeConsLeadPreset === 'all_consonants'"
+              :disabled="active.locked"
+              @click="applyConsLeadPreset('all_consonants')"
+            >{{ t('studio.arranger.lead.presetAllConsonants') }}</button>
+          </div>
+        </div>
+
+        <div class="checked-coda-summary">
+          <template v-if="activeConsLeadSummary.totalWithOnset === 0">
+            {{ t('studio.arranger.lead.summaryEmpty') }}
+          </template>
+          <template v-else-if="!activeConsLeadEnabled">
+            {{ t('studio.arranger.lead.summaryOff', { total: activeConsLeadSummary.totalWithOnset }) }}
+          </template>
+          <template v-else>
+            {{ t('studio.arranger.lead.summaryActive', {
+              total: activeConsLeadSummary.totalWithOnset,
+              preBeat: activeConsLeadSummary.preBeatSyllables,
+              onBeat: activeConsLeadSummary.onBeatSyllables,
+            }) }}
+          </template>
+        </div>
+
+        <div class="checked-coda-section" role="group" :aria-label="t('studio.arranger.lead.voicelessGroupAria')">
+          <span class="equalize-sec-label">{{ t('studio.arranger.lead.voicelessGroup') }}</span>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.voicelessStops"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ voicelessStops: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classVoicelessStops') }}</span>
+          </label>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.voicelessFricatives"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ voicelessFricatives: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classVoicelessFricatives') }}</span>
+          </label>
+        </div>
+
+        <div class="checked-coda-section" role="group" :aria-label="t('studio.arranger.lead.voicedGroupAria')">
+          <span class="equalize-sec-label">{{ t('studio.arranger.lead.voicedGroup') }}</span>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.voicedStops"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ voicedStops: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classVoicedStops') }}</span>
+          </label>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.voicedAffricates"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ voicedAffricates: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classVoicedAffricates') }}</span>
+          </label>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.voicedFricatives"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ voicedFricatives: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classVoicedFricatives') }}</span>
+          </label>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.voicedSonorants"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ voicedSonorants: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classVoicedSonorants') }}</span>
+          </label>
+          <label class="equalize-check">
+            <input
+              type="checkbox"
+              :checked="activeConsLeadPolicy.medials"
+              :disabled="active.locked"
+              @change="patchConsLeadPolicy({ medials: ($event.target as HTMLInputElement).checked })"
+            />
+            <span>{{ t('studio.arranger.lead.classMedials') }}</span>
+          </label>
+        </div>
+
+        <p class="equalize-hint">
+          {{ t('studio.arranger.lead.hint') }}
+        </p>
+
+        <div class="equalize-actions">
+          <button
+            v-if="activeConsLeadPreset !== 'voiceless'"
+            type="button"
+            class="btn xs"
+            :disabled="active.locked"
+            @click="applyConsLeadPreset('voiceless')"
+          >{{ t('studio.arranger.lead.resetBtn') }}</button>
+          <button
+            type="button"
+            class="btn xs primary"
+            @click="consLeadMenuOpen = false"
+          >{{ t('studio.arranger.lead.doneBtn') }}</button>
         </div>
       </div>
     </Teleport>
@@ -10171,25 +10828,6 @@ onBeforeUnmount(() => {
 .meter-control { width: 60px; flex: none; }
 .snap-select { width: 62px; flex: none; }
 .ref-part-select { width: 108px; min-width: 74px; flex: 0 1 108px; }
-.consonant-floor-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.consonant-floor-select { min-width: 158px; flex: none; }
-.consonant-floor-inp {
-  width: 48px;
-  height: var(--control-height-xs);
-  min-height: var(--control-height-xs);
-  padding: 0 5px;
-  font-size: var(--control-font-size-xs);
-}
-.consonant-floor-unit {
-  font-size: var(--fs-micro);
-  color: var(--muted);
-  flex: none;
-}
 .damping-slider-wrap {
   width: 136px;
   flex: none;
@@ -10665,6 +11303,64 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 6px;
   padding-top: 2px;
+}
+.checked-coda-popover {
+  width: min(352px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.checked-coda-presets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.checked-coda-summary {
+  padding: 5px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+  font-size: var(--fs-micro);
+  color: var(--text);
+  line-height: 1.35;
+}
+.checked-coda-section,
+.checked-coda-targets {
+  display: grid;
+  gap: 4px;
+}
+.checked-coda-select {
+  width: 100%;
+}
+.checked-coda-subchecks {
+  display: grid;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--ctrl-bg) 60%, transparent);
+}
+.checked-coda-indent {
+  padding-left: 2px;
+}
+.checked-coda-inline-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.cons-lead-popover {
+  width: min(368px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.cons-lead-presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.cons-lead-presets .btn {
+  justify-content: center;
+  width: 100%;
 }
 
 .midi-modal-card {

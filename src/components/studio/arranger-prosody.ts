@@ -1,7 +1,7 @@
 import { msToSamples, samplesToMs, type SegmentAnchor, type StopTiming } from '@vocalcut/core';
 import { analyzeJapaneseAccent, type LyricsLanguage } from '@vocalcut/g2p';
 import { findSyllableNucleusIndex, splitIpaToPhonemes } from '@/components/research/research-utils';
-import { phoneTraits } from '@/data/ipa-segments';
+import { normalizedPhone, phoneTraits } from '@/data/ipa-segments';
 import {
   predictSpeechProsody,
   supportsProsodyText,
@@ -15,6 +15,12 @@ import {
   isConsonantFloorActive,
   type ConsonantFloorConfig,
 } from '@/data/consonant-timing';
+import {
+  DEFAULT_CONSONANT_LEAD_POLICY,
+  matchesConsonantLeadPolicy,
+  resolveConsonantLeadPolicy,
+  type ConsonantLeadPolicy,
+} from './arranger-consonant-lead';
 
 export interface PredictedPhoneDurations {
   ipa: string;
@@ -133,7 +139,15 @@ export async function predictArrangerPhoneDurations(
   if (!textProsodyEnabled.value || !rows.length || !text.trim()) return patches;
 
   const primaryLang = options?.primaryLang;
-  if (rows.some((r) => r.language === 'ltc' || r.language === 'yue' || r.language === 'ko' || r.language === 'es')) {
+  if (rows.some((r) =>
+    !r.breath && !r.clClosure && !r.instrumental && (
+      r.language === 'ltc'
+      || r.language === 'yue'
+      || r.language === 'ko'
+      || r.language === 'es'
+      || (r.language === 'ipa' && /\p{Script=Han}/u.test(r.char))
+    )
+  )) {
     return patches;
   }
   const hasKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
@@ -261,33 +275,34 @@ export interface ResolvedArrangerTiming {
 }
 
 /**
- * Return true iff an onset segment is genuinely voiceless (zero vocal fold vibration)
- * and therefore eligible to anticipate before the musical beat.
+ * Return true iff an onset segment matches the active consonant pre-beat policy
+ * (defaulting to strictly voiceless onsets when `policy` is omitted).
  */
-export function isPreBeatOnsetSegment(phone: Pick<SegmentAnchor, 'ipa' | 'role' | 'voiced'>): boolean {
-  if (phone.role !== 'onset' && phone.role !== 'aspiration') return false;
-  const ipa = phone.ipa.trim();
-  if (!ipa || ipa === 'sil' || ipa === 'sp' || ipa === 'pau') return false;
-  if (phone.voiced) return false;
-  const traits = phoneTraits(ipa);
-  return Boolean(traits.base) && !traits.voiced;
+export function isPreBeatOnsetSegment(
+  phone: Pick<SegmentAnchor, 'ipa' | 'role' | 'voiced'>,
+  policy: Readonly<ConsonantLeadPolicy> = DEFAULT_CONSONANT_LEAD_POLICY,
+): boolean {
+  return matchesConsonantLeadPolicy(phone, policy);
 }
 
 /**
- * Count the contiguous leading voiceless onset prefix (before `nucIdx`) that may anticipate
- * before the musical beat. Stops at the first voiced segment so medials (`w/j/ɥ/i/u/y`) and
- * voiced consonants (`b/d/ɡ/v/z/ʐ/ɦ/m/n/l/ɹ/...`) always start on the beat.
+ * Count the contiguous leading onset prefix (before `nucIdx`) that may anticipate
+ * before the musical beat under the active pre-beat policy.
+ * When `policy` is omitted and `leadEnabled` is true, only strictly voiceless onsets
+ * anticipate while medials (`w/j/ɥ/i/u/y`) and voiced consonants start on the beat.
  */
 export function countPreBeatOnsetSegments(
   poses: readonly Pick<SegmentAnchor, 'ipa' | 'role' | 'voiced'>[],
   leadEnabled: boolean,
   breath = false,
+  policy?: Partial<ConsonantLeadPolicy> | null,
 ): number {
   if (!leadEnabled || breath) return 0;
+  const effectivePolicy = resolveConsonantLeadPolicy(leadEnabled, policy);
   let nucIdx = poses.findIndex((p) => p.role === 'nucleus');
   if (nucIdx < 0) nucIdx = 0;
   let count = 0;
-  while (count < nucIdx && isPreBeatOnsetSegment(poses[count])) count++;
+  while (count < nucIdx && isPreBeatOnsetSegment(poses[count], effectivePolicy)) count++;
   return count;
 }
 
@@ -295,6 +310,63 @@ const SINGING_GLIDES = new Set(['j', 'w', 'ɥ', 'ɰ', 'ʋ']);
 
 function isGlidePhone(ipa: string, traits: ReturnType<typeof phoneTraits>): boolean {
   return traits.nonSyllabic || SINGING_GLIDES.has(traits.base);
+}
+
+export type ArrangerCodaClass = 'stop' | 'open_glide' | 'nasal' | 'sonorant' | 'fricative';
+
+/**
+ * Classify a syllable coda phoneme for singing duration allocation:
+ *  - `'stop'`       : entering-tone / oral or glottal stop codas (`-p̚/-t̚/-k̚/-q̚/-ʔ`, plain stops, excluding affricates)
+ *  - `'open_glide'` : open-rime / diphthong vowel & glide offglides (`-i/-u/-ɪ/-ʊ/-y/-j/-w/-ɥ/-ɰ/...`)
+ *  - `'nasal'`      : resonant nasal codas (`-m/-n/-ŋ/-ɲ/-ɳ/-ȵ/-ɴ/-ɱ`)
+ *  - `'sonorant'`   : liquids, rhotics & lowered approximant codas (`-l/-r/-ɹ/-ɻ/...`)
+ *  - `'fricative'`  : fricative & affricate codas (`-s/-h/-z/-f/-ʃ/...`)
+ */
+export function classifyArrangerCoda(ipa: string): ArrangerCodaClass {
+  const traits = phoneTraits(ipa);
+  if (traits.stop && !traits.affricate) return 'stop';
+  if (traits.vowel || isGlidePhone(ipa, traits)) return 'open_glide';
+  if (traits.nasal) return 'nasal';
+  if (traits.fricative && normalizedPhone(ipa).includes('\u031e')) return 'sonorant';
+  if (traits.fricative || traits.affricate) return 'fricative';
+  return 'sonorant';
+}
+
+function isTapCoda(ipa: string, traits: ReturnType<typeof phoneTraits>): boolean {
+  const first = traits.base[0] ?? '';
+  return /^[ɾɽⱱ]/u.test(first) || (/^[rʀʙ]/u.test(first) && normalizedPhone(ipa).includes('\u0306'));
+}
+
+/**
+ * Natural singing duration target (ms) for non-entering codas given the in-beat rime span.
+ * Keeps the main vowel nucleus clearly dominant (~62-70%+ of the rime) while giving open/glide,
+ * nasal, and other non-entering codas generous, singable closure across short, medium, and long notes.
+ */
+function singingCodaTargetMs(codaClass: ArrangerCodaClass, rimeSpanMs: number): number {
+  const rime = Math.max(40, rimeSpanMs);
+  if (codaClass === 'open_glide') {
+    const shortBlend = Math.max(0, Math.min(1, (rime - 200) / 400));
+    const ratio = 0.35 + 0.03 * shortBlend;
+    const raw = rime <= 1200
+      ? rime * ratio
+      : 1200 * 0.38 + (rime - 1200) * 0.20;
+    return Math.round(Math.min(720, raw));
+  }
+  if (codaClass === 'nasal' || codaClass === 'sonorant') {
+    const shortBlend = Math.max(0, Math.min(1, (rime - 200) / 400));
+    const ratio = 0.26 + 0.06 * shortBlend;
+    const raw = rime <= 1200
+      ? rime * ratio
+      : 1200 * 0.32 + (rime - 1200) * 0.18;
+    return Math.round(Math.min(620, raw));
+  }
+  if (codaClass === 'fricative') {
+    const raw = rime <= 800
+      ? rime * 0.22
+      : 800 * 0.22 + (rime - 800) * 0.10;
+    return Math.round(Math.min(260, raw));
+  }
+  return 38;
 }
 
 /**
@@ -312,7 +384,7 @@ function isOnsetGlideOrHighMedial(_ipa: string, role: SegmentAnchor['role'], tra
 
 /**
  * Convert isolated VCV citation priors (`speechPhoneDurations`) into crisp singing articulation
- * baselines so fricatives (`s/x`), nasal onsets (`m/n`), and codas do not bloat in ballads.
+ * baselines so fricative/nasal onsets do not bloat in ballads while non-entering codas stay natural.
  */
 function singingFallbackScale(ipa: string, role: SegmentAnchor['role']): number {
   const traits = phoneTraits(ipa);
@@ -320,17 +392,22 @@ function singingFallbackScale(ipa: string, role: SegmentAnchor['role']): number 
   if (role === 'onset') {
     if (isOnsetGlideOrHighMedial(ipa, role, traits)) return 0.62;
     if (traits.affricate) return traits.aspirated ? 0.68 : 1.0;
-    if (traits.stop) return traits.aspirated ? 0.78 : traits.voiced ? 0.85 : 1.15;
+    if (traits.stop) {
+      if (traits.aspirated) return 0.78;
+      if (traits.voiced) return 0.90;
+      return traits.base === 'ʔ' ? 1.05 : 1.28;
+    }
     if (traits.fricative) return traits.voiced ? 0.56 : 0.54;
     if (traits.nasal) return 0.42;
     return 0.52;
   }
   if (role === 'coda') {
-    if (traits.stop) return 0.82;
-    if (traits.fricative) return 0.52;
-    if (traits.nasal) return 0.54;
-    if (traits.vowel || isGlidePhone(ipa, traits)) return 0.56;
-    return 0.58;
+    const codaClass = classifyArrangerCoda(ipa);
+    if (codaClass === 'stop') return 0.82;
+    if (codaClass === 'fricative') return 0.65;
+    if (codaClass === 'nasal') return 0.78;
+    if (codaClass === 'open_glide') return isGlidePhone(ipa, traits) ? 1.15 : 0.78;
+    return 0.82;
   }
   return 0.72;
 }
@@ -340,16 +417,23 @@ function singingPhoneBounds(ipa: string, role: SegmentAnchor['role']): [number, 
   if (role === 'onset') {
     if (isOnsetGlideOrHighMedial(ipa, role, traits)) return [30, 68];
     if (traits.affricate) return traits.aspirated ? [68, 122] : [44, 88];
-    if (traits.stop) return traits.aspirated ? [50, 96] : traits.voiced ? [28, 62] : [24, 54];
+    if (traits.stop) {
+      if (traits.aspirated) return [50, 96];
+      if (traits.voiced) return [30, 64];
+      return traits.base === 'ʔ' ? [22, 44] : [36, 56];
+    }
     if (traits.fricative) return traits.voiced ? [42, 92] : [48, 108];
     if (traits.nasal) return [38, 82];
     if (/^[ɾɽⱱ]/u.test(traits.base[0] ?? '')) return [22, 48];
     return [38, 85];
   }
   if (role === 'coda') {
-    if (traits.stop) return [24, 65];
-    if (traits.fricative) return [45, 98];
-    return [34, 145];
+    const codaClass = classifyArrangerCoda(ipa);
+    if (codaClass === 'stop') return [24, 65];
+    if (isTapCoda(ipa, traits)) return [22, 55];
+    if (codaClass === 'fricative') return [48, 260];
+    if (codaClass === 'open_glide') return [34, 720];
+    return [34, 620];
   }
   return [55, 180];
 }
@@ -359,6 +443,7 @@ function compressSegmentsToBudget(
   indices: readonly number[],
   budgetMs: number,
   poses: readonly SegmentAnchor[],
+  segFloorMs?: readonly number[],
 ): void {
   if (!indices.length) return;
   const total = indices.reduce((sum, idx) => sum + segments[idx].preferred_ms, 0);
@@ -384,9 +469,16 @@ function compressSegmentsToBudget(
     const traits = phoneTraits(seg.ipa);
     if (traits.stop || poses[idx]?.stop_timing) {
       seg.stop_timing = speechStopTiming(seg.ipa, nextPref);
-      seg.min_ms = seg.min_ms !== undefined ? Math.min(seg.min_ms, nextPref) : undefined;
+      if (seg.min_ms !== undefined) {
+        const rigidStop = Math.max(11, 10 + 1 + (seg.stop_timing.aspiration_ms > 0 ? 5 : 0));
+        const explicitFloor = segFloorMs?.[idx] ?? 0;
+        const scaledStopMin = Math.max(rigidStop, explicitFloor, Math.round(nextPref * 0.65));
+        seg.min_ms = Math.min(seg.min_ms, scaledStopMin, nextPref);
+      }
     } else if (seg.min_ms !== undefined) {
-      seg.min_ms = Math.min(seg.min_ms, nextPref);
+      const explicitFloor = segFloorMs?.[idx] ?? 0;
+      const proportionalMin = Math.max(18, Math.round(nextPref * 0.48));
+      seg.min_ms = Math.min(seg.min_ms, Math.max(explicitFloor, proportionalMin), nextPref);
     }
   });
 }
@@ -403,22 +495,27 @@ export function resolveArrangerSegmentTiming(params: {
   anticipates: boolean;
   preBeatCount?: number;
   leadMs: number;
+  /** Duration (ms) of the immediately preceding contiguous syllable, used to avoid over-stealing rapid short notes. */
+  prevSpanMs?: number;
+  /** Pre-beat lead (ms) claimed from the tail of this syllable by the immediately following syllable, if contiguous. */
+  nextPreBeatLeadMs?: number;
   userRatios?: readonly number[];
   userDurationsMs?: readonly number[];
   predictedPhoneMs?: PredictedPhoneDurations;
   rowIpa: string;
   consonantFloor?: ConsonantFloorConfig;
+  consonantLeadPolicy?: ConsonantLeadPolicy;
 }): ResolvedArrangerTiming {
   const {
     poses, spanMs, bpm, breath, anticipates, leadMs,
-    userRatios, userDurationsMs, predictedPhoneMs, rowIpa, consonantFloor,
+    userRatios, userDurationsMs, predictedPhoneMs, rowIpa, consonantFloor, consonantLeadPolicy,
   } = params;
   const nucIdx = Math.max(0, poses.findIndex((p) => p.role === 'nucleus'));
   const effectivePreBeatCount = breath
     ? 0
     : typeof params.preBeatCount === 'number'
       ? Math.max(0, Math.min(nucIdx, Math.floor(params.preBeatCount)))
-      : countPreBeatOnsetSegments(poses, anticipates, breath);
+      : countPreBeatOnsetSegments(poses, anticipates, breath, consonantLeadPolicy);
   const safeSpanMs = Math.max(60, Number.isFinite(spanMs) ? spanMs : 400);
   const floorActive = !breath && isConsonantFloorActive(consonantFloor);
   const rawSegFloorsMs = poses.map((phone) =>
@@ -517,6 +614,13 @@ export function resolveArrangerSegmentTiming(params: {
   const preBeatOnsetIndices: number[] = [];
   const inBeatOnsetIndices: number[] = [];
   const codaIndices: number[] = [];
+  const nucLengthScale = phoneTraits(poses[nucIdx]?.ipa ?? '').lengthScale;
+  const longNucleusCodaAttenuation = nucLengthScale > 1.2 ? 0.85 : 1.0;
+  const nextLeadReserveMs = !breath && typeof params.nextPreBeatLeadMs === 'number' && Number.isFinite(params.nextPreBeatLeadMs) && params.nextPreBeatLeadMs > 0
+    ? Math.min(params.nextPreBeatLeadMs, Math.max(0, safeSpanMs - Math.max(60, Math.round(safeSpanMs * 0.42))))
+    : 0;
+  const codaAvailSpanMs = Math.max(60, safeSpanMs - nextLeadReserveMs);
+  let inBeatOnsetPrefSum = 0;
   const segments = poses.map((phone, pIdx) => {
     const nat = naturalMs[pIdx] ?? 80;
     const traits = phoneTraits(phone.ipa);
@@ -535,14 +639,28 @@ export function resolveArrangerSegmentTiming(params: {
     const [lo, hi] = singingPhoneBounds(phone.ipa, phone.role);
 
     if (phone.role === 'onset' || phone.role === 'aspiration') {
-      if (pIdx < effectivePreBeatCount) preBeatOnsetIndices.push(pIdx);
-      else inBeatOnsetIndices.push(pIdx);
       const pref = Math.max(lo, floor, Math.min(Math.max(hi, floor), nat));
+      if (pIdx < effectivePreBeatCount) {
+        preBeatOnsetIndices.push(pIdx);
+      } else {
+        inBeatOnsetIndices.push(pIdx);
+        inBeatOnsetPrefSum += pref;
+      }
       const stopTiming = traits.stop || phone.stop_timing
         ? speechStopTiming(phone.ipa, pref)
         : undefined;
-      const baseMin = stopTiming
+      const rigidStopMin = stopTiming
         ? 10 + 1 + (stopTiming.aspiration_ms > 0 ? 5 : 0)
+        : 18;
+      const stopSoftMin = stopTiming
+        ? (traits.base === 'ʔ'
+          ? 16
+          : traits.affricate
+            ? (traits.aspirated ? 38 : 28)
+            : (traits.aspirated ? 30 : 22))
+        : 18;
+      const baseMin = stopTiming
+        ? Math.min(pref, Math.max(rigidStopMin, stopSoftMin, Math.round(pref * 0.48)))
         : Math.max(18, Math.min(pref, Math.round(pref * 0.48)));
       const effMin = floor > 0 ? Math.max(baseMin, floor) : baseMin;
       return {
@@ -551,28 +669,42 @@ export function resolveArrangerSegmentTiming(params: {
         role: phone.role,
         voiced: phone.voiced,
         preferred_ms: pref,
-        min_ms: stopTiming ? (floor > 0 ? effMin : undefined) : effMin,
+        min_ms: effMin,
         stop_timing: stopTiming,
       };
     }
 
     if (phone.role === 'coda') {
       codaIndices.push(pIdx);
-      const codaMax = !traits.stop && !traits.fricative && safeSpanMs >= 950
-        ? Math.min(340, Math.round(safeSpanMs * 0.24))
-        : hi;
-      let target = Math.max(lo, floor, Math.min(Math.max(codaMax, floor), nat));
-      // For sustained notes with nasal/vowel codas using fallback priors, gently relax coda close.
-      if (!hasPredicted && !traits.stop && !traits.fricative && safeSpanMs >= 680) {
-        const longCoda = Math.min(codaMax, Math.round(safeSpanMs * 0.15));
-        target = Math.max(target, longCoda);
+      const codaClass = classifyArrangerCoda(phone.ipa);
+      const isShortStopOrTap = codaClass === 'stop' || isTapCoda(phone.ipa, traits);
+      let target: number;
+      if (isShortStopOrTap) {
+        // Entering-tone stop codas (-p̚/-t̚/-k̚/-q̚/-ʔ) and ballistic taps stay crisp and short.
+        target = Math.max(lo, floor, Math.min(Math.max(hi, floor), nat));
+      } else {
+        const estInBeatOnset = Math.min(inBeatOnsetPrefSum, Math.round(codaAvailSpanMs * 0.35));
+        const rimeSpanMs = Math.max(40, codaAvailSpanMs - estInBeatOnset);
+        const scaledSingingTarget = Math.round(
+          singingCodaTargetMs(codaClass, rimeSpanMs) * traits.lengthScale * longNucleusCodaAttenuation,
+        );
+        const boundedSinging = Math.max(lo, Math.min(hi, scaledSingingTarget));
+        if (!hasPredicted) {
+          target = Math.max(floor, boundedSinging);
+        } else {
+          // Respect speech-rate Text2Prosody durations on normal notes, but relax sustained notes smoothly.
+          const boundedNat = Math.max(lo, Math.min(hi, nat));
+          const sustainBlend = codaAvailSpanMs <= 680 ? 0 : Math.min(1, (codaAvailSpanMs - 680) / 420);
+          const relaxed = Math.round(boundedNat + Math.max(0, boundedSinging - boundedNat) * sustainBlend);
+          target = Math.max(floor, relaxed);
+        }
       }
       const stopTiming = traits.stop || phone.stop_timing
         ? speechStopTiming(phone.ipa, target)
         : undefined;
       const baseMin = stopTiming
         ? 10 + 1 + (stopTiming.aspiration_ms > 0 ? 5 : 0)
-        : Math.max(20, Math.min(target, Math.round(target * 0.48)));
+        : Math.max(18, Math.min(target, Math.round(target * 0.46)));
       const effMin = floor > 0 ? Math.max(baseMin, floor) : baseMin;
       return {
         id: phone.id,
@@ -581,6 +713,7 @@ export function resolveArrangerSegmentTiming(params: {
         voiced: phone.voiced,
         preferred_ms: target,
         min_ms: stopTiming ? (floor > 0 ? effMin : undefined) : effMin,
+        ...(isShortStopOrTap ? {} : { preserve_preferred_ms: true }),
         stop_timing: stopTiming,
       };
     }
@@ -603,13 +736,21 @@ export function resolveArrangerSegmentTiming(params: {
   const codaFloorSum = codaIndices.reduce((sum, idx) => sum + segFloorMs[idx], 0);
 
   if (!breath) {
-    // Prevent coda segments from crowding out short notes' vowel nucleus.
+    // Prevent coda segments from crowding out short notes' vowel nucleus while giving
+    // open/glide, nasal, and other non-entering codas generous room relative to entering-tone stops.
     if (codaIndices.length > 0) {
       const nonFloorCodaReserve = codaIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
       const minCodaFloorBudget = codaFloorSum > 0 ? Math.min(Math.max(30, safeSpanMs - 30), codaFloorSum + nonFloorCodaReserve) : 0;
-      const codaShare = inBeatOnsetIndices.length === 0 ? 0.30 : 0.26;
-      const maxCodaBudget = Math.max(Math.round(safeSpanMs * codaShare), minCodaFloorBudget);
-      compressSegmentsToBudget(segments, codaIndices, maxCodaBudget, poses);
+      const codaClasses = codaIndices.map((idx) => classifyArrangerCoda(segments[idx].ipa));
+      const allStopCodas = codaClasses.every((cls) => cls === 'stop');
+      const hasOpenGlideCoda = codaClasses.includes('open_glide');
+      const codaShare = allStopCodas
+        ? (inBeatOnsetIndices.length === 0 ? 0.28 : 0.24)
+        : hasOpenGlideCoda
+          ? (inBeatOnsetIndices.length === 0 ? 0.40 : 0.36)
+          : (inBeatOnsetIndices.length === 0 ? 0.36 : 0.32);
+      const maxCodaBudget = Math.max(Math.round(codaAvailSpanMs * codaShare), minCodaFloorBudget);
+      compressSegmentsToBudget(segments, codaIndices, maxCodaBudget, poses, segFloorMs);
     }
 
     // Bound multi-segment voiceless pre-beat clusters (e.g. `s + t`, `s + p`, `k + l̥`) so pre-beat
@@ -618,18 +759,53 @@ export function resolveArrangerSegmentTiming(params: {
       const hasAspiratedPreBeat = preBeatOnsetIndices.some((idx) => phoneTraits(segments[idx].ipa).aspirated);
       const nonFloorPreReserve = preBeatOnsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
       const compoundCap = Math.max(leadMs, hasAspiratedPreBeat ? 160 : 125, preBeatFloorSum + nonFloorPreReserve);
-      compressSegmentsToBudget(segments, preBeatOnsetIndices, compoundCap, poses);
+      compressSegmentsToBudget(segments, preBeatOnsetIndices, compoundCap, poses, segFloorMs);
+    }
+
+    // When immediately following a rapid short syllable (e.g. 16th-note narrative runs < 300 ms),
+    // gently rein in pre-beat voiceless anticipation so it does not swallow the preceding syllable's
+    // voiced onset and vowel nucleus.
+    if (
+      preBeatOnsetIndices.length > 0
+      && typeof params.prevSpanMs === 'number'
+      && Number.isFinite(params.prevSpanMs)
+      && params.prevSpanMs < 300
+    ) {
+      const hasAspiratedOrAffricatePre = preBeatOnsetIndices.some((idx) => {
+        const t = phoneTraits(segments[idx].ipa);
+        return t.aspirated || t.affricate;
+      });
+      const shortPreFloor = hasAspiratedOrAffricatePre ? 56 : 50;
+      const nonFloorPreReserve = preBeatOnsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
+      const prevBudgetCap = Math.max(
+        shortPreFloor,
+        Math.round(params.prevSpanMs * 0.36),
+        preBeatFloorSum + nonFloorPreReserve,
+      );
+      compressSegmentsToBudget(segments, preBeatOnsetIndices, prevBudgetCap, poses, segFloorMs);
     }
 
     // When any onset segments start on the beat (voiced medials/glides or voiced consonants),
-    // in-beat onset + coda share `spanMs` with the nucleus: reserve ~46% of the note for the vowel.
+    // in-beat onset + coda share `spanMs` with the nucleus: protect voiced/compound onsets on short
+    // closed syllables while still preserving room for the vowel nucleus and non-entering codas.
     if (inBeatOnsetIndices.length > 0) {
+      if (codaIndices.length > 0) {
+        const nonFloorOnsetReserve = inBeatOnsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
+        const minOnsetFloorBudget = inBeatOnsetFloorSum > 0
+          ? Math.min(Math.max(30, safeSpanMs - 30), inBeatOnsetFloorSum + nonFloorOnsetReserve)
+          : 0;
+        const hasStopInBeatOnset = inBeatOnsetIndices.some((idx) => Boolean(segments[idx].stop_timing));
+        const onsetShare = inBeatOnsetIndices.length > 1 ? 0.38 : (hasStopInBeatOnset ? 0.34 : 0.31);
+        const maxInBeatOnsetBudget = Math.max(Math.round(safeSpanMs * onsetShare), minOnsetFloorBudget);
+        compressSegmentsToBudget(segments, inBeatOnsetIndices, maxInBeatOnsetBudget, poses, segFloorMs);
+      }
       const edgeIndices = [...inBeatOnsetIndices, ...codaIndices];
       const edgeFloorSum = inBeatOnsetFloorSum + codaFloorSum;
       const nonFloorEdgeReserve = edgeIndices.filter((idx) => segFloorMs[idx] === 0).length * 18;
       const minEdgeFloorBudget = edgeFloorSum > 0 ? Math.min(Math.max(30, safeSpanMs - 25), edgeFloorSum + nonFloorEdgeReserve) : 0;
-      const maxEdgeBudget = Math.max(30, Math.round(safeSpanMs * 0.54), minEdgeFloorBudget);
-      compressSegmentsToBudget(segments, edgeIndices, maxEdgeBudget, poses);
+      const edgeShare = inBeatOnsetIndices.length > 1 && codaIndices.length > 0 ? 0.58 : 0.54;
+      const maxEdgeBudget = Math.max(30, Math.round(safeSpanMs * edgeShare), minEdgeFloorBudget);
+      compressSegmentsToBudget(segments, edgeIndices, maxEdgeBudget, poses, segFloorMs);
     }
   }
 

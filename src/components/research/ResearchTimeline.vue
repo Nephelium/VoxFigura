@@ -577,6 +577,7 @@ const emit = defineEmits<{
   'playhead-scrub': [smp: number];
   'phoneme-focus': [];
   'selection-change': [syllableIds: string[]];
+  'time-range-change': [range: { startSmp: number; endSmp: number } | null];
 }>();
 const openKfIdx = computed(() => {
   const index = flatPhones.value.findIndex(({ seg }) => seg.id === openKfId.value);
@@ -3386,6 +3387,9 @@ function onTimelineWheel(e: WheelEvent): void {
 
 // ===== Interactive Time Range Selection & Cut / Silence Trim (T-63) =====
 const cutSelectionSmp = ref<{ startSmp: number; endSmp: number } | null>(null);
+watch(cutSelectionSmp, (range) => {
+  emit('time-range-change', range ? { startSmp: range.startSmp, endSmp: range.endSmp } : null);
+});
 
 const effectiveCutRangeSmp = computed<{ startSmp: number; endSmp: number; source: 'range' | 'selection' } | null>(() => {
   if (cutSelectionSmp.value && cutSelectionSmp.value.endSmp - cutSelectionSmp.value.startSmp >= msToSamples(15)) {
@@ -3474,12 +3478,14 @@ function startTimeRangeDrag(
       store.playheadSmp.value = endSmp;
       emit('playhead-scrub', endSmp);
     } else if (endSmp !== startSmp) {
+      const selStart = Math.min(startSmp, endSmp);
+      const selEnd = Math.max(startSmp, endSmp);
       cutSelectionSmp.value = {
-        startSmp: Math.min(startSmp, endSmp),
-        endSmp: Math.max(startSmp, endSmp),
+        startSmp: selStart,
+        endSmp: selEnd,
       };
-      store.playheadSmp.value = endSmp;
-      emit('playhead-scrub', endSmp);
+      store.playheadSmp.value = selStart;
+      emit('playhead-scrub', selStart);
     } else {
       cutSelectionSmp.value = null;
       store.playheadSmp.value = endSmp;

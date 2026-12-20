@@ -563,6 +563,15 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
     const sylEndSmp: number[] = new Array(sylMeta.length).fill(0);
     const segTimingMs = new Map<string, number>();
     const compressionRatios: number[] = new Array(sylMeta.length).fill(1);
+    const minNucSmp = msToSamples(20);
+    const minCodaFloorSmp = msToSamples(10);
+    const stopFloorSmp = msToSamples(STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms);
+    const sumAssignedSegSmp = (segs: readonly ScheduleSegmentInput[]): number =>
+      segs.reduce((acc, seg) => {
+        const durMs = segTimingMs.get(seg.id) ?? 0;
+        const floor = seg.stop_timing ? stopFloorSmp : minCodaFloorSmp;
+        return acc + Math.max(floor, msToSamples(durMs));
+      }, 0);
 
     // Handle the initial pre-beat onset before or on the first beat.
     {
@@ -587,7 +596,7 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
         const avail0Ms = samplesToMs(targetAnchor0);
         if (prefSum0 <= avail0Ms + 1e-6) {
           pre0.forEach((seg, k) => segTimingMs.set(seg.id, prefs0[k]));
-          sylStartSmp[0] = targetAnchor0 - msToSamples(prefSum0);
+          sylStartSmp[0] = Math.max(0, targetAnchor0 - sumAssignedSegSmp(pre0));
         } else if (minSum0 <= avail0Ms + 1e-6) {
           const slack = prefSum0 - minSum0;
           const ratio = slack > 0 ? (avail0Ms - minSum0) / slack : 0;
@@ -712,8 +721,8 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
         }
       }
 
-      const inOnsetISmp = msToSamples(parts[i].inBeatOnset.reduce((a, s) => a + (segTimingMs.get(s.id) ?? 0), 0));
-      const nextPreSmp = msToSamples(nextPre.reduce((a, s) => a + (segTimingMs.get(s.id) ?? 0), 0));
+      const inOnsetISmp = sumAssignedSegSmp(parts[i].inBeatOnset);
+      const nextPreSmp = sumAssignedSegSmp(nextPre);
       const prevHoldFloor = Math.min(tAnchorNext, tAnchorI + inOnsetISmp + msToSamples(holdMinMs));
       sylStartSmp[i + 1] = Math.max(prevHoldFloor, tAnchorNext - nextPreSmp);
       sylEndSmp[i] = hasRestGap
@@ -750,9 +759,6 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
     }
 
     // Build exact sample intervals for every segment & syllable (strictly non-overlapping half-open intervals)
-    const minNucSmp = msToSamples(20);
-    const minCodaFloorSmp = msToSamples(10);
-    const stopFloorSmp = msToSamples(STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms);
     let prevActualEndSmp = 0;
 
     for (let i = 0; i < sylMeta.length; i++) {

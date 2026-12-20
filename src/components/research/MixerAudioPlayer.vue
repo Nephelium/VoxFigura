@@ -99,9 +99,15 @@ function onPlay() {
 function onPauseOrEnd(ended = false) {
   playing.value = false;
   stopTick();
-  if (ended) currentSec.value = 0;
+  const el = audioEl.value;
+  const dur = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : effectiveDuration.value;
+  if (ended) {
+    currentSec.value = dur > 0 ? dur : currentSec.value;
+  } else if (el && Number.isFinite(el.currentTime)) {
+    currentSec.value = el.currentTime;
+  }
   emit('playing', false);
-  emit('playhead', null);
+  emit('playhead', dur > 0 ? Math.max(0, Math.min(1, currentSec.value / dur)) : null);
 }
 
 async function toggle() {
@@ -111,8 +117,14 @@ async function toggle() {
     el.pause();
     return;
   }
+  const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : effectiveDuration.value;
+  if (el.ended || (dur > 0 && currentSec.value >= dur - 0.04)) {
+    el.currentTime = 0;
+    currentSec.value = 0;
+  } else if (Math.abs(el.currentTime - currentSec.value) > 0.03) {
+    el.currentTime = currentSec.value;
+  }
   try {
-    if (el.ended) el.currentTime = 0;
     await el.play();
   } catch {
     playing.value = false;
@@ -206,6 +218,7 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+  toggle,
   pause,
   playAt,
   getTime: () => audioEl.value?.currentTime ?? currentSec.value,

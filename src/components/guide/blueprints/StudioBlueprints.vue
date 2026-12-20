@@ -892,7 +892,8 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
               <span class="bp-select-pill">{{ t('bp.st.jeSel') }}</span>
               <span class="bp-tag mono">1=B2</span>
               <span class="bp-tag mono">84 BPM</span>
-              <span class="bp-check-inline"><IconSvg name="check" :size="10" /> {{ t('bp.st.preBeat') }}</span>
+              <span class="bp-tag is-accent">{{ t('bp.st.preBeat') }}</span>
+              <span class="bp-tag">{{ t('bp.st.checkedCoda') }}</span>
             </div>
           </div>
 

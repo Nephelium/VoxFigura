@@ -391,7 +391,11 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
     expect(huangTiming.lead_ms).toBeLessThanOrEqual(108);
     expect(huangTiming.segments[1].preferred_ms).toBeGreaterThanOrEqual(30);
     expect(huangTiming.segments[1].preferred_ms).toBeLessThanOrEqual(68);
-    expect(huangTiming.segments[3].preferred_ms).toBeLessThanOrEqual(120);
+    // Nasal coda `-ŋ` on a 714 ms ballad note gets a natural resonant share (~28-32% of rime),
+    // much fuller than an entering-tone stop while leaving the main vowel clearly dominant.
+    expect(huangTiming.segments[3].preferred_ms).toBeGreaterThanOrEqual(160);
+    expect(huangTiming.segments[3].preferred_ms).toBeLessThanOrEqual(240);
+    expect(huangTiming.segments[3].preserve_preferred_ms).toBe(true);
 
     // 2b. Multi-segment voiceless cluster (`sky s k a ɪ`) still bounds total pre-beat cluster cleanly (<= 125 ms)
     const skyPoses = buildSegmentsForSyllable('s_sky', ['s', 'k', 'a', 'ɪ'], 0, 34286, 'JD2');

@@ -2,6 +2,7 @@
 import '@/styles/acoustic-charts.css';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { currentLocale, t } from '@/i18n';
+import { resolvePlaybackWindow } from '@/data/playback-transport';
 import { SAMPLE_RATE_HZ, parseTextGrid, type TextGridDocument } from '@vocalcut/core';
 import { M27Adapter, type AnatomyVtlnMode, type M27AlignmentLanguage, type M27AnimFrame, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { defaultTractParams, tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
@@ -948,8 +949,14 @@ function stopAuditionWindow() {
   auditioningWindow.value = false;
 }
 
+let activePlayEndSec = Infinity;
+
 function stopPlayback() {
   stopAuditionWindow();
+  if (audio.value && !audio.value.paused && Number.isFinite(audio.value.currentTime)) {
+    playheadSec.value = audio.value.currentTime;
+  }
+  activePlayEndSec = Infinity;
   audio.value?.pause();
   playing.value = false;
   cancelAnimationFrame(frameLoop);
@@ -3276,7 +3283,14 @@ function scrubCurves(e: PointerEvent) {
 
 function updateClock() {
   if (!audio.value || audio.value.paused) return;
-  playheadSec.value = audio.value.currentTime;
+  const cur = audio.value.currentTime;
+  if (Number.isFinite(activePlayEndSec) && cur >= activePlayEndSec) {
+    audio.value.currentTime = activePlayEndSec;
+    playheadSec.value = activePlayEndSec;
+    stopPlayback();
+    return;
+  }
+  playheadSec.value = cur;
   frameLoop = requestAnimationFrame(updateClock);
 }
 
@@ -3291,11 +3305,36 @@ async function play() {
     stopPlayback();
     return;
   }
-  if (el.ended) {
-    el.currentTime = 0;
-    playheadSec.value = 0;
-  } else if (Math.abs(el.currentTime - playheadSec.value) > 0.03) {
-    el.currentTime = playheadSec.value;
+  const dur = Math.max(
+    mediaDuration.value,
+    Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0,
+    decodedDur.value,
+  );
+  const sel = selectionSec.value && selectionSec.value[1] > selectionSec.value[0] + 0.015
+    ? { start: selectionSec.value[0], end: selectionSec.value[1] }
+    : null;
+  if (dur > 0) {
+    const win = resolvePlaybackWindow({
+      playhead: el.ended ? dur : playheadSec.value,
+      totalStart: 0,
+      totalEnd: dur,
+      selection: sel,
+      nearEndTolerance: 0.04,
+    });
+    if (!win) return;
+    activePlayEndSec = win.inSelection ? win.end : Infinity;
+    if (el.ended || Math.abs(el.currentTime - win.start) > 0.03) {
+      el.currentTime = win.start;
+    }
+    playheadSec.value = win.start;
+  } else {
+    activePlayEndSec = Infinity;
+    if (el.ended) {
+      el.currentTime = 0;
+      playheadSec.value = 0;
+    } else if (Math.abs(el.currentTime - playheadSec.value) > 0.03) {
+      el.currentTime = playheadSec.value;
+    }
   }
   const requestedUrl = selectedUrl.value;
   try {
@@ -3334,7 +3373,14 @@ function onAudioLoadedMetadata() {
 
 function onAudioTimeUpdate() {
   if (!playing.value || switchingVersionSeek !== null) return;
-  playheadSec.value = audio.value?.currentTime || 0;
+  const cur = audio.value?.currentTime || 0;
+  if (Number.isFinite(activePlayEndSec) && cur >= activePlayEndSec && audio.value) {
+    audio.value.currentTime = activePlayEndSec;
+    playheadSec.value = activePlayEndSec;
+    stopPlayback();
+    return;
+  }
+  playheadSec.value = cur;
 }
 
 function selectAudioVersion(next: Version) {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { SAMPLE_RATE_HZ, type Clip } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
+import { resolvePlaybackWindow } from '@/data/playback-transport';
 import { t } from '@/i18n';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -161,12 +162,13 @@ const sendMenuItems = computed<SendAudioMenuItem[]>(() => {
   ];
 });
 
-function stopAudioOnly(): void {
+function stopAudioOnly(resetPlayhead = false): void {
   playToken++;
   cancelAnimationFrame(playRafId);
   playRafId = 0;
   isPlaying.value = false;
   if (activeSource) {
+    activeSource.onended = null;
     try {
       activeSource.stop();
       activeSource.disconnect();
@@ -185,7 +187,9 @@ function stopAudioOnly(): void {
   }
   activeBus?.dispose();
   activeBus = null;
-  playheadSmp.value = 0;
+  if (resetPlayhead) {
+    playheadSmp.value = 0;
+  }
 }
 
 function stopAllWork(): void {
@@ -195,12 +199,26 @@ function stopAllWork(): void {
     window.clearTimeout(prosodyDebounceTimer);
     prosodyDebounceTimer = null;
   }
-  stopAudioOnly();
+  stopAudioOnly(true);
 }
 
-function playBufferWithTractSync(buf: AudioBuffer): void {
-  stopAudioOnly();
+function playBufferWithTractSync(buf: AudioBuffer, startSmpOverride?: number): void {
+  stopAudioOnly(false);
   const token = ++playToken;
+  const totalSamples = editedClip.value?.end_smp ?? Math.round(buf.duration * SAMPLE_RATE_HZ);
+  const win = startSmpOverride !== undefined
+    ? { start: Math.max(0, Math.min(totalSamples, startSmpOverride)), end: totalSamples }
+    : resolvePlaybackWindow({
+        playhead: playheadSmp.value,
+        totalStart: 0,
+        totalEnd: Math.max(1, totalSamples),
+        nearEndTolerance: msToSamples(60),
+      });
+  const resumeSmp = win ? win.start : 0;
+  playheadSmp.value = resumeSmp;
+  const offsetSec = totalSamples > 0
+    ? Math.max(0, Math.min(Math.max(0, buf.duration - 0.01), (resumeSmp / totalSamples) * buf.duration))
+    : 0;
   const ctx = (audioCtx ??= new AudioContext());
   void ctx.resume().then(() => {
     if (token !== playToken || ctx.state === 'closed' || audioCtx !== ctx) return;
@@ -222,12 +240,11 @@ function playBufferWithTractSync(buf: AudioBuffer): void {
     activeBus = voiceBus;
     isPlaying.value = true;
     const startTime = ctx.currentTime;
-    const totalSamples = editedClip.value?.end_smp ?? Math.round(buf.duration * SAMPLE_RATE_HZ);
     const frames = tractFrames.value;
 
     const tick = () => {
       if (!isPlaying.value || activeSource !== src) return;
-      const elapsedSec = ctx.currentTime - startTime;
+      const elapsedSec = offsetSec + (ctx.currentTime - startTime);
       const frac = Math.max(0, Math.min(1, elapsedSec / Math.max(0.05, buf.duration)));
       playheadSmp.value = Math.round(frac * totalSamples);
       if (frames.length) {
@@ -242,10 +259,11 @@ function playBufferWithTractSync(buf: AudioBuffer): void {
 
     src.onended = () => {
       if (activeSource === src) {
-        stopAudioOnly();
+        playheadSmp.value = totalSamples;
+        stopAudioOnly(false);
       }
     };
-    src.start();
+    src.start(0, offsetSec);
   });
 }
 
@@ -286,7 +304,7 @@ async function synthesizeAndOptionallyPlay(clip: Clip, autoPlay: boolean): Promi
       if (mid) animatedParams.value = tractArray19ToRecord(mid.params);
     }
     statusText.value = `${info?.sourceBadge ?? (synthMode.value === 'physical' ? t('explore.audition.badgePhysical') : 'Tract2Vox-Lite')} · ${buffer.duration.toFixed(2)} s`;
-    if (autoPlay && props.active) playBufferWithTractSync(buffer);
+    if (autoPlay && props.active) playBufferWithTractSync(buffer, 0);
   } catch (err) {
     if (!signal.aborted) {
       errorText.value = err instanceof Error ? err.message : t('explore.audition.synthError');

@@ -1,5 +1,5 @@
 {
-  "version": "1.1.7",
+  "version": "1.1.8",
   "updated": "2026-12-20",
   "ui": {
     "zh-CN": {
@@ -410,9 +410,9 @@
         "ja": "コーパス・辞書"
       },
       "subtitle": {
-        "zh-CN": "包含多语离线发音词典、二十套上古至近代汉语拟音与现代方言词表、钢琴采样，以及用于训练和验证的多语种、情感、歌唱与发声态公开语料库。",
-        "en": "Offline multilingual pronouncing dictionaries, 20 historical Chinese & Sinitic dialect resources, sampled instrument audio, and multilingual, expressive, singing, and voice-quality corpora used for training and validation.",
-        "ja": "多言語オフライン発音辞書、20系統の漢語歴史擬音と現代方言データ、ピアノサンプル音源、および学習・検証に用いた多言語・感情・歌唱・発声様式コーパスです。"
+        "zh-CN": "包含多语离线发音词典、21 套上古至近代汉语拟音与现代方言词表、钢琴采样，以及用于训练和验证的多语种、情感、歌唱与发声态公开语料库。",
+        "en": "Offline multilingual pronouncing dictionaries, 21 historical Chinese & Sinitic dialect resources, sampled instrument audio, and multilingual, expressive, singing, and voice-quality corpora used for training and validation.",
+        "ja": "多言語オフライン発音辞書、21系統の漢語歴史擬音と現代方言データ、ピアノサンプル音源、および学習・検証に用いた多言語・感情・歌唱・発声様式コーパスです。"
       }
     },
     {
@@ -4363,9 +4363,9 @@
         "mit"
       ],
       "role": {
-        "zh-CN": "提供校订《广韵》3,893 音韵地位与 1,557 条多音词消歧（rime-tupa），直接驱动 VoxFigura 二十套古汉语方案中的十三套中古至近代拟音体系。",
-        "en": "Supplies the curated CC0 Guangyun 3,893 phonological positions and 1,557 polyphone disambiguations powering 13 Middle-to-Early-Modern Chinese reconstructions in VoxFigura.",
-        "ja": "校訂済み『広韻』3,893音韻地位および 1,557 語の多音語曖昧性解消を提供し、VoxFigura の中古〜近代漢語13系統の擬音を直接支えています。"
+        "zh-CN": "提供校订《广韵》3,893 音韵地位与 1,557 条多音词消歧（rime-tupa），直接驱动 VoxFigura 21 套古汉语方案中的 14 套中古至近代拟音体系。",
+        "en": "Supplies the curated CC0 Guangyun 3,893 phonological positions and 1,557 polyphone disambiguations powering 14 Middle-to-Early-Modern Chinese reconstructions in VoxFigura.",
+        "ja": "校訂済み『広韻』3,893音韻地位および 1,557 語の多音語曖昧性解消を提供し、VoxFigura の中古〜近代漢語14系統の擬音を直接支えています。"
       },
       "citation": "NK2028 CONTRIBUTORS. tshet-uinh-data, tshet-uinh-examples, obsolete-romanizations-examples & rime-tupa[DB/CP/OL]. 2022–2026. https://github.com/nk2028.",
       "bibtexKey": "nk2028tshetuinh",
@@ -4409,9 +4409,9 @@
         "apache"
       ],
       "role": {
-        "zh-CN": "为全部二十套历史汉语拟音与现代方言离线词典提供 22,434 汉字的简繁及港台异体字全字符集索引扩展。",
-        "en": "Expands simplified, traditional, and regional variant lookup indexes across 22,434 CJK characters for all 20 historical Chinese schemes and built-in dialect dictionaries.",
-        "ja": "20系統の歴史漢語擬音および現代方言オフライン辞書に対し、22,434漢字の簡体・繁体・地域異体字索引展開を提供しています。"
+        "zh-CN": "为全部 21 套历史汉语拟音与现代方言离线词典提供 22,434 汉字的简繁及港台异体字全字符集索引扩展。",
+        "en": "Expands simplified, traditional, and regional variant lookup indexes across 22,434 CJK characters for all 21 historical Chinese schemes and built-in dialect dictionaries.",
+        "ja": "21系統の歴史漢語擬音および現代方言オフライン辞書に対し、22,434漢字の簡体・繁体・地域異体字索引展開を提供しています。"
       },
       "citation": "BYVOID AND OPENCC CONTRIBUTORS. Open Chinese Convert (opencc-data)[DB/OL]. https://github.com/nk2028/opencc-data.",
       "bibtexKey": "byvoid2024opencc",

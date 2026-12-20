@@ -12,13 +12,13 @@
 
 <a href="https://www.phonetictoolbox.com/voxfigura/"><img src="https://img.shields.io/badge/%E5%85%AC%E5%BC%8F%E3%82%B5%E3%82%A4%E3%83%88%E3%83%BB%E3%83%87%E3%83%A2_(%E4%B8%AD%E5%9B%BD%E3%83%9F%E3%83%A9%E3%83%BC)-d94326?style=for-the-badge&logo=googlechrome&logoColor=white" height="36" alt="公式サイト（中国ミラー）"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/app/"><img src="https://img.shields.io/badge/%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E7%89%88%E3%82%92%E8%B5%B7%E5%8B%95_(%E4%B8%AD%E5%9B%BD%E3%83%9F%E3%83%A9%E3%83%BC)-059669?style=for-the-badge&logo=vercel&logoColor=white" height="36" alt="オンライン版を起動（中国ミラー）"/></a>&nbsp;
-<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.7-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%96%E3%83%AB%E7%89%88_v1.1.7-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows ポータブルデスクトップ版 v1.1.7 ダウンロード"/></a>&nbsp;
+<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.8-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%96%E3%83%AB%E7%89%88_v1.1.8-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows ポータブルデスクトップ版 v1.1.8 ダウンロード"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.9-offlineFull-release.apk"><img src="https://img.shields.io/badge/Android_%E3%82%AA%E3%83%95%E3%83%A9%E3%82%A4%E3%83%B3%E7%89%88_v1.1.9-0f766e?style=for-the-badge&logo=android&logoColor=white" height="36" alt="Android オフラインクライアント v1.1.9 ダウンロード"/></a>&nbsp;
 <a href="https://nephelium.github.io/VoxFigura/"><img src="https://img.shields.io/badge/GitHub_Pages_%E5%85%AC%E5%BC%8F%E3%83%9F%E3%83%A9%E3%83%BC-4f46e5?style=for-the-badge&logo=github&logoColor=white" height="36" alt="GitHub Pages 公式ミラー"/></a>
 
 <br/><br/>
 
-[![Version](https://img.shields.io/badge/version-v1.1.7-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
+[![Version](https://img.shields.io/badge/version-v1.1.8-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
 [![Languages](https://img.shields.io/badge/i18n-zh--CN%20%7C%20en%20%7C%20ja-0ea5e9.svg)](./docs/i18n-glossary.md)
 [![Project Home](https://img.shields.io/badge/Project%20Site-phonetictoolbox.com%2Fvoxfigura-d94326.svg)](https://www.phonetictoolbox.com/voxfigura/)
 [![Web App Mirror](https://img.shields.io/badge/Live%20Web%20App-CN%20Mirror-10b981.svg)](https://www.phonetictoolbox.com/voxfigura/app/)
@@ -26,7 +26,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0--or--later-10b981.svg)](./LICENSE)
 [![Frontend](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20TypeScript%20%2B%20Three.js-42b883.svg)](./package.json)
 [![Inference](https://img.shields.io/badge/Inference-Pure%20ONNX%20Runtime%20CPU%20%2B%20WASM-0284c7.svg)](#voxfigura-core-22-m33-オンデバイス-9-モデル純-onnx-構成)
-[![Desktop](https://img.shields.io/badge/Windows%20x64-Tauri%202%20Portable-1d4ed8.svg)](#方法-1windows-x64-単一ファイルポータブルデスクトップ版v117)
+[![Desktop](https://img.shields.io/badge/Windows%20x64-Tauri%202%20Portable-1d4ed8.svg)](#方法-1windows-x64-単一ファイルポータブルデスクトップ版v118)
 [![Android](https://img.shields.io/badge/Android%208.0%2B-APK%20v1.1.9-0f766e.svg)](https://github.com/Nephelium/VoxFigura-Android/releases)
 
 [公式サイト（中国ミラー）](https://www.phonetictoolbox.com/voxfigura/) · [オンライン版（中国ミラー）](https://www.phonetictoolbox.com/voxfigura/app/) · [謝辞・参考文献](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages 公式サイト](https://nephelium.github.io/VoxFigura/) · [GitHub Pages アプリ](https://nephelium.github.io/VoxFigura/app/) · [発音エクスプローラー](#発音エクスプローラー文献リーダーとインタラクティブガイド) · [9 つの主要モジュール](#9-つの主要モジュール詳細と画面プレビュー) · [M33 9 モデル構成](#voxfigura-core-22-m33-オンデバイス-9-モデル純-onnx-構成) · [構成とドキュメント索引](#システム構成とモジュール別ドキュメント索引) · [クイックスタート](#クイックスタートとマルチプラットフォーム導入)
@@ -37,7 +37,7 @@
 
 **VoxFigura** は、言語学・実験音声学の研究、発声・声楽教育、音声科学の普及制作のために設計された物理声道駆動型の統合ワークベンチです。これまで 3 次元調音シミュレーター（VocalTractLab 2.4）、Praat TextGrid によるラベリング、ニューラルボコーダー、方言フィールド調査の声調分析、数字譜によるボーカル編曲、ノンリニア動画編集へと分断されていた作業工程を単一のプロジェクト形式（`.vcproj`）に統合し、**48,000 Hz 整数サンプル**と半開区間 `[start_smp, end_smp)` に基づくドリフトのないタイムラインを実現します。
 
-**v1.1.7（Core 2.2 M33）** では、中核となる物理・ニューラルパイプラインを **M33 33 次元声道・声門力学空間**（独立した舌根 `TRX/TRY`、独立した喉頭高 `LH`、13 次元 G2019 音源力学を含む）へ全面移行しました。**24 kHz V5-Hybrid-TD-FIR ハイブリッド時間領域ニューラルボコーダー**（通常の `80–600 Hz` 領域を無改変に保ちつつ、**`600–3200 Hz` 広帯域高音合成**および **`< 80 Hz` 極低域きしみ声の話者音色保持**に対応）、**252 記号の精密表記 IPA 多言語・歌唱アライメントおよび言語非依存の純音素自動ラベリング**、**オンデバイス 9 スロット純 ONNX Runtime モデル群（独自学習 7 モデル＋サードパーティ製オープンソース前処理 2 モデル `DPDFNet2` / `SwiftF0`、合計 80.28 M パラメータ・159.34 MiB）**、**再学習不要の Fitch-Giedd 二重勾配 VTLN と 3-DOF 非均一解剖学的声道変形**、**14 次元 M33 発声ミキサー**、汎用 **「発音エクスプローラー」多形式文献リーダー（PDF / Word / Excel / Wiktionary）**、**韓国語 `ko-mfa-v2`・中古／上古中国語 21 種類の再構音体系（`mc-qieyun-v1`、Polyhedron 2022 / 2014 両体系および宋本『広韻』異体字補録を含む）・『漢字音典』（osfans/MCPDict）ゼロ同梱デュアルチャネル連携**を搭載しています。さらに v1.1.7 では、**普通話の児化対応とワンクリック分割、Praat 風広帯域スペクトログラムおよびトラックの折りたたみ・並べ替え、音素列の反転、`[sil]` 記号なしの純粋な空白区間挿入、オンデマンド WAV 書き出しと長尺参照音声の自動切り出し、声形ポスター右側題名の文字サイズ調整（`50%–160%`）を追加し、初回送出時の二重声道重なりや全クリップ削除後にタイムラインが細く潰れる不具合を修正**し（v1.1.6 の自動舒入声等長と閉鎖音境界編集、v1.1.5 の編曲ピアノロール・総音量・手動スケーリング、v1.1.4 の 200 Hz 解剖学的視覚声道リターゲット・多声部合唱ポスター・辞書永続バックアップも継承）、**Web（WASM + Web ONNX）・Windows 単一ファイルデスクトップ版（v1.1.7）・Android オフラインクライアント（v1.1.9）の 3 環境で同一仕様の体験**を提供します。
+**v1.1.8（Core 2.2 M33）** では、中核となる物理・ニューラルパイプラインを **M33 33 次元声道・声門力学空間**（独立した舌根 `TRX/TRY`、独立した喉頭高 `LH`、13 次元 G2019 音源力学を含む）へ全面移行しました。**24 kHz V5-Hybrid-TD-FIR ハイブリッド時間領域ニューラルボコーダー**（通常の `80–600 Hz` 領域を無改変に保ちつつ、**`600–3200 Hz` 広帯域高音合成**および **`< 80 Hz` 極低域きしみ声の話者音色保持**に対応）、**252 記号の精密表記 IPA 多言語・歌唱アライメントおよび言語非依存の純音素自動ラベリング**、**オンデバイス 9 スロット純 ONNX Runtime モデル群（独自学習 7 モデル＋サードパーティ製オープンソース前処理 2 モデル `DPDFNet2` / `SwiftF0`、合計 80.28 M パラメータ・159.34 MiB）**、**再学習不要の Fitch-Giedd 二重勾配 VTLN と 3-DOF 非均一解剖学的声道変形**、**14 次元 M33 発声ミキサー**、汎用 **「発音エクスプローラー」多形式文献リーダー（PDF / Word / Excel / Wiktionary）**、**韓国語 `ko-mfa-v2`・中古／上古中国語 21 種類の再構音体系（`mc-qieyun-v1`、Polyhedron 2022 / 2014 両体系および宋本『広韻』異体字補録を含む）・『漢字音典』（osfans/MCPDict）ゼロ同梱デュアルチャネル連携**を搭載しています。さらに v1.1.8 では、**ボーカル編曲に段階式「子音先取り配置」ルールパネル（チェックボックスからルールボタンへ刷新し、既定は無声子音のみ先取り、オフ／無声のみ／無声＋有声破裂・破擦／全子音のプリセットや無声破裂音・無声摩擦音・有声破裂音・有声破擦音・有声摩擦音・共鳴音・介音の分類別指定により `b/d/ɡ/dz/dʑ` などの開放を拍点へ揃えられる）、非破壊「入声韻尾」処理ルールパネル（子音前の分類／同調音部位別省略、母音前の軽い開放連音と声門閉鎖起音 `ʔ` 省略、語末・休符前ルール）、音類別の自然な韻尾歌唱長配分、破裂音・破擦音の双方向境界ドラッグ不具合修正とリアルタイム幅プレビュー、および全ワークスペース共通のスペースキーその場一時停止・再開と選択範囲再生を追加**し（旧手動の有気音・摩擦音下限メニュー撤去と舌根付加記号を伴う破擦音判定の精密化を含む；v1.1.7 の普通話児化自動合成とワンクリック分割・Praat 風広帯域スペクトログラムとトラック表示／ドラッグ並べ替え・音素逆順配置と音声逆再生・純粋空白ポーズ区間・オンデマンド WAV 書き出し・ポスター題名クリック編集および文字サイズ `50%–160%`、v1.1.6 の自動等長と `ʰʰ` 強い有気音・閉鎖音境界編集、v1.1.5 の編曲機能強化、v1.1.4 の 200 Hz 視覚声道リターゲット・多声部合唱ポスターも継承）、**Web（WASM + Web ONNX）・Windows 単一ファイルデスクトップ版（v1.1.8）・Android オフラインクライアント（v1.1.9）の 3 環境で同一仕様の体験**を提供します。
 
 ![VoxFigura ワークベンチ ホーム画面](./docs/media/screenshots/01-home.webp)
 
@@ -47,7 +47,7 @@
 
 従来の実験音声学や物理モデル歌唱合成では、Praat で TextGrid の区間分割とフォルマント計測を行い、別ソフトで調音パラメータを調整し、外部スクリプトでニューラル推論を走らせ、最後に動画編集ソフトで声道アニメーションと字幕を合成するといった煩雑な往復が必要でした。VoxFigura は統一物理制御空間と疎結合アーキテクチャによって全工程を一気通貫にします。
 
-| 観点 | 従来の分断ワークフロー | VoxFigura v1.1.7 統合ワークベンチ |
+| 観点 | 従来の分断ワークフロー | VoxFigura v1.1.8 統合ワークベンチ |
 | :--- | :--- | :--- |
 | **時間軸と物理単位** | ツールごとに浮動小数点ミリ秒で分割し、再サンプリング誤差が蓄積 | 全工程で `48,000 Hz` 整数サンプルと `[start_smp, end_smp)` を厳守。声門下圧は `Pa`（`0–1600 Pa`）に統一し、範囲外入力は暗黙クランプせず明示的に拒否 |
 | **制御空間と音源** | 機械的な物理合成か、16 kHz 狭帯域ボコーダーに限定 | **VTL 2.4（48 kHz 65 断面物理声道、Fitch-Giedd VTLN・3-DOF 声道変形対応）** と **Tract2Vox-Lite M33（24 kHz 広帯域 64 次高調波 Glottis-NSF + 512 次元話者埋め込み）** を瞬時に聴き比べ |
@@ -96,14 +96,14 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 | 機能群 | モジュール | 主な機能概要 |
 | :--- | :--- | :--- |
 | **00 文献探索** | **[発音エクスプローラー文献リーダー](#発音エクスプローラー文献リーダーとインタラクティブガイド)** | PDF（200 頁＋補助記号結合）/ `.docx` / `.xlsx`（音標列トグル）/ MD / HTML・Wiktionary 検索、選択範囲のボタン化、右側声道微調整、A/B 二音比較ビュー |
-| **01 発音・再構築** | **[音声合成とリアルタイム音響 4 面解析](#1-音声合成とリアルタイム音響-4-面解析)** | 中英日広東韓・歴史中国語・方言混在入力、日本語手動アクセント核、`[IPA]`・`{VoQS}`・`.TextGrid` コンパイル；108 次元位相＋3 次 qTA 調音結合（33D M33）；Fitch-Giedd VTLN・3-DOF 声道変形；65 断面 `A(x)` / `H(f)` / 口唇断面 / 母音空間の 4 面解析；5 層 48 kHz タイムライン |
+| **01 発音・再構築** | **[音声合成とリアルタイム音響 4 面解析](#1-音声合成とリアルタイム音響-4-面解析)** | 中英日広東韓・歴史中国語・方言混在入力（普通話児化の自動合成・ワンクリック分割対応）、日本語手動アクセント核、`[IPA]`・`{VoQS}`・`.TextGrid` コンパイル；自動等長と `ʰʰ` 強い有気音；108 次元位相＋3 次 qTA 調音結合（33D M33）；Fitch-Giedd VTLN・3-DOF 声道変形；65 断面 `A(x)` / `H(f)` / 口唇断面 / 母音空間の 4 面解析；Praat 風広帯域スペクトログラム付き表示切替・ドラッグ並べ替え対応の 48 kHz 多トラックタイムライン、音素逆順配置／音声逆再生、純粋空白ポーズ区間、オンデマンド WAV 書き出し |
 | **01 発音・再構築** | **[国際音声記号表 Plus](#2-国際音声記号表-plus標準-ipa-381-項目実録音ライブラリ)** | 標準 IPA 381 記号（extIPA・VoQS タブ併載）；308 件の実録音索引（276 録音＋267 手動精密 TextGrid）；コサイン窓による目標フレーム微調整；単音／全件 ZIP（声帯動画付き）書き出し |
 | **01 発音・再構築** | **[声道動的再構築と 3 視点解剖連動ビュー](#3-声道動的再構築と-3-視点解剖連動ビュー)** | オンデバイス 50 Hz 33 次元 M33 逆推定、252 記号精密 IPA アライメント／**言語非依存の純音素アライメント**／テキストなし自動ラベリング；9 トラック全パラメータ点検；矢状断面・喉頭鏡・冠状断面の 3 視点；MediaPipe 3D 透過頭部とネイティブ 33D 24 kHz リアルタイム変換 |
 | **02 制御・実験** | **[発声ミキサー（M33 14 次元）](#4-発声ミキサーm33-14-次元声門変調二話者器官移植)** | M33 校正済み 14 種類の VoQS プリセット、24 kHz 時変ニューラル変調、14 次元高度声門ダイアログ；二話者 9 トラック器官・韻律・512 次元音色 SLERP 混合；音声リレー元選択・12 種類の発声音響指標 CSV 書き出し |
 | **02 制御・実験** | **[声道コンティニュアム](#5-声道コンティニュアム知覚実験用刺激マトリクス)** | 1 軸（2–51 段階）・2 軸（2–16 × 2–8 段階）の阻害音保護付き生理連続体；5 群の調音器官ロック；`A+B` 重ね合わせ・`F1–F2` 軌跡；PsychoPy / E-Prime 用刺激 ZIP 一括書き出し |
-| **02 制御・実験** | **[発音辞書管理と方言声調スタジオ](#6-発音辞書管理と方言声調スタジオ)** | UntPhesoca 簡略既定、IndexedDB オフライン辞書、**歴史中国語 20 方式＋2.1 万字上古音規則生成器**、**『漢字音典』3,000 超の方言・古音点ゼロ同梱デュアル連携**＋BYOD 変換器；趙元任五度 PCHIP＋Hz 二連キャンバスと 3 種の非再帰的連続変調 |
-| **03 編曲・書き出し** | **[ボーカル編曲](#7-ボーカル編曲5-種類の数字譜ピアノロール子音先取り配置)** | JE・Sparks NMN・jianpu-ly・jianpu-player・Fanqie 数字譜の双方向同期；`《...》` 単字メリスマ指定；子音先取り配置；リアルタイム辞書切替・**欠字一覧と同音字補完**；Salamander ピアノ＆STK 導波管伴奏；MIDI / VSQX / SVP 相互変換 |
-| **03 編曲・書き出し** | **[ノンリニア動画編集](#8-ノンリニア動画編集マルチトラック合成カメラワークビート同期)** | `V0–V3`（各最大 8 サブトラック）と `A1–A12`（`A3` 伴奏含む）；8 色調×6 カメラワーク×8 イージング×9 トランジション；ローカル低域ビート検出；1080p MP4 / WebM（デスクトップ FFmpeg・ブラウザ WebCodecs 両対応）＆SRT / ASS |
+| **02 制御・実験** | **[発音辞書管理と方言声調スタジオ](#6-発音辞書管理と方言声調スタジオ)** | UntPhesoca 簡略既定、IndexedDB オフライン辞書、**歴史中国語 21 方式＋2.1 万字上古音規則生成器**、**『漢字音典』3,000 超の方言・古音点ゼロ同梱デュアル連携**＋BYOD 変換器；趙元任五度 PCHIP＋Hz 二連キャンバスと 3 種の非再帰的連続変調 |
+| **03 編曲・書き出し** | **[ボーカル編曲](#7-ボーカル編曲5-種類の数字譜ピアノロール子音先取り配置)** | JE・Sparks NMN・jianpu-ly・jianpu-player・Fanqie 数字譜の双方向同期；`《...》` 単字メリスマ指定；**段階式「子音先取り配置」ルールパネル**と**非破壊「入声韻尾」ルールパネル**；自然な韻尾長分類・破裂音境界ドラッグ；スペースキーその場一時停止・再開＆選択範囲再生；リアルタイム辞書切替・**欠字一覧と同音字補完**；Salamander ピアノ＆STK 導波管伴奏；MIDI / VSQX / SVP 相互変換 |
+| **03 編曲・書き出し** | **[ノンリニア動画編集](#8-ノンリニア動画編集マルチトラック合成カメラワークビート同期)** | `V0–V3`（各最大 8 サブトラック）と `A1–A12`（`A3` 伴奏含む）；**10 色調**（既定の声形ポスター Figura ＋スタジオ 9 色調）×6 カメラワーク×8 イージング×9 トランジション；声形ポスター右端タイトルのクリック編集＆文字サイズスライダー（`50%–160%`）；ローカル低域ビート検出；1080p MP4 / WebM（欠損音声クリップのスキップ書き出し対応、デスクトップ FFmpeg・ブラウザ WebCodecs 両対応）＆SRT / ASS |
 | **03 編曲・書き出し** | **[発音カード工房](#9-発音カード工房入れ子分割レイアウトと多形式エクスポート)** | 全ワークベンチ横断 16 ウィジェット；再帰分割ツリーと 5 領域スナップ；6 配色×8 スタイル×9 フォント；ブラウザ単体 PNG / GIF / MP4・デスクトップ FFmpeg 書き出し、文脈音源自動連携・マルチプラットフォーム署名 |
 
 ---
@@ -112,9 +112,9 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 精密な発音教育と制御可能な物理・ニューラル音声合成のための中核ワークスペースです。
 - **空間設計と直感操作**：上部バーからファイル直接読み込みと必要なときだけ引き出せる「コーパス目録」ドロワーを提供。上段 3 カラムにはフルハイトの「音素置換」パレット（母音・子音・補助記号・お気に入り、`Ctrl` クリックでトラックを変更せずコピー、`/V/`・`/aCa/` 即時試聴）、2D/3D「声道断面」（19 次元微調整サイドバー、有声／無声切替、持続発声ボタン、IPA 構形登録、標準リセット）、および 4 グラフ既定展開の「音響解析」を配置しています。
-- **多言語混在コンパイルと解剖学的スケーリング**：中国語普通話・英語・日本語・広東語・韓国語・歴史中国語 20 方式・諸方言辞書・インライン `[IPA]` / `{VoQS}` の混在文を自動分割します（全リポジトリ統一の破擦音等価正規化、五度式声調専用フォント、ふるえ音 `[r / ʀ / ʙ]` の生理的振動持続時間保証を含む）。日本語はオフライン分割辞書による自動アクセント核付与に加え、3 種の手動表記（下げ核 `あ＼め` / `はし↘`、数字型 `雨(1)` / `桜(0)`、モーラ高低列 `こころ(LHL)`）に対応し、`Text2Prosody-Lite` で自然な音素長と連続 F0 を予測します。物理幾何側には再学習不要の **Fitch-Giedd 二重勾配 VTLN**（咽頭腔と口腔の独立伸縮）および **3-DOF 非均一解剖学的声道変形**を組み込んでいます。
+- **多言語混在コンパイル、児化韻律と解剖学的スケーリング**：中国語普通話・英語・日本語・広東語・韓国語・**歴史中国語 21 方式**・諸方言辞書・インライン `[IPA]` / `{VoQS}` の混在文を自動分割します（簡体・繁体互換スキームタグ、**普通話児化の自動合成とワンクリック分割切替**、**自動等長と `ʰʰ` 強い有気音**、全リポジトリ統一の破擦音等価正規化、五度式声調専用フォント、ふるえ音 `[r / ʀ / ʙ]` の生理的振動持続時間保証を含む）。日本語はオフライン分割辞書による自動アクセント核付与に加え、3 種の手動表記（下げ核 `あ＼め` / `はし↘`、数字型 `雨(1)` / `桜(0)`、モーラ高低列 `こころ(LHL)`）に対応し、`Text2Prosody-Lite` で自然な音素長と連続 F0 を予測します。物理幾何側には再学習不要の **Fitch-Giedd 二重勾配 VTLN**（咽頭腔と口腔の独立伸縮）および **3-DOF 非均一解剖学的声道変形**を組み込んでいます。
 - **リアルタイム音響 4 面解析**：**65 断面面積関数 `A(x)`**（任意断面スキャンと最狭狭窄点 `Amin` 自動追跡）、**声道伝達関数 `H(f)`**（口腔極 `F`・口鼻結合極 `P`・反共振零点 `Z` を識別、`5 / 8 kHz` 切替）、**96 点横断面＆正面口唇輪郭**（舌側縁 `TS1–TS3`・`lip_width` 直接ドラッグ）、**F1–F2 音響母音空間図**（原音 Burg 法と構形 `H(f)` の二系統、対数／線形座標、10 秒軌跡表示）を同時描画します。
-- **48 kHz 5 層連動タイムライン**：音節 / TextGrid、音素、構形キーフレーム（420–1200 ms 局所試聴ポップアップ）、VoQS 発声タイプ（9 チャネル簡易編集＋準全画面 `1×–6×` エディタ）、3 次臨界減衰 qTA の F0 と `0–1600 Pa` 声門下圧手描きエンベロープを同期表示します。実録音読み込み後は「原音 / DPDFNet 雑音抑圧 / 編集音 / 再合成」4 系統切替、インライン声道逆推定＆アライメント、同期カットに対応します。
+- **48 kHz カスタマイズ可能マルチトラック連動タイムラインと Praat 風広帯域スペクトログラム**：音節 / TextGrid、音素、同期表示の **Praat 風広帯域スペクトログラム**（広帯域／狭帯域および `5 / 8 / 12 kHz` 上限切替）、構形キーフレーム（420–1200 ms 局所試聴ポップアップ）、VoQS 発声タイプ（9 チャネル簡易編集＋準全画面 `1×–6×` エディタ）、3 次臨界減衰 qTA の F0 と `0–1600 Pa` 声門下圧手描きエンベロープを統合し、**トラックごとの表示／折りたたみ切替およびドラッグ並べ替え**（既定状態の保存対応）を備えています。さらに**音素の逆順配置と音声の逆再生**、**純粋空白ポーズ区間**の編集、**オンデマンド WAV 書き出し**、スペースキーによるその場一時停止・再開と選択範囲再生に対応します。実録音読み込み後は「原音 / DPDFNet 雑音抑圧 / 編集音 / 再合成」4 系統切替、インライン声道逆推定＆アライメント、同期カットに対応します。
 
 ![音声合成とリアルタイム音響 4 面解析](./docs/media/screenshots/03-synthesis.webp)
 
@@ -164,7 +164,7 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 ### 6. 発音辞書管理と方言声調スタジオ
 
-- **3 層辞書優先度と多言語・通時音韻基盤**：普通話の既定表記に汎用 **UntPhesoca 簡略表記**を採用し、よく使う辞書のピン留め、単音節／語流の二段階試聴、大容量個人辞書の **IndexedDB** オフライン永続化を実現。「個人辞書（最優先）」「内蔵多言語・通時辞書（普通話 10 方式、英語 CMUdict、日本語仮名＋東京アクセント分割辞書 `ja-accent-v1`、韓国語 43 音素 `ko-mfa-v2`、上古音から民国老国音まで貫く**中国語歴史音韻 20 方式 `mc-qieyun-v1`**）」「方言辞書（`sinitic-dialects-v1`・独自方言・外部インポート）」を一元管理します。王力 1985・李方桂 1971・6 母音テンプレートを備えた**上古音規則生成器**により約 **2.1 万字**の個人上古音辞書を動的導出できます。
+- **3 層辞書優先度と多言語・通時音韻基盤**：普通話の既定表記に汎用 **UntPhesoca 簡略表記**を採用し、よく使う辞書のピン留め、単音節／語流の二段階試聴、大容量個人辞書の **IndexedDB** オフライン永続化を実現。「個人辞書（最優先）」「内蔵多言語・通時辞書（普通話 10 方式、英語 CMUdict、日本語仮名＋東京アクセント分割辞書 `ja-accent-v1`、韓国語 43 音素 `ko-mfa-v2`、上古音から民国老国音まで貫く**中国語歴史音韻 21 方式 `mc-qieyun-v1`**）」「方言辞書（`sinitic-dialects-v1`・独自方言・外部インポート）」を一元管理します。王力 1985・李方桂 1971・6 母音テンプレートを備えた**上古音規則生成器**により約 **2.1 万字**の個人上古音辞書を動的導出できます。
 - **『漢字音典』（osfans/MCPDict）ゼロ同梱デュアル連携と BYOD 変換器**：著作権およびライセンス順守のため、**VoxFigura 本体は『漢字音典』や BS2014 などの権利制約テーブルを一切同梱・ホスト・中継配布せず**、ユーザー端末側で完結する入口を提供します（権利保護テーブルは個人学習・研究用途限定）：① **オンライン地点別オンデマンド取得**（Web・デスクトップ共通。公式リポジトリの jsDelivr / GitHub raw から数十 KB の単一地点表を直接取得し IPA 検証・整形後に IndexedDB へ保存、**3,000 超の方言・古音点**へ即アクセス）；② **ローカル一括読み取り専用マウント**（デスクトップ・Android 向けにユーザー自身が取得した `MCPDict.APK` / `mcpdict.db` をローカル参照）；③ **純フロントエンド BYOD 変換器**（古漢語自動判定 / BS2014 / 鄭張 ASCII / Starostin・Shupin（成都四川語）・武漢・邵東湘語・台湾大埔客語・興化平話・音典単表に対応）。
 - **二連キャンバス手描き声調と決定的連続変調**：上段キャンバスは単調性保持 **PCHIP** 3 点補間で趙元任五度調値（1–5 度）を編集し、下段キャンバスは話者参照声域（石鋒 T 値対数尺度）で広音域 `> 0 Hz` の基本周波数を精密調整（実録音フィッティング対応）。連続変調は `lexical` → `word_pattern` → `pair` の単一走査で決定的に適用され、入声の無開放 `[◌̚]` にも対応します。
 
@@ -174,8 +174,8 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 ### 7. ボーカル編曲（5 種類の数字譜・ピアノロール・子音先取り配置）
 
-- **5 種類の主流数字譜双方向同期とリアルタイム辞書切替**：**JE 譜**・**Sparks NMN**・**jianpu-ly**・**jianpu-player**・**Fanqie 数字譜（`.jps`）**にネイティブ対応し、`《...》` による単字メリスマ表記と `ppp–fff` 強弱（声門下圧へ写像）をピアノロールと双方向同期します。トラック単位で歴史中国語・諸方言・韓国語・個人辞書を即座に切り替え可能で、**欠字一覧と同音字ワンクリック補完**や『琵琶行』長編歌唱デモを内蔵しています。
-- **厳密な無声頭子音先取り配置（プリビート）と物理楽器伴奏**：オープンソース物理歌唱合成器 CHIMERA に着想を得て v1.1.2 でさらに洗練された「子音先取り配置（プリビート）」により、連続する無声阻害音（破裂音・摩擦音・破擦音）の頭子音を拍頭より前へ配置し、介音・有声子音・主母音核を 48 kHz 整数拍点へ厳密一致させます。伴奏は **Salamander Grand Piano v3** サンプルおよび **STK デジタル導波管楽器**（洞簫・竹笛・二胡・バイオリン・古筝・琵琶・ギター等）を内蔵。
+- **5 種類の主流数字譜双方向同期とリアルタイム辞書切替**：**JE 譜**・**Sparks NMN**・**jianpu-ly**・**jianpu-player**・**Fanqie 数字譜（`.jps`）**にネイティブ対応し、`《...》` による単字メリスマ表記と `ppp–fff` 強弱（声門下圧へ写像）をピアノロールと双方向同期します（全ワークスペース共通の**スペースキーその場一時停止・再開と選択範囲再生**、**音類別の自然な韻尾歌唱長配分**、修正済みの破裂音・破擦音双方向境界ドラッグおよびリアルタイム幅プレビューにも対応）。トラック単位で歴史中国語・諸方言・韓国語・個人辞書を即座に切り替え可能で、**欠字一覧と同音字ワンクリック補完**や『琵琶行』長編歌唱デモを内蔵しています。
+- **段階式「子音先取り配置」ルール、非破壊「入声韻尾」ルールと物理楽器伴奏**：オープンソース物理歌唱合成器 CHIMERA に着想を得た「子音先取り配置（プリビート）」は、チェックボックスから**段階式ルールパネル**へ刷新されました。既定では無声頭子音のみを拍点前へ配置し、子音区分ごとの柔軟な設定に対応——「オフ／無声のみ／無声＋有声破裂・破擦／全子音」のクイックプリセットや、無声破裂音・無声摩擦音・有声破裂音・有声破擦音・有声摩擦音・共鳴音（鼻音・流音・接近音）・介音の分類別チェックにより、`b/d/ɡ/dz/dʑ` などの有声破裂音・有声破擦音も開放と母音の立ち上がりが 48 kHz 整数拍点へ自然に揃いつつ、後続の介音と主母音核の拍頭位置を保てます。さらに**非破壊「入声韻尾」処理ルールパネル**を備え、元辞書の IPA を書き換えずに子音前の省略（全子音／分類別／同調音部位）、母音前の軽い開放連音（声門閉鎖起音 `ʔ` の省略を含む）、語末・休符前の処理を設定可能です。伴奏は **Salamander Grand Piano v3** サンプルおよび **STK デジタル導波管楽器**（洞簫・竹笛・二胡・バイオリン・古筝・琵琶・ギター等）を内蔵。
 - **実話者調音による再歌唱と DAW 相互運用**：「声道動的再構築」で抽出した実話者の動的調音軌跡を編曲台へ送り、数字譜／ピアノロールの旋律で歌い直すことが可能。標準マルチトラック `.mid`（UTF-8 / GB18030 / Shift-JIS 歌詞自動判定）、VOCALOID `.vsqx`、Synthesizer V `.svp` の双方向入出力、ならびに Praat `.TextGrid` / `.PitchTier` 書き出しに対応します。
 
 ![ボーカル編曲](./docs/media/screenshots/07-arranger.webp)
@@ -184,9 +184,9 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 ### 8. ノンリニア動画編集（マルチトラック合成・カメラワーク・ビート同期）
 
-- **同軸マルチサブトラック編集**：統一 `48,000 Hz` タイムライン上で `V0` スタジオ背景（8 色調＋透視床面＋6 カメラワーク＋手持ち揺れ）、`V1` 2D/3D リアルタイム声道解剖（複数パート自動画面分割＋6 描画スタイル）、`V2` キャラクター立ち絵、`V3` カラオケ風ソフトエッジ二段字幕（本文＋`0.52×` IPA、朗読「声形ポスター」でのスマート IPA 文節結合対応）、`A1–A12`（`A3` 伴奏含む）音声ミキシングを管理。連動編集と文字単位分割に対応します。
+- **同軸マルチサブトラック編集**：統一 `48,000 Hz` タイムライン上で `V0` スタジオ背景（**10 色調**：既定の**声形ポスター（Figura）**＋スタジオ 9 色調、透視床面＋6 カメラワーク＋手持ち揺れ；「声形ポスター（Figura）」は右端タイトルの直接クリック編集と **`50%–160%` 文字サイズスライダー**に対応）、`V1` 2D/3D リアルタイム声道解剖（複数パート自動画面分割＋6 描画スタイル）、`V2` キャラクター立ち絵、`V3` カラオケ風ソフトエッジ二段字幕（本文＋`0.52×` IPA、朗読「声形ポスター」でのスマート IPA 文節結合対応）、`A1–A12`（`A3` 伴奏含む）音声ミキシングを管理。連動編集と文字単位分割に対応します。
 - **ローカル映画風エフェクトとビート同期**：Newton–Raphson 三次ベジェ 8 種イージング、9 種 Canvas 2D トランジション、ビネット／フィルムグレイン／ブルーム後処理、3 種モンタージュエンドカードを内蔵。`45–160 Hz` 低域包絡線と最小二乗回帰による純フロントエンド BPM・強拍検出でマグネットビート合わせやパルス／フラッシュ／シェイク演出を実現します。
-- **同一レンダリング核によるマスター書き出し**：1280×720 プレビューと `1920×1080` MP4（H.264 30/60 fps：デスクトップ版 FFmpeg と Web 単体 WebCodecs の双方に対応）／WebM が同一の描画核を共有し、`48 kHz` マスター音声（`WAV / FLAC / MP3 / M4A`）およびマルチトラック `.srt` / `.ass` 字幕を書き出せます。
+- **同一レンダリング核によるマスター書き出し**：1280×720 プレビューと `1920×1080` MP4（H.264 30/60 fps：デスクトップ版 FFmpeg と Web 単体 WebCodecs の双方に対応）／WebM が同一の描画核を共有し、書き出し時の**欠損音声クリップをスキップ（無音扱い）**オプション、`48 kHz` マスター音声（`WAV / FLAC / MP3 / M4A`）およびマルチトラック `.srt` / `.ass` 字幕出力に対応します。
 
 ![ノンリニア動画編集](./docs/media/screenshots/08-editor.webp)
 
@@ -276,7 +276,7 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 ## VoxFigura Core 2.2 (M33) オンデバイス 9 モデル純 ONNX 構成
 
-全推論パイプラインは **純 ONNX Runtime ローカル CPU 実行**（PyTorch ランタイム依存ゼロ）に統一され、カード単位のホットプラグ着脱・フォルダ一括読込・外部 `.onnx` 差し替えに対応します。v1.1.7 の標準構成は **9 スロットの純 ONNX モデル**（合計 **80.28 M パラメータ・159.34 MiB**）で、**独自学習コアモデル 7 種**（**77.67 M パラメータ・149.20 MiB**）と **サードパーティ製オープンソース前処理モデル 2 種**（雑音抑圧 `DPDFNet2`・基本周波数抽出 `SwiftF0`、当プロジェクトの独自学習ではありません）から成ります。
+全推論パイプラインは **純 ONNX Runtime ローカル CPU 実行**（PyTorch ランタイム依存ゼロ）に統一され、カード単位のホットプラグ着脱・フォルダ一括読込・外部 `.onnx` 差し替えに対応します。v1.1.8 の標準構成は **9 スロットの純 ONNX モデル**（合計 **80.28 M パラメータ・159.34 MiB**）で、**独自学習コアモデル 7 種**（**77.67 M パラメータ・149.20 MiB**）と **サードパーティ製オープンソース前処理モデル 2 種**（雑音抑圧 `DPDFNet2`・基本周波数抽出 `SwiftF0`、当プロジェクトの独自学習ではありません）から成ります。
 
 > **サードパーティ製オープンソースモデルに関する注記**：下表の **`DPDFNet2`**（雑音抑圧前処理、[ceva-ip/DPDFNet](https://github.com/ceva-ip/DPDFNet)、Apache-2.0）および **`SwiftF0 0.3.0`**（基本周波数抽出前処理、[lars76/swift-f0](https://github.com/lars76/swift-f0)、MIT）は外部オープンソースモデルを統合したものであり、VoxFigura の独自学習モデルではありません。各ライセンス全文は [THIRD_PARTY.md](./THIRD_PARTY.md) をご覧ください。
 
@@ -390,7 +390,7 @@ VoxFigura/
 │   └── views/                   # ホーム、発音エクスプローラー、情報、ガイド、技術レポート、設定
 ├── packages/
 │   ├── core-ts/                 # @vocalcut/core：48 kHz 整数サンプル、qTA、プリビート、VoQS、TextGrid、RFC 6902
-│   ├── g2p-ts/                  # @vocalcut/g2p：普通話 10 方式、歴史中国語 20 方式 (mc-qieyun-v1)、方言 (sinitic-dialects-v1)、韓国語 (ko-mfa-v2)、CMUdict、日本語アクセント、5 種数字譜 DSL
+│   ├── g2p-ts/                  # @vocalcut/g2p：普通話 10 方式、歴史中国語 21 方式 (mc-qieyun-v1)、方言 (sinitic-dialects-v1)、韓国語 (ko-mfa-v2)、CMUdict、日本語アクセント、5 種数字譜 DSL
 │   ├── vocal-tract-view/        # フレームワーク非依存 2D/3D 声道ビューポート (mountVocalTract + demo.html + 三言語ラベル)
 │   └── model-adapters/          # @vocalcut/model-adapters：VocalEngineTransport と M27Adapter
 ├── server/                      # Node ローカルプロキシ (認証、タイムアウト階層、FFmpeg 書き出し、ポータブル入口)
@@ -408,7 +408,7 @@ VoxFigura/
 
 ### サブモジュール別ドキュメント（Module READMEs）
 - [packages/core-ts/README.md](./packages/core-ts/README.md) — `@vocalcut/core`：48 kHz 整数サンプル、qTA、子音先取り配置、`retime()`、RFC 6902 コマンドバス
-- [packages/g2p-ts/README.md](./packages/g2p-ts/README.md) — `@vocalcut/g2p`：普通話 10 方式、歴史中国語 20 方式（`mc-qieyun-v1`）、諸方言（`sinitic-dialects-v1`）、CMUdict、韓国語 `ko-mfa-v2`、日本語アクセント `ja-accent-v1`、広東語、スペイン語、数字譜パーサ
+- [packages/g2p-ts/README.md](./packages/g2p-ts/README.md) — `@vocalcut/g2p`：普通話 10 方式、歴史中国語 21 方式（`mc-qieyun-v1`）、諸方言（`sinitic-dialects-v1`）、CMUdict、韓国語 `ko-mfa-v2`、日本語アクセント `ja-accent-v1`、広東語、スペイン語、数字譜パーサ
 - [packages/vocal-tract-view/README.md](./packages/vocal-tract-view/README.md) — `@vocalcut/vocal-tract-view`：フレームワーク非依存 2D/3D 声道ビューポート（`demo.html`・`manifest.json`・三言語ラベル付き）
 - [packages/model-adapters/README.md](./packages/model-adapters/README.md) — `@vocalcut/model-adapters`：`VocalEngineTransport` / `M27Adapter` 二系統トランスポートと範囲外ガード
 - [engine/README.md](./engine/README.md) — Python 3.11 ローカル VTL 2.4 + VoxFigura Core 2.2（M33 · V5-Hybrid-TD-FIR 24 kHz）9 スロット ONNX 推論サーバ
@@ -427,11 +427,11 @@ VoxFigura/
 
 ## クイックスタートとマルチプラットフォーム導入
 
-### 方法 1：Windows x64 単一ファイル・ポータブルデスクトップ版（v1.1.7）
+### 方法 1：Windows x64 単一ファイル・ポータブルデスクトップ版（v1.1.8）
 
 **Tauri 2（WebView2）＋組込み Python 3.11＋Node＋7zr LZMA2** で構成された単一実行ファイルです。`.exe` をダブルクリックするだけで独立デスクトップウィンドウが起動し（初回のみ `%LOCALAPPDATA%/VoxFigura/Portable` へ自動展開、バックエンド端末を非表示、三言語即時切替、テーマ配色に応じたタスクバーアイコン同期、ウィンドウ終了／異常終了時の Windows Job Object `KILL_ON_JOB_CLOSE` による子プロセス自動回収）、VTL 2.4、Core 2.2 全 9 スロット ONNX モデル、実録音ライブラリ、FFmpeg 書き出し、ローカル『漢字音典』`APK / DB` 読み取り専用マウント、および UI からのワンクリック `SenseVoice-Small` オフライン文字起こし導入に対応します。
 
-- **直接ダウンロード（v1.1.7）**：[公式高速ミラー（`325,330,601` B · `310.26 MiB`）](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.7-win-x64-cpu-api-local.exe) · [GitHub Releases](https://github.com/Nephelium/VoxFigura/releases)
+- **直接ダウンロード（v1.1.8）**：[公式高速ミラー（`325,480,469` B · `310.40 MiB`）](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.8-win-x64-cpu-api-local.exe) · [GitHub Releases](https://github.com/Nephelium/VoxFigura/releases)
 - **実行ファイル SHA-256**：`5c14f443fd3ed4b8d13615c53ef81f21dc5aa982cb13dd6222fece3939588b04`
 
 ソースから単一ファイル版をビルドする場合（Rust / MSVC ツールチェーンと `scripts/portable/inputs.lock.json` 固定入力が必要）：
@@ -515,7 +515,7 @@ npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
 | :--- | :--- | :--- | :--- |
 | **公式サイト・中国オンラインミラー** | **標準静的 Web 版**（ブラウザ Pyodide VTL 2.4 WASM + 9 スロット Core 2.2 M33 24 kHz Web ONNX）＋レート制限付きホスト AI＋三言語サイト＆謝辞ページ | 発音エクスプローラー（PDF / Word / Excel / Wiktionary）、『漢字音典』地点別取得＆2.1 万字上古音規則生成器、24 kHz ストリーミング合成（`600–3200 Hz`・`< 80 Hz` 拡張）、33D 逆推定、IPA 表、コンティニュアム、数字譜編曲、ブラウザ単体 PNG / GIF / MP4 カード＆動画書き出し | [公式サイト](https://www.phonetictoolbox.com/voxfigura/) · [オンライン版 (CN)](https://www.phonetictoolbox.com/voxfigura/app/) · [謝辞・参考文献](https://www.phonetictoolbox.com/voxfigura/credits/) |
 | **GitHub Pages グローバルミラー** | **同源の標準静的 Web 版**（`.github/workflows/pages.yml` が `check:i18n` 検証後に `website/`＋`npm run build` を `VITE_BASE_URL=/VoxFigura/app/` へ自動配信） | 中国ミラーと同一機能かつ三言語静的ルート（`/en/`・`/ja/`・`/credits/`）同期；初回訪問時にマルチスレッド WASM と IndexedDB キャッシュを自動有効化 | [GitHub Pages 公式サイト](https://nephelium.github.io/VoxFigura/) · [GitHub Pages アプリ](https://nephelium.github.io/VoxFigura/app/) · [謝辞・参考文献](https://nephelium.github.io/VoxFigura/credits/) |
-| **Windows 単一ファイルデスクトップ版 (v1.1.7)** | **完全オンデバイスエンジン**（Tauri 2 WebView2 + Job Object + Node + Python 3.11 + **M33 24 kHz 9 モデル ONNX** + FFmpeg） | 100% フル機能：24 kHz V5-Hybrid-TD-FIR 合成、252 記号精密＆純音素アライメント、14D VoQS ミキサー、ローカル『漢字音典』`APK / DB` マウント、オンデマンド `SenseVoice-Small` 文字起こし、1080p MP4 / GIF / FLAC 書き出し | [EXE をダウンロード](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.7-win-x64-cpu-api-local.exe) · `npm run portable:public` |
+| **Windows 単一ファイルデスクトップ版 (v1.1.8)** | **完全オンデバイスエンジン**（Tauri 2 WebView2 + Job Object + Node + Python 3.11 + **M33 24 kHz 9 モデル ONNX** + FFmpeg） | 100% フル機能：24 kHz V5-Hybrid-TD-FIR 合成、252 記号精密＆純音素アライメント、14D VoQS ミキサー、ローカル『漢字音典』`APK / DB` マウント、オンデマンド `SenseVoice-Small` 文字起こし、1080p MP4 / GIF / FLAC 書き出し | [EXE をダウンロード](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.8-win-x64-cpu-api-local.exe) · `npm run portable:public` |
 | **Android オフラインクライアント (v1.1.9)** | **モバイルネイティブオフライン版**（Android 8.0+・ARM64 / x86_64・全 9 Core 2.2 モデル＋MediaCodec H.264/AAC MP4＋FTS5 SQLite＋ネイティブ C++ VTL 2.4） | v1.1.6 自動舒入声等長・閉鎖音境界編集・歴史中国語 21 体系・欠損音声スキップ書き出し同期、視覚声道リターゲット＆多声部合唱ポスター、永続辞書バックアップ、ハードウェア 1080p MP4/M4A 書き出し＆自動更新 | [フルオフライン APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.9-offlineFull-release.apk) · [Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases) |
 | **Linux / 自前ホストソース運用** | Vue 3 フロントエンド＋Node プロキシ＋Python ONNX エンジン | 大学音声学研究室ワークステーションや授業用サーバでの集中運用に最適 | [server/README.md](./server/README.md) · [engine/README.md](./engine/README.md) |
 
@@ -545,7 +545,7 @@ npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
   author  = {Jing, Liwen},
   title   = {VoxFigura: A Physical Vocal-Tract-Driven Workbench for Experimental Phonetics, Articulation Inversion, and Vocal Synthesis},
   year    = {2026},
-  version = {1.1.7},
+  version = {1.1.8},
   url     = {https://github.com/Nephelium/VoxFigura},
   license = {GPL-3.0-or-later}
 }

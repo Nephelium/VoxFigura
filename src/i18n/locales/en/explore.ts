@@ -240,7 +240,7 @@ const explore: Record<ExploreMessageKey, string> = {
   'explore.prosody.resetBtn': 'Reset',
   'explore.prosody.shortcutsBtn': 'Shortcuts',
   'explore.prosody.scPlayKey': 'Space / P',
-  'explore.prosody.scPlayDesc': 'Play or stop audition',
+  'explore.prosody.scPlayDesc': 'Play or pause audition in place',
   'explore.prosody.scHZoomKey': 'Ctrl + Wheel / + / -',
   'explore.prosody.scHZoomDesc': 'Horizontal zoom (20%–500%)',
   'explore.prosody.scVZoomKey': 'Alt + Wheel / Dbl-click F0',

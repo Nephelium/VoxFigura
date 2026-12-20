@@ -128,14 +128,14 @@ export const EXPLORE_GUIDE_MODULE: GuideModuleDoc = {
     },
   ],
   shortcuts: [
-    ['Space / P', '播放或停止当前试听合成语音'],
-    ['Ctrl + 滚轮 / + / -', '横向缩放右侧音素与基频时间轴（20%–500%）'],
-    ['Alt + 滚轮 / 双击 F0 轨', '纵向缩放 F0 量程 / 双击复位自适应'],
-    ['← / → / Home', '切换选中音素 / 将播放窗口定位至当前音素'],
-    ['Ctrl+Z / Ctrl+Shift+Z', '撤销 / 重做音素时长或手绘 F0 修改（与划词标注共用快捷键）'],
-    ['Ctrl+V', '粘贴网页正文或文本创建阅读标签页'],
-    ['Enter', '检索关键词或打开公开链接'],
-    ['Esc', '停止试听播放、关闭悬浮选择栏或右键菜单'],
+    ['从当前位置播放或暂停试听合成语音', 'Space / P'],
+    ['横向缩放右侧音素与基频时间轴（20%–500%）', 'Ctrl + 滚轮 / + / -'],
+    ['纵向缩放 F0 量程 / 双击复位自适应', 'Alt + 滚轮 / 双击 F0 轨'],
+    ['切换选中音素 / 将播放窗口定位至当前音素', '← / → / Home'],
+    ['撤销 / 重做音素时长或手绘 F0 修改（与划词标注共用快捷键）', 'Ctrl+Z / Ctrl+Shift+Z'],
+    ['粘贴网页正文或文本创建阅读标签页', 'Ctrl+V'],
+    ['检索关键词或打开公开链接', 'Enter'],
+    ['停止试听播放、关闭悬浮选择栏或右键菜单', 'Esc'],
   ],
 };
 
@@ -170,9 +170,9 @@ function initExploreGuideLocalization(): void {
     enumerable: true,
     configurable: true,
     get: () =>
-      origSc.map(([k, desc], i) => [
-        scKeyMap[i] ? gp(scKeyMap[i], k) : k,
+      origSc.map(([desc, k], i) => [
         gp(`gd.exp.s${i}d`, desc),
+        scKeyMap[i] ? gp(scKeyMap[i], k) : k,
       ] as [string, string]),
   });
 }

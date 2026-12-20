@@ -240,7 +240,7 @@ const explore: Record<ExploreMessageKey, string> = {
   'explore.prosody.resetBtn': 'リセット',
   'explore.prosody.shortcutsBtn': 'ショートカット',
   'explore.prosody.scPlayKey': 'Space / P',
-  'explore.prosody.scPlayDesc': '試聴の再生・停止',
+  'explore.prosody.scPlayDesc': '現在位置から試聴を再生・一時停止',
   'explore.prosody.scHZoomKey': 'Ctrl + ホイール / + / -',
   'explore.prosody.scHZoomDesc': '横ズーム（20%–500%）',
   'explore.prosody.scVZoomKey': 'Alt + ホイール / F0 レーンをダブルクリック',

@@ -4300,7 +4300,7 @@ async function toggleStagePlay(focus?: NleClip) {
     if (version !== playVersion) return;
     const project = store.project.value;
     const mixed = focus ? [{ ...focus, muted: false }] : mixStageTrackSettings(project, nleClips.value);
-    const start = focus?.startSmp ?? (store.playheadSmp.value >= duration.value ? 0 : store.playheadSmp.value);
+    const start = focus?.startSmp ?? (store.playheadSmp.value >= Math.max(0, duration.value - msToSamples(40)) ? 0 : store.playheadSmp.value);
     const end = focus?.endSmp ?? duration.value;
     // Check linkage up front so a missing clip neither blocks the other tracks nor waits behind a long re-render.
     const missingAudio = stageAudioIssues(project, store.activeClipId.value, mixed);

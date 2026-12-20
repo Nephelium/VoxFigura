@@ -256,6 +256,20 @@ const rollRange = computed(() => {
 const rangeLimits = computed(() => noteTranspositionLimits(props.notes.filter((note) => noteInRange(note, props.selectedRange)), props.eventTrack));
 const phoneDrag = ref<{ pointer: number; rowId: string; index: number; sample: number }>();
 
+function displayedPhoneStartSmp(phone: RollPhone): number {
+  const activeDrag = phoneDrag.value;
+  return activeDrag && activeDrag.rowId === phone.rowId && activeDrag.index === phone.index
+    ? activeDrag.sample
+    : phone.startSmp;
+}
+
+function displayedPhoneEndSmp(phone: RollPhone): number {
+  const activeDrag = phoneDrag.value;
+  return activeDrag && activeDrag.rowId === phone.rowId && activeDrag.index === phone.index + 1
+    ? activeDrag.sample
+    : phone.endSmp;
+}
+
 const sampleOn = (event: PointerEvent | MouseEvent, element: HTMLElement) =>
   Math.max(0, Math.min(Math.max(props.endSmp, props.originSmp + samplesPerBeat.value * 16), Math.round(
     ((event.clientX - element.getBoundingClientRect().left) * element.offsetWidth)
@@ -263,6 +277,7 @@ const sampleOn = (event: PointerEvent | MouseEvent, element: HTMLElement) =>
   )));
 
 function movePhoneBoundary(event: PointerEvent, phone: RollPhone, finish = false) {
+  if (props.locked) return;
   const field = phone.boundary;
   const handle = event.currentTarget as HTMLElement;
   if (!field || !handle.parentElement) return;
@@ -276,7 +291,7 @@ function movePhoneBoundary(event: PointerEvent, phone: RollPhone, finish = false
 }
 
 function nudgePhoneBoundary(phone: RollPhone, direction: number) {
-  if (!phone.boundary) return;
+  if (props.locked || !phone.boundary) return;
   emit('phoneBoundary', phone.rowId, phone.index, Math.max(phone.boundary.minSmp,
     Math.min(phone.boundary.maxSmp, phone.startSmp + (direction * SAMPLE_RATE_HZ) / 200)));
 }
@@ -773,23 +788,30 @@ function whiteKeyFaceStyle(midi: number): Record<string, string> {
   const pc = midi % 12;
   // Exact real-piano spacing inside each 12-semitone octave (descending top->bottom):
   // B-A-G-F share 7 semitones (1.75 each); E-D-C share 5 semitones (1.6667 each).
-  const layout: Record<number, { top: number; height: number }> = {
-    11: { top: 0, height: 1.75 },       // B
-    9: { top: -0.25, height: 1.75 },    // A
-    7: { top: -0.5, height: 1.75 },     // G
-    5: { top: -0.75, height: 1.75 },    // F
-    4: { top: 0, height: 5 / 3 },       // E
-    2: { top: -1 / 3, height: 5 / 3 },  // D
-    0: { top: -2 / 3, height: 5 / 3 },  // C
+  // Each white key's unobstructed band (clear of adjacent black keys) is its own semitone row [0, 1]:
+  // E/B have a black key only below (bias label slightly up to 0.44),
+  // C/F have a black key only above (bias label slightly down to 0.56),
+  // D/G/A sit symmetrically between black keys above and below (center at 0.50).
+  const layout: Record<number, { top: number; height: number; labelCenter: number }> = {
+    11: { top: 0, height: 1.75, labelCenter: 0.44 },       // B (black below)
+    9: { top: -0.25, height: 1.75, labelCenter: 0.5 },     // A (black above & below)
+    7: { top: -0.5, height: 1.75, labelCenter: 0.5 },      // G (black above & below)
+    5: { top: -0.75, height: 1.75, labelCenter: 0.56 },    // F (black above)
+    4: { top: 0, height: 5 / 3, labelCenter: 0.44 },       // E (black below)
+    2: { top: -1 / 3, height: 5 / 3, labelCenter: 0.5 },   // D (black above & below)
+    0: { top: -2 / 3, height: 5 / 3, labelCenter: 0.56 },  // C (black above)
   };
   const spec = layout[pc];
   if (!spec) return {};
   const top = midi === maxMidi.value ? 0 : spec.top;
   const rawBottom = spec.top + spec.height;
   const bottom = midi === minMidi.value ? 1 : rawBottom;
+  const span = Math.max(0.5, bottom - top);
+  const labelTopPct = Math.max(12, Math.min(88, ((spec.labelCenter - top) / span) * 100));
   return {
     top: `${(top * 100).toFixed(3)}%`,
-    height: `${((bottom - top) * 100).toFixed(3)}%`,
+    height: `${(span * 100).toFixed(3)}%`,
+    '--white-key-label-top': `${labelTopPct.toFixed(2)}%`,
   };
 }
 
@@ -980,12 +1002,12 @@ const visiblePhones = computed(() => {
   const activeEdit = phoneEdit.value;
   return list.filter((phone) => (
     (phone.endSmp >= minSmp && phone.startSmp <= maxSmp)
-    || (activeDrag !== undefined && activeDrag.rowId === phone.rowId && activeDrag.index === phone.index)
+    || (activeDrag !== undefined && activeDrag.rowId === phone.rowId && (activeDrag.index === phone.index || activeDrag.index === phone.index + 1))
     || (activeEdit !== null && activeEdit.rowId === phone.rowId && activeEdit.index === phone.index)
   ));
 });
 
-const visiblePhoneBoundaries = computed(() => visiblePhones.value.filter((item) => Boolean(item.boundary)));
+const visiblePhoneBoundaries = computed(() => (props.locked ? [] : visiblePhones.value.filter((item) => Boolean(item.boundary))));
 
 const floatingNoteLabels = computed(() => {
   const editingId = noteEdit.value?.eventId;
@@ -1558,7 +1580,10 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :key="phone.rowId + ':' + phone.index"
             class="phone-span ipa editable-phone"
             :class="{ 'is-missing': Boolean(phone.missing), 'is-silent': Boolean(phone.silent) }"
-            :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
+            :style="{
+              left: x(displayedPhoneStartSmp(phone)) + 'px',
+              width: Math.max(1, x(displayedPhoneEndSmp(phone) - displayedPhoneStartSmp(phone))) + 'px',
+            }"
             :title="phone.missing
               ? t('studio.roll.phoneMissingTitle')
               : phone.silent
@@ -2052,6 +2077,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 .phone-boundary {
   position: absolute;
   inset-block: 2px;
+  z-index: calc(var(--z-base) + 1);
   width: 9px;
   transform: translateX(-50%);
   padding: 0;
@@ -2133,6 +2159,16 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 }
 .piano-key-label {
   pointer-events: none;
+  line-height: 1;
+}
+.piano-key:not(.black) .piano-key-label {
+  position: absolute;
+  right: 7px;
+  top: var(--white-key-label-top, 50%);
+  transform: translateY(-50%);
+}
+.hz-mode .piano-key:not(.black) .piano-key-label {
+  right: 5px;
 }
 .piano-key.is-tonic:not(.black) {
   color: var(--piano-white-fg);
@@ -2172,6 +2208,9 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 }
 .compact .piano-key {
   font-size: 0.791667rem;
+}
+.compact.hz-mode .piano-key {
+  font-size: 0.72rem;
 }
 .compact .piano-key.black {
   font-size: 0.733333rem;

@@ -15,6 +15,8 @@ import { createArrangerClock, readArrangerScore, timelineOfScore, type ScoreMark
 import { gridBeat, gridSample, type BeatChange, type EventNote, type MeterChange } from './midi-score';
 import type { InstrumentRegion } from './arranger-audio';
 import type { ConsonantFloorConfig } from '@/data/consonant-timing';
+import { cloneCheckedCodaPolicy, type CheckedCodaPolicy } from './arranger-checked-coda';
+import { cloneConsonantLeadPolicy, type ConsonantLeadPolicy } from './arranger-consonant-lead';
 import { t } from '@/i18n';
 
 export interface NotationSyncOutput {
@@ -364,10 +366,14 @@ export function deepCloneVoiceDraftFields<T extends {
   midiControls?: { sample: number; event: unknown }[];
   midiLyrics?: { sample: number; text: string }[];
   consonantFloor?: ConsonantFloorConfig;
+  checkedCodaPolicy?: CheckedCodaPolicy;
+  consonantLeadPolicy?: ConsonantLeadPolicy;
 }>(part: T): T {
   return {
     ...part,
     consonantFloor: part.consonantFloor ? { ...part.consonantFloor } : undefined,
+    checkedCodaPolicy: part.checkedCodaPolicy ? cloneCheckedCodaPolicy(part.checkedCodaPolicy) : undefined,
+    consonantLeadPolicy: part.consonantLeadPolicy ? cloneConsonantLeadPolicy(part.consonantLeadPolicy) : undefined,
     events: part.events?.map((n) => ({ ...n })),
     rows: part.rows.map((row) => ({
       ...row,

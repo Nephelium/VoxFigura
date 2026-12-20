@@ -230,7 +230,7 @@ function rawAffricatePairKey(ipa: string): string {
   return ipa
     .replaceAll(DOTTED_CIRCLE, '')
     .normalize('NFD')
-    .replace(/[͜͢͡]/gu, '')
+    .replace(/[͜͢͡\u0318\u0319]/gu, '')
     .replaceAll('g', 'ɡ')
     .replaceAll('̊', '̥');
 }
@@ -350,6 +350,14 @@ function untiedAffricateEnd(first: string, glyphs: readonly string[], index: num
       continue;
     }
     break;
+  }
+  const firstNfd = first.normalize('NFD');
+  const secondNfd = parts.join('').normalize('NFD');
+  if (
+    (firstNfd.includes('\u0318') && secondNfd.includes('\u0319'))
+    || (firstNfd.includes('\u0319') && secondNfd.includes('\u0318'))
+  ) {
+    return null;
   }
   for (let candidate = parts.length; candidate > 0; candidate--) {
     const pair = first + parts.slice(0, candidate).join('');

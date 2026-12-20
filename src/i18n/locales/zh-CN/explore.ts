@@ -238,7 +238,7 @@ const explore = {
   'explore.prosody.resetBtn': '重置',
   'explore.prosody.shortcutsBtn': '快捷键',
   'explore.prosody.scPlayKey': 'Space / P',
-  'explore.prosody.scPlayDesc': '试听播放或停止',
+  'explore.prosody.scPlayDesc': '从当前位置播放或暂停试听',
   'explore.prosody.scHZoomKey': 'Ctrl + 滚轮 / + / -',
   'explore.prosody.scHZoomDesc': '横向缩放（20%–500%）',
   'explore.prosody.scVZoomKey': 'Alt + 滚轮 / 双击 F0 轨',

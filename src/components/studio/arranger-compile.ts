@@ -1,6 +1,6 @@
 import {
   DEFAULT_SCORE_NOTATION,
-  MAX_SEQUENCE_SECONDS, PRESSURE_LIMIT_PA, SAMPLE_RATE_HZ, assertInRange, getPhonationAnchorParams, isValidF0Hz, msToSamples, samplesToMs, schedule,
+  MAX_SEQUENCE_SECONDS, PRESSURE_LIMIT_PA, SAMPLE_RATE_HZ, STOP_RIGID_FLOOR, assertInRange, getPhonationAnchorParams, isValidF0Hz, msToSamples, samplesToMs, schedule,
   type Clip, type ClipSourceMeta, type F0PinSegment, type PerturbationConfig, type PhonationAnchor, type QtaTargetSpan,
   type ScheduledSyllable, type ScoreNotationId, type SegmentAnchor, type SongTonic, type Syllable,
 } from '@vocalcut/core';
@@ -18,6 +18,12 @@ import {
 import { resolveRowLexiconContext } from './arranger-dictionaries';
 import { countPreBeatOnsetSegments, resolveArrangerSegmentTiming } from './arranger-prosody';
 import { resolveUserPhoneTimingInput, type ResolvedUserPhoneTiming } from './arranger-phone-timing';
+import {
+  isCheckedCodaPolicyActive,
+  resolveTrackCheckedCodas,
+  type CheckedCodaPolicy,
+} from './arranger-checked-coda';
+import type { ConsonantLeadPolicy } from './arranger-consonant-lead';
 import { isConsonantFloorActive, type ConsonantFloorConfig } from '@/data/consonant-timing';
 import { speechStopTiming } from '@/data/speech-timing';
 import { t } from '@/i18n';
@@ -77,14 +83,34 @@ interface ArrangementOptions {
   allowMissingIpaPlaceholder?: boolean;
   /** Optional minimum duration (ms) or minimum syllable share (%) for aspirated consonants and fricatives. */
   consonantFloor?: ConsonantFloorConfig;
+  /** Optional non-destructive contextual handling rules for checked-tone stop codas (-p̚/-t̚/-k̚/-q̚/-ʔ). */
+  checkedCodaPolicy?: CheckedCodaPolicy;
+  /** Optional class-level rules controlling which onset consonants anticipate before the musical beat. */
+  consonantLeadPolicy?: ConsonantLeadPolicy;
 }
 
-export const minPhoneSmp = (phone: SegmentAnchor) => phone.stop_timing
-  ? msToSamples(phone.stop_timing.closure_ms + phone.stop_timing.release_ms)
-  : Math.min(phone.end_smp - phone.start_smp, msToSamples(12));
+export function minPhoneSmp(phone: SegmentAnchor): number {
+  const durSmp = Math.max(0, phone.end_smp - phone.start_smp);
+  if (phone.stop_timing) {
+    const st = phone.stop_timing;
+    if (st.locked) return durSmp;
+    if (st.auto_generated === false) {
+      return Math.min(durSmp, msToSamples(STOP_RIGID_FLOOR.closure_ms + st.release_ms + st.aspiration_ms));
+    }
+    const rigidMs = STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms + (st.aspiration_ms > 0 ? 5 : 0);
+    const hardFloorSmp = msToSamples(STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms);
+    return Math.max(hardFloorSmp, Math.min(durSmp, msToSamples(rigidMs)));
+  }
+  return Math.min(durSmp, msToSamples(12));
+}
 
 export function phoneBoundaryLimits(left: SegmentAnchor, right: SegmentAnchor) {
-  return { minSmp: left.start_smp + minPhoneSmp(left), maxSmp: right.end_smp - minPhoneSmp(right) };
+  const minSmp = left.start_smp + minPhoneSmp(left);
+  const maxSmp = right.end_smp - minPhoneSmp(right);
+  if (minSmp > maxSmp) {
+    return { minSmp: right.start_smp, maxSmp: right.start_smp };
+  }
+  return { minSmp, maxSmp };
 }
 
 function matchingUserLexicon(row: ArrangementRoll['voice']['rows'][number], phones: readonly string[], standard?: string): UserLexiconEntry | undefined {
@@ -131,7 +157,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
   const isBreathRow = activeRows.map((row) => Boolean(row.breath || /^br$/iu.test(row.char.trim())));
   const isMutedRow = activeRows.map((row, idx) => !isBreathRow[idx] && Boolean(row.mutedSilence));
   const isMissingRow = activeRows.map((row, idx) => !isBreathRow[idx] && !isMutedRow[idx] && !row.ipa.trim());
-  const phonesByRow = activeRows.map((row, idx) => {
+  const rawPhonesByRow = activeRows.map((row, idx) => {
     if (isBreathRow[idx]) return ['h'];
     if (isMutedRow[idx]) return ['sil'];
     if (row.ipa.trim()) {
@@ -141,10 +167,10 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     return options.allowMissingIpaPlaceholder ? ['ə'] : [];
   });
   if (!options.allowMissingIpaPlaceholder) {
-    const unread = phonesByRow.findIndex(phones => !phones.length);
+    const unread = rawPhonesByRow.findIndex(phones => !phones.length);
     if (unread >= 0) return { issue: t('studio.compile.fillIpa', { char: activeRows[unread].char }) };
   }
-  const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] || isMutedRow[idx] || isMissingRow[idx] ? undefined : matchingUserLexicon(row, phonesByRow[idx], options.readingStandard)));
+  const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] || isMutedRow[idx] || isMissingRow[idx] ? undefined : matchingUserLexicon(row, rawPhonesByRow[idx], options.readingStandard)));
   const { clipId, speakerId, speaker, bpm, tonic, language = 'cmn', referenceHz, leadEnabled, leadMs, biasMs, dampingRate, vibrato } = options;
   const targetsByRow: QtaTargetSpan[][] = activeRows.map(() => []);
   arrangementPitchTargets(activeNotes, referenceHz, dampingRate).forEach((target, index) => {
@@ -154,7 +180,26 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
   const gapAfter = groups.map((group, index) => (
     (groups[index + 1]?.[0].startSmp ?? roll.endSmp) - group.at(-1)!.endSmp
   ));
-  const breakAfter = gapAfter.map((gap, index) => gap >= msToSamples(95) || index === groups.length - 1);
+  const restBreakAfter = gapAfter.map((gap, index) => gap >= msToSamples(95) || index === groups.length - 1);
+  const checkedCodaResolved = isCheckedCodaPolicyActive(options.checkedCodaPolicy)
+    ? resolveTrackCheckedCodas(
+        activeRows.map((row, idx) => ({
+          phones: rawPhonesByRow[idx],
+          ipa: row.ipa,
+          language: row.language,
+          tone: row.tone,
+          phraseEnd: row.phraseEnd,
+          breath: isBreathRow[idx],
+          muted: isMutedRow[idx] || isMissingRow[idx],
+          breakAfter: restBreakAfter[idx],
+        })),
+        options.checkedCodaPolicy,
+        { readingStandard: options.readingStandard, trackLanguage: language },
+      )
+    : undefined;
+  const phonesByRow = checkedCodaResolved ? checkedCodaResolved.phonesByRow : rawPhonesByRow;
+  const codaReleaseByRow = checkedCodaResolved ? checkedCodaResolved.codaReleaseByRow : undefined;
+  const breakAfter = [...restBreakAfter];
   // Schedule short runs independently so the onset/coda budgets don't fill explicit rests.
   let runStart = 0;
   for (let index = 1; index < groups.length; index++) {
@@ -163,19 +208,27 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     }
     if (breakAfter[index - 1]) runStart = index;
   }
-  const userTimingByRow: ResolvedUserPhoneTiming[] = [];
-  const sylInputs = activeRows.map((row, index) => {
+  const userTimingByRow = new Array<ResolvedUserPhoneTiming>(activeRows.length);
+  const sylInputs = new Array<Parameters<typeof schedule>[0]['syllables'][number]>(activeRows.length);
+  for (let index = activeRows.length - 1; index >= 0; index--) {
+    const row = activeRows[index];
     const id = `syl_${index + 1}`;
     const firstNote = groups[index][0];
     const nextSmp = breakAfter[index] ? groups[index].at(-1)!.endSmp : groups[index + 1][0].startSmp;
     const spanMs = Math.max(80, samplesToMs(nextSmp - firstNote.startSmp));
+    const prevSpanMs = index > 0 && !breakAfter[index - 1]
+      ? Math.max(80, samplesToMs(firstNote.startSmp - groups[index - 1][0].startSmp))
+      : undefined;
+    const nextPreBeatLeadMs = !breakAfter[index] && index + 1 < sylInputs.length
+      ? (sylInputs[index + 1]?.lead_ms ?? 0)
+      : 0;
     const phones = phonesByRow[index];
     const lex = lexByRow[index];
     const breath = isBreathRow[index];
     const muted = isMutedRow[index];
     if (muted) {
-      userTimingByRow.push({ hasLocalEdit: false });
-      return {
+      userTimingByRow[index] = { hasLocalEdit: false };
+      sylInputs[index] = {
         id,
         text: row.char,
         segments: [{
@@ -195,9 +248,10 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
         bias_ms: 0,
         lambda_per_s: dampingRate,
       };
+      continue;
     }
     const poses = buildSegmentsForSyllable(id, phones, 0, Math.max(msToSamples(80), nextSmp - firstNote.startSmp), speaker, lex?.poseSetId);
-    const preBeatCount = countPreBeatOnsetSegments(poses, leadEnabled, breath);
+    const preBeatCount = countPreBeatOnsetSegments(poses, leadEnabled, breath, options.consonantLeadPolicy);
     const anticipates = preBeatCount > 0;
     const needsLegacyRatioFallback = Boolean(
       !breath
@@ -215,6 +269,8 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
           anticipates,
           preBeatCount,
           leadMs,
+          prevSpanMs,
+          nextPreBeatLeadMs,
           predictedPhoneMs: row.predictedPhoneMs,
           rowIpa: row.ipa,
           consonantFloor: options.consonantFloor,
@@ -230,7 +286,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
           dictRatios: lex?.segmentRatios,
           fallbackDurationsMs,
         });
-    userTimingByRow.push(userTiming);
+    userTimingByRow[index] = userTiming;
     const resolvedTiming = resolveArrangerSegmentTiming({
       poses,
       spanMs,
@@ -239,13 +295,15 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       anticipates,
       preBeatCount,
       leadMs,
+      prevSpanMs,
+      nextPreBeatLeadMs,
       userRatios: userTiming.segmentRatios,
       userDurationsMs: userTiming.durationsMs,
       predictedPhoneMs: row.predictedPhoneMs,
       rowIpa: row.ipa,
       consonantFloor: options.consonantFloor,
     });
-    return {
+    sylInputs[index] = {
       id,
       text: row.char,
       segments: resolvedTiming.segments,
@@ -258,7 +316,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       bias_ms: anticipates ? Math.min(0, biasMs) : 0,
       lambda_per_s: dampingRate,
     };
-  });
+  }
   const scheduledRows: ScheduledSyllable[] = [];
   let totalSmp = roll.endSmp;
   let start = 0;
@@ -392,7 +450,11 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
         for (const ratio of ratios) { sum += ratio; fromDictionary.push(sum); }
         if (sum > 0) for (let i = 1; i < fromDictionary.length; i++) fromDictionary[i] /= sum;
       }
-      const local = edit.phoneBoundaries?.ipa === edit.ipa ? edit.phoneBoundaries.ratios : undefined;
+      const rawLocal = edit.phoneBoundaries?.ipa === edit.ipa ? edit.phoneBoundaries.ratios : undefined;
+      const local = rawLocal && Object.keys(rawLocal).every((k) => {
+        const idx = Number(k);
+        return Number.isInteger(idx) && idx > 0 && idx < segments.length;
+      }) ? rawLocal : undefined;
       const fromLocalSegmentRatios: number[] | undefined =
         userTiming.hasLocalEdit && userTiming.segmentRatios?.length === segments.length
           ? (() => {
@@ -502,6 +564,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       id: scheduled.id, text: scheduled.text, ipa,
       nucleus_index: Math.max(0, segments.findIndex((phone) => phone.role === 'nucleus')),
       tone_levels: (breath || muted) ? undefined : (activeRows[index].tone ?? lex?.toneLevels),
+      ...(codaReleaseByRow?.[index] ? { coda_release: codaReleaseByRow[index] } : {}),
       reading_candidates: activeRows[index].readingChoices?.map(choice => choice.startsWith('[') ? choice : '[' + choice + ']'),
       start_smp: effStartSmp, end_smp: scheduled.end_smp, segments,
       anchor: {

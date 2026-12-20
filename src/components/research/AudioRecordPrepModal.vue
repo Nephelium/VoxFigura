@@ -19,6 +19,7 @@ import { readTextGridFile } from '@/data/textgrid-alignment';
 import { applyPeakAudioGain, synthesisGainMode } from '@/data/voice-renderer';
 import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { studioAudioContext } from '@/components/studio/studio-media';
+import { resolvePlaybackWindow } from '@/data/playback-transport';
 import { detectLeadingTrailingSilence } from './audio-cut';
 import {
   cloneTextGrid,
@@ -241,7 +242,12 @@ function setStatus(text: string, kind: 'info' | 'warn' = 'info'): void {
 
 let playVoiceBus: ReturnType<typeof createVoicePlaybackBus> | null = null;
 
-function stopPlayback(): void {
+function stopPlayback(clearPlayhead = true): void {
+  if (!clearPlayhead && playing.value && playSource) {
+    const ctx = studioAudioContext();
+    const cur = playStartOffset + Math.max(0, ctx.currentTime - playOriginCtxTime);
+    playheadSec.value = Math.max(playStartOffset, Math.min(playStopOffset, cur));
+  }
   cancelAnimationFrame(playRaf);
   playRaf = 0;
   if (playSource) {
@@ -259,7 +265,9 @@ function stopPlayback(): void {
     playVoiceBus = null;
   }
   playing.value = false;
-  playheadSec.value = null;
+  if (clearPlayhead) {
+    playheadSec.value = null;
+  }
   drawWave();
 }
 
@@ -613,10 +621,17 @@ function onWavePointerMove(e: PointerEvent): void {
 
 function onWavePointerUp(e: PointerEvent): void {
   if (dragMode === 'none') return;
+  const wasSweep = dragMode === 'sweep';
   dragMode = 'none';
   if (selStart.value !== null && selEnd.value !== null && selEnd.value - selStart.value < 0.015) {
+    const clickSec = dragAnchorSec;
     selStart.value = null;
     selEnd.value = null;
+    if (wasSweep) {
+      playheadSec.value = Math.max(0, Math.min(durationSec.value, clickSec));
+    }
+  } else if (wasSweep && selStart.value !== null) {
+    playheadSec.value = selStart.value;
   }
   const canvas = waveCanvas.value;
   if (canvas?.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
@@ -632,7 +647,7 @@ function clearSelection(): void {
 async function playRange(startSec: number, endSec?: number): Promise<void> {
   const buf = decodedBuf.value;
   if (!buf) return;
-  stopPlayback();
+  stopPlayback(false);
   const ctx = studioAudioContext();
   await ctx.resume();
   const start = Math.max(0, Math.min(buf.duration - 0.01, startSec));
@@ -653,10 +668,14 @@ async function playRange(startSec: number, endSec?: number): Promise<void> {
   playStartOffset = start;
   playStopOffset = end;
   playOriginCtxTime = ctx.currentTime;
+  playheadSec.value = start;
   playing.value = true;
 
   src.onended = () => {
-    if (playSource === src) stopPlayback();
+    if (playSource === src) {
+      playheadSec.value = playStopOffset;
+      stopPlayback(false);
+    }
   };
   src.start(0, start, span);
 
@@ -672,14 +691,23 @@ async function playRange(startSec: number, endSec?: number): Promise<void> {
 
 async function togglePlay(useSelection: boolean): Promise<void> {
   if (playing.value) {
-    stopPlayback();
+    stopPlayback(false);
     return;
   }
   const buf = decodedBuf.value;
   if (!buf) return;
-  const start = useSelection && hasSelection.value && selStart.value !== null ? selStart.value : 0;
-  const end = useSelection && hasSelection.value && selEnd.value !== null ? selEnd.value : buf.duration;
-  await playRange(start, end);
+  const sel = useSelection && hasSelection.value && selStart.value !== null && selEnd.value !== null
+    ? { start: selStart.value, end: selEnd.value }
+    : null;
+  const win = resolvePlaybackWindow({
+    playhead: playheadSec.value ?? 0,
+    totalStart: 0,
+    totalEnd: buf.duration,
+    selection: sel,
+    nearEndTolerance: 0.04,
+  });
+  if (!win) return;
+  await playRange(win.start, win.end);
 }
 
 async function keepSelectedRange(): Promise<void> {

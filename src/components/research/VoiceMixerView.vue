@@ -1511,7 +1511,7 @@ function toggleMixerPlayback(): boolean {
         cmpOutDualRef.value ??
         cmpARef.value;
   if (preferred && ((mode.value === 'preset' && (output.value?.url || audio.value.preset?.url)) || (mode.value === 'dual' && (output.value?.url || audio.value.a?.url || audio.value.b?.url)))) {
-    void preferred.playAt(0);
+    void preferred.toggle();
     return true;
   }
   return false;
