@@ -1885,6 +1885,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.coda.filterFricatives': '摩擦音の前で省略（f/s/ɕ/ʂ/x/h）',
   'studio.arranger.coda.filterSonorants': '鼻音・流音・接近音の前で省略（m/n/l/j/w）',
   'studio.arranger.coda.filterHomorganic': '同調音部位の子音前のみ省略（-p+唇音、-t+歯茎、-k+軟口蓋）',
+  'studio.arranger.coda.filterKeepHomorganic': '同調音部位の子音前のみ省略しない（異部位で省略、例：-p+唇音は保持）',
   'studio.arranger.coda.beforeVowelLabel': '母音の前（休符なし）',
   'studio.arranger.coda.beforeVowelAria': '母音前の入声韻尾処理',
   'studio.arranger.coda.vowelRelease': '軽く開放して連音',

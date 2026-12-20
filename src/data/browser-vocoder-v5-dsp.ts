@@ -3,6 +3,15 @@ import {
   F0_SYNTH_MAX,
   F0_WIDE_MAX,
   F0_WIDE_MIN,
+  HIGH_F0_CONSONANT_FLUX_LO,
+  HIGH_F0_CONSONANT_FLUX_SPAN,
+  HIGH_F0_CONSONANT_TURB_LO,
+  HIGH_F0_CONSONANT_TURB_SPAN,
+  HIGH_F0_GAIN_STEP_SIGMA,
+  HIGH_F0_LOGH_EDGE_SIGMA,
+  HIGH_F0_NOISE_HF_RELEASE_LO_HZ,
+  HIGH_F0_NOISE_HF_RELEASE_MAX,
+  HIGH_F0_NOISE_HF_RELEASE_SPAN_HZ,
   HIGH_F0_PROBE_HZ,
   HIGH_F0_XOVER_HI,
   HIGH_F0_XOVER_LO,
@@ -1374,6 +1383,47 @@ export function synthesizeWidebandGlottisExcV5_24k(
   const shimUp = interp1dAlignFalse(shim01, L);
   const jitUp = interp1dAlignFalse(noise.jitRand100Hz.subarray(0, Math.max(1, 2 * T)), L);
 
+  // Onset & rapid-articulation clarity window for >4.8 kHz excitation roll-off (1:1 mirror of Python)
+  const airSteady50 = new Float64Array(T);
+  let ageV50 = (T > 0 && clamp(voiced[0], 0, 1) >= 0.35) ? 999 : 0;
+  for (let t = 0; t < T; t++) {
+    const vIn = clamp(voiced[t], 0, 1);
+    let onsetS: number;
+    if (vIn < 0.35) {
+      ageV50 = 0;
+      onsetS = 0.0;
+    } else {
+      onsetS = ageV50 === 0 ? 0.0 : ageV50 === 1 ? 0.5 : 1.0;
+      if (ageV50 < 999) ageV50++;
+    }
+    let dPrev = 0.0;
+    if (t > 0) {
+      let sq = 0.0;
+      const b0 = t * M33_WIDTH;
+      const bp = (t - 1) * M33_WIDTH;
+      for (let d = 0; d < 19; d++) {
+        const diff = m33Norm[b0 + d] - m33Norm[bp + d];
+        sq += diff * diff;
+      }
+      dPrev = Math.sqrt(sq / 19.0);
+    }
+    let dNext = 0.0;
+    if (t + 1 < T) {
+      let sq = 0.0;
+      const b0 = t * M33_WIDTH;
+      const bn = (t + 1) * M33_WIDTH;
+      for (let d = 0; d < 19; d++) {
+        const diff = m33Norm[bn + d] - m33Norm[b0 + d];
+        sq += diff * diff;
+      }
+      dNext = Math.sqrt(sq / 19.0);
+    }
+    const tVel = dPrev > dNext ? dPrev : dNext;
+    const tractS = 1.0 - clamp((tVel - 0.06) / 0.12, 0, 1);
+    airSteady50[t] = onsetS * tractS;
+  }
+  const airSteadyUp = interp1dAlignFalse(airSteady50, L);
+
   const f0Jit = new Float64Array(L);
   const cumCycles = new Float64Array(L);
   const hiClean = new Float64Array(L);
@@ -1441,6 +1491,7 @@ export function synthesizeWidebandGlottisExcV5_24k(
     const f = f0Jit[i];
     const kMax = Math.min(nHarm, Math.ceil(nyqHi / Math.max(f, 1e-3)));
     const hc = hiClean[i];
+    const hcAir = hc * airSteadyUp[i];
     const creakAmt = clamp(dpUp[i] * 1.15 + (clamp(78.0 - f, 0, 58.0) / 58.0) * 0.85 + rescueUp[i] * 0.70, 0, 1);
     const needImp = creakAmt > 1e-4;
 
@@ -1464,8 +1515,8 @@ export function synthesizeWidebandGlottisExcV5_24k(
         if (tp !== 0) {
           const common = sk * nyq * wModal[k] * tp;
           mBase += common * tPowB;
-          const airRoll = freq > 4800.0 && hc > 0
-            ? Math.exp(-0.55 * hc * Math.min((freq - 4800.0) / 3600.0, 2.2))
+          const airRoll = freq > 4800.0 && hcAir > 0
+            ? Math.exp(-0.55 * hcAir * Math.min((freq - 4800.0) / 3600.0, 2.2))
             : 1.0;
           mHi += common * tPowH * airRoll;
           if (needImp) imp += ck * nyq * wImp[k] * tp;
@@ -1533,7 +1584,7 @@ function extractDeconvTractLogH24k(
   elmProbe: Float32Array,
   frames: number,
   f0ProbeHz = HIGH_F0_PROBE_HZ,
-): Float32Array<ArrayBuffer> {
+): { logH: Float32Array<ArrayBuffer>; hFlux: Float32Array<ArrayBuffer> } {
   const df = V5_SR / V5_N_FFT;
   const hRaw = new Float32Array(V5_N_BINS * frames);
   const hw = Math.max(1, Math.round((0.32 * f0ProbeHz) / df));
@@ -1615,19 +1666,116 @@ function extractDeconvTractLogH24k(
     for (let b = 0; b < V5_N_BINS; b++) hSm[b * frames + t] = outRe[b];
   }
 
-  if (frames >= 3) {
-    const out = new Float32Array(V5_N_BINS * frames);
-    for (let b = 0; b < V5_N_BINS; b++) {
-      const row = b * frames;
-      for (let t = 0; t < frames; t++) {
-        const tm = t > 0 ? t - 1 : 0;
-        const tp = t + 1 < frames ? t + 1 : frames - 1;
-        out[row + t] = 0.20 * hSm[row + tm] + 0.60 * hSm[row + t] + 0.20 * hSm[row + tp];
+  const hFlux = new Float32Array(frames);
+  if (frames >= 2) {
+    const bLo = Math.max(1, Math.ceil(300.0 / df));
+    const bHi = Math.min(V5_N_BINS - 1, Math.floor(6000.0 / df));
+    const nBand = Math.max(1, bHi - bLo + 1);
+    const dAdj = new Float32Array(frames - 1);
+    for (let t = 0; t < frames - 1; t++) {
+      let sq = 0;
+      for (let b = bLo; b <= bHi; b++) {
+        const diff = hSm[b * frames + (t + 1)] - hSm[b * frames + t];
+        sq += diff * diff;
       }
+      const dVal = Math.sqrt(sq / nBand);
+      dAdj[t] = dVal;
+      if (dVal > hFlux[t]) hFlux[t] = dVal;
+      if (dVal > hFlux[t + 1]) hFlux[t + 1] = dVal;
     }
-    return out;
+    if (frames >= 3) {
+      const invSig2 = 1.0 / (HIGH_F0_LOGH_EDGE_SIGMA * HIGH_F0_LOGH_EDGE_SIGMA);
+      const wL = new Float32Array(frames);
+      const wR = new Float32Array(frames);
+      for (let t = 0; t < frames - 1; t++) {
+        const sim = Math.exp(-(dAdj[t] * dAdj[t]) * invSig2);
+        wR[t] = 0.20 * sim;
+        wL[t + 1] = 0.20 * sim;
+      }
+      const out = new Float32Array(V5_N_BINS * frames);
+      for (let b = 0; b < V5_N_BINS; b++) {
+        const row = b * frames;
+        for (let t = 0; t < frames; t++) {
+          const tm = t > 0 ? t - 1 : 0;
+          const tp = t + 1 < frames ? t + 1 : frames - 1;
+          const wl = wL[t];
+          const wr = wR[t];
+          const wc = 1.0 - wl - wr;
+          out[row + t] = wl * hSm[row + tm] + wc * hSm[row + t] + wr * hSm[row + tp];
+        }
+      }
+      return { logH: out, hFlux };
+    }
   }
-  return hSm;
+  return { logH: hSm, hFlux };
+}
+
+/**
+ * Exact 1:1 mirror of `engine/m33_onnx_runtime.py:_compute_high_f0_consonant_gates_100hz`.
+ * Computes 100 Hz `(consProt, steadyW)` gates protecting voicing onsets, stop closures/releases,
+ * and broadband 2.5-9 kHz oral turbulence while leaving steady high-F0 vowels strictly untouched.
+ */
+export function computeHighF0ConsonantGates100Hz(
+  hFlux100: ArrayLike<number>,
+  nlmPOut: ArrayLike<number>,
+  v100: ArrayLike<number>,
+  frames: number,
+): { consProt: Float32Array<ArrayBuffer>; steadyW: Float32Array<ArrayBuffer> } {
+  const consProt = new Float32Array(frames);
+  const steadyW = new Float32Array(frames);
+  if (frames <= 0) return { consProt, steadyW };
+
+  const onsetProt = new Float32Array(frames);
+  const onsetSteady = new Float32Array(frames);
+  let age = v100[0] >= 0.35 ? 999 : 0;
+  for (let f = 0; f < frames; f++) {
+    if (v100[f] < 0.35) {
+      age = 0;
+      onsetProt[f] = 1.0;
+      onsetSteady[f] = 0.0;
+    } else {
+      const uP = clamp((age - 1.0) / 3.5, 0, 1);
+      onsetProt[f] = 0.5 * (1.0 + Math.cos(Math.PI * uP));
+      const uS = clamp((age - 1.0) / 3.0, 0, 1);
+      onsetSteady[f] = 0.5 * (1.0 - Math.cos(Math.PI * uS));
+      if (age < 999) age++;
+    }
+  }
+
+  const df = V5_SR / V5_N_FFT;
+  const bLo = Math.max(1, Math.ceil(2500.0 / df));
+  const bHi = Math.min(V5_N_BINS - 1, Math.floor(9000.0 / df));
+  const nHf = Math.max(1, bHi - bLo + 1);
+
+  for (let f = 0; f < frames; f++) {
+    let fLoc = hFlux100[f];
+    if (f > 0) {
+      const lVal = 0.75 * hFlux100[f - 1];
+      if (lVal > fLoc) fLoc = lVal;
+    }
+    if (f + 1 < frames) {
+      const rVal = 0.75 * hFlux100[f + 1];
+      if (rVal > fLoc) fLoc = rVal;
+    }
+    const fluxProt = clamp((fLoc - HIGH_F0_CONSONANT_FLUX_LO) / HIGH_F0_CONSONANT_FLUX_SPAN, 0, 1);
+
+    let hfMax = -1e9;
+    for (let b = bLo; b <= bHi; b++) {
+      const v = nlmPOut[b * frames + f];
+      if (v > hfMax) hfMax = v;
+    }
+    let expSum = 0;
+    for (let b = bLo; b <= bHi; b++) {
+      expSum += Math.exp(2.0 * (nlmPOut[b * frames + f] - hfMax));
+    }
+    const hfLogRms = hfMax + 0.5 * Math.log(expSum / nHf + 1e-12);
+    const turbProt = clamp((hfLogRms - HIGH_F0_CONSONANT_TURB_LO) / HIGH_F0_CONSONANT_TURB_SPAN, 0, 1);
+
+    const oralEvent = fluxProt > turbProt ? fluxProt : turbProt;
+    consProt[f] = onsetProt[f] > oralEvent ? onsetProt[f] : oralEvent;
+    steadyW[f] = onsetSteady[f] * (1.0 - oralEvent);
+  }
+  return { consProt, steadyW };
 }
 
 function applySopranoFormantTuning24k(
@@ -1635,6 +1783,7 @@ function applySopranoFormantTuning24k(
   f0Hz: ArrayLike<number>,
   voiced: ArrayLike<number>,
   frames: number,
+  steadyW100?: ArrayLike<number>,
 ): Float32Array<ArrayBuffer> {
   const T = f0Hz.length;
   const df = V5_SR / V5_N_FFT;
@@ -1647,8 +1796,9 @@ function applySopranoFormantTuning24k(
     const tIdx = clamp(Math.round((t * (T - 1)) / denom), 0, T - 1);
     const ft = f0Hz[tIdx];
     if (voiced[tIdx] < 0.25 || ft <= 560.0) continue;
+    const sw = steadyW100 ? steadyW100[t] : 1.0;
     const u = clamp((ft - 560.0) / 280.0, 0, 1);
-    const tuneW = 0.5 * (1.0 - Math.cos(Math.PI * u));
+    const tuneW = 0.5 * (1.0 - Math.cos(Math.PI * u)) * sw;
     let hRef = -1e9;
     for (let b = bLo; b <= bHi; b++) {
       const v = out[b * frames + t];
@@ -1657,17 +1807,17 @@ function applySopranoFormantTuning24k(
     const f0Bin = clamp(Math.round(ft / df), 1, V5_N_BINS - 2);
     const hAtF0 = out[f0Bin * frames + t];
     const deficit = Math.max(0.0, (hRef - 0.45) - hAtF0);
-    const boost = deficit > 0.05 ? Math.min(deficit, 2.3) * tuneW : 0.0;
+    const boost = (deficit > 0.05 && tuneW > 1e-5) ? Math.min(deficit, 2.3) * tuneW : 0.0;
     const invSig2 = boost > 0 ? -0.5 / (Math.max(130.0, 0.24 * ft) ** 2) : 0;
     const sfW = clamp((ft - 820.0) / 500.0, 0, 1) * clamp((2300.0 - ft) / 700.0, 0.35, 1.0);
-    const whistleW = clamp((ft - 720.0) / 700.0, 0, 1);
+    const whistleW = clamp((ft - 720.0) / 700.0, 0, 1) * sw;
 
     for (let b = 0; b < V5_N_BINS; b++) {
       const fb = b * df;
       let delta = 0;
       if (boost > 0) delta += boost * Math.exp((fb - ft) * (fb - ft) * invSig2);
       if (sfW > 0) delta += 0.38 * sfW * Math.exp(-0.5 * ((fb - 3150.0) / 680.0) ** 2);
-      if (whistleW > 0 && fb > 4800.0) delta -= 0.60 * whistleW * Math.min((fb - 4800.0) / 4200.0, 1.8);
+      if (whistleW > 1e-5 && fb > 4800.0) delta -= 0.60 * whistleW * Math.min((fb - 4800.0) / 4200.0, 1.8);
       out[b * frames + t] += delta;
     }
   }
@@ -1748,13 +1898,24 @@ export function synthesizeTract2VoxV5WidePost(
   const wavHarV5 = istft100HzCenter(specRe, specIm, F, L);
 
   // Deconvolved neural tract FIR harmonic path
-  let logH = extractDeconvTractLogH24k(probeLm, probeElm, F, HIGH_F0_PROBE_HZ);
+  const deconv = extractDeconvTractLogH24k(probeLm, probeElm, F, HIGH_F0_PROBE_HZ);
+  let logH = deconv.logH;
+  const hFlux100 = deconv.hFlux;
   let nlmProbeOut: Float32Array = probeNlm;
   if (alphaT) {
     logH = warpLogMagVtln2d(logH, F, alphaT, 0);
     nlmProbeOut = warpLogMagVtln2d(nlmProbeOut, F, alphaT, 0);
   }
-  logH = applySopranoFormantTuning24k(logH, f0Hz, voiced, F);
+  const vClip = new Float64Array(T);
+  for (let t = 0; t < T; t++) vClip[t] = clamp(voiced[t], 0, 1);
+  const v100 = interp1dAlignFalse(vClip, F);
+  const { consProt: consProt100, steadyW: steadyW100 } = computeHighF0ConsonantGates100Hz(
+    hFlux100,
+    nlmProbeOut,
+    v100,
+    F,
+  );
+  logH = applySopranoFormantTuning24k(logH, f0Hz, voiced, F, steadyW100);
 
   const wavHarHi = tdMinphaseFirNoiseFilter(logH, F, excHi, params, 4.2, 5.0);
 
@@ -1799,7 +1960,8 @@ export function synthesizeTract2VoxV5WidePost(
   }
   if (ratios.length >= 3) {
     ratios.sort((a, b) => a - b);
-    const med = ratios[Math.floor(ratios.length / 2)];
+    const mid = ratios.length >> 1;
+    const med = (ratios.length & 1) === 1 ? ratios[mid] : 0.5 * (ratios[mid - 1] + ratios[mid]);
     const anchor = clamp(med, 0.55, 2.20);
     for (let t = 0; t < T; t++) rmsRef50[t] *= anchor;
   }
@@ -1808,13 +1970,41 @@ export function synthesizeTract2VoxV5WidePost(
     const g = (voiced[t] > 0.25 && rmsHi50[t] > 1e-3) ? rmsRef50[t] / Math.max(rmsHi50[t], 1e-3) : 1.0;
     rawGain50[t] = clamp(g, 0.45, 2.80);
   }
+  // Edge-aware voiced-interior gain smoothing (1:1 mirror of Python):
+  // never bleeds across unvoiced->voiced boundaries or stop release energy steps.
   const smoothGain50 = new Float64Array(T);
-  if (T >= 5) {
+  if (T >= 3) {
     const k5 = [0.1, 0.2, 0.4, 0.2, 0.1];
+    const logRef = new Float64Array(T);
+    for (let t = 0; t < T; t++) logRef[t] = Math.log(Math.max(rmsRef50[t], 1e-4));
+    const invGs2 = 1.0 / (HIGH_F0_GAIN_STEP_SIGMA * HIGH_F0_GAIN_STEP_SIGMA);
     for (let t = 0; t < T; t++) {
+      if (voiced[t] <= 0.25) {
+        smoothGain50[t] = rawGain50[t];
+        continue;
+      }
       let acc = 0;
-      for (let d = -2; d <= 2; d++) acc += rawGain50[clamp(t + d, 0, T - 1)] * k5[d + 2];
-      smoothGain50[t] = acc;
+      let wSum = 0;
+      const lr0 = logRef[t];
+      for (let d = -2; d <= 2; d++) {
+        const idx = t + d;
+        if (idx < 0 || idx >= T) continue;
+        const step = d > 0 ? 1 : -1;
+        let crossed = false;
+        for (let j = t; j !== idx; ) {
+          j += step;
+          if (voiced[j] <= 0.25) {
+            crossed = true;
+            break;
+          }
+        }
+        if (crossed) continue;
+        const dl = logRef[idx] - lr0;
+        const wE = k5[d + 2] * Math.exp(-(dl * dl) * invGs2);
+        acc += rawGain50[idx] * wE;
+        wSum += wE;
+      }
+      smoothGain50[t] = wSum > 1e-6 ? acc / wSum : rawGain50[t];
     }
   } else {
     smoothGain50.set(rawGain50);
@@ -1877,35 +2067,38 @@ export function synthesizeTract2VoxV5WidePost(
     }
   }
 
-  // Clean noise branch on high voiced frames (<= 600 Hz, voiceless consonants, and explicit breathy/whisper untouched)
+  // Clean noise branch on high frames (<= 600 Hz and explicit breathy/whisper untouched;
+  // voiceless consonants use in-distribution 240 Hz probe noise; voiced obstruents & voicing
+  // onsets release >2.5 kHz oral burst/frication energy while keeping <f0 suppression intact).
   const w100 = interp1dAlignFalse(w50, F);
-  const vClip = new Float64Array(T);
   const expBreath50 = new Float64Array(T);
   const caRange = M33_MAX[23] - M33_MIN[23];
   const aspRange = M33_MAX[30] - M33_MIN[30];
   for (let t = 0; t < T; t++) {
-    vClip[t] = clamp(voiced[t], 0, 1);
     const base = t * M33_WIDTH;
     const aspPhys = (m33Norm[base + 30] + 1) * 0.5 * aspRange + M33_MIN[30];
     const caPhys = (m33Norm[base + 23] + 1) * 0.5 * caRange + M33_MIN[23];
     expBreath50[t] = clamp((aspPhys - 0.42) / 0.18, 0, 1) * clamp((caPhys - 0.045) / 0.025, 0, 1);
   }
-  const v100 = interp1dAlignFalse(vClip, F);
   const f0100 = interp1dAlignFalse(f0Fill, F);
   const expBreath100 = interp1dAlignFalse(expBreath50, F);
   const nlmClean = new Float32Array(V5_N_BINS * F);
   const df = V5_SR / V5_N_FFT;
   for (let f = 0; f < F; f++) {
-    const bn = w100[f] * v100[f];
-    const cleanGate = bn * (1.0 - expBreath100[f]);
+    const bn = w100[f];
+    const cleanGate = w100[f] * v100[f] * (1.0 - expBreath100[f]);
     const ft = f0100[f];
     const hiDepth = clamp((ft - HIGH_F0_XOVER_LO) / 780.0, 0, 1);
     const baseAtten = 1.35 + 0.80 * hiDepth;
     const subDen = Math.max(0.18 * ft, 80.0);
+    const cp = consProt100[f];
     for (let b = 0; b < V5_N_BINS; b++) {
       const idx = b * F + f;
-      const subMask = clamp((0.92 * ft - b * df) / subDen, 0, 1);
-      const npClean = nlmProbeOut[idx] - cleanGate * (baseAtten + 1.20 * subMask);
+      const fb = b * df;
+      const subMask = clamp((0.92 * ft - fb) / subDen, 0, 1);
+      const hfRel = clamp((fb - HIGH_F0_NOISE_HF_RELEASE_LO_HZ) / HIGH_F0_NOISE_HF_RELEASE_SPAN_HZ, 0, 1);
+      const hfKeep = 1.0 - HIGH_F0_NOISE_HF_RELEASE_MAX * cp * hfRel;
+      const npClean = nlmProbeOut[idx] - cleanGate * (baseAtten * hfKeep + 1.20 * subMask);
       nlmClean[idx] = (1.0 - bn) * nlmOut[idx] + bn * npClean;
     }
   }

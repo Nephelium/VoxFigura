@@ -57,6 +57,15 @@ F0_SYNTH_MAX = 3200.0
 HIGH_F0_XOVER_LO = 600.0
 HIGH_F0_XOVER_HI = 690.0
 HIGH_F0_PROBE_HZ = 240.0
+HIGH_F0_LOGH_EDGE_SIGMA = 0.42
+HIGH_F0_GAIN_STEP_SIGMA = 0.65
+HIGH_F0_CONSONANT_FLUX_LO = 0.35
+HIGH_F0_CONSONANT_FLUX_SPAN = 0.55
+HIGH_F0_CONSONANT_TURB_LO = -3.55
+HIGH_F0_CONSONANT_TURB_SPAN = 1.05
+HIGH_F0_NOISE_HF_RELEASE_LO_HZ = 1800.0
+HIGH_F0_NOISE_HF_RELEASE_SPAN_HZ = 1000.0
+HIGH_F0_NOISE_HF_RELEASE_MAX = 0.88
 LOW_F0_TIMBRE_HI = 80.0
 LOW_F0_PROBE_HZ = 160.0
 MID_HIGH_VALLEY_GUARD_LO = 360.0
@@ -2000,6 +2009,26 @@ def _synthesize_wideband_glottis_exc_v5_24k_np(
     shim_up = _upsample_linear_align_false(shim_01, L)
     rescue_up = _upsample_linear_align_false(creak_rescue, L)
 
+    # Onset & rapid-articulation clarity window for >4.8 kHz excitation roll-off:
+    # Delays air_roll by ~25-35 ms after 0->1 voicing onset and opens during fast oral releases,
+    # while staying 1.0 (bit-identical) throughout steady sustained high-F0 vowels.
+    air_steady_50 = np.ones(T, dtype=np.float32)
+    age_v50 = 999 if (T > 0 and float(v_in[0]) >= 0.35) else 0
+    for t_i in range(T):
+        if float(v_in[t_i]) < 0.35:
+            age_v50 = 0
+            onset_s = 0.0
+        else:
+            onset_s = 0.0 if age_v50 == 0 else (0.5 if age_v50 == 1 else 1.0)
+            if age_v50 < 999:
+                age_v50 += 1
+        d_prev = float(np.sqrt(np.mean((m[t_i, :19] - m[t_i - 1, :19]) ** 2))) if t_i > 0 else 0.0
+        d_next = float(np.sqrt(np.mean((m[t_i + 1, :19] - m[t_i, :19]) ** 2))) if (t_i + 1) < T else 0.0
+        t_vel = max(d_prev, d_next)
+        tract_s = 1.0 - min(1.0, max(0.0, (t_vel - 0.06) / 0.12))
+        air_steady_50[t_i] = np.float32(onset_s * tract_s)
+    air_steady_up = _upsample_linear_align_false(air_steady_50, L)
+
     rng = np.random.default_rng(seed)
     if jit_rand_100hz is None:
         jit_rand_100hz = rng.standard_normal(T * 2).astype(np.float32)
@@ -2064,7 +2093,11 @@ def _synthesize_wideband_glottis_exc_v5_24k_np(
         if tp != 0.0:
             sk32 = sk.astype(np.float32) * nyq_mask * np.float32(w_modal[k_idx] * tp)
             modal_base += sk32 * np.exp(-tilt_base * np.float32(k_idx))
-            air_roll = np.exp(-np.float32(0.55) * hi_clean_01 * np.clip((freqs - np.float32(4800.0)) / np.float32(3600.0), 0.0, 2.2))
+            air_roll = np.exp(
+                -np.float32(0.55)
+                * (hi_clean_01 * air_steady_up)
+                * np.clip((freqs - np.float32(4800.0)) / np.float32(3600.0), 0.0, 2.2)
+            )
             modal_hi += sk32 * np.exp(-tilt_hi * np.float32(k_idx)) * air_roll
             if need_imp:
                 imp_harm += (ck.astype(np.float32) * nyq_mask * np.float32(w_imp[k_idx] * tp))
@@ -2134,8 +2167,13 @@ def _extract_deconv_tract_log_h_24k(
     *,
     sr: int = SR_24K,
     n_fft: int = N_FFT_24K,
-) -> np.ndarray:
-    """Deconvolve smooth vocal-tract log transfer function H(f, t) = log|Y_probe| - log|E_probe| at harmonic peaks."""
+    return_flux: bool = False,
+) -> Any:
+    """Deconvolve smooth vocal-tract log transfer function H(f, t) = log|Y_probe| - log|E_probe| at harmonic peaks.
+
+    Uses edge-aware bilateral 3-frame temporal smoothing so steady vowel interiors retain smooth
+    [0.20, 0.60, 0.20] tracking while sharp voicing onsets and stop closure/release edges are not blurred.
+    """
     n_bins, F_t = lm_probe.shape
     freqs = np.fft.rfftfreq(n_fft, 1.0 / float(sr)).astype(np.float32)
     T50 = len(f0_probe_50)
@@ -2180,10 +2218,100 @@ def _extract_deconv_tract_log_h_24k(
     w[n_fft - lifter - ramp + 1 : n_fft - lifter + 1] = taper[::-1]
     w[n_fft - lifter + 1 :] = 1.0
     H_sm = np.fft.rfft(cep * w[:, None], n=n_fft, axis=0).real.astype(np.float32)
-    if F_t >= 3:
-        H_pad = np.pad(H_sm, ((0, 0), (1, 1)), mode="edge")
-        H_sm = (0.20 * H_pad[:, :-2] + 0.60 * H_pad[:, 1:-1] + 0.20 * H_pad[:, 2:]).astype(np.float32)
+
+    h_flux = np.zeros(F_t, dtype=np.float32)
+    if F_t >= 2:
+        b_lo = max(1, int(math.ceil(300.0 / df)))
+        b_hi = min(n_bins - 1, int(math.floor(6000.0 / df)))
+        diff_band = H_sm[b_lo : b_hi + 1, 1:] - H_sm[b_lo : b_hi + 1, :-1]
+        d_adj = np.sqrt(np.mean(diff_band * diff_band, axis=0)).astype(np.float32)
+        h_flux[1:] = np.maximum(h_flux[1:], d_adj)
+        h_flux[:-1] = np.maximum(h_flux[:-1], d_adj)
+        if F_t >= 3:
+            inv_sig2 = np.float32(1.0 / (HIGH_F0_LOGH_EDGE_SIGMA * HIGH_F0_LOGH_EDGE_SIGMA))
+            edge_sim = np.exp(-(d_adj * d_adj) * inv_sig2).astype(np.float32)
+            w_l = np.zeros(F_t, dtype=np.float32)
+            w_r = np.zeros(F_t, dtype=np.float32)
+            w_l[1:] = np.float32(0.20) * edge_sim
+            w_r[:-1] = np.float32(0.20) * edge_sim
+            w_c = np.float32(1.0) - w_l - w_r
+            H_pad = np.pad(H_sm, ((0, 0), (1, 1)), mode="edge")
+            H_sm = (
+                w_l[None, :] * H_pad[:, :-2]
+                + w_c[None, :] * H_pad[:, 1:-1]
+                + w_r[None, :] * H_pad[:, 2:]
+            ).astype(np.float32)
+    if return_flux:
+        return H_sm, h_flux
     return H_sm
+
+
+def _compute_high_f0_consonant_gates_100hz(
+    h_flux_100: np.ndarray,
+    nlm_p_out: np.ndarray,
+    v_100: np.ndarray,
+    *,
+    sr: int = SR_24K,
+    n_fft: int = N_FFT_24K,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Compute 100 Hz `(cons_prot_100, steady_w_100)` gates for wideband >600 Hz consonant clarity.
+
+    - `cons_prot_100` in [0, 1]: high during 0->1 voicing onsets (~35 ms), rapid vocal-tract transitions
+      (voiced stop closures/releases, affricates), and broadband 2.5-9 kHz oral turbulence (voiced
+      sibilants/fricatives), and strictly 0.0 on steady vowel interiors.
+    - `steady_w_100` in [0, 1]: delays soprano F1 boost and >4.8 kHz whistle roll-off across the first
+      ~30 ms of voicing onset and avoids active oral constriction/transient frames.
+    """
+    n_bins, F_t = nlm_p_out.shape
+    if F_t == 0:
+        z = np.zeros(0, dtype=np.float32)
+        return z, z
+
+    onset_prot = np.zeros(F_t, dtype=np.float32)
+    onset_steady = np.ones(F_t, dtype=np.float32)
+    age = 999 if float(v_100[0]) >= 0.35 else 0
+    for f in range(F_t):
+        if float(v_100[f]) < 0.35:
+            age = 0
+            onset_prot[f] = 1.0
+            onset_steady[f] = 0.0
+        else:
+            u_p = min(1.0, max(0.0, (float(age) - 1.0) / 3.5))
+            onset_prot[f] = np.float32(0.5 * (1.0 + math.cos(math.pi * u_p)))
+            u_s = min(1.0, max(0.0, (float(age) - 1.0) / 3.0))
+            onset_steady[f] = np.float32(0.5 * (1.0 - math.cos(math.pi * u_s)))
+            if age < 999:
+                age += 1
+
+    # ±10 ms weighted dilation of deconvolved-tract spectral flux captures voiced stop closures & bursts
+    # while dying to strictly 0 inside steady vowels (where h_flux is ~0.08..0.18 < 0.35).
+    flux_loc = h_flux_100.astype(np.float32, copy=True)
+    if F_t >= 2:
+        flux_loc[1:] = np.maximum(flux_loc[1:], np.float32(0.75) * h_flux_100[:-1])
+        flux_loc[:-1] = np.maximum(flux_loc[:-1], np.float32(0.75) * h_flux_100[1:])
+    flux_prot = np.clip(
+        (flux_loc - np.float32(HIGH_F0_CONSONANT_FLUX_LO)) / np.float32(HIGH_F0_CONSONANT_FLUX_SPAN),
+        0.0,
+        1.0,
+    ).astype(np.float32)
+
+    # Broadband 2.5-9 kHz oral turbulence log-RMS amplitude on the 240 Hz in-distribution probe noise head
+    df = float(sr) / float(n_fft)
+    b_lo = max(1, int(math.ceil(2500.0 / df)))
+    b_hi = min(n_bins - 1, int(math.floor(9000.0 / df)))
+    hf_slice = nlm_p_out[b_lo : b_hi + 1, :].astype(np.float64)
+    hf_max = np.max(hf_slice, axis=0)
+    hf_log_rms = (hf_max + 0.5 * np.log(np.mean(np.exp(2.0 * (hf_slice - hf_max[None, :])), axis=0) + 1e-12)).astype(np.float32)
+    turb_prot = np.clip(
+        (hf_log_rms - np.float32(HIGH_F0_CONSONANT_TURB_LO)) / np.float32(HIGH_F0_CONSONANT_TURB_SPAN),
+        0.0,
+        1.0,
+    ).astype(np.float32)
+
+    oral_event = np.maximum(flux_prot, turb_prot)
+    cons_prot = np.maximum(onset_prot, oral_event).astype(np.float32)
+    steady_w = (onset_steady * (np.float32(1.0) - oral_event)).astype(np.float32)
+    return cons_prot, steady_w
 
 
 def _apply_soprano_formant_tuning_24k(
@@ -2193,6 +2321,7 @@ def _apply_soprano_formant_tuning_24k(
     *,
     sr: int = SR_24K,
     n_fft: int = N_FFT_24K,
+    steady_w_100: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Physiological soprano F1 tracking & upper-partial smoothing above 560 Hz on deconvolved tract H(f, t)."""
     n_bins, F_t = log_H.shape
@@ -2209,14 +2338,15 @@ def _apply_soprano_formant_tuning_24k(
         ft = float(f0_100[t])
         if float(v_100[t]) < 0.25 or ft <= 560.0:
             continue
+        sw = float(steady_w_100[t]) if steady_w_100 is not None else 1.0
         tune_w = float(np.clip((ft - 560.0) / 280.0, 0.0, 1.0))
-        tune_w = 0.5 * (1.0 - math.cos(math.pi * tune_w))
+        tune_w = 0.5 * (1.0 - math.cos(math.pi * tune_w)) * sw
         h_col = out[:, t]
         h_ref = float(np.max(h_col[band_ref]))
         f0_bin = int(np.clip(round(ft / df), 1, n_bins - 2))
         h_at_f0 = float(h_col[f0_bin])
         deficit = max(0.0, (h_ref - 0.45) - h_at_f0)
-        if deficit > 0.05:
+        if deficit > 0.05 and tune_w > 1e-5:
             boost = min(deficit, 2.3) * tune_w
             sigma = max(130.0, 0.24 * ft)
             bump = boost * np.exp(-0.5 * ((freqs - ft) / sigma) ** 2).astype(np.float32)
@@ -2225,8 +2355,8 @@ def _apply_soprano_formant_tuning_24k(
         if sf_w > 0.0:
             sf_bump = (0.38 * sf_w) * np.exp(-0.5 * ((freqs - 3150.0) / 680.0) ** 2).astype(np.float32)
             out[:, t] = out[:, t] + sf_bump
-        whistle_w = float(np.clip((ft - 720.0) / 700.0, 0.0, 1.0))
-        if whistle_w > 0.0:
+        whistle_w = float(np.clip((ft - 720.0) / 700.0, 0.0, 1.0)) * sw
+        if whistle_w > 1e-5:
             hi_tame = -0.60 * whistle_w * np.clip((freqs - 4800.0) / 4200.0, 0.0, 1.8).astype(np.float32)
             out[:, t] = out[:, t] + hi_tame
     return out
@@ -2614,12 +2744,15 @@ def synthesize_tract2vox_m33_24k_session(
                     "exc_log_mag": np.ascontiguousarray(elm_p[None, :, :], dtype=np.float32),
                 },
             )
-            log_H = _extract_deconv_tract_log_h_24k(lm_p[0], elm_p, f0_probe)
+            log_H, h_flux_100 = _extract_deconv_tract_log_h_24k(lm_p[0], elm_p, f0_probe, return_flux=True)
             nlm_p_out = nlm_p[0].astype(np.float32, copy=False)
             if alpha_lh_100 is not None and bool(np.any(np.abs(alpha_lh_100 - np.float32(1.0)) > np.float32(1e-4))):
                 log_H = _warp_log_mag_vtln_2d(log_H, alpha_lh_100)
                 nlm_p_out = _warp_log_mag_vtln_2d(nlm_p_out, alpha_lh_100)
-            log_H = _apply_soprano_formant_tuning_24k(log_H, f0, v)
+            F_n = nlm_out.shape[1]
+            v_100 = _upsample_linear_align_false(np.clip(v, 0.0, 1.0), F_n)
+            cons_prot_100, steady_w_100 = _compute_high_f0_consonant_gates_100hz(h_flux_100, nlm_p_out, v_100)
+            log_H = _apply_soprano_formant_tuning_24k(log_H, f0, v, steady_w_100=steady_w_100)
 
             wav_har_hi = td_minphase_fir_noise_filter_np(
                 log_H, exc_hi, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail,
@@ -2643,9 +2776,40 @@ def synthesize_tract2vox_m33_24k_session(
             rms_hi_50 = np.sqrt(np.mean(hi_frames * hi_frames, axis=1) + 1e-10).astype(np.float32)
             raw_gain_50 = np.where((v > 0.25) & (rms_hi_50 > 1e-3), rms_ref_50 / np.maximum(rms_hi_50, 1e-3), 1.0).astype(np.float32)
             raw_gain_50 = np.clip(raw_gain_50, 0.45, 2.80)
-            if T >= 5:
-                k5 = np.array([0.1, 0.2, 0.4, 0.2, 0.1], dtype=np.float32)
-                raw_gain_50 = np.convolve(np.pad(raw_gain_50, (2, 2), mode="edge"), k5, mode="valid").astype(np.float32)
+            # Edge-aware voiced-interior gain smoothing: smooths continuously inside steady vowels
+            # without bleeding across unvoiced->voiced onset edges or stop release energy steps.
+            if T >= 3:
+                k5 = (0.1, 0.2, 0.4, 0.2, 0.1)
+                log_ref = np.log(np.maximum(rms_ref_50, np.float32(1e-4)))
+                inv_gs2 = 1.0 / (HIGH_F0_GAIN_STEP_SIGMA * HIGH_F0_GAIN_STEP_SIGMA)
+                smooth_gain_50 = np.empty(T, dtype=np.float32)
+                for t_g in range(T):
+                    if float(v[t_g]) <= 0.25:
+                        smooth_gain_50[t_g] = raw_gain_50[t_g]
+                        continue
+                    acc_g = 0.0
+                    w_sum_g = 0.0
+                    lr0 = float(log_ref[t_g])
+                    for d_g in (-2, -1, 0, 1, 2):
+                        idx_g = t_g + d_g
+                        if idx_g < 0 or idx_g >= T:
+                            continue
+                        step_g = 1 if d_g > 0 else -1
+                        crossed = False
+                        j_g = t_g
+                        while j_g != idx_g:
+                            j_g += step_g
+                            if float(v[j_g]) <= 0.25:
+                                crossed = True
+                                break
+                        if crossed:
+                            continue
+                        dl = float(log_ref[idx_g]) - lr0
+                        w_e = k5[d_g + 2] * math.exp(-(dl * dl) * inv_gs2)
+                        acc_g += float(raw_gain_50[idx_g]) * w_e
+                        w_sum_g += w_e
+                    smooth_gain_50[t_g] = np.float32(acc_g / w_sum_g) if w_sum_g > 1e-6 else raw_gain_50[t_g]
+                raw_gain_50 = smooth_gain_50
             gain_24k = _upsample_linear_align_false(raw_gain_50, L)
             wav_har_hi = (wav_har_hi * gain_24k).astype(np.float32)
 
@@ -2679,10 +2843,12 @@ def synthesize_tract2vox_m33_24k_session(
                     wav_har_hi_aligned[s_i:e_i] = wav_har_hi[src_idx]
             wav_har = (np.float32(1.0) - w_24k) * wav_har_v5 + w_24k * wav_har_hi_aligned
 
-            # Clean noise branch on high voiced frames (<= 600 Hz, voiceless consonants, and explicit VoQS breathy/whisper untouched)
-            F_n = nlm_out.shape[1]
+            # Clean noise branch on high frames (<= 600 Hz & explicit VoQS breathy/whisper untouched):
+            # - Voiceless consonants at >600 Hz use the in-distribution 240 Hz probe noise spectrum
+            #   (zero noise_atten since v_100 == 0) instead of OOD 750 Hz nlm_out.
+            # - Voiced obstruents and 0->1 voicing onsets release >2.5 kHz oral burst/frication energy
+            #   while keeping full <f0 sub-fundamental suppression and full steady-vowel noise attenuation.
             w_100 = _upsample_linear_align_false(w_50, F_n)
-            v_100 = _upsample_linear_align_false(np.clip(v, 0.0, 1.0), F_n)
             f0_100 = _upsample_linear_align_false(f0_fill, F_n)
             asp_phys_50 = (m[:, M33_INDEX["ASP_G"]] + np.float32(1.0)) * np.float32(0.5) * np.float32(
                 M33_MAX[M33_INDEX["ASP_G"]] - M33_MIN[M33_INDEX["ASP_G"]]
@@ -2702,13 +2868,18 @@ def synthesize_tract2vox_m33_24k_session(
                 0.0,
                 1.0,
             )
-            hi_depth_100 = np.clip((f0_100 - np.float32(HIGH_F0_XOVER_LO)) / np.float32(780.0), 0.0, 1.0)
-            noise_atten = clean_gate_100[None, :] * (
-                (np.float32(1.35) + np.float32(0.80) * hi_depth_100[None, :]) + np.float32(1.20) * sub_f0_mask
+            hf_release_mask = np.clip(
+                (freqs_n - np.float32(HIGH_F0_NOISE_HF_RELEASE_LO_HZ)) / np.float32(HIGH_F0_NOISE_HF_RELEASE_SPAN_HZ),
+                0.0,
+                1.0,
             )
+            hi_depth_100 = np.clip((f0_100 - np.float32(HIGH_F0_XOVER_LO)) / np.float32(780.0), 0.0, 1.0)
+            base_atten = np.float32(1.35) + np.float32(0.80) * hi_depth_100[None, :]
+            hf_keep_scale = np.float32(1.0) - np.float32(HIGH_F0_NOISE_HF_RELEASE_MAX) * cons_prot_100[None, :] * hf_release_mask
+            noise_atten = clean_gate_100[None, :] * (base_atten * hf_keep_scale + np.float32(1.20) * sub_f0_mask)
             nlm_p_clean = (nlm_p_out - noise_atten).astype(np.float32)
 
-            blend_n = (w_100 * v_100)[None, :]
+            blend_n = w_100[None, :]
             nlm_clean = (np.float32(1.0) - blend_n) * nlm_out + blend_n * nlm_p_clean
             nlm_clean = _apply_v5_noise_spike_guard_24k(nlm_clean, m, v)
             wav_noi = td_minphase_fir_noise_filter_np(

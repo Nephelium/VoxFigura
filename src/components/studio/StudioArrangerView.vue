@@ -5075,9 +5075,12 @@ function patchCheckedCodaPolicy(patch: Partial<CheckedCodaPolicy>) {
 
 function patchCheckedCodaConsonantFilter(patch: Partial<CheckedCodaPolicy['consonantFilter']>) {
   const cur = activeCheckedCodaPolicy.value;
+  const nextFilter: CheckedCodaPolicy['consonantFilter'] = { ...cur.consonantFilter, ...patch };
+  if (patch.homorganicOnly) nextFilter.keepHomorganic = false;
+  if (patch.keepHomorganic) nextFilter.homorganicOnly = false;
   commitCheckedCodaPolicy({
     ...cur,
-    consonantFilter: { ...cur.consonantFilter, ...patch },
+    consonantFilter: nextFilter,
   });
 }
 
@@ -9558,6 +9561,15 @@ onBeforeUnmount(() => {
               />
               <span>{{ t('studio.arranger.coda.filterHomorganic') }}</span>
             </label>
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="Boolean(activeCheckedCodaPolicy.consonantFilter.keepHomorganic)"
+                :disabled="active.locked"
+                @change="patchCheckedCodaConsonantFilter({ keepHomorganic: ($event.target as HTMLInputElement).checked })"
+              />
+              <span>{{ t('studio.arranger.coda.filterKeepHomorganic') }}</span>
+            </label>
           </div>
         </div>
 
@@ -10418,6 +10430,10 @@ onBeforeUnmount(() => {
   width: 100%;
   justify-content: center;
   margin: 0;
+}
+.track-actions .example-select :deep(.vc-sel-btn) {
+  flex-direction: row-reverse;
+  gap: 5px;
 }
 .track-actions .example-select :deep(.vc-sel-txt) {
   flex: 0 1 auto;

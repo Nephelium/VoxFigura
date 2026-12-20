@@ -127,14 +127,21 @@ def _smooth_velic_seal_weights(
             w[b : b + out_n] = np.maximum(w[b : b + out_n], tail_w)
     return np.clip(w, 0.0, 1.0)
 
-# High-F0 unmarked modal glottis guard for IPA2Tract-Lite v4:
-# Speech-heavy training data skews F0 > 330 Hz toward breathy falsetto (high ASP_G / low RA).
-# On unmarked modal voiced frames above 330 Hz (no VoQS / phonation lock / reference anchor),
-# smoothly anchor source dims (20..32) to a 200 Hz modal-F0 pass while preserving natural high-F0
-# supraglottal tract geometry (0..19) and keeping <= 330 Hz speech / explicit VoQS bit-identical.
+# High-F0 unmarked modal guard for IPA2Tract-Lite v4:
+# Speech-heavy training data skews F0 > 330 Hz toward breathy falsetto (high ASP_G / low RA)
+# and causes OOD articulatory drift above ~390 Hz (softening stop/affricate/fricative closures).
+# On unmarked frames above 330 Hz (no VoQS / phonation lock / reference anchor):
+# - Source dims (20..32) smoothly anchor to the 200 Hz modal-F0 pass over 330..390 Hz.
+# - Supraglottal tract geometry (0..19, respecting explicit user tract/LH locks) smoothly anchors
+#   to the same 200 Hz reference pass over 390..560 Hz (bridging up to 240 ms into adjacent
+#   voiceless consonants so bidirectional Conformer context cannot soften closures/releases).
+# <= 330 Hz speech and explicit VoQS / phonation locks stay on the bit-identical single-pass path.
 HIGH_F0_MODAL_START_HZ = 330.0
 HIGH_F0_MODAL_FULL_HZ = 390.0
 HIGH_F0_MODAL_CAP_HZ = 200.0
+HIGH_F0_TRACT_START_HZ = 390.0
+HIGH_F0_TRACT_FULL_HZ = 560.0
+HIGH_F0_TRACT_BRIDGE_MAX_FRAMES = 12
 
 # Jaw and tongue columns in the 17-dimensional tract used by both renderers.
 _LATERAL_TRACT_COLS = (3, *range(8, 17))
@@ -415,6 +422,54 @@ def _build_ipa2tract_anchor_prefix(
     return cond[None, :, :], anc_m33_n[None, :, :], pin[None, :, :]
 
 
+def _bridge_high_f0_for_tract_guard(
+    f0_arr: np.ndarray,
+    v_arr: np.ndarray,
+    unmarked: np.ndarray,
+    max_bridge_frames: int = HIGH_F0_TRACT_BRIDGE_MAX_FRAMES,
+) -> np.ndarray:
+    """Compute smooth local F0 (Hz) for supraglottal tract anchoring across short voiceless consonants.
+
+    Voiced unmarked frames use their own F0; explicitly VoQS/locked voiced frames act as 0 Hz
+    barriers; unvoiced frames smoothly bridge from neighboring voiced frames within
+    `max_bridge_frames` (240 ms @ 50 Hz) so voiceless stops/affricates/fricatives adjacent to
+    high-F0 vowels recover exact in-distribution 200 Hz closure tightness without affecting
+    <= 330 Hz regions in mixed utterances.
+    """
+    n = int(len(f0_arr))
+    f0_tract = np.zeros(n, dtype=np.float32)
+    voiced_idx = np.flatnonzero(v_arr > 0.5)
+    if voiced_idx.size == 0:
+        return f0_tract
+    f0_voiced_val = np.where(unmarked, f0_arr, np.float32(0.0)).astype(np.float32)
+    f0_tract[voiced_idx] = f0_voiced_val[voiced_idx]
+
+    # Bridge across unvoiced frames using nearest left/right voiced anchors
+    pos = np.searchsorted(voiced_idx, np.arange(n, dtype=np.int64))
+    max_span = 2 * max_bridge_frames
+    for t in range(n):
+        if v_arr[t] > 0.5:
+            continue
+        r_ptr = int(pos[t])
+        l_ptr = r_ptr - 1
+        has_l = l_ptr >= 0
+        has_r = r_ptr < voiced_idx.size
+        l_idx = int(voiced_idx[l_ptr]) if has_l else -1
+        r_idx = int(voiced_idx[r_ptr]) if has_r else -1
+        dl = (t - l_idx) if has_l else (max_bridge_frames + 1)
+        dr = (r_idx - t) if has_r else (max_bridge_frames + 1)
+        if has_l and has_r and (r_idx - l_idx) <= max_span:
+            alpha = float(t - l_idx) / float(r_idx - l_idx)
+            f0_tract[t] = np.float32((1.0 - alpha) * float(f0_voiced_val[l_idx]) + alpha * float(f0_voiced_val[r_idx]))
+        elif has_l and dl <= max_bridge_frames:
+            decay = 0.5 * (1.0 + math.cos(math.pi * float(dl) / float(max_bridge_frames)))
+            f0_tract[t] = np.float32(float(f0_voiced_val[l_idx]) * decay)
+        elif has_r and dr <= max_bridge_frames:
+            decay = 0.5 * (1.0 + math.cos(math.pi * float(dr) / float(max_bridge_frames)))
+            f0_tract[t] = np.float32(float(f0_voiced_val[r_idx]) * decay)
+    return f0_tract
+
+
 def _predict_ipa2tract_m33_modal_guarded(
     predict_fn: Any,
     cond_m33: np.ndarray,
@@ -425,14 +480,15 @@ def _predict_ipa2tract_m33_modal_guarded(
     *,
     vo_lk_50: Optional[np.ndarray] = None,
     pr_lk_50: Optional[np.ndarray] = None,
+    tract_lk_50: Optional[np.ndarray] = None,
     anchor_50: Optional[np.ndarray] = None,
     articulation_spans: Optional[List[Dict[str, Any]]] = None,
     step_hz: int = 200,
     anchor_prefix: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
 ) -> np.ndarray:
-    """Run IPA2Tract-Lite M33 with high-F0 (> 330 Hz) unmarked modal glottis guard.
+    """Run IPA2Tract-Lite M33 with high-F0 (> 330 Hz) modal glottis & (> 390 Hz) tract geometry guard.
 
-    Leaves <= 330 Hz normal speech, voiceless frames, explicit VoQS/phonation locks,
+    Leaves <= 330 Hz normal speech, explicit VoQS/phonation locks, explicit user tract/LH locks,
     and reference inpaint anchors on the untouched single-pass bit-identical fast path.
     """
     predict_kwargs: Dict[str, Any] = {
@@ -490,6 +546,35 @@ def _predict_ipa2tract_m33_modal_guarded(
     out = np.array(out_base, dtype=np.float32, copy=True)
     out[:, 20] = (1.0 - w_pr) * out_base[:, 20] + w_pr * out_modal[:, 20]
     out[:, 21:33] = (1.0 - w_src[:, None]) * out_base[:, 21:33] + w_src[:, None] * out_modal[:, 21:33]
+
+    # Supraglottal tract geometry fidelity anchor (dims 0..19) above HIGH_F0_TRACT_START_HZ (390..560 Hz):
+    # Reuses the already-computed 200 Hz reference pass (zero extra ONNX call) to eliminate high-F0 OOD
+    # consonant closure/constriction collapse while preserving explicit user tract / LH / VoQS locks.
+    tract_eligible = ~((v_arr > 0.5) & (src_pin_max > 0.05))
+    if vo_lk_50 is not None:
+        tract_eligible &= np.asarray(vo_lk_50, dtype=np.float64).reshape(-1) <= 1e-3
+    if anchor_50 is not None:
+        tract_eligible &= ~np.asarray(anchor_50, dtype=bool).reshape(-1)
+
+    f0_tract = _bridge_high_f0_for_tract_guard(f0_arr, v_arr, unmarked)
+    if bool(np.any(tract_eligible & (f0_tract > HIGH_F0_TRACT_START_HZ))):
+        u_tr = np.clip(
+            (f0_tract - HIGH_F0_TRACT_START_HZ) / max(1.0, HIGH_F0_TRACT_FULL_HZ - HIGH_F0_TRACT_START_HZ),
+            0.0,
+            1.0,
+        )
+        w_tr = np.where(tract_eligible, 0.5 * (1.0 - np.cos(math.pi * u_tr)), 0.0).astype(np.float32)
+        tract_free = np.ones((len(f0_arr), 20), dtype=np.float32)
+        if tract_lk_50 is not None:
+            lk17 = np.clip(np.asarray(tract_lk_50, dtype=np.float32), 0.0, 1.0)
+            tract_free[:, :17] = np.float32(1.0) - lk17
+            lk_max = lk17.max(axis=1)
+            root_locked = (np.asarray(pin_m33[:, 17:19], dtype=np.float32) > 0.05) & (lk_max[:, None] > 1e-3)
+            tract_free[:, 17:19] = np.where(root_locked, np.float32(1.0) - lk_max[:, None], np.float32(1.0))
+        # Preserve explicit larynx_height_frames pin on LH (dim 19)
+        tract_free[:, 19] = np.where(np.asarray(pin_m33[:, 19], dtype=np.float32) <= 0.05, np.float32(1.0), np.float32(0.0))
+        w_tr20 = w_tr[:, None] * tract_free
+        out[:, :20] = (np.float32(1.0) - w_tr20) * out_base[:, :20] + w_tr20 * out_modal[:, :20]
     return out
 
 
@@ -1970,6 +2055,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 v_in_50,
                 vo_lk_50=vo_lk_50,
                 pr_lk_50=pr_lk_50,
+                tract_lk_50=tract_lk_50,
                 anchor_50=anchor_50,
                 articulation_spans=payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None,
                 step_hz=int(hz),

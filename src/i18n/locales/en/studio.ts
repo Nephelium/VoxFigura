@@ -1885,6 +1885,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.coda.filterFricatives': 'Before fricatives (f/s/ɕ/ʂ/x/h)',
   'studio.arranger.coda.filterSonorants': 'Before nasals / liquids / glides (m/n/l/j/w)',
   'studio.arranger.coda.filterHomorganic': 'Homorganic consonants only (-p + labial, -t + coronal, -k + dorsal)',
+  'studio.arranger.coda.filterKeepHomorganic': 'Keep before homorganic consonants only (omit heterorganic, e.g. keep -p before labials)',
   'studio.arranger.coda.beforeVowelLabel': 'Before Following Vowel (No Rest)',
   'studio.arranger.coda.beforeVowelAria': 'Stop coda handling before vowels',
   'studio.arranger.coda.vowelRelease': 'Light Release Liaison',

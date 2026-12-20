@@ -14,6 +14,8 @@ export interface CheckedCodaConsonantFilter {
   sonorants: boolean;
   /** Restrict omission to consonants sharing place of articulation with the stop coda. */
   homorganicOnly: boolean;
+  /** Keep stop codas before homorganic consonants and omit before heterorganic ones (mutually exclusive with `homorganicOnly`). */
+  keepHomorganic?: boolean;
 }
 
 export interface CheckedCodaPolicy {
@@ -40,6 +42,7 @@ export const DEFAULT_CHECKED_CODA_FILTER: Readonly<CheckedCodaConsonantFilter> =
   fricatives: false,
   sonorants: false,
   homorganicOnly: false,
+  keepHomorganic: false,
 };
 
 export const DEFAULT_CHECKED_CODA_POLICY: Readonly<CheckedCodaPolicy> = {
@@ -72,12 +75,17 @@ export function cloneCheckedCodaPolicy(policy?: Partial<CheckedCodaPolicy> | nul
     applyGlottalStop: policy?.applyGlottalStop !== false,
     includeNonCheckedStops: Boolean(policy?.includeNonCheckedStops),
     beforeConsonant,
-    consonantFilter: {
-      obstruents: f ? Boolean(f.obstruents) : DEFAULT_CHECKED_CODA_FILTER.obstruents,
-      fricatives: f ? Boolean(f.fricatives) : DEFAULT_CHECKED_CODA_FILTER.fricatives,
-      sonorants: f ? Boolean(f.sonorants) : DEFAULT_CHECKED_CODA_FILTER.sonorants,
-      homorganicOnly: f ? Boolean(f.homorganicOnly) : DEFAULT_CHECKED_CODA_FILTER.homorganicOnly,
-    },
+    consonantFilter: (() => {
+      const homorganicOnly = f ? Boolean(f.homorganicOnly) : DEFAULT_CHECKED_CODA_FILTER.homorganicOnly;
+      const keepHomorganic = !homorganicOnly && (f ? Boolean(f.keepHomorganic) : Boolean(DEFAULT_CHECKED_CODA_FILTER.keepHomorganic));
+      return {
+        obstruents: f ? Boolean(f.obstruents) : DEFAULT_CHECKED_CODA_FILTER.obstruents,
+        fricatives: f ? Boolean(f.fricatives) : DEFAULT_CHECKED_CODA_FILTER.fricatives,
+        sonorants: f ? Boolean(f.sonorants) : DEFAULT_CHECKED_CODA_FILTER.sonorants,
+        homorganicOnly,
+        keepHomorganic,
+      };
+    })(),
     beforeVowel,
     treatGlottalOnsetAsVowel: policy?.treatGlottalOnsetAsVowel !== false,
     beforePause,
@@ -378,8 +386,15 @@ export function resolveTrackCheckedCodas(
             || (cls === 'obstruent' && cf.obstruents)
             || (cls === 'fricative' && cf.fricatives)
             || (cls === 'sonorant' && cf.sonorants);
-          const homorganicMatch = !cf.homorganicOnly || (codaPlaceGroup(check.codaBase) === consonantPlaceGroup(nextFirst));
-          if ((anyClassSelected || cf.homorganicOnly) && classMatch && homorganicMatch) {
+          const codaPlace = codaPlaceGroup(check.codaBase);
+          const nextPlace = consonantPlaceGroup(nextFirst);
+          const isHomorganic = codaPlace !== 'other' && codaPlace === nextPlace;
+          const placeMatch = cf.homorganicOnly
+            ? isHomorganic
+            : cf.keepHomorganic
+              ? !isHomorganic
+              : true;
+          if ((anyClassSelected || cf.homorganicOnly || cf.keepHomorganic) && classMatch && placeMatch) {
             action = 'omit';
           }
         }

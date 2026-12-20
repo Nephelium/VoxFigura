@@ -142,6 +142,45 @@ describe('arranger checked-tone stop coda rules', () => {
     expect(fricSon.phonesByRow[2]).toEqual(['k', 'i', 'p̚']);
     expect(fricSon.phonesByRow[4]).toEqual(['kʰ', 'e']);
     expect(fricSon.phonesByRow[6]).toEqual(['kʰ', 'e']);
+
+    // 4. Keep before homorganic consonants only (all classes checked): keeps kip̚ before p, omits kip̚ before tʰ and kʰek̚ before s/l
+    const keepHomAll = resolveTrackCheckedCodas(rows, {
+      beforeConsonant: 'omit_selected',
+      consonantFilter: { obstruents: true, fricatives: true, sonorants: true, homorganicOnly: false, keepHomorganic: true },
+    }, { readingStandard: 'builtin:ltc-unt' });
+    expect(keepHomAll.phonesByRow[0]).toEqual(['k', 'i', 'p̚']);
+    expect(keepHomAll.phonesByRow[2]).toEqual(['k', 'i']);
+    expect(keepHomAll.phonesByRow[4]).toEqual(['kʰ', 'e']);
+    expect(keepHomAll.phonesByRow[6]).toEqual(['kʰ', 'e']);
+    expect(keepHomAll.summary).toMatchObject({ totalChecked: 4, omitted: 3, kept: 1 });
+
+    // 5. Keep before homorganic consonants only (no class boxes checked): still applies across all consonant classes
+    const keepHomStandalone = resolveTrackCheckedCodas(rows, {
+      beforeConsonant: 'omit_selected',
+      consonantFilter: { obstruents: false, fricatives: false, sonorants: false, homorganicOnly: false, keepHomorganic: true },
+    }, { readingStandard: 'builtin:ltc-unt' });
+    expect(keepHomStandalone.phonesByRow[0]).toEqual(['k', 'i', 'p̚']);
+    expect(keepHomStandalone.phonesByRow[2]).toEqual(['k', 'i']);
+    expect(keepHomStandalone.phonesByRow[4]).toEqual(['kʰ', 'e']);
+    expect(keepHomStandalone.phonesByRow[6]).toEqual(['kʰ', 'e']);
+
+    // 6. Keep before homorganic consonants restricted to obstruents only: keeps before p/s/l, omits only heterorganic obstruent tʰ
+    const keepHomObs = resolveTrackCheckedCodas(rows, {
+      beforeConsonant: 'omit_selected',
+      consonantFilter: { obstruents: true, fricatives: false, sonorants: false, homorganicOnly: false, keepHomorganic: true },
+    }, { readingStandard: 'builtin:ltc-unt' });
+    expect(keepHomObs.phonesByRow[0]).toEqual(['k', 'i', 'p̚']);
+    expect(keepHomObs.phonesByRow[2]).toEqual(['k', 'i']);
+    expect(keepHomObs.phonesByRow[4]).toEqual(['kʰ', 'e', 'k̚']);
+    expect(keepHomObs.phonesByRow[6]).toEqual(['kʰ', 'e', 'k̚']);
+
+    // 7. Mutual exclusion in cloneCheckedCodaPolicy
+    const normalized = cloneCheckedCodaPolicy({
+      beforeConsonant: 'omit_selected',
+      consonantFilter: { obstruents: true, fricatives: false, sonorants: false, homorganicOnly: true, keepHomorganic: true },
+    });
+    expect(normalized.consonantFilter.homorganicOnly).toBe(true);
+    expect(normalized.consonantFilter.keepHomorganic).toBe(false);
   });
 
   it('performs audible release liaison before vowels and strips juncture glottal onset ʔ when enabled', () => {

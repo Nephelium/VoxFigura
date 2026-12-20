@@ -1883,6 +1883,7 @@ const studio = {
   'studio.arranger.coda.filterFricatives': '擦音前省略（f/s/ɕ/ʂ/x/h 等）',
   'studio.arranger.coda.filterSonorants': '鼻音 / 边音 / 近音前省略（m/n/l/j/w 等）',
   'studio.arranger.coda.filterHomorganic': '仅在同部位辅音前省略（如 -p 接唇音、-t 接舌尖、-k 接舌根）',
+  'studio.arranger.coda.filterKeepHomorganic': '仅在同部位辅音前不省略（异部位省略，如 -p 接唇音保留）',
   'studio.arranger.coda.beforeVowelLabel': '紧接元音前（无休止符）',
   'studio.arranger.coda.beforeVowelAria': '元音前入声韵尾处理',
   'studio.arranger.coda.vowelRelease': '轻除阻连读',

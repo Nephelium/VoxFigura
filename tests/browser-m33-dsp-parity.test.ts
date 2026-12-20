@@ -17,6 +17,7 @@ import {
   buildHighF0ModalProbeM33Norm,
   buildLowCreakProbeInputs,
   computeExcitationStft100Hz,
+  computeHighF0ConsonantGates100Hz,
   DEFAULT_M33_V5_NSF_PARAMS,
   fillUnvoicedF0Smooth,
   generateV5NoisePack,
@@ -553,5 +554,91 @@ describe('M33 browser DSP & coordinate parity', () => {
     }
     // 440 Hz @ 48 kHz with amp 0.2 has max sample-to-sample diff ~ 0.2 * 2*pi*440/48000 = 0.0115
     expect(maxStep).toBeLessThan(0.025);
+  });
+
+  it('protects high-F0 (>600 Hz) voiceless consonants, voicing onsets, and voiced oral turbulence while keeping steady vowels pure', () => {
+    const F = 30;
+    const total = V5_N_BINS * F;
+    const df = 24000 / 1024;
+    const bLo = Math.ceil(2500 / df);
+    const bHi = Math.floor(9000 / df);
+
+    // 1) Pure steady voiced vowel: consProt === 0, steadyW === 1
+    const hFluxSteady = new Float32Array(F).fill(0.10);
+    const nlmSteady = new Float32Array(total).fill(-5.5);
+    const vSteady = new Float32Array(F).fill(1.0);
+    const gSteady = computeHighF0ConsonantGates100Hz(hFluxSteady, nlmSteady, vSteady, F);
+    for (let f = 0; f < F; f++) {
+      expect(gSteady.consProt[f]).toBe(0);
+      expect(gSteady.steadyW[f]).toBe(1);
+    }
+
+    // 2) Voicing onset (0..5 unvoiced, 6..29 voiced), stop flux spike at f=15, sibilant turbulence at f=22..24
+    const vMix = new Float32Array(F).fill(1.0);
+    for (let f = 0; f < 6; f++) vMix[f] = 0;
+    const hFluxMix = new Float32Array(F).fill(0.10);
+    hFluxMix[15] = 1.25;
+    const nlmMix = new Float32Array(total).fill(-5.5);
+    for (let b = bLo; b <= bHi; b++) {
+      for (let f = 22; f <= 24; f++) nlmMix[b * F + f] = -2.4;
+    }
+    const gMix = computeHighF0ConsonantGates100Hz(hFluxMix, nlmMix, vMix, F);
+    expect(gMix.consProt[6]).toBeGreaterThan(0.95);
+    expect(gMix.consProt[7]).toBeGreaterThan(0.95);
+    expect(gMix.steadyW[6]).toBeLessThan(0.05);
+    expect(gMix.steadyW[7]).toBeLessThan(0.05);
+    expect(gMix.consProt[12]).toBe(0);
+    expect(gMix.steadyW[12]).toBe(1);
+    expect(gMix.consProt[15]).toBeGreaterThan(0.95);
+    expect(gMix.steadyW[15]).toBeLessThan(0.05);
+    expect(gMix.consProt[23]).toBeGreaterThan(0.95);
+    expect(gMix.steadyW[23]).toBeLessThan(0.05);
+    expect(gMix.consProt[28]).toBe(0);
+    expect(gMix.steadyW[28]).toBe(1);
+
+    // 3) End-to-end synthesizeTract2VoxV5WidePost preserves voiceless consonant 240 Hz probe noise at 1175 Hz
+    //    even when OOD nlmOut is severely collapsed (-9.0 neper), while remaining finite & click-free.
+    const T = 18;
+    const rows = Array.from({ length: T }, () => Array.from(M33_NEUTRAL));
+    const norm = normalizeM33Rows(rows);
+    const f0High = new Float32Array(T).fill(1174.66);
+    const voiced = new Float32Array(T).fill(1);
+    for (let t = 0; t < 6; t++) voiced[t] = 0; // voiceless consonant frames 0..5
+    const noise = generateV5NoisePack(T, 20261220);
+
+    const { excBase, excHi } = synthesizeWidebandGlottisExcV5_24k(norm, f0High, voiced, noise, DEFAULT_M33_V5_NSF_PARAMS);
+    const stft = computeExcitationStft100Hz(excBase);
+    const Fw = stft.frames;
+    const totW = V5_N_BINS * Fw;
+    const lm = new Float32Array(totW).fill(-2.0);
+    const dc = new Float32Array(totW).fill(1.0);
+    const zeros = new Float32Array(totW);
+    const nlmOodCollapsed = new Float32Array(totW).fill(-9.0);
+    const nlmProbeCrisp = new Float32Array(totW).fill(-5.5);
+    for (let b = bLo; b <= bHi; b++) {
+      for (let f = 0; f < 12; f++) nlmProbeCrisp[b * Fw + f] = -2.6;
+    }
+
+    const wavOut = synthesizeTract2VoxV5WidePost(
+      norm,
+      f0High,
+      voiced,
+      stft,
+      { log_mag: lm, delta_cos: dc, delta_sin: zeros, free_cos: zeros, free_sin: zeros, noise_log_mag: nlmOodCollapsed },
+      excHi,
+      lm,
+      stft.excLogMag,
+      nlmProbeCrisp,
+      noise.nWb,
+      DEFAULT_M33_V5_NSF_PARAMS,
+    );
+    expect(wavOut.length).toBe(T * V5_HOP_CTRL);
+    expect(wavOut.every((x) => Number.isFinite(x) && x >= -1 && x <= 1)).toBe(true);
+    // Voiceless consonant span (frames 1..4) must carry strong probe frication RMS (> 0.02), not OOD -9.0 silence
+    let consSq = 0;
+    const s0 = 1 * V5_HOP_CTRL;
+    const s1 = 4 * V5_HOP_CTRL;
+    for (let i = s0; i < s1; i++) consSq += wavOut[i] * wavOut[i];
+    expect(Math.sqrt(consSq / (s1 - s0))).toBeGreaterThan(0.02);
   });
 });
