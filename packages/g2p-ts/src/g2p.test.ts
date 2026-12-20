@@ -900,4 +900,93 @@ describe('@vocalcut/g2p pure runtime', () => {
       expect(looksLikeBareIpaToken(extTok)).toBe(true);
     }
   });
+
+  it('applies UntPhesoca erhua rules with built-in non-erhua lexicon and per-pair split/merge overrides', () => {
+    // Backward compatibility: default erhuaMode ('off') keeps single characters
+    expect(reviewText('花儿', 'UntPhesoca宽', new Map(), new Map()).map((r) => r.word)).toEqual(['花', '儿']);
+
+    // erhuaMode: 'unt' applies UntPhesoca broad/narrow erhua across all four Mandarin standards
+    const huaBroad = reviewText('花儿', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+    expect(huaBroad).toHaveLength(1);
+    expect(huaBroad[0].word).toBe('花儿');
+    expect(huaBroad[0].ipa).toBe('xwɐɚ˥');
+    expect(huaBroad[0].erhua).toBe(true);
+    expect(huaBroad[0].erhuaPairKey).toBe('花#0');
+
+    const huaNarrow = reviewText('花儿', 'UntPhesoca严', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+    expect(huaNarrow).toHaveLength(1);
+    expect(huaNarrow[0].ipa).toBe('x̞ʷwɐɻ˕˥');
+
+    const huaBjBroad = reviewText('花儿', 'Standard Chinese (Beijing)', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+    expect(huaBjBroad.map((r) => [r.word, r.ipa])).toEqual([['花儿', 'xwɐɚ˥']]);
+    const huaBjNarrow = reviewText('花儿', 'Standard Chinese (Beijing)严', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+    expect(huaBjNarrow.map((r) => [r.word, r.ipa])).toEqual([['花儿', 'x̞ʷwɐɻ˕˥']]);
+
+    // Explicit split override splits merged erhua into two independent characters while keeping toggle metadata
+    const huaSplit = reviewText('花儿', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      erhuaMode: 'unt',
+      erhuaOverrides: { '花#0': false },
+    });
+    expect(huaSplit.map((r) => [r.word, r.ipa, r.erhua, r.erhuaSplitPart])).toEqual([
+      ['花', 'xwa˥', false, 'base'],
+      ['儿', 'ɚ˧˥', false, 'suffix'],
+    ]);
+    expect(huaSplit[0].erhuaMergedIpa).toBe('xwɐɚ˥');
+
+    // Built-in non-erhua lexicon keeps independent-morpheme 儿 split by default (Simplified & Traditional)
+    for (const nonErhua of ['女儿', '女兒', '婴儿', '幼兒', '孤儿', '健儿', '胎儿', '宠儿', '少儿', '新生儿', '安琪儿', '香奈儿']) {
+      const rows = reviewText(nonErhua, 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+      expect(rows.map((r) => r.word).slice(-2), nonErhua).toEqual(Array.from(nonErhua).slice(-2));
+      expect(rows.at(-1)?.erhua, nonErhua).toBe(false);
+    }
+
+    // Mid-word non-erhua contexts vs standalone erhua
+    expect(reviewText('花儿乐队', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' }).map((r) => r.word))
+      .toEqual(['花', '儿', '乐', '队']);
+    expect(reviewText('托儿所', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' }).map((r) => r.word))
+      .toEqual(['托', '儿', '所']);
+    expect(reviewText('当托儿', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' }).map((r) => r.word))
+      .toEqual(['当', '托儿']);
+
+    // 儿-initial compound words stay split, while mustErhuaWords win boundary collisions
+    expect(reviewText('普通话儿化', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' }).map((r) => r.word))
+      .toEqual(['普', '通', '话', '儿', '化']);
+    expect(reviewText('我的儿子', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' }).map((r) => r.word))
+      .toEqual(['我', '的', '儿', '子']);
+    expect(reviewText('这儿化了', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' }).map((r) => r.word))
+      .toEqual(['这儿', '化', '了']);
+
+    // User can still force-merge a non-erhua word via override
+    const forcedMerge = reviewText('女儿', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      erhuaMode: 'unt',
+      erhuaOverrides: { '女#0': true },
+    });
+    expect(forcedMerge.map((r) => [r.word, r.ipa, r.erhua])).toEqual([['女儿', 'nyɚ˨˩˦', true]]);
+
+    // Unsupported UntPhesoca erhua combinations (er2/io/er1) never merge or emit pair keys
+    for (const unsupported of ['二儿', '哟儿', '儿儿']) {
+      const rows = reviewText(unsupported, 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+      expect(rows, unsupported).toHaveLength(2);
+      expect(rows[0].erhuaPairKey, unsupported).toBeUndefined();
+    }
+
+    // Inline parenthetical pinyin override before 儿 combines cleanly with UntPhesoca erhua
+    const kongEr = reviewText('空(kong4)儿', 'UntPhesoca宽', new Map(), new Map(), undefined, { erhuaMode: 'unt' });
+    expect(kongEr.map((r) => [r.word, r.ipa, r.erhua])).toEqual([['空儿', 'kʰʊ̃˞˥˩', true]]);
+
+    // Shared occurrence counters preserve per-occurrence overrides across split sentences
+    const counters = new Map<string, number>();
+    const s1 = reviewText('买花儿', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      erhuaMode: 'unt',
+      erhuaOverrides: { '花#1': false },
+      erhuaPairCounters: counters,
+    });
+    const s2 = reviewText('看花儿', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      erhuaMode: 'unt',
+      erhuaOverrides: { '花#1': false },
+      erhuaPairCounters: counters,
+    });
+    expect(s1.map((r) => r.word)).toEqual(['买', '花儿']);
+    expect(s2.map((r) => r.word)).toEqual(['看', '花', '儿']);
+  });
 });

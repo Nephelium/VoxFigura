@@ -4,7 +4,10 @@ import {
   resolveMandarinPinyinOverride,
   variantsFor,
   type MappingStandard,
+  type MandarinParenAnnotation,
 } from './state.ts';
+import { untTranscription } from './unt.ts';
+import { decideMandarinErhuaDefault, isErhuaSuffixChar, nextErhuaPairKey } from './erhua.ts';
 import {
   tokens,
   englishAbbreviationEnd,
@@ -100,6 +103,22 @@ export interface ReadingRow {
   linkedToNext?:boolean;
   explicitReading?:boolean;
   explicitAnnotation?:string;
+  /** True when this Mandarin row is an UntPhesoca erhua-merged syllable (`X + 儿/兒`). */
+  erhua?: boolean;
+  /** Stable occurrence key for a toggleable Mandarin erhua pair (e.g. `花#0`), shared by merged and split forms. */
+  erhuaPairKey?: string;
+  /** Base Han character of a Mandarin erhua pair (e.g. `花` for `花儿`). */
+  erhuaBaseChar?: string;
+  /** Suffix character (`儿` or `兒`) of a Mandarin erhua pair. */
+  erhuaSuffixChar?: string;
+  /** Default automatic merge decision from the built-in non-erhua lexicon (before user override). */
+  erhuaDefaultMerged?: boolean;
+  /** Matched lexicon entry that determined the default split/merge decision, if any. */
+  erhuaMatchedWord?: string;
+  /** UntPhesoca erhua IPA preview for this candidate pair (also populated when currently split). */
+  erhuaMergedIpa?: string;
+  /** Part tag when a candidate erhua pair is currently split into two characters. */
+  erhuaSplitPart?: 'base' | 'suffix';
   kanaHold?:'closure'|'frication';kanaHoldSymbol?:string;
   kanaEntry?:{word:string;variants:string[][]};
 }
@@ -128,6 +147,16 @@ export interface ReviewTextOptions {
   koLexicon?: KoreanLexicon;
   /** Optional per-language personal lexicon buckets to isolate zh/en/ja/ko/yue/ltc/ipa overrides cleanly. */
   personalByLang?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa', Lexicon>>;
+  /**
+   * Mandarin erhua handling mode:
+   * - `'off'` (default): keep single-character Mandarin rows (backward compatible)
+   * - `'unt'`: apply UntPhesoca broad/narrow erhua rules with built-in non-erhua lexicon and split/merge metadata
+   */
+  erhuaMode?: 'off' | 'unt';
+  /** Per-pair erhua override keyed by `erhuaPairKey` (`true` = force merge, `false` = force split into 2 chars). */
+  erhuaOverrides?: Readonly<Record<string, boolean>>;
+  /** Shared occurrence counter map so `erhuaPairKey` stays invariant across sentence/directive/VoQS splitting. */
+  erhuaPairCounters?: Map<string, number>;
 }
 
 const key=(word:string)=>word.normalize('NFC').toLowerCase().replace(/’/gu,"'").trim().replace(/\s+/gu,' ');
@@ -622,6 +651,10 @@ export function reviewText(
     return idx;
   };
   const hasPersonalByLang = Boolean(options?.personalByLang);
+  const erhuaEnabled = options?.erhuaMode === 'unt';
+  const erhuaOverrides = options?.erhuaOverrides;
+  const erhuaCounters = options?.erhuaPairCounters ?? new Map<string, number>();
+  const untErhuaNarrow = standard === 'UntPhesoca严' || standard === 'Standard Chinese (Beijing)严';
   const phraseIndexByLang: Partial<Record<PersonalBucketKey, Map<string, PhraseEntry[]>>> = hasPersonalByLang
     ? {
         zh: buildPhraseIndex(options?.personalByLang?.zh, false),
@@ -693,6 +726,132 @@ export function reviewText(
       }
     }
     return undefined;
+  };
+
+  const extractHanChar = (tok: string | undefined): string | null => {
+    if (!tok) return null;
+    if (/^\p{Script=Han}$/u.test(tok)) return tok;
+    const m = /^(\p{Script=Han})\(([^()]{1,10})\)$/u.exec(tok);
+    return m ? m[1] : null;
+  };
+  const buildMandarinHanContext = (baseIdx: number): { chars: string[]; baseOffset: number } => {
+    let left = baseIdx;
+    while (left > 0 && extractHanChar(words[left - 1]) !== null) left--;
+    let right = baseIdx;
+    while (right + 1 < words.length && extractHanChar(words[right + 1]) !== null) right++;
+    const chars: string[] = [];
+    for (let idx = left; idx <= right; idx++) {
+      chars.push(extractHanChar(words[idx])!);
+    }
+    return { chars, baseOffset: baseIdx - left };
+  };
+  const erhuaSuffixAt = (nextIdx: number): string | null => {
+    const nextWord = words[nextIdx];
+    if (!nextWord || !isErhuaSuffixChar(nextWord)) return null;
+    const zhPersonalHit = hasPersonalByLang
+      ? findPersonalInIndex(phraseIndexByLang.zh, nextIdx, false)
+      : findPersonalInIndex(fallbackPhraseIndex, nextIdx, false);
+    if (zhPersonalHit) return null;
+    return nextWord;
+  };
+  const resolveUntErhuaVariants = (
+    baseChar: string,
+    explicitAnn?: MandarinParenAnnotation,
+  ): { primary: string; choices: string[] } | null => {
+    const token = convertText(baseChar, standard)[0];
+    const variants = token?.kind === 'mapped' ? token.variants : [];
+    const normPy = (py: string) => py.trim().toLowerCase().replace(/u:/g, 'ü').replace(/v/g, 'ü');
+    let primary: string | null = null;
+    if (explicitAnn) {
+      if (explicitAnn.pinyin) {
+        const pyKey = normPy(explicitAnn.pinyin);
+        const tone =
+          explicitAnn.tone ??
+          variants.find((v) => normPy(v.pinyin) === pyKey)?.tone ??
+          1;
+        primary = untTranscription(pyKey, tone, untErhuaNarrow, baseChar, true);
+      } else if (explicitAnn.tone !== undefined) {
+        const matched = variants.find((v) => v.tone === explicitAnn.tone) ?? (token?.kind === 'mapped' ? token.entry : undefined);
+        if (matched) {
+          primary = untTranscription(matched.pinyin, explicitAnn.tone, untErhuaNarrow, baseChar, true);
+        }
+      }
+    } else if (token?.kind === 'mapped') {
+      primary = untTranscription(token.entry.pinyin, token.entry.tone, untErhuaNarrow, baseChar, true);
+    }
+    if (!primary) return null;
+    const choices: string[] = [primary];
+    for (const v of variants) {
+      const rendered = untTranscription(v.pinyin, v.tone, untErhuaNarrow, baseChar, true);
+      if (rendered && !choices.includes(rendered)) choices.push(rendered);
+    }
+    return { primary, choices };
+  };
+  const emitMandarinWithOptionalErhua = (
+    baseIdx: number,
+    baseChar: string,
+    baseChoices: string[],
+    explicitInfo?: { ann: MandarinParenAnnotation; canonical: string },
+  ): boolean => {
+    if (!erhuaEnabled) {
+      row(baseChar, baseChoices, 'zh', explicitInfo
+        ? { explicitReading: true, explicitAnnotation: explicitInfo.canonical }
+        : undefined);
+      return false;
+    }
+    const suffixChar = erhuaSuffixAt(baseIdx + 1);
+    if (!suffixChar) {
+      row(baseChar, baseChoices, 'zh', explicitInfo
+        ? { explicitReading: true, explicitAnnotation: explicitInfo.canonical }
+        : undefined);
+      return false;
+    }
+    const erhuaResolved = resolveUntErhuaVariants(baseChar, explicitInfo?.ann);
+    if (!erhuaResolved) {
+      row(baseChar, baseChoices, 'zh', explicitInfo
+        ? { explicitReading: true, explicitAnnotation: explicitInfo.canonical }
+        : undefined);
+      return false;
+    }
+    const { chars, baseOffset } = buildMandarinHanContext(baseIdx);
+    const decision = decideMandarinErhuaDefault(chars, baseOffset);
+    const pairKey = nextErhuaPairKey(baseChar, erhuaCounters);
+    const overrideVal = erhuaOverrides?.[pairKey];
+    const shouldMerge = overrideVal !== undefined ? overrideVal : decision.shouldMerge;
+    const sharedMeta: Partial<ReadingRow> = {
+      erhuaPairKey: pairKey,
+      erhuaBaseChar: baseChar,
+      erhuaSuffixChar: suffixChar,
+      erhuaDefaultMerged: decision.shouldMerge,
+      ...(decision.matchedWord ? { erhuaMatchedWord: decision.matchedWord } : {}),
+      erhuaMergedIpa: erhuaResolved.primary,
+    };
+    if (shouldMerge) {
+      row(baseChar + suffixChar, erhuaResolved.choices, 'zh', {
+        ...sharedMeta,
+        erhua: true,
+        ...(explicitInfo ? { explicitReading: true, explicitAnnotation: explicitInfo.canonical } : {}),
+      });
+      return true;
+    }
+    row(baseChar, baseChoices, 'zh', {
+      ...sharedMeta,
+      erhua: false,
+      erhuaSplitPart: 'base',
+      ...(explicitInfo ? { explicitReading: true, explicitAnnotation: explicitInfo.canonical } : {}),
+    });
+    const erToken = convertText(suffixChar, standard)[0];
+    row(
+      suffixChar,
+      erToken?.kind === 'mapped' ? [erToken.value, ...variantsFor(erToken, standard).map((v) => v.value)] : [],
+      'zh',
+      {
+        ...sharedMeta,
+        erhua: false,
+        erhuaSplitPart: 'suffix',
+      },
+    );
+    return true;
   };
 
   for(let i=0;i<words.length;i++){
@@ -978,15 +1137,17 @@ export function reviewText(
       if (parsedAnn) {
         const resolved = resolveMandarinPinyinOverride(hanChar, parsedAnn, standard);
         if (resolved) {
-          row(hanChar, resolved.choices, 'zh', {
-            explicitReading: true,
-            explicitAnnotation: resolved.canonical,
-          });
+          if (emitMandarinWithOptionalErhua(i, hanChar, resolved.choices, { ann: parsedAnn, canonical: resolved.canonical })) {
+            i += 1;
+          }
           continue;
         }
       }
       const token = convertText(hanChar, standard)[0];
-      row(hanChar, token.kind === 'mapped' ? [token.value, ...variantsFor(token, standard).map((v) => v.value)] : [], 'zh');
+      const fallbackChoices = token.kind === 'mapped' ? [token.value, ...variantsFor(token, standard).map((v) => v.value)] : [];
+      if (emitMandarinWithOptionalErhua(i, hanChar, fallbackChoices)) {
+        i += 1;
+      }
       continue;
     }
     if(/^\p{Script=Han}$/u.test(word)){
@@ -1106,7 +1267,11 @@ export function reviewText(
         }
       }
       const token=convertText(word,standard)[0];
-      row(word,token.kind==='mapped'?[token.value,...variantsFor(token,standard).map(v=>v.value)]:[],'zh');continue;
+      const zhChoices = token.kind==='mapped'?[token.value,...variantsFor(token,standard).map(v=>v.value)]:[];
+      if (emitMandarinWithOptionalErhua(i, word, zhChoices)) {
+        i += 1;
+      }
+      continue;
     }
     if(/\p{Script=Latin}/u.test(word)){
       const latinPriority = activeLatinPriority();

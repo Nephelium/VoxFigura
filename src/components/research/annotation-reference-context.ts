@@ -79,6 +79,7 @@ export function collectEditedReferencePhoneIds(clip: Clip, baseline?: Clip): str
 export function referenceForClip(project: VcProject, clip: Clip, frames: readonly AnnotationTractFrame[]): AnnotationControlReference | undefined {
   const source = annotationSource.value;
   if (source?.projectId !== project.id || source.baseline.id !== clip.id) return;
+  if (!frames.length && !source.rows?.length && !source.m33Rows?.length) return;
   return {
     frames,
     m27RowsPa: source.rows,

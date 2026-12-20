@@ -2,8 +2,16 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSProperties } from 'vue';
 import { formatSubtitleRows, stringifyTextGrid, exportPitchTier, exportTextGrid, SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
-import { referenceForClip, renderSpeakerF0 } from '@/components/research/annotation-reference-context';
-import { voiceRenderMode } from '@/data/voice-renderer';
+import {
+  annotationSource,
+  referenceForClip,
+  renderSpeakerF0,
+  resolveEffectiveAnnotationSpeakerWav,
+} from '@/components/research/annotation-reference-context';
+import { synthesizeClipBySentences } from '@/components/research/sentence-synthesis';
+import { textPoseSource } from '@/data/ipa-pose-source';
+import { speakerReferenceId, speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { m27Session } from '@/components/research/m27-session';
 import {
   annotationExportPlan,
@@ -18,6 +26,7 @@ import CustomSelect, { type SelectOption } from '@/components/common/CustomSelec
 import IconSvg from '@/components/common/IconSvg.vue';
 import { encodeWavFromAudioBuffer, triggerDownload } from './download';
 import { exportOptions, type ExportOptionEntry } from './export-options';
+import { resolveExportAudioBuffer, resolveWavExportReadiness } from './export-wav';
 import { t } from '@/i18n';
 
 const store = useWorkbenchStore();
@@ -28,9 +37,22 @@ const arrangement = store.arrangerExportSource;
 const exportClip = computed(() => arrangement.value
   ? arrangement.value.clip
   : project.value.clips[store.activeClipId.value]);
-const exportAudio = computed(() => arrangement.value
-  ? arrangement.value.audio
-  : store.lastAudioBuffer.value);
+const exportAudio = computed(() => resolveExportAudioBuffer({
+  arrangementAudio: arrangement.value?.audio,
+  hasArrangement: Boolean(arrangement.value),
+  researchTab: store.researchTab.value,
+  lastAudioBuffer: store.lastAudioBuffer.value,
+  annotationAudioBuffer: store.annotationAudioBuffer.value,
+  m27DecodedBuffer: m27Session.decodedBuffer.value,
+}));
+const wavReadiness = computed(() => resolveWavExportReadiness({
+  audioBuffer: exportAudio.value,
+  isResearch: research.value,
+  hasArrangement: Boolean(arrangement.value),
+  clip: exportClip.value,
+}));
+const wavExporting = ref(false);
+let wavRequest: AbortController | undefined;
 const visibleOptions = computed(() => exportOptions.filter(item => {
   const arrangerScoreFormat = item.kind === 'mid' || item.kind === 'vsqx' || item.kind === 'svp';
   if (arrangement.value) {
@@ -50,8 +72,14 @@ const arrangementAudioFormats = computed<ReadonlyArray<SelectOption<'wav' | 'mp3
 const format = ref<'wav'|'mp3'>('wav');
 const exporting = ref(false);
 let audioRequest: AbortController | undefined;
-watch(workspace, () => audioRequest?.abort());
-onBeforeUnmount(() => audioRequest?.abort());
+watch(workspace, () => {
+  audioRequest?.abort();
+  wavRequest?.abort();
+});
+onBeforeUnmount(() => {
+  audioRequest?.abort();
+  wavRequest?.abort();
+});
 async function saveArrangement(separate: boolean, vocal=false) {
   const source = arrangement.value;
   if (!source?.renderAudio || exporting.value) return;
@@ -83,7 +111,7 @@ let previousFocus: HTMLElement | null = null;
 let dismissTimer: number | undefined;
 
 function requestCloseExport(): void {
-  if (exporting.value || movieExportRef.value?.isBusy()) {
+  if (exporting.value || wavExporting.value || movieExportRef.value?.isBusy()) {
     const confirmed = window.confirm(t('modal.export.confirmAbort'));
     if (!confirmed) return;
   }
@@ -231,6 +259,66 @@ function saveOriginalGrid() {
   const grid = arrangement.value?.originalGrid;
   if (grid) triggerDownload(new Blob([stringifyTextGrid(grid)], {type:'text/plain;charset=utf-8'}), `${project.value.name}-${t('modal.export.suffixOrigGrid')}.TextGrid`);
 }
+async function saveWavOnDemand(filenameBase: string, suffix: string): Promise<void> {
+  if (exportAudio.value) {
+    triggerDownload(encodeWavFromAudioBuffer(exportAudio.value), `${filenameBase}.${suffix}`);
+    return;
+  }
+  if (wavReadiness.value !== 'synthesize' || wavExporting.value) return;
+  const clip = exportClip.value;
+  const currentProject = project.value;
+  if (!clip) return;
+  const request = new AbortController();
+  wavRequest = request;
+  wavExporting.value = true;
+  try {
+    const source = annotationSource.value?.projectId === currentProject.id
+      && annotationSource.value.baseline.id === clip.id
+      ? annotationSource.value
+      : null;
+    const effectiveSpkWav = resolveEffectiveAnnotationSpeakerWav(
+      store.customSpeakerAudioBase64.value,
+      source,
+      speakerReferenceRevision.value,
+      speakerReferenceId.value,
+    );
+    const buffer = await synthesizeClipBySentences(
+      store,
+      clip,
+      {
+        annotation: true,
+        mode: voiceRenderMode.value,
+        clipId: clip.id,
+        audioGain: synthesisGainMode.value,
+        cacheWaveform: false,
+        returnControlTrack: false,
+        speakerWavBase64: effectiveSpkWav,
+        ipaPoseSource: textPoseSource.value,
+        referenceTrack: referenceForClip(currentProject, clip, store.annotationTractFrames.value),
+      },
+      () => !request.signal.aborted && store.project.value.id === currentProject.id && store.activeClipId.value === clip.id,
+    );
+    if (request.signal.aborted) return;
+    if (!buffer) {
+      store.pushToast(t('modal.export.failed'), 'warning');
+      return;
+    }
+    if (store.project.value.id === currentProject.id && store.activeClipId.value === clip.id) {
+      store.annotationAudioBuffer.value = buffer;
+      store.annotationAudioOffsetSmp.value = clip.start_smp;
+      store.lastAudioBuffer.value = buffer;
+    }
+    triggerDownload(encodeWavFromAudioBuffer(buffer), `${filenameBase}.${suffix}`);
+  } catch (error) {
+    if (!request.signal.aborted) {
+      store.pushToast(error instanceof Error ? error.message : t('modal.export.failed'), 'warning');
+    }
+  } finally {
+    if (wavRequest === request) wavRequest = undefined;
+    wavExporting.value = false;
+  }
+}
+
 function save({ kind, suffix }: ExportOptionEntry): void {
   const current = project.value;
   if (kind === 'mid' || kind === 'vsqx' || kind === 'svp') {
@@ -248,12 +336,13 @@ function save({ kind, suffix }: ExportOptionEntry): void {
     }
     return;
   }
+  if (kind === 'wav') {
+    void saveWavOnDemand(current.name || current.id, suffix);
+    return;
+  }
   let payload: Blob;
   if (kind === 'vcproj') {
     payload = new Blob([store.exportProjectJson()], { type: 'application/json' });
-  } else if (kind === 'wav') {
-    if (!exportAudio.value) return;
-    payload = encodeWavFromAudioBuffer(exportAudio.value);
   } else {
     let content: string;
     if (kind === 'srt' || kind === 'ass') {
@@ -331,7 +420,7 @@ function save({ kind, suffix }: ExportOptionEntry): void {
             :key="option.kind"
             type="button"
             class="output-option"
-            :aria-disabled="option.kind === 'wav' && !exportAudio ? 'true' : undefined"
+            :aria-disabled="option.kind === 'wav' && (wavReadiness === 'unavailable' || wavExporting) ? 'true' : undefined"
             :aria-describedby="activeHelp?.option.kind === option.kind ? 'export-option-help' : undefined"
             @pointerenter="showHelp(option, $event)"
             @pointerleave="scheduleHelpDismissal"
@@ -342,7 +431,17 @@ function save({ kind, suffix }: ExportOptionEntry): void {
             <span class="output-suffix mono">{{ option.badge }}</span>
             <span>
               <strong>{{ option.label }}</strong>
-              <small>{{ option.kind === 'wav' && !exportAudio ? t('modal.export.wavNeedAudio') : option.detail }}</small>
+              <small>{{
+                option.kind === 'wav'
+                  ? (wavExporting
+                    ? t('modal.export.wavSynthesizing')
+                    : wavReadiness === 'ready'
+                      ? option.detail
+                      : wavReadiness === 'synthesize'
+                        ? t('modal.export.wavOnDemand')
+                        : t('modal.export.wavNeedAudio'))
+                  : option.detail
+              }}</small>
             </span>
             <IconSvg name="download" :size="14" />
           </button>

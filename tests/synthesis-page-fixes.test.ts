@@ -16,6 +16,7 @@ import {
   deleteAnnotationSegments,
   getPhoneSlideBounds,
   getSyllableSlideBounds,
+  insertAnnotationSilenceGap,
   pasteAnnotationClipboard,
   resizeAnnotationSilenceGap,
   slideAnnotationPhones,
@@ -1846,5 +1847,130 @@ describe('F0 target dots & popovers following speaker speechRegisterRatio', () =
     const pchip = computeChaoPchip([Number.NaN, 62, 62]);
     expect(Object.values(pchip).every((v) => Number.isFinite(v))).toBe(true);
     expect(evalChaoPchipY(pchip, Number.NaN)).toBe(62);
+  });
+
+  it('inserts pure blank silence gaps before/after syllables without creating sil phoneme segments', () => {
+    const project = createInitialProject();
+    const clip = JSON.parse(JSON.stringify(project.clips[project.clip_order[0]]));
+    const t = (ms: number) => msToSamples(ms);
+    const baseSeg: SegmentAnchor = {
+      id: 'seg',
+      ipa: 'a',
+      start_smp: 0,
+      end_smp: t(100),
+      role: 'nucleus',
+      elastic: true,
+      voiced: true,
+      params: tractRecordToArray19(defaultTractParams()),
+    };
+    clip.start_smp = 0;
+    clip.end_smp = t(400);
+    clip.syllable_order = ['s1', 's2'];
+    clip.syllables = {
+      s1: {
+        id: 's1',
+        text: '回',
+        ipa: ['e', 'ɪ'],
+        nucleus_index: 0,
+        start_smp: t(0),
+        end_smp: t(200),
+        anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+        segments: [
+          { ...baseSeg, id: 'p1', ipa: 'e', start_smp: t(0), end_smp: t(100) },
+          { ...baseSeg, id: 'p2', ipa: 'ɪ', start_smp: t(100), end_smp: t(200), role: 'coda' as const },
+        ],
+        targets: [],
+        overrides: { poses: [], pressure: [], f0_resid: [], glottis: [] },
+      },
+      s2: {
+        id: 's2',
+        text: '北',
+        ipa: ['p', 'e'],
+        nucleus_index: 1,
+        start_smp: t(200),
+        end_smp: t(400),
+        anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+        segments: [
+          { ...baseSeg, id: 'p3', ipa: 'p', start_smp: t(200), end_smp: t(280), role: 'onset' as const, voiced: false },
+          { ...baseSeg, id: 'p4', ipa: 'e', start_smp: t(280), end_smp: t(400) },
+        ],
+        targets: [],
+        overrides: { poses: [], pressure: [], f0_resid: [], glottis: [] },
+      },
+    };
+    const controls = {
+      phonation_anchors: {
+        a1: {
+          id: 'a1',
+          syllable_id: 's1',
+          t_smp: t(0),
+          regime: 'modal' as const,
+          blend: 1,
+          glottis: { ...PHONATION_M27_ANCHORS.modal },
+        },
+        a2: {
+          id: 'a2',
+          syllable_id: 's2',
+          t_smp: t(200),
+          regime: 'breathy' as const,
+          blend: 1,
+          glottis: { ...PHONATION_M27_ANCHORS.breathy },
+        },
+      },
+      f0_pins: [
+        {
+          id: 'pin_s1',
+          start_smp: t(0),
+          end_smp: t(200),
+          transition_ms: 20,
+          exit_fit_ms: 20,
+          points: [{ t_smp: t(0), f0_hz: 160 }, { t_smp: t(200), f0_hz: 190 }],
+        },
+        {
+          id: 'pin_s2',
+          start_smp: t(200),
+          end_smp: t(400),
+          transition_ms: 20,
+          exit_fit_ms: 20,
+          points: [{ t_smp: t(200), f0_hz: 150 }, { t_smp: t(400), f0_hz: 130 }],
+        },
+      ],
+    };
+
+    // 1. Insert 180 ms pure blank gap after s1 -> zero 'sil' segments, s2 + a2 + pin_s2 shift rigidly by +180 ms
+    const afterS1 = insertAnnotationSilenceGap(clip, 's1', 'after', t(180), controls);
+    expect(afterS1.gapStartSmp).toBe(t(200));
+    expect(afterS1.gapEndSmp).toBe(t(380));
+    expect(afterS1.clip.syllables.s1.segments.map((s) => s.ipa)).toEqual(['e', 'ɪ']);
+    expect(afterS1.clip.syllables.s1.end_smp).toBe(t(200));
+    expect(afterS1.clip.syllables.s2.start_smp).toBe(t(380));
+    expect(afterS1.clip.syllables.s2.end_smp).toBe(t(580));
+    expect(afterS1.clip.end_smp).toBe(t(580));
+    expect(afterS1.phonation_anchors.a1.t_smp).toBe(t(0));
+    expect(afterS1.phonation_anchors.a2.t_smp).toBe(t(380));
+    expect(afterS1.f0_pins[0].start_smp).toBe(t(0));
+    expect(afterS1.f0_pins[0].end_smp).toBe(t(200));
+    expect(afterS1.f0_pins[1].start_smp).toBe(t(380));
+    expect(afterS1.f0_pins[1].end_smp).toBe(t(580));
+
+    // 2. Insert another 120 ms after s1 -> expands existing 180 ms blank gap to 300 ms without adding any sil segment
+    const expanded = insertAnnotationSilenceGap(afterS1.clip, 's1', 'after', t(120), {
+      phonation_anchors: afterS1.phonation_anchors,
+      f0_pins: afterS1.f0_pins,
+    });
+    expect(expanded.gapStartSmp).toBe(t(200));
+    expect(expanded.gapEndSmp).toBe(t(500));
+    expect(expanded.clip.syllables.s1.segments.some((s) => s.ipa === 'sil')).toBe(false);
+    expect(expanded.clip.syllables.s2.start_smp).toBe(t(500));
+
+    // 3. Insert 100 ms before s1 -> creates a leading blank gap [0, 100 ms)
+    const leading = insertAnnotationSilenceGap(clip, 's1', 'before', t(100), controls);
+    expect(leading.gapStartSmp).toBe(t(0));
+    expect(leading.gapEndSmp).toBe(t(100));
+    expect(leading.clip.syllables.s1.start_smp).toBe(t(100));
+    expect(leading.clip.syllables.s2.start_smp).toBe(t(300));
+    expect(leading.phonation_anchors.a1.t_smp).toBe(t(100));
+    expect(leading.f0_pins[0].start_smp).toBe(t(100));
+    expect(leading.f0_pins[0].end_smp).toBe(t(300));
   });
 });

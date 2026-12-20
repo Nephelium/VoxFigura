@@ -928,6 +928,8 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.stage.ui.cmdSwitchLook': 'Switch visual color look',
   'studio.stage.ui.rightTitleLabel': 'Poster Title (Right Margin)',
   'studio.stage.ui.rightTitlePlaceholder': 'Leave blank to use project / language title',
+  'studio.stage.ui.rightTitleSizeLabel': 'Poster Title Font Size',
+  'studio.stage.ui.cmdEditTitleSize': 'Adjust poster title font size',
   'studio.stage.ui.rightSealLabel': 'Right-Margin Stamp',
   'studio.stage.ui.rightSealPlaceholder': 'Optional (e.g., Middle Chinese · Pan)',
   'studio.stage.ui.cmdEditSeal': 'Edit Figura poster stamp',

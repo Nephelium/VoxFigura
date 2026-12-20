@@ -1,6 +1,6 @@
 # VoxFigura Local Engine (`engine/`)
 
-> Part of **VoxFigura v1.1.6 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+> Part of **VoxFigura v1.1.7 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
 
 Python 3.11+ local acoustic physics & neural speech inference server powering **VoxFigura Core 2.2 (M33)** and **VocalTractLab 2.4**. Runs in pure **ONNX Runtime** on CPU or CUDA with zero runtime PyTorch dependency.
 

@@ -1111,6 +1111,8 @@ const core = {
   'modal.export.rendering': '正在渲染并编码…',
   'modal.export.arrangerHint': '导出全部启用轨道，分轨从同一零点开始；下方可导出多轨 MIDI / VSQX / SVP 乐谱。',
   'modal.export.wavNeedAudio': '生成或载入试听音频后可下载',
+  'modal.export.wavOnDemand': '点击将按当前音标与音色直接合成并下载 16 位 WAV',
+  'modal.export.wavSynthesizing': '正在合成并编码 16 位 WAV…',
   'modal.export.helpFormat': '文件格式',
   'modal.export.helpData': '保存的数据',
   'modal.export.helpUse': '导出后怎么用',

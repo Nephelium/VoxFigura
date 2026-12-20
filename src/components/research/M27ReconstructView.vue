@@ -22,7 +22,7 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
-import { audioBufferFile, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
+import { sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
 import { denoiseFile } from '@/data/denoise';
 import { clipFromTextGrid, readTextGridFile } from '@/data/textgrid-alignment';
 import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from '@/data/onboarding-samples';
@@ -100,6 +100,10 @@ import {
   m27ImportedEndpointA,
   m27ImportedEndpointB,
 } from './research-utils';
+import {
+  encodeSpeakerReferenceAudioBufferBase64,
+  encodeSpeakerReferenceBlobBase64,
+} from '@/data/wav-encoding';
 import {
   M27_AXIS_WIDTH_PX,
   M27_MAX_ZOOM,
@@ -2160,9 +2164,9 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       renderMode !== 'neural'
         ? undefined
         : speakerFile.value
-          ? blobToBase64(speakerFile.value)
+          ? encodeSpeakerReferenceBlobBase64(speakerFile.value, blobToBase64)
           : !speakerProfile && action === 'resynthesize'
-            ? blobToBase64(sourceFile.value)
+            ? encodeSpeakerReferenceBlobBase64(sourceFile.value, blobToBase64)
             : undefined,
       action === 'reconstruct' ? blobToBase64(sourceFile.value) : undefined,
     ]);
@@ -2680,7 +2684,7 @@ async function syncLiveSpeakerReference(): Promise<string> {
       return res.speakerKey;
     }
     const b64 = speakerFile.value
-      ? await blobToBase64(speakerFile.value)
+      ? await encodeSpeakerReferenceBlobBase64(speakerFile.value, blobToBase64)
       : await resolveSpeakerReferenceAudio(defaultFemaleVoice);
     if (!b64) return '';
     if (token !== liveSpeakerPrepToken) return liveSpeakerKey.value;
@@ -3432,13 +3436,14 @@ async function sendAudio(target: AudioDestination) {
   try {
     const blob = chosen === 'source' ? sourceFile.value : outputs.value[chosen];
     if (!blob) throw new Error(t('research.m27.errNoTransferAudio'));
-    const speakerWavBase64 = target === 'annotation' && speakerInputBlob
-      ? await blobToBase64(
-          /^audio\/(?:x-)?wav(?:e)?$/i.test(speakerInputBlob.type)
-            ? speakerInputBlob
-            : audioBufferFile(await decodeBlobCached(speakerInputBlob), t('research.m27.inputVoiceFile')),
-        )
-      : undefined;
+    let speakerWavBase64: string | undefined;
+    if (target === 'annotation' && speakerInputBlob) {
+      try {
+        speakerWavBase64 = encodeSpeakerReferenceAudioBufferBase64(await decodeBlobCached(speakerInputBlob));
+      } catch {
+        speakerWavBase64 = await encodeSpeakerReferenceBlobBase64(speakerInputBlob, blobToBase64);
+      }
+    }
     if (token !== sourceGeneration || url !== urls.value[chosen]) return;
     const baseAudio = t('research.m27.audioBaseFile');
     const name =

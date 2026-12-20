@@ -107,6 +107,7 @@ import {
   speakerReferenceId,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
+import { encodeSpeakerReferenceAudioBufferBase64 } from '@/data/wav-encoding';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { positionDictionaryPopover } from './dictionary-popover';
 import { needsKanaReading, resolveKanaPhones } from './japanese-annotation';
@@ -120,6 +121,10 @@ import {
   planRestoreClipExperimentSyllables,
   type ClipBatchTransformPlan,
 } from './clip-phoneme-batch';
+import {
+  planReverseProjectPhonemes,
+  reverseAudioBuffer,
+} from './phoneme-reverse';
 import {
   interpolateTrackFrame,
   resolveLiveSpeechTimingPlan,
@@ -254,6 +259,13 @@ import { ensureCustomOcRuleLexicon, getCachedCustomOcRuleLexicon } from '@/data/
 import { hasSavedProsodyState } from '@/data/lexicon-prosody';
 import { builtInDialectProfile, mandarinDictionaryOptions } from '@/data/pronunciation-dictionaries';
 import { speechLexiconSelection, trackIpaNotation } from './speech-lexicon';
+import {
+  extractErhuaReviewItems,
+  pruneErhuaOverrides,
+  setAllErhuaPairOverrides,
+  toggleErhuaPairOverride,
+  type ErhuaReviewItem,
+} from './mandarin-erhua';
 import {
   applyModelIpaPosesToClip,
   compileRuleSentence,
@@ -751,9 +763,14 @@ function insertDirectiveTag(tag: string): void {
 }
 const dialectTokens = computed(() => selectedDictionary.value ? tokenizeDialect(g2pText.value.trim(), selectedDictionary.value.lexicon) : []);
 const dialectChoices = ref<Record<string, number>>({});
+const erhuaOverrides = ref<Record<string, boolean>>({});
 watch([g2pText, g2pStandard], () => {
   dialectChoices.value = {};
   runG2pReview();
+  const pruned = pruneErhuaOverrides(erhuaOverrides.value, erhuaReviewItems.value);
+  if (Object.keys(pruned).length !== Object.keys(erhuaOverrides.value).length) {
+    erhuaOverrides.value = pruned;
+  }
 });
 const cmuLexicon = ref<Lexicon>(new Map());
 const yueLexiconRef = ref<CantoneseLexicon | undefined>(undefined);
@@ -770,6 +787,29 @@ const missingHistoricalReviewNotice = computed(() =>
 );
 
 const reviewRows = ref<ReadingRow[]>([]);
+const erhuaReviewItems = computed<ErhuaReviewItem[]>(() => extractErhuaReviewItems(reviewRows.value));
+
+function applyErhuaOverridesUpdate(next: Record<string, boolean>): void {
+  erhuaOverrides.value = next;
+  runG2pReview();
+  const text = g2pText.value.trim();
+  if (
+    text &&
+    !loadedAnnotationRecording.value &&
+    activeClip.value &&
+    (activeClip.value.source?.lyrics ?? '').trim() === text
+  ) {
+    void compileG2pToTrack({ userInitiated: true });
+  }
+}
+
+function onToggleErhuaItem(item: ErhuaReviewItem): void {
+  applyErhuaOverridesUpdate(toggleErhuaPairOverride(erhuaOverrides.value, item));
+}
+
+function onSetAllErhua(mergeAll: boolean): void {
+  applyErhuaOverridesUpdate(setAllErhuaPairOverrides(erhuaReviewItems.value, mergeAll));
+}
 
 const activeVoice = computed(() => store.project.value.voices[store.activeVoiceId.value]);
 const speakerModel = computed<string>({
@@ -1062,6 +1102,7 @@ async function copyDraftNotation() {
       const cmu = cmuLexicon.value.size ? cmuLexicon.value : await loadCmu();
       const kana = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(parsed.plainText) ? await japaneseReadingsFor(parsed.plainText) : undefined;
       const koLex = /[\uac00-\ud7a3]/u.test(parsed.plainText) ? await koreanReadingsFor(parsed.plainText) : undefined;
+      const draftErhuaCounters = new Map<string, number>();
       groups = [];
       for (const seg of split.segments) {
         if (!seg.text.trim()) continue;
@@ -1126,6 +1167,9 @@ async function copyDraftNotation() {
             siniticLexicon: segSiniticLex,
             koLexicon: koLex,
             personalByLang,
+            erhuaMode: 'unt',
+            erhuaOverrides: erhuaOverrides.value,
+            erhuaPairCounters: draftErhuaCounters,
           });
           for (const row of rows.filter(item => item.word.trim())) {
             const lookupStd = row.language === 'ltc'
@@ -1870,6 +1914,7 @@ function runG2pReview(): void {
   const activeZhStd = (mandarinStandards.some((s) => s === g2pStandard.value) ? g2pStandard.value : dictionaryPrefs.value.zhStandard) as MappingStandard;
   try {
     const { plainText } = parseVoqsScopedText(g2pText.value);
+    const reviewErhuaCounters = new Map<string, number>();
     const split = splitTextByDictionaryDirectives(plainText, globalDialectDirective.value);
     const hasCustomDir = split.segments.some((seg) => seg.directive && seg.directive.kind !== 'language-route');
     if ((split.hasDirective || Boolean(globalDialectDirective.value)) && hasCustomDir) {
@@ -1951,6 +1996,9 @@ function runG2pReview(): void {
           yueLexicon: yueLexiconRef.value,
           koLexicon: koText === plainText ? koWords : undefined,
           personalByLang,
+          erhuaMode: 'unt',
+          erhuaOverrides: erhuaOverrides.value,
+          erhuaPairCounters: reviewErhuaCounters,
         });
         merged.push(...rows);
       }
@@ -2003,6 +2051,9 @@ function runG2pReview(): void {
       yueLexicon: yueLexiconRef.value,
       koLexicon: koText === plainText ? koWords : undefined,
       personalByLang,
+      erhuaMode: 'unt',
+      erhuaOverrides: erhuaOverrides.value,
+      erhuaPairCounters: reviewErhuaCounters,
     });
   } catch { reviewRows.value = []; }
 }
@@ -2144,11 +2195,25 @@ function sentenceHasUserOverrideConflict(
   activeZhStd: MappingStandard,
   personalByLang: Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon>,
   activeKana?: KanaLexicon,
+  erhuaOptions?: {
+    erhuaMode?: 'off' | 'unt';
+    erhuaOverrides?: Readonly<Record<string, boolean>>;
+    erhuaPairCounters?: Map<string, number>;
+  },
 ): boolean {
   if (sentenceLang === 'zh' && resolveDialectProfileById(routedLanguageDictionaryId('zh'))) return true;
   if (sentenceLang === 'ja' && routedLanguageDictionaryId('ja') === 'kana') return true;
-  const rows = reviewText(sentenceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, { personalByLang });
-  const baseRows = reviewText(sentenceText, activeZhStd, cmuLexicon.value, new Map(), activeKana);
+  const rows = reviewText(sentenceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, {
+    personalByLang,
+    erhuaMode: erhuaOptions?.erhuaMode,
+    erhuaOverrides: erhuaOptions?.erhuaOverrides,
+    erhuaPairCounters: erhuaOptions?.erhuaPairCounters ? new Map(erhuaOptions.erhuaPairCounters) : undefined,
+  });
+  const baseRows = reviewText(sentenceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, {
+    erhuaMode: erhuaOptions?.erhuaMode,
+    erhuaOverrides: erhuaOptions?.erhuaOverrides,
+    erhuaPairCounters: erhuaOptions?.erhuaPairCounters ? new Map(erhuaOptions.erhuaPairCounters) : undefined,
+  });
   const langBookId =
     sentenceLang === 'zh' || sentenceLang === 'en' || sentenceLang === 'ja'
       ? (findManagedDictionary(routedLanguageDictionaryId(sentenceLang))?.kind === 'personal'
@@ -2156,6 +2221,7 @@ function sentenceHasUserOverrideConflict(
           : undefined)
       : undefined;
   return rows.some((reading, idx) => {
+    if (reading.erhua) return true;
     if (reading.language === 'ipa') return true;
     const entry =
       lookupUserLexiconReading(reading, activeZhStd, langBookId, Boolean(langBookId)) ??
@@ -2646,8 +2712,11 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
       if (!stillCurrent()) return;
     }
 
+    const compileErhuaCounters = new Map<string, number>();
+
     for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
       const sentence = sentences[sIdx];
+      const sentenceErhuaStart = new Map(compileErhuaCounters);
       let compiled: CompiledSentenceData | null = null;
       let resolvedLang: SentenceLanguage = sentence.language;
       let sentenceSubstitutedCount = 0;
@@ -2660,7 +2729,11 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         !hasActiveDirective &&
         (sentence.language === 'zh' || sentence.language === 'en') &&
         effectiveTextProsodyEnabled.value &&
-        !sentenceHasUserOverrideConflict(sentence.text, sentence.language, activeZhStd, personalByLang, activeKana);
+        !sentenceHasUserOverrideConflict(sentence.text, sentence.language, activeZhStd, personalByLang, activeKana, {
+          erhuaMode: 'unt',
+          erhuaOverrides: erhuaOverrides.value,
+          erhuaPairCounters: sentenceErhuaStart,
+        });
 
       if (allowNeuralProsody) {
         const reqLang: 'auto' | 'zh' | 'en' =
@@ -2668,7 +2741,14 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         try {
           const prosody = await predictSpeechProsody(sentence.text, speaker, rateScale, reqLang);
           if (!stillCurrent()) return;
-          const dictSub = applyDictionaryTranscription(prosody.syllableOrder.map((id) => prosody.syllables[id]), sentence.text);
+          const fastErhuaCounters = new Map(sentenceErhuaStart);
+          const dictSub = applyDictionaryTranscription(
+            prosody.syllableOrder.map((id) => prosody.syllables[id]),
+            sentence.text,
+            fastErhuaCounters,
+          );
+          compileErhuaCounters.clear();
+          fastErhuaCounters.forEach((v, k) => compileErhuaCounters.set(k, v));
           sentenceSubstitutedCount += dictSub.substitutedCount;
           const firstSmp = prosody.syllables[prosody.syllableOrder[0]]?.start_smp ?? 0;
           const lastSmp = prosody.syllables[prosody.syllableOrder[prosody.syllableOrder.length - 1]]?.end_smp ?? prosody.totalSmp;
@@ -2769,6 +2849,9 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
           clipId,
           useTextProsody: effectiveTextProsodyEnabled.value,
           stillCurrent,
+          erhuaMode: 'unt',
+          erhuaOverrides: erhuaOverrides.value,
+          erhuaPairCounters: compileErhuaCounters,
         });
         if (!stillCurrent()) return;
         carriedDirective = directiveRes.trailingDirective;
@@ -3024,7 +3107,11 @@ function clampF0PinPointsToSpan(points: readonly F0PinPoint[], minSmp: number, m
   return out.length >= 2 ? out : [];
 }
 
-function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string): { substitutedCount: number } {
+function applyDictionaryTranscription(
+  syllables: Syllable[],
+  sourceText?: string,
+  erhuaPairCounters?: Map<string, number>,
+): { substitutedCount: number } {
   const activeZhStd = (mandarinStandards.some((s) => s === g2pStandard.value) ? g2pStandard.value : dictionaryPrefs.value.zhStandard) as MappingStandard;
   const personalByLang = buildLanguageRoutedPersonalMaps(activeZhStd);
   const plainAll = parseVoqsScopedText(g2pText.value.trim()).plainText;
@@ -3039,9 +3126,16 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
     candidateRows.length === syllables.length &&
     !syllables.some((s, i) => normalizeSyllableToken(s.text) !== normalizeSyllableToken(candidateRows[i].word));
 
+  const startCounters = erhuaPairCounters ? new Map(erhuaPairCounters) : undefined;
   const splitRows = (
     sourceText !== undefined
-      ? reviewText(sourceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, { koLexicon: activeKo, personalByLang })
+      ? reviewText(sourceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, {
+          koLexicon: activeKo,
+          personalByLang,
+          erhuaMode: 'unt',
+          erhuaOverrides: erhuaOverrides.value,
+          erhuaPairCounters,
+        })
       : (runG2pReview(), reviewRows.value)
   ).filter((row) => !!row.word.trim());
 
@@ -3049,15 +3143,27 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
   let usedUnsplitEn = false;
   if (!rowsMatchSyllables(readings)) {
     const fallbackText = sourceText ?? g2pText.value.trim();
+    const unsplitCounters = startCounters ? new Map(startCounters) : undefined;
     const unsplitRows = reviewText(
       fallbackText,
       activeZhStd,
       cmuLexicon.value,
       new Map(),
       activeKana,
-      { splitEnglishSyllables: false, koLexicon: activeKo, personalByLang },
+      {
+        splitEnglishSyllables: false,
+        koLexicon: activeKo,
+        personalByLang,
+        erhuaMode: 'unt',
+        erhuaOverrides: erhuaOverrides.value,
+        erhuaPairCounters: unsplitCounters,
+      },
     ).filter((row) => !!row.word.trim());
     if (rowsMatchSyllables(unsplitRows)) {
+      if (erhuaPairCounters && unsplitCounters) {
+        erhuaPairCounters.clear();
+        unsplitCounters.forEach((v, k) => erhuaPairCounters.set(k, v));
+      }
       readings = unsplitRows;
       usedUnsplitEn = true;
     } else {
@@ -4065,7 +4171,7 @@ async function runInlineReconstructAndAlign(opts: {
         m33Rows,
         m33F0,
         m33Voiced,
-        speakerWavBase64: wavB64,
+        speakerWavBase64: encodeSpeakerReferenceAudioBufferBase64(activeAudio),
       });
       showRecordingVersion(rec.denoised);
       store.selectedSyllableId.value = enrichedClip.syllable_order[0] ?? '';
@@ -4595,11 +4701,15 @@ const speechLexiconReadings = computed(() => {
   try {
     const parsed = parseVoqsScopedText(lyrics);
     const personalByLang = buildLanguageRoutedPersonalMaps(standard as MappingStandard);
+    const lexiconErhuaCounters = new Map<string, number>();
     return voqsReadingChunks(parsed).flatMap(chunk => reviewText(chunk.text, standard as MappingStandard, cmuLexicon.value,
       new Map(), kanaText === parsed.plainText ? kanaWords : undefined, {
         continuesSentence: chunk.continuesSentence,
         koLexicon: koText === parsed.plainText ? koWords : undefined,
         personalByLang,
+        erhuaMode: 'unt',
+        erhuaOverrides: erhuaOverrides.value,
+        erhuaPairCounters: lexiconErhuaCounters,
       }));
   } catch {
     return [];
@@ -6063,6 +6173,163 @@ function restoreClipPhonemeBatch(payload: {
   syncClipSelectionAfterBatch(restorePlan.nextClip);
   store.pushToast(t('research.pbatch.toastRestored', { count: restorePlan.changedCount }), 'success', 2400);
 }
+
+const isPlayingReversed = ref(false);
+const reversingAudioBusy = ref(false);
+const canReverseAudio = computed(() =>
+  Boolean(store.annotationAudioBuffer.value || canSynthesizeAnnotation.value),
+);
+
+watch(
+  () => store.isPlaying.value,
+  (playing) => {
+    if (!playing) isPlayingReversed.value = false;
+  },
+);
+
+function reverseClipPhonemes(payload: {
+  scope: 'selection' | 'all';
+  targetSyllableIds?: ReadonlySet<string>;
+}): void {
+  const clip = activeClip.value;
+  if (!clip) return;
+  const plan = planReverseProjectPhonemes(store.project.value, clip.id, payload.targetSyllableIds);
+  if (!plan.ok) {
+    store.pushToast(t('research.pbatch.toastReverseTooFew'), 'info', 2200);
+    return;
+  }
+
+  store.stopPlayback();
+  isPlayingReversed.value = false;
+  const beforeAux = captureCutAuxSnapshot();
+  const prevSkeleton = speechTimingBaseSkeleton;
+  const prevStamp = lastSpeechTimingStamp;
+  const nextSkeleton = captureSpeechTimingSkeleton(plan.nextClip, speechRate.value);
+  const nextStamp = computeClipTimingStamp(plan.nextClip);
+
+  // Preserve custom speaker timbre from reconstructed source while clearing forward reference trajectories
+  // so re-synthesis renders the newly reversed phoneme sequence cleanly.
+  const curSrc = annotationSource.value;
+  const nextSource =
+    curSrc && curSrc.projectId === store.project.value.id && curSrc.baseline.id === clip.id && curSrc.speakerWavBase64
+      ? {
+          projectId: curSrc.projectId,
+          baseline: JSON.parse(JSON.stringify(plan.nextClip)) as Clip,
+          controls: JSON.stringify(currentAnnotationControls(plan.nextProject)),
+          origin: curSrc.origin,
+          target: curSrc.target,
+          speakerWavBase64: curSrc.speakerWavBase64,
+        }
+      : null;
+
+  const afterAux: CutAuxSnapshot = {
+    recording: null,
+    source: nextSource,
+    tractFrames: [],
+    playbackSource: 'synthesis',
+    audioBuffer: null,
+    editedAudio: null,
+  };
+
+  const res = store.executeCommand(
+    {
+      type: 'project.replace',
+      label: t('research.pbatch.funReversePhonesBtn'),
+      payload: { project: plan.nextProject },
+    },
+    {
+      localEdit: {
+        undo: () => {
+          applyCutAuxSnapshot(beforeAux);
+          speechTimingBaseSkeleton = prevSkeleton;
+          lastSpeechTimingStamp = prevStamp;
+        },
+        redo: () => {
+          applyCutAuxSnapshot(afterAux);
+          speechTimingBaseSkeleton = nextSkeleton;
+          lastSpeechTimingStamp = nextStamp;
+        },
+      },
+    },
+  );
+  if (!res.ok) return;
+
+  applyCutAuxSnapshot(afterAux);
+  speechTimingBaseSkeleton = nextSkeleton;
+  lastSpeechTimingStamp = nextStamp;
+  syncClipSelectionAfterBatch(plan.nextClip);
+  store.pushToast(
+    t('research.pbatch.toastReversedPhones', {
+      phones: plan.reversedPhonemeCount,
+      syls: plan.reversedSyllableCount,
+    }),
+    'success',
+    3200,
+  );
+}
+
+async function toggleReverseAudioPlayback(): Promise<void> {
+  if (isPlayingReversed.value && store.isPlaying.value) {
+    store.stopPlayback();
+    isPlayingReversed.value = false;
+    return;
+  }
+  if (reversingAudioBusy.value) return;
+
+  const intent = ++annotationPlaybackIntent;
+  store.stopPlayback();
+  isPlayingReversed.value = false;
+
+  let sourceBuffer: AudioBuffer | null = null;
+  if (annotationPlaybackSource.value === 'synthesis' && !hasSynthesizedRecording.value) {
+    reversingAudioBusy.value = true;
+    try {
+      const rendered = await renderCurrentAnnotation();
+      if (!rendered || intent !== annotationPlaybackIntent || rendered.key !== annotationRenderKey.value) return;
+      applyAnnotationRender(rendered);
+      maybeShowFirstUserSynthesisNotice();
+      sourceBuffer = rendered.buffer;
+    } finally {
+      reversingAudioBusy.value = false;
+    }
+  } else {
+    sourceBuffer = store.annotationAudioBuffer.value ?? displayedAnnotationRender.value?.buffer ?? null;
+    if (!sourceBuffer && canSynthesizeAnnotation.value) {
+      reversingAudioBusy.value = true;
+      try {
+        const rendered = await renderCurrentAnnotation();
+        if (!rendered || intent !== annotationPlaybackIntent || rendered.key !== annotationRenderKey.value) return;
+        applyAnnotationRender(rendered);
+        maybeShowFirstUserSynthesisNotice();
+        sourceBuffer = rendered.buffer;
+      } finally {
+        reversingAudioBusy.value = false;
+      }
+    }
+  }
+
+  if (!sourceBuffer || sourceBuffer.length < 2) {
+    store.pushToast(t('research.pbatch.toastReverseAudioNoSource'), 'info', 2400);
+    return;
+  }
+  if (intent !== annotationPlaybackIntent) return;
+
+  const reversed = reverseAudioBuffer(sourceBuffer);
+  isPlayingReversed.value = true;
+  store.pushToast(
+    t('research.pbatch.toastReverseAudioPlaying', { sec: reversed.duration.toFixed(2) }),
+    'info',
+    2400,
+  );
+  await store.playAudioBuffer(reversed, {
+    gain: 1,
+    playheadStartSmp: activeClip.value?.start_smp ?? 0,
+    voiceAutoGain: synthesisGainMode.value === 'peak',
+    onEnded: () => {
+      isPlayingReversed.value = false;
+    },
+  });
+}
 const jaPopoverProsodyTag = computed(() =>
   routedLanguageDictionaryId('ja') === 'kana' ? t('research.main.jaProsodyKana') : t('research.main.jaProsodyNeural'),
 );
@@ -6770,6 +7037,7 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
         buffer = await replaceRenderedSpans(original, rendered.buffer, spans, clip.start_smp);
         if (synthesisGainMode.value === 'peak') applyPeakAudioGain(buffer);
       } else {
+        applyAnnotationRender(rendered);
         buffer = rendered.buffer;
         synthesis = rendered.provenance;
       }
@@ -6939,7 +7207,7 @@ async function receiveAnnotationAudio(): Promise<void> {
     let resolvedSpkB64 = incoming.speakerWavBase64;
     if (!resolvedSpkB64 && incoming.sourceKind === 'audio-reconstruct') {
       try {
-        resolvedSpkB64 = await blobToBase64(incoming.file);
+        resolvedSpkB64 = encodeSpeakerReferenceAudioBufferBase64(decoded);
       } catch {
         resolvedSpkB64 = undefined;
       }
@@ -8372,6 +8640,57 @@ onBeforeUnmount(() => {
           <IconSvg name="info" :size="13" />
           <span>{{ missingHistoricalReviewNotice }}</span>
         </div>
+        <div
+          v-if="!selectedDictionary && erhuaReviewItems.length > 0"
+          class="rm-dialect-review rm-erhua-review"
+          role="region"
+          :aria-label="t('research.main.ui.erhuaBarAria')"
+        >
+          <span class="rm-erhua-head muted">{{ t('research.main.ui.erhuaBarHead') }}</span>
+          <div
+            v-for="item in erhuaReviewItems"
+            :key="item.pairKey"
+            class="rm-erhua-chip"
+            :class="{ 'is-merged': item.isMerged, 'is-split': !item.isMerged }"
+          >
+            <span class="rm-erhua-word notranslate" translate="no">
+              {{ item.isMerged ? item.mergedWord : `${item.baseChar} · ${item.suffixChar}` }}
+            </span>
+            <span class="rm-erhua-ipa ipa notranslate" translate="no">
+              {{ item.isMerged ? `[${item.mergedIpa}]` : `[${item.splitBaseIpa} ${item.splitSuffixIpa}]` }}
+            </span>
+            <button
+              type="button"
+              class="btn xs"
+              :title="item.isMerged
+                ? t('research.main.ui.erhuaSplitTitle', { base: item.baseChar, suffix: item.suffixChar })
+                : t('research.main.ui.erhuaMergeTitle', { word: item.mergedWord, ipa: item.mergedIpa })"
+              @click="onToggleErhuaItem(item)"
+            >
+              {{ item.isMerged ? t('research.main.ui.erhuaSplitBtn') : t('research.main.ui.erhuaMergeBtn') }}
+            </button>
+          </div>
+          <div v-if="erhuaReviewItems.length >= 2" class="rm-erhua-bulk">
+            <button
+              v-if="erhuaReviewItems.some((item) => item.isMerged)"
+              type="button"
+              class="btn xs"
+              :title="t('research.main.ui.erhuaSplitAllTitle')"
+              @click="onSetAllErhua(false)"
+            >
+              {{ t('research.main.ui.erhuaSplitAllBtn') }}
+            </button>
+            <button
+              v-if="erhuaReviewItems.some((item) => !item.isMerged)"
+              type="button"
+              class="btn xs"
+              :title="t('research.main.ui.erhuaMergeAllTitle')"
+              @click="onSetAllErhua(true)"
+            >
+              {{ t('research.main.ui.erhuaMergeAllBtn') }}
+            </button>
+          </div>
+        </div>
 
         <div class="rm-lower-timeline">
           <ResearchTimeline
@@ -8714,9 +9033,14 @@ onBeforeUnmount(() => {
         :selected-syllable-ids="selectedBatchSyllableIds"
         :original-snapshots="activeClipOriginalSnapshots"
         :has-timing-constraint-hint="hasBatchTimingConstraintHint"
+        :can-reverse-audio="canReverseAudio"
+        :is-playing-reversed="isPlayingReversed"
+        :reversing-audio-busy="reversingAudioBusy"
         @close="batchPhoneMenuOpen = false"
         @apply="applyClipPhonemeBatch"
         @restore="restoreClipPhonemeBatch"
+        @reverse-phonemes="reverseClipPhonemes"
+        @toggle-reverse-audio="toggleReverseAudioPlayback"
       />
 
       <!-- Input Grammar & Prosody Priority Cheat-Sheet Popover -->
@@ -9302,6 +9626,50 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--warning) 10%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--border));
   border-radius: var(--r-ctrl);
+}
+
+.rm-erhua-review {
+  background: color-mix(in srgb, var(--panel) 84%, var(--sidebar));
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  gap: 6px 10px;
+}
+
+.rm-erhua-head {
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+}
+
+.rm-erhua-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 2px 7px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+  background: var(--panel);
+}
+
+.rm-erhua-chip.is-merged {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.rm-erhua-word {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rm-erhua-ipa {
+  color: var(--muted);
+  font-size: var(--control-font-size-xs);
+}
+
+.rm-erhua-bulk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .rm-dialect-token {

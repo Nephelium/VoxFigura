@@ -27,6 +27,9 @@ const props = defineProps<{
   selectedSyllableIds: readonly string[];
   originalSnapshots: ReadonlyMap<string, Syllable>;
   hasTimingConstraintHint?: boolean;
+  canReverseAudio?: boolean;
+  isPlayingReversed?: boolean;
+  reversingAudioBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -41,6 +44,11 @@ const emit = defineEmits<{
     scope: 'selection' | 'all';
     targetSyllableIds?: ReadonlySet<string>;
   }];
+  reversePhonemes: [payload: {
+    scope: 'selection' | 'all';
+    targetSyllableIds?: ReadonlySet<string>;
+  }];
+  toggleReverseAudio: [];
 }>();
 
 const rootEl = ref<HTMLDivElement | null>(null);
@@ -245,6 +253,19 @@ function onRestore(): void {
     targetSyllableIds: targetIdSet.value,
   });
 }
+
+function onReversePhonemes(): void {
+  if (!props.clip || totalBatchableCount.value === 0) return;
+  emit('reversePhonemes', {
+    scope: effectiveScope.value,
+    targetSyllableIds: targetIdSet.value,
+  });
+}
+
+function onToggleReverseAudio(): void {
+  if (!props.canReverseAudio || props.reversingAudioBusy) return;
+  emit('toggleReverseAudio');
+}
 </script>
 
 <template>
@@ -309,6 +330,41 @@ function onRestore(): void {
           @click="selectPreset(preset)"
         >
           {{ preset.label }}
+        </button>
+      </div>
+    </div>
+
+    <div class="rm-pbatch-section">
+      <span class="rm-pbatch-sec-label">{{ t('research.pbatch.funSection') }}</span>
+      <div class="rm-pbatch-fun-row" role="group" :aria-label="t('research.pbatch.funSection')">
+        <button
+          type="button"
+          class="btn xs"
+          :disabled="!clip || totalBatchableCount === 0"
+          :title="t('research.pbatch.funReversePhonesTitle')"
+          @click="onReversePhonemes"
+        >
+          <IconSvg name="shuffle" :size="11" />
+          <span>{{ t('research.pbatch.funReversePhonesBtn') }}</span>
+        </button>
+        <button
+          type="button"
+          class="btn xs"
+          :class="{ active: isPlayingReversed }"
+          :disabled="!canReverseAudio || reversingAudioBusy"
+          :title="t('research.pbatch.funReverseAudioTitle')"
+          @click="onToggleReverseAudio"
+        >
+          <IconSvg :name="isPlayingReversed ? 'stop' : 'arrow-left'" :size="11" />
+          <span>
+            {{
+              reversingAudioBusy
+                ? t('research.pbatch.funReverseAudioBusy')
+                : isPlayingReversed
+                  ? t('research.pbatch.funReverseAudioStop')
+                  : t('research.pbatch.funReverseAudioBtn')
+            }}
+          </span>
         </button>
       </div>
     </div>
@@ -790,5 +846,15 @@ function onRestore(): void {
 
 .rm-pbatch-apply {
   margin-left: auto;
+}
+
+.rm-pbatch-fun-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rm-pbatch-fun-row > .btn {
+  justify-content: center;
 }
 </style>

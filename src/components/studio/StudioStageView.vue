@@ -49,6 +49,7 @@ import {
   canRemoveStageAudioTrack, inferPhraseSourceKind, isStageAudioTrack, isStageVisualTrack, isStageVocalTrack,
   resolveInitialSubtitleVisibility, stageVisualLaneCount, MAX_VISUAL_LANES,
   transformKeyForLane, baseTransformKeyForLane, readVisualLaneHidden, visualLaneHiddenKeys, removeVisualLaneFromProject,
+  prepareTransferBaseTimeline, pickTransferVocalTrack, computeNleCanvasWidth,
   type StageAudioTrack, type StageAudioTrackSettings, type StageTargetId, type StageVisualTrack, type NleClip, type VocalSourceKind,
 } from './nle-timeline';
 import {
@@ -1319,7 +1320,6 @@ async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>
 
 async function commitArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>, hold: SessionMediaHold) {
   const id=store.project.value.id;
-  const start=store.playheadSmp.value;
   if(stems.length>12) throw new Error(t('studio.stage.errMax12Tracks'));
   const assets=[];
   for(const stem of stems) assets.push(await importMedia(stem.file,stem.audio,hold));
@@ -1327,7 +1327,13 @@ async function commitArrangementStems(stems: NonNullable<WorkspaceAudio['stems']
   const project:VcProject=JSON.parse(JSON.stringify(store.project.value));
   const layer=stageLayer(project,'v0');
   if(!layer) throw new Error(t('studio.stage.errMissingTimeline'));
-  const before=readTimeline(project,store.activeClipId.value);
+  const maxStemLength = assets.reduce((acc, asset) => Math.max(acc, asset.duration_smp ?? 0), 0);
+  const { sequence: before, replacedImplicitDefault } = prepareTransferBaseTimeline(
+    project,
+    store.activeClipId.value,
+    { clipLengthSmp: maxStemLength },
+  );
+  const start = replacedImplicitDefault || !before.some(c => isStageAudioTrack(c.track)) ? 0 : store.playheadSmp.value;
   const sequence=[...before];
   const tracks=stageAudioSettings(project);
   const used=new Set<string>();
@@ -1375,6 +1381,10 @@ async function commitArrangementStems(stems: NonNullable<WorkspaceAudio['stems']
   const result=store.executeCommand({type:'project.replace',label:t('studio.stage.cmdReceiveStems'),payload:{project}});
   if(!result.ok) throw new Error(result.error?.hint ?? t('studio.stage.errStemImportFailed'));
   selectNleClip(placements[0]);
+  if (replacedImplicitDefault || start === 0) {
+    store.playheadSmp.value = start;
+    void nextTick(fitTimeline);
+  }
   store.pushToast(t('studio.stage.toastStemsAdded', { count: placements.length }),'success');
 }
 
@@ -1411,17 +1421,27 @@ async function commitWorkspaceAudio(transfer: WorkspaceAudio, hold: SessionMedia
   };
   const origin = transfer.stageOrigin;
   const referenceClipId = origin?.referenceClipId && project.clips[origin.referenceClipId] ? origin.referenceClipId : store.activeClipId.value;
-  const sequence = readTimeline(project, referenceClipId);
+  const { sequence, replacedImplicitDefault } = prepareTransferBaseTimeline(project, referenceClipId, {
+    isUpdateExisting: Boolean(origin),
+    clipLengthSmp: asset.duration_smp,
+  });
   const original = transfer.stageOrigin ? sequence.find(clip => clip.id === transfer.stageOrigin?.clipId) : undefined;
   if (transfer.stageOrigin && (!original || !isStageVocalTrack(original.track))) throw new Error(t('studio.stage.errOriginRemoved'));
   const availableTracks = stageAudioSettings(project);
-  const fallbackVocal = availableTracks.find(row => row.id === 'a2')?.id ?? availableTracks.find(row => isStageVocalTrack(row.id))?.id ?? 'a1';
-  const target = original?.track ?? (transfer.stageAudioTrack && availableTracks.some(r => r.id === transfer.stageAudioTrack) ? transfer.stageAudioTrack : fallbackVocal);
+  const hasExistingAudio = sequence.some(clip => isStageAudioTrack(clip.track));
+  const length = asset.duration_smp;
+  const candidateStart = original?.startSmp ?? (replacedImplicitDefault || !hasExistingAudio ? 0 : insertionSmp);
+  const target = original?.track ?? pickTransferVocalTrack(
+    availableTracks,
+    sequence,
+    candidateStart,
+    length,
+    transfer.stageAudioTrack,
+  );
   const settings = availableTracks.find(row => row.id === target);
   const repeated = transfer.arrangement && sequence.find(clip => clip.arranged && clip.track === target && clip.assetId === asset.id);
   const existing = original ?? (repeated || undefined);
-  const start = existing?.startSmp ?? insertionSmp;
-  const length = asset.duration_smp;
+  const start = existing?.startSmp ?? candidateStart;
   const label = transfer.label || asset.path;
   if (target === 'a3' && transfer.arrangement && !transfer.clip) {
     const placement: NleClip = existing ?? { id: crypto.randomUUID(), track: target, label, arranged: true, arrangerOrigin:transfer.arrangement.origin,
@@ -1557,7 +1577,12 @@ async function commitWorkspaceAudio(transfer: WorkspaceAudio, hold: SessionMedia
   if (origin?.referenceVoiceId && project.voices[origin.referenceVoiceId]) store.activeVoiceId.value = origin.referenceVoiceId;
   selectNleClip(placement);
   if (transfer.arrangement) arrangerSource.value = null;
-  if (existing || transfer.arrangement) store.playheadSmp.value = start;
+  if (existing || transfer.arrangement || replacedImplicitDefault || !hasExistingAudio) {
+    store.playheadSmp.value = start;
+  }
+  if (replacedImplicitDefault || !hasExistingAudio) {
+    void nextTick(fitTimeline);
+  }
   store.pushToast(accompaniment ? t('studio.stage.toastImportedAll') :
     existing ? t('studio.stage.toastUpdatedVoice') :
     autoHidSubtitles ? t('studio.stage.toastAddedAutoHideSub', { target: target.toUpperCase(), label }) :
@@ -2213,12 +2238,13 @@ const nleTotalSec = computed(() => {
   }
   return maxSmp / SAMPLE_RATE_HZ;
 });
-const nleCanvasWidth = computed(() => Math.max(1, Math.round(nleTotalSec.value * nlePxPerSec.value) + 32));
+const nleCanvasWidth = computed(() => computeNleCanvasWidth(nleTotalSec.value, nlePxPerSec.value, timelineViewport.value.width));
 const tickSeconds = computed(() => {
-  const minStep = Math.max(1, 72 / nlePxPerSec.value, nleTotalSec.value / 800);
+  const spanSec = Math.max(nleTotalSec.value, nleCanvasWidth.value / Math.max(1, nlePxPerSec.value));
+  const minStep = Math.max(1, 72 / nlePxPerSec.value, spanSec / 800);
   const power = 10 ** Math.floor(Math.log10(minStep));
   const interval = ([1, 2, 5, 10].find(n => n * power >= minStep) ?? 10) * power;
-  return Array.from({ length: Math.floor(nleTotalSec.value / interval) + 1 }, (_, i) => i * interval);
+  return Array.from({ length: Math.floor(spanSec / interval) + 1 }, (_, i) => i * interval);
 });
 
 const selectedClipIds = ref<Set<string>>(new Set(selectedNleClipId.value ? [selectedNleClipId.value] : []));
@@ -3707,6 +3733,10 @@ function deleteClipsByIds(ids: readonly string[]): void {
   if (hoveredClipId.value && removeIds.has(hoveredClipId.value)) hoveredClipId.value = null;
   const nextPrimary = nleClips.value.find(x => x.track === fallbackTrack)?.id ?? nleClips.value[0]?.id ?? null;
   setClipSelection(nextPrimary ? [nextPrimary] : [], nextPrimary);
+  if (nleClips.value.length === 0) {
+    nleZoom.value = 1.0;
+    store.playheadSmp.value = 0;
+  }
   const label = targets.length > 1
     ? t('studio.stage.cmdBatchDelete', { count: targets.length })
     : (removeIds.size > 1 ? t('studio.stage.cmdDeleteGroup', { label: targets[0].label }) : t('studio.stage.cmdDeleteClip', { label: targets[0].label }));
@@ -5142,6 +5172,18 @@ onBeforeUnmount(() => {
                         @keydown.enter="($event.target as HTMLInputElement).blur()"
                       />
                     </label>
+                    <CompactSlider
+                      :model-value="Math.round(cinemaFx.lookTitleScale * 100)"
+                      :label="t('studio.stage.ui.rightTitleSizeLabel')"
+                      :min="50"
+                      :max="160"
+                      :step="5"
+                      :decimals="0"
+                      :default-value="100"
+                      unit="%"
+                      @update:model-value="v => { cinemaFx.lookTitleScale = Math.max(0.5, Math.min(1.6, v / 100)); }"
+                      @change="v => commitCinemaFx({ lookTitleScale: Math.max(0.5, Math.min(1.6, Math.round(v) / 100)) }, t('studio.stage.ui.cmdEditTitleSize'))"
+                    />
                     <label class="stage-track-setting">{{ t('studio.stage.ui.rightSealLabel') }}
                       <input
                         class="inp"
@@ -6368,7 +6410,7 @@ onBeforeUnmount(() => {
 
 .ss-nle-grid {
   display: grid;
-  grid-template-columns: 206px max-content;
+  grid-template-columns: 206px minmax(max-content, 1fr);
   min-width: 100%;
   width: max-content;
 }
@@ -7033,6 +7075,10 @@ onBeforeUnmount(() => {
   transform: translateY(-50%);
   color: var(--muted);
   font-size: 0.833333rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: calc(100% - 20px);
   pointer-events: none;
 }
 .tract-marker {

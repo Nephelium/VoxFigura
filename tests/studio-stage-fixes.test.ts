@@ -4,10 +4,15 @@ import { createInitialProject, useWorkbenchStore } from '@/stores/workbench';
 import { detectMoveCollision, findMagneticSnap, placementCollision } from '@/components/studio/nle-edit';
 import {
   baseTransformKeyForLane,
+  computeNleCanvasWidth,
+  hasSavedTimeline,
+  pickTransferVocalTrack,
+  prepareTransferBaseTimeline,
   readTimeline,
   readVisualLaneHidden,
   removeVisualLaneFromProject,
   resolveInitialSubtitleVisibility,
+  stageAudioSettings,
   stageAudioTrackKeys,
   stageLayer,
   stageVisualLaneCount,
@@ -27,10 +32,13 @@ import {
   baseLayerTransform,
   hasLaneTransformOverride,
   readSubtitleCaptionFx,
+  resolveMultiTractPlacement,
   subtitleCaptionFxKeys,
   transformAt,
   visualLimit,
 } from '@/components/studio/stage-scene';
+import { DEFAULT_STAGE_CINEMA, readStageCinemaConfig, stageCinemaKeys } from '@/components/studio/stage-fx';
+import { resolveExportAudioBuffer, resolveWavExportReadiness } from '@/components/modals/export-wav';
 import { drawStageCaption } from '@/components/studio/stage-caption';
 import { computeFiguraTitleBounds } from '@/components/studio/stage-figura';
 import { renderWithCanvasTransition } from '@/components/studio/stage-transitions';
@@ -673,5 +681,194 @@ describe('Studio stage audit fixes & upgrades', () => {
     const blank = computeFiguraTitleBounds(1280, 720, '');
     expect(blank.right - blank.left).toBeGreaterThan(0.18);
     expect(blank.bottom - blank.top).toBeGreaterThan(0.35);
+  });
+
+  it('replaces implicit unsaved default voice clips on first transfer so A1/V1 stay single-lane and auto-hide V3', () => {
+    const project = createInitialProject();
+    const clipId = project.clip_order[0];
+    project.clips[clipId] = {
+      ...project.clips[clipId],
+      start_smp: 0,
+      end_smp: SAMPLE_RATE_HZ * 2,
+    };
+    expect(hasSavedTimeline(project)).toBe(false);
+    expect(readTimeline(project, clipId).some(c => c.id === 'c_v1_1')).toBe(true);
+
+    const prepared = prepareTransferBaseTimeline(project, clipId, { clipLengthSmp: SAMPLE_RATE_HZ * 5 });
+    expect(prepared.replacedImplicitDefault).toBe(true);
+    expect(prepared.sequence.some(c => c.id === 'c_a1_1' || c.id === 'c_v1_1' || c.id === 'c_v3_1')).toBe(false);
+    const bg = prepared.sequence.find(c => c.id === 'c_v0_1');
+    expect(bg?.endSmp).toBeGreaterThanOrEqual(SAMPLE_RATE_HZ * 5);
+
+    const tracks = stageAudioSettings(project);
+    const chosenTrack = pickTransferVocalTrack(tracks, prepared.sequence, 0, SAMPLE_RATE_HZ * 5);
+    expect(chosenTrack).toBe('a1');
+
+    // Fresh speech transfer now hides V3 subtitles by default instead of being blocked by implicit c_v3_1
+    expect(resolveInitialSubtitleVisibility(true, prepared.sequence, {
+      isUpdateExisting: false,
+      hideSubtitlesByDefault: true,
+    })).toBe(false);
+
+    // Once timeline is explicitly saved, subsequent transfers preserve existing A1 and pick A2 cleanly
+    const savedA1 = makeClip('real_a1', 'a1', 0, SAMPLE_RATE_HZ * 3);
+    const v0 = stageLayer(project, 'v0')!;
+    v0.keys = { ...(v0.keys ?? {}), nle_meta: timelineKeys([savedA1]) };
+    expect(hasSavedTimeline(project)).toBe(true);
+    const second = prepareTransferBaseTimeline(project, clipId, { clipLengthSmp: SAMPLE_RATE_HZ * 3 });
+    expect(second.replacedImplicitDefault).toBe(false);
+    expect(second.sequence.map(c => c.id)).toEqual(['real_a1']);
+    expect(pickTransferVocalTrack(tracks, second.sequence, 0, SAMPLE_RATE_HZ * 3)).toBe('a2');
+  });
+
+  it('keeps multi-V1 vocal tracts inside canvas bounds without left-edge clipping or covering speech poster', () => {
+    const speech0 = resolveMultiTractPlacement({
+      w: 1280,
+      h: 720,
+      ratio: 0.65,
+      index: 0,
+      count: 2,
+      figuraBand: 'speech',
+      v1Untouched: true,
+      baseTransform: DEFAULT_TRANSFORMS.v1,
+    });
+    const speech1 = resolveMultiTractPlacement({
+      w: 1280,
+      h: 720,
+      ratio: 0.65,
+      index: 1,
+      count: 2,
+      figuraBand: 'speech',
+      v1Untouched: true,
+      baseTransform: DEFAULT_TRANSFORMS.v1,
+    });
+    expect(speech0.cx - speech0.width / 2).toBeGreaterThanOrEqual(0);
+    expect(speech0.cx + speech0.width / 2).toBeLessThanOrEqual(1280 * 0.35);
+    expect(speech1.cx + speech1.width / 2).toBeLessThanOrEqual(1280 * 0.35);
+    expect(speech1.cy).toBeGreaterThan(speech0.cy);
+
+    // Non-figura / generic multi-tract never shifts index 0 to x = 0 off-screen
+    const gen0 = resolveMultiTractPlacement({
+      w: 1280,
+      h: 720,
+      ratio: 0.65,
+      index: 0,
+      count: 2,
+      figuraBand: 'none',
+      v1Untouched: true,
+      baseTransform: DEFAULT_TRANSFORMS.v1,
+    });
+    const gen1 = resolveMultiTractPlacement({
+      w: 1280,
+      h: 720,
+      ratio: 0.65,
+      index: 1,
+      count: 2,
+      figuraBand: 'none',
+      v1Untouched: true,
+      baseTransform: DEFAULT_TRANSFORMS.v1,
+    });
+    expect(gen0.cx - gen0.width / 2).toBeGreaterThanOrEqual(0);
+    expect(gen1.cx + gen1.width / 2).toBeLessThanOrEqual(1280);
+    expect(gen1.cx).toBeGreaterThan(gen0.cx);
+  });
+
+  it('persists lookTitleScale in StageCinemaConfig and scales Figura title bounds cleanly', () => {
+    const project = createInitialProject();
+    expect(readStageCinemaConfig(project).lookTitleScale).toBe(1);
+
+    const v0 = stageLayer(project, 'v0')!;
+    v0.keys = {
+      ...(v0.keys ?? {}),
+      cinema_fx: stageCinemaKeys({ ...DEFAULT_STAGE_CINEMA, lookTitleScale: 1.35 }),
+    };
+    expect(readStageCinemaConfig(project).lookTitleScale).toBeCloseTo(1.35, 4);
+
+    // Out-of-bounds values clamp safely into [0.5, 1.6]
+    v0.keys.cinema_fx = stageCinemaKeys({ ...DEFAULT_STAGE_CINEMA, lookTitleScale: 4.5 });
+    expect(readStageCinemaConfig(project).lookTitleScale).toBe(1.6);
+    v0.keys.cinema_fx = stageCinemaKeys({ ...DEFAULT_STAGE_CINEMA, lookTitleScale: 0.1 });
+    expect(readStageCinemaConfig(project).lookTitleScale).toBe(0.5);
+
+    const smallBounds = computeFiguraTitleBounds(1280, 720, '北风跟太阳', { speechLayout: true, titleScale: 0.65 });
+    const baseBounds = computeFiguraTitleBounds(1280, 720, '北风跟太阳', { speechLayout: true, titleScale: 1.0 });
+    const largeBounds = computeFiguraTitleBounds(1280, 720, '北风跟太阳', { speechLayout: true, titleScale: 1.35 });
+    expect(smallBounds.bottom - smallBounds.top).toBeLessThan(baseBounds.bottom - baseBounds.top);
+    expect(largeBounds.bottom - largeBounds.top).toBeGreaterThan(baseBounds.bottom - baseBounds.top);
+    expect(largeBounds.bottom).toBeLessThanOrEqual(1);
+    expect(largeBounds.top).toBeGreaterThanOrEqual(0);
+
+    const smallLat = computeFiguraTitleBounds(1280, 720, 'UntPhesoca', { speechLayout: true, titleScale: 0.7 });
+    const largeLat = computeFiguraTitleBounds(1280, 720, 'UntPhesoca', { speechLayout: true, titleScale: 1.3 });
+    expect(largeLat.bottom - largeLat.top).toBeGreaterThan(smallLat.bottom - smallLat.top);
+  });
+
+  it('keeps empty Studio NLE canvas width at least the visible viewport width', () => {
+    // Reproduces zoomed-out 73s timeline after deleting all clips (totalSec = 1, pxPerSec = 15.5)
+    expect(computeNleCanvasWidth(1, 15.5, 1280)).toBe(1280);
+    // Content wider than viewport still expands for horizontal scrolling
+    expect(computeNleCanvasWidth(73.62, 155, 1280)).toBeGreaterThan(10000);
+    // Non-finite or tiny viewport width still enforces safe floor >= 200
+    expect(computeNleCanvasWidth(1, 15.5, Number.NaN)).toBe(200);
+  });
+
+  it('resolves research WAV export buffers and allows on-demand synthesis when buffer is empty', () => {
+    const project = createInitialProject();
+    const baseClip = project.clips[project.clip_order[0]];
+    const clip = {
+      ...baseClip,
+      start_smp: 0,
+      end_smp: SAMPLE_RATE_HZ,
+      syllable_order: ['s0'],
+      syllables: {
+        s0: {
+          id: 's0',
+          text: '啊',
+          ipa: ['a'],
+          nucleus_index: 0,
+          start_smp: 0,
+          end_smp: SAMPLE_RATE_HZ,
+          anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+          segments: [{ id: 'p0', ipa: 'a', start_smp: 0, end_smp: SAMPLE_RATE_HZ, role: 'nucleus' as const, elastic: true, voiced: true }],
+          targets: [],
+          overrides: { poses: [], pressure: [], f0_resid: [], glottis: [] },
+        },
+      },
+    };
+    const fakeBuf = { length: 1024 } as unknown as AudioBuffer;
+
+    // Falls back to annotationAudioBuffer when lastAudioBuffer is cleared
+    expect(resolveExportAudioBuffer({
+      hasArrangement: false,
+      researchTab: 'annotation',
+      lastAudioBuffer: null,
+      annotationAudioBuffer: fakeBuf,
+      m27DecodedBuffer: null,
+    })).toBe(fakeBuf);
+
+    // Uses M27 decoded buffer on M27 reconstruction tab
+    expect(resolveExportAudioBuffer({
+      hasArrangement: false,
+      researchTab: 'm27',
+      lastAudioBuffer: null,
+      annotationAudioBuffer: null,
+      m27DecodedBuffer: fakeBuf,
+    })).toBe(fakeBuf);
+
+    // Enables on-demand WAV synthesis when no cached buffer exists but clip has segments
+    expect(resolveWavExportReadiness({
+      audioBuffer: null,
+      isResearch: true,
+      hasArrangement: false,
+      clip,
+    })).toBe('synthesize');
+
+    // Empty clip stays unavailable
+    expect(resolveWavExportReadiness({
+      audioBuffer: null,
+      isResearch: true,
+      hasArrangement: false,
+      clip: { ...clip, syllable_order: [], syllables: {} },
+    })).toBe('unavailable');
   });
 });

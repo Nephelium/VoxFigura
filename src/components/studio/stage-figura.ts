@@ -672,10 +672,92 @@ export interface FiguraTitleOptions {
   category?: string;
   /** Compact right-column framing used for speech poster mode (leaves a wider center stage). */
   speechLayout?: boolean;
+  /** User font-size multiplier for the poster title (0.5..1.6, default 1). */
+  titleScale?: number;
 }
 
 function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
+}
+
+function normalizeTitleScale(scale: number | undefined): number {
+  if (typeof scale !== 'number' || !Number.isFinite(scale)) return 1;
+  return Math.max(0.5, Math.min(1.6, scale));
+}
+
+interface FiguraVerticalTitleLayout {
+  size: number;
+  step: number;
+  startY: number;
+  lastBottomY: number;
+}
+
+function resolveVerticalTitleLayout(
+  safeH: number,
+  n: number,
+  moonY: number,
+  speechLayout: boolean,
+  hasSeal: boolean,
+  titleScale: number,
+): FiguraVerticalTitleLayout {
+  const maxBottomY = hasSeal ? safeH * 0.86 : safeH * 0.94;
+  const baseSize = speechLayout
+    ? (n <= 3 ? safeH * 0.146 : n === 4 ? safeH * 0.137 : n === 5 ? safeH * 0.120 : n === 6 ? safeH * 0.109 : Math.max(safeH * 0.086, (safeH * 0.648) / n))
+    : Math.min(safeH * 0.232, (safeH * 0.84) / n);
+  const stepMul = n >= 7 ? 1.15 : 1.07;
+  let startY = speechLayout
+    ? (n <= 3 ? moonY : n === 4 ? safeH * 0.165 : n === 5 ? (hasSeal ? safeH * 0.140 : safeH * 0.150) : n === 6 ? safeH * 0.135 : safeH * 0.120)
+    : moonY;
+  let autoSize = baseSize;
+  const autoBottom = startY + (n - 1) * (autoSize * stepMul) + autoSize * 0.52;
+  if (autoBottom > maxBottomY) {
+    const avail = Math.max(80, maxBottomY - startY);
+    autoSize = Math.min(autoSize, avail / ((n - 1) * stepMul + 0.52));
+  }
+  let size = Math.max(18, autoSize * titleScale);
+  let step = size * stepMul;
+  if (titleScale > 1) {
+    const hardBottom = hasSeal ? safeH * 0.90 : safeH * 0.97;
+    const overflow = startY + (n - 1) * step + size * 0.52 - hardBottom;
+    if (overflow > 0) {
+      const minStartY = Math.max(safeH * 0.06, size * 0.52);
+      startY = Math.max(minStartY, startY - overflow);
+      const stillOver = startY + (n - 1) * step + size * 0.52 - hardBottom;
+      if (stillOver > 0) {
+        const avail = Math.max(80, hardBottom - startY);
+        size = Math.max(18, Math.min(size, avail / ((n - 1) * stepMul + 0.52)));
+        step = size * stepMul;
+      }
+    }
+  }
+  return {
+    size,
+    step,
+    startY,
+    lastBottomY: startY + (n - 1) * step + size * 0.54,
+  };
+}
+
+function resolveLatinTitleLayout(
+  safeH: number,
+  charCount: number,
+  moonY: number,
+  moonR: number,
+  speechLayout: boolean,
+  hasSeal: boolean,
+  titleScale: number,
+): { startLatY: number; maxLatSpan: number; latSize: number } {
+  const startLatY = moonY - moonR * 0.28;
+  const baseMaxSpan = Math.max(160, (hasSeal ? safeH * 0.85 : safeH * 0.94) - startLatY);
+  const autoSize = Math.max(
+    24,
+    Math.min(safeH * (speechLayout ? 0.108 : 0.155), baseMaxSpan / Math.max(1, charCount * 0.56)),
+  );
+  const maxLatSpan = titleScale > 1
+    ? Math.max(baseMaxSpan, (hasSeal ? safeH * 0.90 : safeH * 0.97) - startLatY)
+    : baseMaxSpan;
+  const latSize = Math.max(16, autoSize * titleScale);
+  return { startLatY, maxLatSpan, latSize };
 }
 
 /**
@@ -694,6 +776,7 @@ export function computeFiguraTitleBounds(
   const title = rawTitle.trim().slice(0, 24);
   const seal = (options.seal ?? '').trim().slice(0, 16);
   const speechLayout = Boolean(options.speechLayout);
+  const titleScale = normalizeTitleScale(options.titleScale);
 
   const cx = speechLayout ? safeW * 0.908 : safeW * 0.885;
   const moonY = speechLayout ? safeH * 0.215 : safeH * 0.295;
@@ -709,45 +792,35 @@ export function computeFiguraTitleBounds(
   const vertical = n > 0 && CJK.test(title);
   if (n > 0) {
     const hasSeal = Boolean(seal);
-    const maxBottomY = hasSeal ? safeH * 0.86 : safeH * 0.94;
     if (vertical) {
-      const baseSize = speechLayout
-        ? (n <= 3 ? safeH * 0.146 : n === 4 ? safeH * 0.137 : n === 5 ? safeH * 0.120 : n === 6 ? safeH * 0.109 : Math.max(safeH * 0.086, (safeH * 0.648) / n))
-        : Math.min(safeH * 0.232, (safeH * 0.84) / n);
-      const stepMul = n >= 7 ? 1.15 : 1.07;
-      const startY = speechLayout
-        ? (n <= 3 ? moonY : n === 4 ? safeH * 0.165 : n === 5 ? (hasSeal ? safeH * 0.140 : safeH * 0.150) : n === 6 ? safeH * 0.135 : safeH * 0.120)
-        : moonY;
-      let size = baseSize;
-      let step = size * stepMul;
-      const neededBottom = startY + (n - 1) * step + size * 0.52;
-      if (neededBottom > maxBottomY) {
-        const avail = Math.max(80, maxBottomY - startY);
-        size = Math.min(size, avail / ((n - 1) * stepMul + 0.52));
-        step = size * stepMul;
-      }
+      const { size, startY, lastBottomY } = resolveVerticalTitleLayout(
+        safeH,
+        n,
+        moonY,
+        speechLayout,
+        hasSeal,
+        titleScale,
+      );
       const halfW = size * 0.55;
       leftPx = Math.min(leftPx, cx - halfW);
       rightPx = Math.max(rightPx, cx + halfW);
       topPx = Math.min(topPx, startY - size * 0.52);
-      bottomPx = Math.max(bottomPx, startY + (n - 1) * step + size * 0.54);
+      bottomPx = Math.max(bottomPx, lastBottomY);
     } else {
-      const startLatY = moonY - moonR * 0.28;
-      const maxLatSpan = Math.max(160, (hasSeal ? safeH * 0.85 : safeH * 0.94) - startLatY);
-      let latSize = Math.min(safeH * (speechLayout ? 0.108 : 0.155), maxLatSpan / Math.max(1, chars.length * 0.56));
-      latSize = Math.max(24, latSize);
+      const layout = resolveLatinTitleLayout(safeH, chars.length, moonY, moonR, speechLayout, hasSeal, titleScale);
+      let latSize = layout.latSize;
       let spanPx = typeof measuredLatinSpanPx === 'number' && Number.isFinite(measuredLatinSpanPx) && measuredLatinSpanPx > 0
         ? measuredLatinSpanPx
         : chars.length * latSize * 0.58;
-      if (spanPx > maxLatSpan) {
-        latSize = Math.max(22, latSize * (maxLatSpan / spanPx));
-        spanPx = maxLatSpan;
+      if (spanPx > layout.maxLatSpan) {
+        latSize = Math.max(16, latSize * (layout.maxLatSpan / spanPx));
+        spanPx = layout.maxLatSpan;
       }
       const halfW = latSize * 0.55;
       leftPx = Math.min(leftPx, cx - halfW);
       rightPx = Math.max(rightPx, cx + halfW);
-      topPx = Math.min(topPx, startLatY);
-      bottomPx = Math.max(bottomPx, startLatY + spanPx);
+      topPx = Math.min(topPx, layout.startLatY);
+      bottomPx = Math.max(bottomPx, layout.startLatY + spanPx);
     }
   }
 
@@ -773,6 +846,7 @@ export function drawFiguraTitle(
   const seal = (options.seal ?? '').trim().slice(0, 16);
   const category = (options.category ?? '').trim().slice(0, 16);
   const speechLayout = Boolean(options.speechLayout);
+  const titleScale = normalizeTitleScale(options.titleScale);
 
   const cx = speechLayout ? w * 0.908 : w * 0.885;
   const moonY = speechLayout ? h * 0.215 : h * 0.295;
@@ -792,30 +866,21 @@ export function drawFiguraTitle(
 
   if (n > 0) {
     const hasSeal = Boolean(seal);
-    const maxBottomY = hasSeal ? h * 0.86 : h * 0.94;
     let size = 0;
     let step = 0;
     let startY = moonY;
     if (vertical) {
-      const baseSize = speechLayout
-        ? (n <= 3 ? h * 0.146 : n === 4 ? h * 0.137 : n === 5 ? h * 0.120 : n === 6 ? h * 0.109 : Math.max(h * 0.086, (h * 0.648) / n))
-        : Math.min(h * 0.232, (h * 0.84) / n);
-      const stepMul = n >= 7 ? 1.15 : 1.07;
-      startY = speechLayout
-        ? (n <= 3 ? moonY : n === 4 ? h * 0.165 : n === 5 ? (hasSeal ? h * 0.140 : h * 0.150) : n === 6 ? h * 0.135 : h * 0.120)
-        : moonY;
-      size = baseSize;
-      step = size * stepMul;
-      const neededBottom = startY + (n - 1) * step + size * 0.52;
-      if (neededBottom > maxBottomY) {
-        const avail = Math.max(80, maxBottomY - startY);
-        size = Math.min(size, avail / ((n - 1) * stepMul + 0.52));
-        step = size * stepMul;
-      }
-      lastBottomY = startY + (n - 1) * step + size * 0.54;
+      const layout = resolveVerticalTitleLayout(h, n, moonY, speechLayout, hasSeal, titleScale);
+      size = layout.size;
+      step = layout.step;
+      startY = layout.startY;
+      lastBottomY = layout.lastBottomY;
     }
 
     const titleSerif = stageSerifFont(title);
+    const latinLayout = vertical
+      ? null
+      : resolveLatinTitleLayout(h, chars.length, moonY, moonR, speechLayout, hasSeal, titleScale);
     const paint = (color: string) => {
       ctx.fillStyle = color;
       if (vertical) {
@@ -823,24 +888,22 @@ export function drawFiguraTitle(
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         chars.forEach((ch, i) => ctx.fillText(ch, cx, startY + i * step));
-      } else {
-        const startLatY = moonY - moonR * 0.28;
-        const maxLatSpan = Math.max(160, (hasSeal ? h * 0.85 : h * 0.94) - startLatY);
-        let latSize = Math.min(h * (speechLayout ? 0.108 : 0.155), maxLatSpan / Math.max(1, chars.length * 0.56));
-        latSize = Math.max(24, latSize);
+      } else if (latinLayout) {
+        let latSize = latinLayout.latSize;
         ctx.save();
-        ctx.translate(cx, startLatY);
+        ctx.translate(cx, latinLayout.startLatY);
         ctx.rotate(Math.PI / 2);
         ctx.font = `700 ${Math.round(latSize)}px ${titleSerif}`;
         const measuredW = ctx.measureText(title).width;
         measuredLatinSpanPx = measuredW;
-        if (measuredW > maxLatSpan && measuredW > 0) {
-          latSize = Math.max(22, latSize * (maxLatSpan / measuredW));
+        if (measuredW > latinLayout.maxLatSpan && measuredW > 0) {
+          latSize = Math.max(16, latSize * (latinLayout.maxLatSpan / measuredW));
           ctx.font = `700 ${Math.round(latSize)}px ${titleSerif}`;
         }
+        lastBottomY = latinLayout.startLatY + Math.min(measuredW || chars.length * latSize * 0.58, latinLayout.maxLatSpan);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(title, 0, 0, maxLatSpan);
+        ctx.fillText(title, 0, 0, latinLayout.maxLatSpan);
         ctx.restore();
       }
     };

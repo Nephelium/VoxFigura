@@ -360,6 +360,54 @@ export async function prepareScene(project: VcProject, clips: readonly NleClip[]
   }
   await document.fonts.ready;
 }
+export interface MultiTractPlacement {
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Compute non-overlapping, in-bounds canvas placement for one vocal tract among `count > 1`
+ * simultaneously visible V1 clips without custom per-lane transforms.
+ */
+export function resolveMultiTractPlacement(options: {
+  w: number;
+  h: number;
+  ratio: number;
+  index: number;
+  count: number;
+  figuraBand: 'speech' | 'chorus' | 'none';
+  v1Untouched: boolean;
+  baseTransform: { x: number; y: number; scale: number };
+}): MultiTractPlacement {
+  const { w, h, ratio, index, count, figuraBand, v1Untouched, baseTransform } = options;
+  const safeRatio = Math.max(0.25, ratio);
+  const safeCount = Math.max(1, count);
+
+  if (v1Untouched && figuraBand !== 'none') {
+    const slotH = h / safeCount;
+    const maxW = figuraBand === 'speech' ? w * 0.34 : w * 0.28;
+    const height = Math.min(slotH * (figuraBand === 'speech' ? 1 : 0.94), maxW / safeRatio);
+    const width = height * safeRatio;
+    const cx = figuraBand === 'speech' ? width / 2 : Math.max(width / 2 + 8, w * 0.14);
+    const cy = (index + 0.5) * slotH;
+    return { cx, cy, width, height };
+  }
+
+  const width = Math.min(0.62 * w, 0.74 * h * safeRatio) * Math.min(1, 1.6 / safeCount);
+  const height = width / safeRatio;
+  const renderedHalfW = (width * Math.max(0.1, baseTransform.scale)) / 2;
+  const minCx = Math.min(w / 2, renderedHalfW);
+  const maxCx = Math.max(w / 2, w - renderedHalfW);
+  const rawCx = v1Untouched
+    ? w * ((index + 0.5) / safeCount)
+    : w * baseTransform.x / 100 + w * ((index + 0.5) / safeCount - 0.5);
+  const cx = Math.max(minCx, Math.min(maxCx, rawCx));
+  const cy = h * baseTransform.y / 100;
+  return { cx, cy, width, height };
+}
+
 export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, clipId: string, clips: readonly NleClip[], t: number,
   overrides?: Partial<Record<ActorId, Transform>>, isCurrent = () => true, options: SceneOptions = {}) {
   const duet = duetScenes.get(project.id);
@@ -544,6 +592,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
         seal: cinema.lookSeal || speechMeta?.seal || '',
         category: speechMeta?.category || '',
         speechLayout: figuraMode === 'speech',
+        titleScale: cinema.lookTitleScale,
       });
     }
     if (v0VideoUrl) {
@@ -605,10 +654,41 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
           bottom: Math.max(...corners.map(pt => pt.y)) / ctx.canvas.height,
           clipId: clip.id,
         });
+      } else if (multiple) {
+        const tr = overrides?.v1 ?? transformAt(tract, 'v1', t, 0);
+        const figuraBand = figuraMode === 'speech' ? 'speech' : isFiguraChorus ? 'chorus' : 'none';
+        const placed = resolveMultiTractPlacement({
+          w,
+          h,
+          ratio,
+          index,
+          count: tissue.length,
+          figuraBand,
+          v1Untouched,
+          baseTransform: tr,
+        });
+        ctx.translate(placed.cx, placed.cy);
+        const appliedScale = v1Untouched && figuraBand !== 'none' ? 1 : tr.scale;
+        ctx.scale(appliedScale, appliedScale);
+        ctx.globalAlpha *= tr.opacity;
+        ctx.drawImage(image, -placed.width / 2, -placed.height / 2, placed.width, placed.height);
+        const m = ctx.getTransform();
+        const corners = [
+          new DOMPoint(-placed.width / 2, -placed.height / 2),
+          new DOMPoint(placed.width / 2, -placed.height / 2),
+          new DOMPoint(-placed.width / 2, placed.height / 2),
+          new DOMPoint(placed.width / 2, placed.height / 2),
+        ].map(pt => pt.matrixTransform(m));
+        tractBounds.push({
+          left: Math.min(...corners.map(pt => pt.x)) / ctx.canvas.width,
+          right: Math.max(...corners.map(pt => pt.x)) / ctx.canvas.width,
+          top: Math.min(...corners.map(pt => pt.y)) / ctx.canvas.height,
+          bottom: Math.max(...corners.map(pt => pt.y)) / ctx.canvas.height,
+          clipId: clip.id,
+        });
       } else {
-        if (multiple) ctx.translate(w * ((index + .5) / tissue.length - .5), 0);
         position('v1', tract, lane);
-        const width = Math.min(.62 * w, .74 * h * ratio) * (multiple ? Math.min(1, 1.6 / tissue.length) : 1);
+        const width = Math.min(.62 * w, .74 * h * ratio);
         const height = width / ratio;
         ctx.drawImage(image, -width / 2, -height / 2, width, height);
         const m = ctx.getTransform();

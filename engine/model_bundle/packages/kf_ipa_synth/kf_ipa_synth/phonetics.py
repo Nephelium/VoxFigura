@@ -279,7 +279,7 @@ _IPA_SPECS: Dict[str, Dict[str, float]] = {
 _IPA_DIACRITIC_RE = re.compile(
     r"[\u0303\u0306\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348\u0351\u0357"
     r"ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ʴːˑˈˌⁿˡ˘˔˕˖˗˓˒"
-    r"ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡ]"
+    r"ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡᶹ]"
 )
 
 # Superscript fricative modifiers used on vowels for fricativized vowels (e.g. iᶨ, iᶽ, yᶽ, uᵛ, iᶻ, ʅᶼ)

@@ -144,6 +144,12 @@ export interface CompileRuleSentenceOptions {
   ltcLexicon?: HistoricalChineseLexicon;
   siniticLexicon?: SiniticDialectLexicon;
   languagePersonalBooks?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc', string>>;
+  /** Mandarin erhua mode passed to `reviewText` (`'unt'` on speech synthesis page). */
+  erhuaMode?: 'off' | 'unt';
+  /** Per-pair erhua merge/split user overrides keyed by `erhuaPairKey`. */
+  erhuaOverrides?: Readonly<Record<string, boolean>>;
+  /** Shared occurrence counter map across sentences/directives so `erhuaPairKey` stays invariant. */
+  erhuaPairCounters?: Map<string, number>;
 }
 
 export type SyncCompileRuleSentenceOptions = Omit<
@@ -1051,6 +1057,9 @@ export function compileRuleSentenceSync(
         koLexicon: opts.koLexicon,
         initialLanguageTag: activeBracketLang,
         personalByLang: opts.personalByLang,
+        erhuaMode: opts.erhuaMode,
+        erhuaOverrides: opts.erhuaOverrides,
+        erhuaPairCounters: opts.erhuaPairCounters,
       },
     );
     const chunkLastTag = extractLastLanguageBracketTag(chunk.text);
@@ -1095,6 +1104,7 @@ export async function compileRuleSentence(
   opts: CompileRuleSentenceOptions,
 ): Promise<CompiledSentenceData | null> {
   const voqsParsed = parseVoqsScopedText(sentenceText);
+  const sentenceStartErhuaCounters = opts.erhuaPairCounters ? new Map(opts.erhuaPairCounters) : undefined;
   const scopedRows: ScopedRow[] = [];
   let activeBracketLang: BracketLanguageTag | null = opts.initialBracketLang ?? null;
   const cmu = opts.cmuLexicon ?? new Map();
@@ -1157,6 +1167,9 @@ export async function compileRuleSentence(
           koLexicon: opts.koLexicon,
           initialLanguageTag: activeBracketLang,
           personalByLang: opts.personalByLang,
+          erhuaMode: opts.erhuaMode,
+          erhuaOverrides: opts.erhuaOverrides,
+          erhuaPairCounters: opts.erhuaPairCounters,
         },
       );
     }
@@ -1200,7 +1213,12 @@ export async function compileRuleSentence(
       cmu,
       new Map(),
       opts.activeKana,
-      { koLexicon: opts.koLexicon },
+      {
+        koLexicon: opts.koLexicon,
+        erhuaMode: opts.erhuaMode,
+        erhuaOverrides: opts.erhuaOverrides,
+        erhuaPairCounters: sentenceStartErhuaCounters ? new Map(sentenceStartErhuaCounters) : undefined,
+      },
     ).filter((r) => r.word.trim().length > 0);
     const runs = extractMixedProsodyRuns(
       speechRows.map(({ row, jaTone, voqsState, userEntry, supraseg, phonemes }, rowIdx) => {

@@ -33,6 +33,15 @@ export {
 } from './unt.ts';
 
 export {
+  mandarinNonErhuaMeta,
+  isErhuaSuffixChar,
+  decideMandarinErhuaDefault,
+  nextErhuaPairKey,
+  type ErhuaDefaultDecision,
+  type MandarinNonErhuaLexiconMeta,
+} from './erhua.ts';
+
+export {
   tonicMidi,
   readNumberedScore,
   type SongTonic,

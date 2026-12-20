@@ -1113,6 +1113,8 @@ const core: Record<CoreMessageKey, string> = {
   'modal.export.rendering': 'レンダリング・エンコード中…',
   'modal.export.arrangerHint': '有効な全トラックを時刻ゼロ揃えで書き出します。下から多トラック MIDI / VSQX / SVP 楽譜も書き出せます。',
   'modal.export.wavNeedAudio': '試聴音声を生成または読み込むとダウンロードできます',
+  'modal.export.wavOnDemand': 'クリックで現在の音標と声質から合成して 16-bit WAV を保存します',
+  'modal.export.wavSynthesizing': '16-bit WAV を合成・エンコード中…',
   'modal.export.helpFormat': 'ファイル形式',
   'modal.export.helpData': '含まれるデータ',
   'modal.export.helpUse': '書き出し後の活用',

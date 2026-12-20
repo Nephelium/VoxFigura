@@ -928,6 +928,8 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.stage.ui.cmdSwitchLook': '映像配色を切替',
   'studio.stage.ui.rightTitleLabel': 'ポスター題名（右端タイトル）',
   'studio.stage.ui.rightTitlePlaceholder': '空欄時はプロジェクト/言語名を自動表示',
+  'studio.stage.ui.rightTitleSizeLabel': 'ポスター題名サイズ',
+  'studio.stage.ui.cmdEditTitleSize': 'ポスター題名サイズを調整',
   'studio.stage.ui.rightSealLabel': '右端スキーム印章',
   'studio.stage.ui.rightSealPlaceholder': '任意（例：広韻 · 潘悟雲）',
   'studio.stage.ui.cmdEditSeal': '声形ポスター印章を編集',

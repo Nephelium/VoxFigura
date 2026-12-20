@@ -1113,6 +1113,8 @@ const core: Record<CoreMessageKey, string> = {
   'modal.export.rendering': 'Rendering & encoding…',
   'modal.export.arrangerHint': 'Exports all enabled tracks aligned from time zero; multi-track MIDI / VSQX / SVP scores are available below.',
   'modal.export.wavNeedAudio': 'Synthesize or load audition audio first to enable download',
+  'modal.export.wavOnDemand': 'Click to synthesize from the current phonemes and download 16-bit WAV',
+  'modal.export.wavSynthesizing': 'Synthesizing & encoding 16-bit WAV…',
   'modal.export.helpFormat': 'File Format',
   'modal.export.helpData': 'Included Data',
   'modal.export.helpUse': 'How to Use',

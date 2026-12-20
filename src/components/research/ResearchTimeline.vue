@@ -53,6 +53,7 @@ import {
   getPhoneSlideBounds,
   getSyllableSlideBounds,
   insertAnnotationSegment,
+  insertAnnotationSilenceGap,
   isUnreleasedStopSegmentInSyllable,
   pasteAnnotationClipboard,
   resizeAnnotationSilenceGap,
@@ -68,6 +69,19 @@ import {
 } from './annotation-edit';
 import KeyframePopover from './KeyframePopover.vue';
 import PhonationEditor from './PhonationEditor.vue';
+import TimelineSpectrogramLane from './TimelineSpectrogramLane.vue';
+import {
+  COLLAPSED_TRACK_HEIGHT_PX,
+  computeTrackReorderTargetIndex,
+  createDefaultTimelineTrackPrefs,
+  loadTimelineTrackPrefs,
+  moveTrackByDelta,
+  reorderTracks,
+  saveTimelineTrackPrefs,
+  type ResearchTimelineTrackId,
+  type SpectrogramBandwidthMode,
+  type SpectrogramMaxHz,
+} from './timeline-tracks';
 import {
   CORPUS_DRAG_MIME,
   buildSegmentsForSyllable,
@@ -106,6 +120,7 @@ const TRACK_HEIGHT_BASE = {
   f0: 62,
   phon: 56,
   ps: 44,
+  spec: 108,
 } as const;
 const TRACK_SCALE_FACTOR = {
   compact: 0.84,
@@ -123,16 +138,138 @@ const hArt = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.art, 18));
 const hPhon = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.phon));
 const hF0 = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.f0, 54));
 const hPs = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.ps));
+const hSpec = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.spec, 76));
 
 const phonExpanded = ref(false);
 const phonEditorOpen = ref(false);
 const f0Expanded = ref(false);
 const psExpanded = ref(false);
-const collapsedSpecialHeights = ref<{ phon: number; f0: number; ps: number }>({
+const specExpanded = ref(false);
+const collapsedSpecialHeights = ref<{ phon: number; f0: number; ps: number; spec: number }>({
   phon: scaledTrackHeight(TRACK_HEIGHT_BASE.phon),
   f0: scaledTrackHeight(TRACK_HEIGHT_BASE.f0, 54),
   ps: scaledTrackHeight(TRACK_HEIGHT_BASE.ps),
+  spec: scaledTrackHeight(TRACK_HEIGHT_BASE.spec, 76),
 });
+
+// Persisted track order, default collapse state, and Praat spectrogram settings
+const initialTrackPrefs = loadTimelineTrackPrefs();
+const trackOrder = ref<ResearchTimelineTrackId[]>(initialTrackPrefs.order);
+const defaultCollapsedTracks = ref<ResearchTimelineTrackId[]>(initialTrackPrefs.defaultCollapsed);
+const collapsedTracks = ref<Set<ResearchTimelineTrackId>>(new Set(initialTrackPrefs.defaultCollapsed));
+const specMode = ref<SpectrogramBandwidthMode>(initialTrackPrefs.spectrogram.mode);
+const specMaxHz = ref<SpectrogramMaxHz>(initialTrackPrefs.spectrogram.maxHz);
+const specDynamicRangeDb = ref<number>(initialTrackPrefs.spectrogram.dynamicRangeDb);
+const tracksMenuOpen = ref(false);
+const tracksMenuWrapRef = ref<HTMLDivElement | null>(null);
+const draggingTrackId = ref<ResearchTimelineTrackId | null>(null);
+const dragDropIndicator = ref<{ trackId: ResearchTimelineTrackId; edge: 'before' | 'after' } | null>(null);
+
+const trackOrderMap = computed<Record<ResearchTimelineTrackId, number>>(() => {
+  const map: Record<ResearchTimelineTrackId, number> = {
+    tg: 1,
+    art: 2,
+    f0: 3,
+    phon: 4,
+    ps: 5,
+    spec: 6,
+  };
+  trackOrder.value.forEach((id, idx) => {
+    map[id] = idx + 1;
+  });
+  return map;
+});
+
+function persistTrackPrefs(): void {
+  saveTimelineTrackPrefs({
+    order: trackOrder.value,
+    defaultCollapsed: defaultCollapsedTracks.value,
+    spectrogram: {
+      mode: specMode.value,
+      maxHz: specMaxHz.value,
+      dynamicRangeDb: specDynamicRangeDb.value,
+    },
+  });
+}
+
+function isTrackCollapsed(id: ResearchTimelineTrackId): boolean {
+  return collapsedTracks.value.has(id);
+}
+
+function isTrackDefaultCollapsed(id: ResearchTimelineTrackId): boolean {
+  return defaultCollapsedTracks.value.includes(id);
+}
+
+function toggleTrackCollapsed(id: ResearchTimelineTrackId): void {
+  const next = new Set(collapsedTracks.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  collapsedTracks.value = next;
+}
+
+function toggleDefaultTrackCollapsed(id: ResearchTimelineTrackId): void {
+  const currentlyDefaultFolded = isTrackDefaultCollapsed(id);
+  if (currentlyDefaultFolded) {
+    defaultCollapsedTracks.value = defaultCollapsedTracks.value.filter((item) => item !== id);
+    const nextLive = new Set(collapsedTracks.value);
+    nextLive.delete(id);
+    collapsedTracks.value = nextLive;
+  } else {
+    defaultCollapsedTracks.value = [...defaultCollapsedTracks.value, id];
+    const nextLive = new Set(collapsedTracks.value);
+    nextLive.add(id);
+    collapsedTracks.value = nextLive;
+  }
+  persistTrackPrefs();
+}
+
+function saveCurrentCollapseAsDefault(): void {
+  defaultCollapsedTracks.value = trackOrder.value.filter((id) => collapsedTracks.value.has(id));
+  persistTrackPrefs();
+}
+
+function resetTrackPrefs(): void {
+  const defaults = createDefaultTimelineTrackPrefs();
+  trackOrder.value = defaults.order;
+  defaultCollapsedTracks.value = defaults.defaultCollapsed;
+  collapsedTracks.value = new Set(defaults.defaultCollapsed);
+  specMode.value = defaults.spectrogram.mode;
+  specMaxHz.value = defaults.spectrogram.maxHz;
+  specDynamicRangeDb.value = defaults.spectrogram.dynamicRangeDb;
+  persistTrackPrefs();
+}
+
+function moveTrackOrder(id: ResearchTimelineTrackId, delta: -1 | 1): void {
+  trackOrder.value = moveTrackByDelta(trackOrder.value, id, delta);
+  persistTrackPrefs();
+}
+
+function toggleSpecMode(): void {
+  specMode.value = specMode.value === 'wideband' ? 'narrowband' : 'wideband';
+  persistTrackPrefs();
+}
+
+function cycleSpecMaxHz(): void {
+  specMaxHz.value = specMaxHz.value === 5000 ? 8000 : specMaxHz.value === 8000 ? 12000 : 5000;
+  persistTrackPrefs();
+}
+
+function trackDisplayName(id: ResearchTimelineTrackId): string {
+  switch (id) {
+    case 'tg':
+      return t('research.tl.ui.trackNameTg');
+    case 'art':
+      return t('research.tl.ui.hdrArt');
+    case 'f0':
+      return t('research.tl.ui.hdrF0');
+    case 'phon':
+      return t('research.m27.ui.phonationLbl');
+    case 'ps':
+      return t('research.m27.lane.pressure');
+    case 'spec':
+      return t('research.tl.ui.hdrSpec');
+  }
+}
 
 watch(
   () => store.timelineTrackScale.value,
@@ -142,19 +279,52 @@ watch(
     const nextPhon = scaledTrackHeight(TRACK_HEIGHT_BASE.phon);
     const nextF0 = scaledTrackHeight(TRACK_HEIGHT_BASE.f0, 54);
     const nextPs = scaledTrackHeight(TRACK_HEIGHT_BASE.ps);
-    collapsedSpecialHeights.value = { phon: nextPhon, f0: nextF0, ps: nextPs };
+    const nextSpec = scaledTrackHeight(TRACK_HEIGHT_BASE.spec, 76);
+    collapsedSpecialHeights.value = { phon: nextPhon, f0: nextF0, ps: nextPs, spec: nextSpec };
     if (!phonExpanded.value) hPhon.value = nextPhon;
     if (!f0Expanded.value) hF0.value = nextF0;
     if (!psExpanded.value) hPs.value = nextPs;
+    if (!specExpanded.value) hSpec.value = nextSpec;
   },
 );
 const phonExpandedMin = 28 + SYNTHESIS_VOQS_PROFILES.length * 22;
 
-const effPhonHeight = computed(() => (phonExpanded.value ? Math.max(phonExpandedMin, hPhon.value) : hPhon.value));
-const effF0Height = computed(() => (f0Expanded.value ? Math.max(148, hF0.value) : hF0.value));
-const effPsHeight = computed(() => (psExpanded.value ? Math.max(148, hPs.value) : hPs.value));
+const effTgHeight = computed(() => (isTrackCollapsed('tg') ? COLLAPSED_TRACK_HEIGHT_PX : hTextgrid.value));
+const effArtHeight = computed(() => (isTrackCollapsed('art') ? COLLAPSED_TRACK_HEIGHT_PX : hArt.value));
+const effPhonHeight = computed(() =>
+  isTrackCollapsed('phon')
+    ? COLLAPSED_TRACK_HEIGHT_PX
+    : phonExpanded.value
+      ? Math.max(phonExpandedMin, hPhon.value)
+      : hPhon.value,
+);
+const effF0Height = computed(() =>
+  isTrackCollapsed('f0')
+    ? COLLAPSED_TRACK_HEIGHT_PX
+    : f0Expanded.value
+      ? Math.max(148, hF0.value)
+      : hF0.value,
+);
+const effPsHeight = computed(() =>
+  isTrackCollapsed('ps')
+    ? COLLAPSED_TRACK_HEIGHT_PX
+    : psExpanded.value
+      ? Math.max(148, hPs.value)
+      : hPs.value,
+);
+const effSpecHeight = computed(() =>
+  isTrackCollapsed('spec')
+    ? COLLAPSED_TRACK_HEIGHT_PX
+    : specExpanded.value
+      ? Math.max(180, hSpec.value)
+      : hSpec.value,
+);
 
-function toggleSpecialTrack(track: 'phon' | 'f0' | 'ps'): void {
+function toggleSpecialTrack(track: 'phon' | 'f0' | 'ps' | 'spec'): void {
+  if (isTrackCollapsed(track)) {
+    toggleTrackCollapsed(track);
+    return;
+  }
   if (track === 'phon') {
     if (phonExpanded.value) {
       phonExpanded.value = false;
@@ -174,6 +344,17 @@ function toggleSpecialTrack(track: 'phon' | 'f0' | 'ps'): void {
       collapsedSpecialHeights.value.f0 = Math.min(96, hF0.value);
       f0Expanded.value = true;
       hF0.value = Math.max(148, hF0.value);
+    }
+    return;
+  }
+  if (track === 'spec') {
+    if (specExpanded.value) {
+      specExpanded.value = false;
+      hSpec.value = collapsedSpecialHeights.value.spec;
+    } else {
+      collapsedSpecialHeights.value.spec = Math.min(140, hSpec.value);
+      specExpanded.value = true;
+      hSpec.value = Math.max(180, hSpec.value);
     }
     return;
   }
@@ -1035,26 +1216,24 @@ function mergeSelectedPhone(direction: 'prev' | 'next'): void {
   }
 }
 
-function insertAtSelection(direction: 'before' | 'after', silence = false): void {
+function insertAtSelection(direction: 'before' | 'after'): void {
   const clip = activeClip.value;
-  if (!clip || activeClip.value?.source?.score || (!silence && !canInsertIpa.value)) return;
-  const rawMs = Number(silence ? insertSilenceMs.value : insertIpaMs.value);
+  if (!clip || activeClip.value?.source?.score || !canInsertIpa.value) return;
+  const rawMs = Number(insertIpaMs.value);
   if (!Number.isFinite(rawMs) || rawMs < 20 || rawMs > 2000) {
     store.pushToast(t('research.tl.toastInsRange'), 'warning');
     return;
   }
   const item = singlePhone.value;
-  const target = insertionSyllable.value ?? (silence ? syllables.value.at(-1) : undefined);
+  const target = insertionSyllable.value;
   const syl = target && clip.syllables[target.id];
   if (!syl) {
     store.pushToast(t('research.tl.toastSelTarget'), 'warning');
     return;
   }
-  const symbol = silence
-    ? 'sil'
-    : stripDottedCirclePlaceholders(insertIpa.value.trim().replace(/^\[|\]$/gu, '').trim());
-  const splitParts = silence ? ['sil'] : splitIpaToPhonemes(symbol);
-  if (!silence && (!symbol || splitParts.length !== 1 || splitParts[0] !== symbol)) {
+  const symbol = stripDottedCirclePlaceholders(insertIpa.value.trim().replace(/^\[|\]$/gu, '').trim());
+  const splitParts = splitIpaToPhonemes(symbol);
+  if (!symbol || splitParts.length !== 1 || splitParts[0] !== symbol) {
     store.pushToast(t('research.tl.toastSingleIpa'), 'warning');
     return;
   }
@@ -1063,16 +1242,13 @@ function insertAtSelection(direction: 'before' | 'after', silence = false): void
   const index = phoneIndex < 0 ? (before ? 0 : syl.segments.length) : phoneIndex + (before ? 0 : 1);
   const at = before ? (syl.segments[index]?.start_smp ?? syl.start_smp) : (syl.segments[index - 1]?.end_smp ?? syl.end_smp);
   const end = at + msToSamples(Math.round(rawMs));
-  const segment = silence
-    ? { ipa: 'sil', start_smp: at, end_smp: end, role: 'rest' as const, elastic: true, voiced: false,
-        params: tractRecordToArray19(defaultTractParams()) }
-    : { ...buildSegmentsForSyllable(syl.id, [symbol], at, end, activeVoice.value?.speaker)[0],
-        role: syl.segments.length === 0 ? 'nucleus' as const : (index <= syl.nucleus_index ? 'onset' as const : 'coda' as const) };
+  const segment = {
+    ...buildSegmentsForSyllable(syl.id, [symbol], at, end, activeVoice.value?.speaker)[0],
+    role: syl.segments.length === 0 ? 'nucleus' as const : (index <= syl.nucleus_index ? 'onset' as const : 'coda' as const),
+  };
   const id = `seg_${crypto.randomUUID()}`;
   const retimed = insertAnnotationSegment(clip, syl.id, index, { ...segment, id }, store.project.value);
-  const label = silence
-    ? t('research.tl.cmdInsSil', { ms: Math.round(rawMs), sym: symbol })
-    : t('research.tl.cmdInsPhone', { ms: Math.round(rawMs), sym: symbol });
+  const label = t('research.tl.cmdInsPhone', { ms: Math.round(rawMs), sym: symbol });
   const res = store.executeCommand({
     type: 'clip.edit',
     label,
@@ -1085,6 +1261,38 @@ function insertAtSelection(direction: 'before' | 'after', silence = false): void
     store.selectedSyllableId.value = syl.id;
     selectedSyllableIds.value = [];
     store.playheadSmp.value = at;
+    invalidateSynthesisBufferIfNeeded();
+    store.pushToast(t('research.tl.toastDonePrefix', { label }), 'success', 2200);
+  }
+}
+
+function insertBlankGap(direction: 'before' | 'after'): void {
+  const clip = activeClip.value;
+  if (!clip || activeClip.value?.source?.score || props.recordingActive) return;
+  const rawMs = Math.round(Number(insertSilenceMs.value));
+  if (!Number.isFinite(rawMs) || rawMs < 10 || rawMs > 10000) {
+    store.pushToast(t('research.tl.toastGapRange'), 'warning');
+    return;
+  }
+  const target = insertionSyllable.value ?? (direction === 'before' ? syllables.value[0] : syllables.value.at(-1));
+  const syl = target && clip.syllables[target.id];
+  if (!syl) {
+    store.pushToast(t('research.tl.toastSelTarget'), 'warning');
+    return;
+  }
+  const retimed = insertAnnotationSilenceGap(clip, syl.id, direction, msToSamples(rawMs), store.project.value);
+  const label = t('research.tl.cmdInsGap', { ms: rawMs });
+  const res = store.executeCommand({
+    type: 'clip.edit',
+    label,
+    payload: { clip: retimed.clip, retimed },
+  });
+  if (res.ok) {
+    store.stopPlayback();
+    store.selectedPhonemeIds.value = [];
+    selectedSyllableIds.value = [];
+    store.selectedSyllableId.value = syl.id;
+    store.playheadSmp.value = retimed.gapStartSmp;
     invalidateSynthesisBufferIfNeeded();
     store.pushToast(t('research.tl.toastDonePrefix', { label }), 'success', 2200);
   }
@@ -3026,7 +3234,8 @@ function togglePlainTrack(track: keyof typeof plainTrackHeights) {
   }
 }
 
-function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps', e: PointerEvent): void {
+function startTrackResize(trackKey: ResearchTimelineTrackId, e: PointerEvent): void {
+  if (isTrackCollapsed(trackKey)) return;
   e.preventDefault();
   e.stopPropagation();
   const targetRef = {
@@ -3035,13 +3244,14 @@ function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps', e: Poin
     phon: hPhon,
     f0: hF0,
     ps: hPs,
+    spec: hSpec,
   }[trackKey];
-  const minH = { tg: 50, art: 18, phon: 40, f0: 54, ps: 32 }[trackKey];
-  const maxH = 240;
+  const minH = { tg: 50, art: 18, phon: 40, f0: 54, ps: 32, spec: 56 }[trackKey];
+  const maxH = trackKey === 'spec' ? 280 : 240;
   const startY = e.clientY;
   const startH =
     trackKey === 'phon' ? effPhonHeight.value : trackKey === 'f0' ? effF0Height.value
-      : trackKey === 'ps' ? effPsHeight.value : targetRef.value;
+      : trackKey === 'ps' ? effPsHeight.value : trackKey === 'spec' ? effSpecHeight.value : targetRef.value;
 
   const onMove = (ev: PointerEvent) => {
     const scale = getCurrentPageScale();
@@ -3060,6 +3270,10 @@ function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps', e: Poin
       psExpanded.value = next >= 140;
       if (!psExpanded.value) collapsedSpecialHeights.value.ps = next;
     }
+    if (trackKey === 'spec') {
+      specExpanded.value = next >= 170;
+      if (!specExpanded.value) collapsedSpecialHeights.value.spec = next;
+    }
   };
   const onUp = registerDragCleanup(() => {
     window.removeEventListener('pointermove', onMove);
@@ -3069,6 +3283,74 @@ function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps', e: Poin
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+}
+
+function startTrackReorder(trackId: ResearchTimelineTrackId, e: PointerEvent): void {
+  if (e.button !== 0) return;
+  const container = headerRef.value;
+  if (!container) return;
+  e.preventDefault();
+  e.stopPropagation();
+
+  draggingTrackId.value = trackId;
+  let pendingSlot: number | null = null;
+
+  const readOrderedRows = (): Array<{ id: ResearchTimelineTrackId; rect: DOMRect }> => {
+    const rows: Array<{ id: ResearchTimelineTrackId; rect: DOMRect }> = [];
+    for (const id of trackOrder.value) {
+      const el = container.querySelector<HTMLElement>(`[data-track-id="${id}"]`);
+      if (el) rows.push({ id, rect: el.getBoundingClientRect() });
+    }
+    return rows;
+  };
+
+  const onMove = (ev: PointerEvent) => {
+    const rows = readOrderedRows();
+    if (!rows.length) return;
+    let slot = rows.length;
+    for (let i = 0; i < rows.length; i++) {
+      const midY = rows[i].rect.top + rows[i].rect.height * 0.5;
+      if (ev.clientY < midY) {
+        slot = i;
+        break;
+      }
+    }
+    pendingSlot = slot;
+    if (slot < rows.length) {
+      dragDropIndicator.value = { trackId: rows[slot].id, edge: 'before' };
+    } else {
+      dragDropIndicator.value = { trackId: rows[rows.length - 1].id, edge: 'after' };
+    }
+  };
+
+  const cleanup = registerDragCleanup(() => {
+    draggingTrackId.value = null;
+    dragDropIndicator.value = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', cleanup);
+  });
+
+  const onUp = () => {
+    const slot = pendingSlot;
+    cleanup();
+    if (slot === null) return;
+    const targetIdx = computeTrackReorderTargetIndex(trackOrder.value, trackId, slot);
+    const nextOrder = reorderTracks(trackOrder.value, trackId, targetIdx);
+    if (nextOrder.some((id, idx) => id !== trackOrder.value[idx])) {
+      trackOrder.value = nextOrder;
+      persistTrackPrefs();
+    }
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', cleanup);
+}
+
+function onSpecLanePointerDown(e: PointerEvent, el: HTMLElement | null): void {
+  if (!el || isTrackCollapsed('spec')) return;
+  startTimeRangeDrag(e, el);
 }
 
 // ===== Ctrl + Wheel Horizontal Zoom =====
@@ -3486,6 +3768,7 @@ function onTimelineKeys(e: KeyboardEvent): void {
     phoneContextMenu.value = null;
     readingMenuSyl.value = null;
     openKfId.value = null;
+    tracksMenuOpen.value = false;
     f0DrawMode.value = false;
     psDrawMode.value = false;
   }
@@ -3581,6 +3864,11 @@ function onDocDown(e: PointerEvent): void {
   if (phoneContextMenu.value) {
     if (!phoneContextMenuRef.value?.contains(t)) {
       phoneContextMenu.value = null;
+    }
+  }
+  if (tracksMenuOpen.value) {
+    if (!tracksMenuWrapRef.value?.contains(t)) {
+      tracksMenuOpen.value = false;
     }
   }
 }
@@ -3763,6 +4051,81 @@ onBeforeUnmount(() => {
           />
           <span class="mono">{{ Math.round(hZoom * 100) }}%</span>
         </label>
+        <div ref="tracksMenuWrapRef" class="rt-tracks-menu-wrap">
+          <button
+            type="button"
+            class="btn xs"
+            :class="{ active: tracksMenuOpen }"
+            aria-haspopup="dialog"
+            :aria-expanded="tracksMenuOpen"
+            :title="t('research.tl.ui.tracksTitle')"
+            @click="tracksMenuOpen = !tracksMenuOpen"
+          >
+            <IconSvg name="layers" :size="11" />
+            <span>{{ t('research.tl.ui.tracksBtn') }}</span>
+          </button>
+          <div
+            v-if="tracksMenuOpen"
+            class="panel rt-tracks-popover"
+            role="dialog"
+            :aria-label="t('research.tl.ui.tracksPopHead')"
+          >
+            <div class="rt-tracks-pop-head">
+              <strong>{{ t('research.tl.ui.tracksPopHead') }}</strong>
+              <span class="muted rt-tracks-pop-hint">{{ t('research.tl.ui.tracksPopHint') }}</span>
+            </div>
+            <div class="rt-tracks-list">
+              <div
+                v-for="(tid, idx) in trackOrder"
+                :key="tid"
+                class="rt-tracks-item"
+                :class="`rt-track-tint-${tid}`"
+              >
+                <span class="rt-tracks-swatch" aria-hidden="true" />
+                <span class="rt-tracks-label">{{ trackDisplayName(tid) }}</span>
+                <div class="rt-tracks-actions">
+                  <button
+                    type="button"
+                    class="rt-cap rt-track-move"
+                    :disabled="idx === 0"
+                    :title="t('research.tl.ui.trackMoveUp')"
+                    :aria-label="t('research.tl.ui.trackMoveUp')"
+                    @click="moveTrackOrder(tid, -1)"
+                  >
+                    <IconSvg name="chevron-up" :size="10" />
+                  </button>
+                  <button
+                    type="button"
+                    class="rt-cap rt-track-move"
+                    :disabled="idx === trackOrder.length - 1"
+                    :title="t('research.tl.ui.trackMoveDown')"
+                    :aria-label="t('research.tl.ui.trackMoveDown')"
+                    @click="moveTrackOrder(tid, 1)"
+                  >
+                    <IconSvg name="chevron-down" :size="10" />
+                  </button>
+                  <button
+                    type="button"
+                    class="rt-cap"
+                    :class="{ active: !isTrackDefaultCollapsed(tid) }"
+                    :aria-pressed="!isTrackDefaultCollapsed(tid)"
+                    @click="toggleDefaultTrackCollapsed(tid)"
+                  >
+                    {{ isTrackDefaultCollapsed(tid) ? t('research.tl.ui.trackDefaultFold') : t('research.tl.ui.trackDefaultOpen') }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="rt-tracks-pop-foot">
+              <button type="button" class="btn xs" @click="saveCurrentCollapseAsDefault">
+                {{ t('research.tl.ui.tracksSaveCurrent') }}
+              </button>
+              <button type="button" class="btn xs" @click="resetTrackPrefs">
+                {{ t('research.tl.ui.tracksReset') }}
+              </button>
+            </div>
+          </div>
+        </div>
         <details class="rt-help">
           <summary class="btn xs">{{ t('research.tl.ui.shortcutsBtn') }}</summary>
           <dl>
@@ -3792,31 +4155,130 @@ onBeforeUnmount(() => {
         <div class="rt-hdr-ruler mono muted">48 kHz · s</div>
 
         <!-- 1. TextGrid Header -->
-        <div class="rt-hdr-row rt-hdr-annotation" :style="{ height: `${hTextgrid}px` }">
+        <div
+          data-track-id="tg"
+          class="rt-hdr-row rt-hdr-annotation"
+          :class="{
+            'is-collapsed': isTrackCollapsed('tg'),
+            'is-dragging': draggingTrackId === 'tg',
+            'is-drop-before': dragDropIndicator?.trackId === 'tg' && dragDropIndicator.edge === 'before',
+            'is-drop-after': dragDropIndicator?.trackId === 'tg' && dragDropIndicator.edge === 'after',
+          }"
+          :style="{ height: `${effTgHeight}px`, order: trackOrderMap.tg }"
+        >
           <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="collapsedPlainHeights.tg !== undefined"
-              @click="togglePlainTrack('tg')">{{ t('research.tl.ui.hdrSyl') }} <span aria-hidden="true">{{ collapsedPlainHeights.tg !== undefined ? '▾' : '▸' }}</span></button>
+            <button
+              type="button"
+              class="rt-drag-grip"
+              :title="t('research.tl.ui.dragTrackTitle')"
+              :aria-label="t('research.tl.ui.dragTrackTitle')"
+              @pointerdown="startTrackReorder('tg', $event)"
+              @keydown.up.prevent="moveTrackOrder('tg', -1)"
+              @keydown.down.prevent="moveTrackOrder('tg', 1)"
+            >
+              <IconSvg name="grip-vertical" :size="11" />
+            </button>
+            <button
+              type="button"
+              class="rt-hdr-name rt-hdr-toggle"
+              :aria-expanded="!isTrackCollapsed('tg')"
+              :title="isTrackCollapsed('tg') ? t('research.tl.ui.expandTrackTitle') : t('research.tl.ui.collapseTrackTitle')"
+              @click="toggleTrackCollapsed('tg')"
+            >
+              <IconSvg :name="isTrackCollapsed('tg') ? 'chevron-right' : 'chevron-down'" :size="11" />
+              <span>{{ t('research.tl.ui.hdrSyl') }}</span>
+            </button>
             <span class="muted">TextGrid</span>
           </div>
-          <div class="rt-hdr-sub">{{ t('research.tl.ui.hdrPhone') }}</div>
-          <div class="rt-row-resizer" :title="t('research.tl.ui.resizeTg')" @pointerdown="startTrackResize('tg', $event)" />
+          <div v-if="!isTrackCollapsed('tg')" class="rt-hdr-sub">{{ t('research.tl.ui.hdrPhone') }}</div>
+          <div
+            v-if="!isTrackCollapsed('tg')"
+            class="rt-row-resizer"
+            :title="t('research.tl.ui.resizeTg')"
+            @pointerdown="startTrackResize('tg', $event)"
+            @dblclick.stop="togglePlainTrack('tg')"
+          />
         </div>
 
         <!-- 2. ART Keyframes Header -->
-        <div class="rt-hdr-row rt-hdr-art" :style="{ height: `${hArt}px` }">
+        <div
+          data-track-id="art"
+          class="rt-hdr-row rt-hdr-art"
+          :class="{
+            'is-collapsed': isTrackCollapsed('art'),
+            'is-dragging': draggingTrackId === 'art',
+            'is-drop-before': dragDropIndicator?.trackId === 'art' && dragDropIndicator.edge === 'before',
+            'is-drop-after': dragDropIndicator?.trackId === 'art' && dragDropIndicator.edge === 'after',
+          }"
+          :style="{ height: `${effArtHeight}px`, order: trackOrderMap.art }"
+        >
           <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="collapsedPlainHeights.art !== undefined"
-              @click="togglePlainTrack('art')">{{ t('research.tl.ui.hdrArt') }} <span aria-hidden="true">{{ collapsedPlainHeights.art !== undefined ? '▾' : '▸' }}</span></button>
+            <button
+              type="button"
+              class="rt-drag-grip"
+              :title="t('research.tl.ui.dragTrackTitle')"
+              :aria-label="t('research.tl.ui.dragTrackTitle')"
+              @pointerdown="startTrackReorder('art', $event)"
+              @keydown.up.prevent="moveTrackOrder('art', -1)"
+              @keydown.down.prevent="moveTrackOrder('art', 1)"
+            >
+              <IconSvg name="grip-vertical" :size="11" />
+            </button>
+            <button
+              type="button"
+              class="rt-hdr-name rt-hdr-toggle"
+              :aria-expanded="!isTrackCollapsed('art')"
+              :title="isTrackCollapsed('art') ? t('research.tl.ui.expandTrackTitle') : t('research.tl.ui.collapseTrackTitle')"
+              @click="toggleTrackCollapsed('art')"
+            >
+              <IconSvg :name="isTrackCollapsed('art') ? 'chevron-right' : 'chevron-down'" :size="11" />
+              <span>{{ t('research.tl.ui.hdrArt') }}</span>
+            </button>
           </div>
-          <div class="rt-row-resizer" :title="t('research.tl.ui.resizeArt')" @pointerdown="startTrackResize('art', $event)" />
+          <div
+            v-if="!isTrackCollapsed('art')"
+            class="rt-row-resizer"
+            :title="t('research.tl.ui.resizeArt')"
+            @pointerdown="startTrackResize('art', $event)"
+            @dblclick.stop="togglePlainTrack('art')"
+          />
         </div>
 
         <!-- 3. F0 Control Pitch (qTA / Hand-draw) Header -->
-        <div class="rt-hdr-row rt-hdr-f0" :style="{ height: `${effF0Height}px` }">
+        <div
+          data-track-id="f0"
+          class="rt-hdr-row rt-hdr-f0"
+          :class="{
+            'is-collapsed': isTrackCollapsed('f0'),
+            'is-dragging': draggingTrackId === 'f0',
+            'is-drop-before': dragDropIndicator?.trackId === 'f0' && dragDropIndicator.edge === 'before',
+            'is-drop-after': dragDropIndicator?.trackId === 'f0' && dragDropIndicator.edge === 'after',
+          }"
+          :style="{ height: `${effF0Height}px`, order: trackOrderMap.f0 }"
+        >
           <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="f0Expanded"
-              @click="toggleSpecialTrack('f0')">{{ t('research.tl.ui.hdrF0') }} <span aria-hidden="true">{{ f0Expanded ? '▾' : '▸' }}</span></button>
-            <div class="rt-pills">
+            <button
+              type="button"
+              class="rt-drag-grip"
+              :title="t('research.tl.ui.dragTrackTitle')"
+              :aria-label="t('research.tl.ui.dragTrackTitle')"
+              @pointerdown="startTrackReorder('f0', $event)"
+              @keydown.up.prevent="moveTrackOrder('f0', -1)"
+              @keydown.down.prevent="moveTrackOrder('f0', 1)"
+            >
+              <IconSvg name="grip-vertical" :size="11" />
+            </button>
+            <button
+              type="button"
+              class="rt-hdr-name rt-hdr-toggle"
+              :aria-expanded="!isTrackCollapsed('f0')"
+              :title="isTrackCollapsed('f0') ? t('research.tl.ui.expandTrackTitle') : t('research.tl.ui.collapseTrackTitle')"
+              @click="toggleTrackCollapsed('f0')"
+            >
+              <IconSvg :name="isTrackCollapsed('f0') ? 'chevron-right' : 'chevron-down'" :size="11" />
+              <span>{{ t('research.tl.ui.hdrF0') }}</span>
+            </button>
+            <div v-if="!isTrackCollapsed('f0')" class="rt-pills">
               <button
                 type="button"
                 class="rt-cap"
@@ -3845,7 +4307,7 @@ onBeforeUnmount(() => {
               <button type="button" class="rt-cap" :disabled="!f0Eval" :title="t('research.tl.ui.toPianoTitle')" @click="sendPitchToPiano">{{ t('research.tl.ui.toPianoBtn') }}</button>
             </div>
           </div>
-          <div class="rt-f0-capsules">
+          <div v-if="!isTrackCollapsed('f0')" class="rt-f0-capsules">
             <button type="button" class="rt-cap" :class="{ active: showF0Targets }" @click="showF0Targets = !showF0Targets">
               {{ t('research.tl.ui.targetsBtn') }}
             </button>
@@ -3877,15 +4339,50 @@ onBeforeUnmount(() => {
               {{ t('research.tl.ui.drawBtn') }}
             </button>
           </div>
-          <div class="rt-row-resizer" :title="t('research.tl.ui.resizeF0')" @pointerdown="startTrackResize('f0', $event)" />
+          <div
+            v-if="!isTrackCollapsed('f0')"
+            class="rt-row-resizer"
+            :title="t('research.tl.ui.resizeF0')"
+            @pointerdown="startTrackResize('f0', $event)"
+            @dblclick.stop="toggleSpecialTrack('f0')"
+          />
         </div>
 
         <!-- 4. Real VoQS anchors -->
-        <div class="rt-hdr-row rt-hdr-phon" :style="{ height: `${effPhonHeight}px` }">
+        <div
+          data-track-id="phon"
+          class="rt-hdr-row rt-hdr-phon"
+          :class="{
+            'is-collapsed': isTrackCollapsed('phon'),
+            'is-dragging': draggingTrackId === 'phon',
+            'is-drop-before': dragDropIndicator?.trackId === 'phon' && dragDropIndicator.edge === 'before',
+            'is-drop-after': dragDropIndicator?.trackId === 'phon' && dragDropIndicator.edge === 'after',
+          }"
+          :style="{ height: `${effPhonHeight}px`, order: trackOrderMap.phon }"
+        >
           <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="phonExpanded"
-              @click="toggleSpecialTrack('phon')">{{ t('research.m27.ui.phonationLbl') }} <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
-            <div class="rt-pills">
+            <button
+              type="button"
+              class="rt-drag-grip"
+              :title="t('research.tl.ui.dragTrackTitle')"
+              :aria-label="t('research.tl.ui.dragTrackTitle')"
+              @pointerdown="startTrackReorder('phon', $event)"
+              @keydown.up.prevent="moveTrackOrder('phon', -1)"
+              @keydown.down.prevent="moveTrackOrder('phon', 1)"
+            >
+              <IconSvg name="grip-vertical" :size="11" />
+            </button>
+            <button
+              type="button"
+              class="rt-hdr-name rt-hdr-toggle"
+              :aria-expanded="!isTrackCollapsed('phon')"
+              :title="isTrackCollapsed('phon') ? t('research.tl.ui.expandTrackTitle') : t('research.tl.ui.collapseTrackTitle')"
+              @click="toggleTrackCollapsed('phon')"
+            >
+              <IconSvg :name="isTrackCollapsed('phon') ? 'chevron-right' : 'chevron-down'" :size="11" />
+              <span>{{ t('research.m27.ui.phonationLbl') }}</span>
+            </button>
+            <div v-if="!isTrackCollapsed('phon')" class="rt-pills">
               <button
                 type="button"
                 class="btn xs"
@@ -3904,20 +4401,55 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div v-if="phonExpanded" class="rt-phon-legend">
+          <div v-if="phonExpanded && !isTrackCollapsed('phon')" class="rt-phon-legend">
             <span v-for="lane in SYNTHESIS_VOQS_PROFILES" :key="lane.symbol" class="rt-lane-lbl notranslate" translate="no" :title="lane.group_label">
               {{ lane.symbol }} {{ lane.label }}
             </span>
           </div>
-          <div class="rt-row-resizer" :title="t('research.tl.ui.resizePhon')" @pointerdown="startTrackResize('phon', $event)" />
+          <div
+            v-if="!isTrackCollapsed('phon')"
+            class="rt-row-resizer"
+            :title="t('research.tl.ui.resizePhon')"
+            @pointerdown="startTrackResize('phon', $event)"
+            @dblclick.stop="toggleSpecialTrack('phon')"
+          />
         </div>
 
         <!-- 5. PS Subglottal Pressure (0-1600 Pa) Header -->
-        <div class="rt-hdr-row rt-hdr-ps" :style="{ height: `${effPsHeight}px` }">
+        <div
+          data-track-id="ps"
+          class="rt-hdr-row rt-hdr-ps"
+          :class="{
+            'is-collapsed': isTrackCollapsed('ps'),
+            'is-dragging': draggingTrackId === 'ps',
+            'is-drop-before': dragDropIndicator?.trackId === 'ps' && dragDropIndicator.edge === 'before',
+            'is-drop-after': dragDropIndicator?.trackId === 'ps' && dragDropIndicator.edge === 'after',
+          }"
+          :style="{ height: `${effPsHeight}px`, order: trackOrderMap.ps }"
+        >
           <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="psExpanded"
-              @click="toggleSpecialTrack('ps')">{{ t('research.m27.lane.pressure') }} <span aria-hidden="true">{{ psExpanded ? '▾' : '▸' }}</span></button>
-            <div class="rt-pills">
+            <button
+              type="button"
+              class="rt-drag-grip"
+              :title="t('research.tl.ui.dragTrackTitle')"
+              :aria-label="t('research.tl.ui.dragTrackTitle')"
+              @pointerdown="startTrackReorder('ps', $event)"
+              @keydown.up.prevent="moveTrackOrder('ps', -1)"
+              @keydown.down.prevent="moveTrackOrder('ps', 1)"
+            >
+              <IconSvg name="grip-vertical" :size="11" />
+            </button>
+            <button
+              type="button"
+              class="rt-hdr-name rt-hdr-toggle"
+              :aria-expanded="!isTrackCollapsed('ps')"
+              :title="isTrackCollapsed('ps') ? t('research.tl.ui.expandTrackTitle') : t('research.tl.ui.collapseTrackTitle')"
+              @click="toggleTrackCollapsed('ps')"
+            >
+              <IconSvg :name="isTrackCollapsed('ps') ? 'chevron-right' : 'chevron-down'" :size="11" />
+              <span>{{ t('research.m27.lane.pressure') }}</span>
+            </button>
+            <div v-if="!isTrackCollapsed('ps')" class="rt-pills">
               <span class="mono muted">0–1600 Pa</span>
               <button
                 type="button"
@@ -3930,7 +4462,76 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </div>
-          <div class="rt-row-resizer" :title="t('research.tl.ui.resizePs')" @pointerdown="startTrackResize('ps', $event)" />
+          <div
+            v-if="!isTrackCollapsed('ps')"
+            class="rt-row-resizer"
+            :title="t('research.tl.ui.resizePs')"
+            @pointerdown="startTrackResize('ps', $event)"
+            @dblclick.stop="toggleSpecialTrack('ps')"
+          />
+        </div>
+
+        <!-- 6. Praat-style Spectrogram Header -->
+        <div
+          data-track-id="spec"
+          class="rt-hdr-row rt-hdr-spec"
+          :class="{
+            'is-collapsed': isTrackCollapsed('spec'),
+            'is-dragging': draggingTrackId === 'spec',
+            'is-drop-before': dragDropIndicator?.trackId === 'spec' && dragDropIndicator.edge === 'before',
+            'is-drop-after': dragDropIndicator?.trackId === 'spec' && dragDropIndicator.edge === 'after',
+          }"
+          :style="{ height: `${effSpecHeight}px`, order: trackOrderMap.spec }"
+        >
+          <div class="rt-hdr-top">
+            <button
+              type="button"
+              class="rt-drag-grip"
+              :title="t('research.tl.ui.dragTrackTitle')"
+              :aria-label="t('research.tl.ui.dragTrackTitle')"
+              @pointerdown="startTrackReorder('spec', $event)"
+              @keydown.up.prevent="moveTrackOrder('spec', -1)"
+              @keydown.down.prevent="moveTrackOrder('spec', 1)"
+            >
+              <IconSvg name="grip-vertical" :size="11" />
+            </button>
+            <button
+              type="button"
+              class="rt-hdr-name rt-hdr-toggle"
+              :aria-expanded="!isTrackCollapsed('spec')"
+              :title="isTrackCollapsed('spec') ? t('research.tl.ui.expandTrackTitle') : t('research.tl.ui.collapseTrackTitle')"
+              @click="toggleTrackCollapsed('spec')"
+            >
+              <IconSvg :name="isTrackCollapsed('spec') ? 'chevron-right' : 'chevron-down'" :size="11" />
+              <span>{{ t('research.tl.ui.hdrSpec') }}</span>
+            </button>
+            <div v-if="!isTrackCollapsed('spec')" class="rt-pills">
+              <button
+                type="button"
+                class="rt-cap"
+                :class="{ active: specMode === 'wideband' }"
+                :title="t('research.tl.ui.specModeTitle')"
+                @click="toggleSpecMode"
+              >
+                {{ specMode === 'wideband' ? t('research.tl.ui.specWide') : t('research.tl.ui.specNarrow') }}
+              </button>
+              <button
+                type="button"
+                class="rt-cap mono"
+                :title="t('research.tl.ui.specMaxHzTitle')"
+                @click="cycleSpecMaxHz"
+              >
+                {{ specMaxHz / 1000 }} kHz
+              </button>
+            </div>
+          </div>
+          <div
+            v-if="!isTrackCollapsed('spec')"
+            class="rt-row-resizer"
+            :title="t('research.tl.ui.resizeSpec')"
+            @pointerdown="startTrackResize('spec', $event)"
+            @dblclick.stop="toggleSpecialTrack('spec')"
+          />
         </div>
       </div>
 
@@ -3983,12 +4584,17 @@ onBeforeUnmount(() => {
           <!-- 1. TextGrid Tier (Syllable top half + Phone bottom half; Audio drop jumps straight to M27 Reconstruct, T-04) -->
           <div
             class="rt-lane rt-lane-tg"
-            :class="{ 'tg-drop-active': tgDropActive }"
-            :style="{ height: `${hTextgrid}px` }"
+            :class="{
+              'tg-drop-active': tgDropActive,
+              'is-collapsed': isTrackCollapsed('tg'),
+              'is-dragging': draggingTrackId === 'tg',
+            }"
+            :style="{ height: `${effTgHeight}px`, order: trackOrderMap.tg }"
             @dragover="onTgDragOver"
             @dragleave="onTgDragLeave"
             @drop="onTgDrop"
           >
+            <template v-if="!isTrackCollapsed('tg')">
             <div v-if="tgDropActive || !syllables.length" class="tg-import-hint" :style="{ left: `${viewScroll + 10}px` }">
               <IconSvg name="upload" :size="13" />
               <div>
@@ -4165,11 +4771,24 @@ onBeforeUnmount(() => {
                 />
               </div>
             </div>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('tg', $event)" />
+            <div class="rt-row-resizer" @pointerdown="startTrackResize('tg', $event)" @dblclick.stop="togglePlainTrack('tg')" />
+            </template>
+            <div v-else class="rt-lane-collapsed-bar" :style="{ left: `${viewScroll + 10}px` }">
+              <span class="muted">{{ t('research.tl.ui.collapsedBadge') }}</span>
+            </div>
           </div>
 
           <!-- 2. ART Keyframes 1:1 Aligned with Phones -->
-          <div class="rt-lane rt-lane-art" :style="{ height: `${hArt}px` }" @pointerdown="onArtPointerDown">
+          <div
+            class="rt-lane rt-lane-art"
+            :class="{
+              'is-collapsed': isTrackCollapsed('art'),
+              'is-dragging': draggingTrackId === 'art',
+            }"
+            :style="{ height: `${effArtHeight}px`, order: trackOrderMap.art }"
+            @pointerdown="onArtPointerDown"
+          >
+            <template v-if="!isTrackCollapsed('art')">
             <div class="art-guide-line" />
             <button
               v-for="item in visiblePhones"
@@ -4189,18 +4808,27 @@ onBeforeUnmount(() => {
             >
               <span class="kf-diamond" />
             </button>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('art', $event)" />
+            <div class="rt-row-resizer" @pointerdown="startTrackResize('art', $event)" @dblclick.stop="togglePlainTrack('art')" />
+            </template>
+            <div v-else class="rt-lane-collapsed-bar" :style="{ left: `${viewScroll + 10}px` }">
+              <span class="muted">{{ t('research.tl.ui.collapsedBadge') }}</span>
+            </div>
           </div>
 
           <!-- 3. F0 Control Pitch Track -->
           <div
             class="rt-lane rt-lane-f0 f0-lane-canvas sci-plane"
-            :class="{ 'is-drawing': f0DrawMode }"
-            :style="{ height: `${effF0Height}px` }"
-            @pointerdown="onF0PointerDown"
-            @wheel="onF0LaneWheel"
-            @dblclick="f0AutoScale = true"
+            :class="{
+              'is-drawing': f0DrawMode && !isTrackCollapsed('f0'),
+              'is-collapsed': isTrackCollapsed('f0'),
+              'is-dragging': draggingTrackId === 'f0',
+            }"
+            :style="{ height: `${effF0Height}px`, order: trackOrderMap.f0 }"
+            @pointerdown="!isTrackCollapsed('f0') && onF0PointerDown($event)"
+            @wheel="!isTrackCollapsed('f0') && onF0LaneWheel($event)"
+            @dblclick="!isTrackCollapsed('f0') && (f0AutoScale = true)"
           >
+            <template v-if="!isTrackCollapsed('f0')">
             <div v-if="f0Expanded" class="f0-legend-pill" :style="{ left: `${viewScroll + 56}px` }">
               <span>{{ t('research.tl.ui.f0Legend', { min: f0ViewMinHz, max: f0ViewMaxHz, mode: f0AutoScale ? t('research.tl.ui.f0ScaleAuto') : t('research.tl.ui.f0ScaleManual') }) }}</span>
               <span v-if="perturbEnabled" class="f0-perturb-badge">{{ t('research.tl.ui.perturbBadge') }}</span>
@@ -4300,18 +4928,27 @@ onBeforeUnmount(() => {
                 @pointerdown="startF0TargetDrag(tg.syl, tg.targetIdx, $event)"
               />
             </template>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('f0', $event)" />
+            <div class="rt-row-resizer" @pointerdown="startTrackResize('f0', $event)" @dblclick.stop="toggleSpecialTrack('f0')" />
+            </template>
+            <div v-else class="rt-lane-collapsed-bar" :style="{ left: `${viewScroll + 10}px` }">
+              <span class="muted">{{ t('research.tl.ui.collapsedBadge') }}</span>
+            </div>
           </div>
 
           <!-- 4. Real VoQS anchor track -->
           <div
             class="rt-lane rt-lane-phon phon-lane-canvas sci-plane"
-            :style="{ height: `${effPhonHeight}px` }"
+            :class="{
+              'is-collapsed': isTrackCollapsed('phon'),
+              'is-dragging': draggingTrackId === 'phon',
+            }"
+            :style="{ height: `${effPhonHeight}px`, order: trackOrderMap.phon }"
             :title="t('research.tl.ui.phonLaneTip', { count: SYNTHESIS_VOQS_PROFILES.length })"
-            @pointerdown="onPhonLanePointerDown"
-            @click="onPhonLaneClick"
+            @pointerdown="!isTrackCollapsed('phon') && onPhonLanePointerDown($event)"
+            @click="!isTrackCollapsed('phon') && onPhonLaneClick($event)"
             @dblclick="toggleSpecialTrack('phon')"
           >
+            <template v-if="!isTrackCollapsed('phon')">
             <svg class="lane-svg" :width="viewSvgWidth" :height="effPhonHeight" :viewBox="viewSvg(effPhonHeight)">
               <line
                 v-for="lane in SYNTHESIS_VOQS_PROFILES"
@@ -4348,16 +4985,25 @@ onBeforeUnmount(() => {
             >
               <span class="phon-node-lbl ipa notranslate" translate="no">{{ voqsLane(anc) }}</span>
             </button>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('phon', $event)" />
+            <div class="rt-row-resizer" @pointerdown="startTrackResize('phon', $event)" @dblclick.stop="toggleSpecialTrack('phon')" />
+            </template>
+            <div v-else class="rt-lane-collapsed-bar" :style="{ left: `${viewScroll + 10}px` }">
+              <span class="muted">{{ t('research.tl.ui.collapsedBadge') }}</span>
+            </div>
           </div>
 
           <!-- 5. PS Subglottal Pressure Track (0-1600 Pa, freehand drawable) -->
           <div
             class="rt-lane rt-lane-ps sci-plane"
-            :class="{ 'is-drawing': psDrawMode }"
-            :style="{ height: `${effPsHeight}px` }"
-            @pointerdown="onPsPointerDown"
+            :class="{
+              'is-drawing': psDrawMode && !isTrackCollapsed('ps'),
+              'is-collapsed': isTrackCollapsed('ps'),
+              'is-dragging': draggingTrackId === 'ps',
+            }"
+            :style="{ height: `${effPsHeight}px`, order: trackOrderMap.ps }"
+            @pointerdown="!isTrackCollapsed('ps') && onPsPointerDown($event)"
           >
+            <template v-if="!isTrackCollapsed('ps')">
             <svg class="lane-svg" :width="viewSvgWidth" :height="effPsHeight" :viewBox="viewSvg(effPsHeight)">
               <line
                 x1="0"
@@ -4389,8 +5035,34 @@ onBeforeUnmount(() => {
                 stroke-linecap="round"
               />
             </svg>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('ps', $event)" />
+            <div class="rt-row-resizer" @pointerdown="startTrackResize('ps', $event)" @dblclick.stop="toggleSpecialTrack('ps')" />
+            </template>
+            <div v-else class="rt-lane-collapsed-bar" :style="{ left: `${viewScroll + 10}px` }">
+              <span class="muted">{{ t('research.tl.ui.collapsedBadge') }}</span>
+            </div>
           </div>
+
+          <!-- 6. Praat-style Spectrogram Track -->
+          <TimelineSpectrogramLane
+            :class="{ 'is-dragging': draggingTrackId === 'spec' }"
+            :audio-buffer="store.annotationAudioBuffer.value"
+            :audio-offset-smp="store.annotationAudioOffsetSmp.value"
+            :px-per-sec="pxPerSec"
+            :view-left="viewLeft"
+            :view-scroll="viewScroll"
+            :view-svg-width="viewSvgWidth"
+            :timeline-width-px="timelineWidthPx"
+            :height="effSpecHeight"
+            :collapsed="isTrackCollapsed('spec')"
+            :mode="specMode"
+            :max-hz="specMaxHz"
+            :dynamic-range-db="specDynamicRangeDb"
+            :dark-mode="store.resolvedColorMode.value === 'dark'"
+            :order-style="trackOrderMap.spec"
+            @lane-pointerdown="onSpecLanePointerDown"
+            @resize-pointerdown="startTrackResize('spec', $event)"
+            @toggle-tall="toggleSpecialTrack('spec')"
+          />
         </div>
     </div>
 
@@ -4435,26 +5107,37 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="!props.recordingActive" class="rt-pop-sec">
-          <label class="rt-pop-lbl">{{ t('research.tl.ui.insSilLbl') }}</label>
+        <div v-if="!props.recordingActive && !activeClip?.source?.score" class="rt-pop-sec">
+          <label class="rt-pop-lbl">{{ t('research.tl.ui.insGapLbl') }}</label>
           <div class="rt-pop-row">
             <input
               v-model.number="insertSilenceMs"
               type="number"
-              min="20"
-              max="2000"
-              step="1"
-              class="inp mono"
-              style="width: 84px"
-              @keydown.enter.prevent="insertAtSelection('after', true)"
+              min="10"
+              max="10000"
+              step="10"
+              class="inp mono rt-insert-duration"
+              :aria-label="t('research.tl.ui.insGapDurAria')"
+              @keydown.enter.prevent="insertBlankGap('after')"
             />
+            <span class="muted">ms</span>
+          </div>
+          <div class="rt-pop-grid2">
             <button
               type="button"
               class="btn xs"
-              :disabled="!singlePhone && !syllables.length"
-              @click="insertAtSelection('after', true)"
+              :disabled="!syllables.length"
+              @click="insertBlankGap('before')"
             >
-              {{ t('research.tl.ui.insSilBtn') }}
+              {{ t('research.tl.ui.insGapBefore') }}
+            </button>
+            <button
+              type="button"
+              class="btn xs"
+              :disabled="!syllables.length"
+              @click="insertBlankGap('after')"
+            >
+              {{ t('research.tl.ui.insGapAfter') }}
             </button>
           </div>
         </div>
@@ -4815,6 +5498,7 @@ onBeforeUnmount(() => {
 }
 
 .rt-hdr-ruler {
+  order: 0;
   height: 22px;
   flex: none;
   padding: 0 8px 0 11px;
@@ -4839,7 +5523,7 @@ onBeforeUnmount(() => {
 .rt-hdr-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 4px;
   min-width: 0;
 }
@@ -4860,6 +5544,7 @@ onBeforeUnmount(() => {
 .rt-hdr-annotation .rt-hdr-sub {
   display: flex;
   align-items: center;
+  padding-inline-start: 18px;
   font-size: 0.9rem;
   font-weight: 700;
 }
@@ -4898,6 +5583,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 3px;
   flex: none;
+  margin-inline-start: auto;
 }
 
 .rt-f0-capsules {
@@ -4999,6 +5685,7 @@ onBeforeUnmount(() => {
 }
 
 .rt-ruler {
+  order: 0;
   height: 22px;
   flex: none;
   position: relative;
@@ -5769,5 +6456,190 @@ onBeforeUnmount(() => {
 .rt-gap-hint {
   margin: 0;
   font-size: 0.8rem;
+}
+
+.rt-hdr-spec { --track-color: var(--text); }
+.rt-track-tint-tg { --track-color: var(--accent); }
+.rt-track-tint-art { --track-color: color-mix(in srgb, var(--danger) 72%, var(--violet)); }
+.rt-track-tint-f0 { --track-color: var(--warning); }
+.rt-track-tint-phon { --track-color: var(--violet); }
+.rt-track-tint-ps { --track-color: var(--teal); }
+.rt-track-tint-spec { --track-color: var(--text); }
+
+.rt-drag-grip {
+  flex: none;
+  width: 14px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  opacity: 0.65;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+
+.rt-drag-grip:hover {
+  opacity: 1;
+  color: var(--text);
+  background: color-mix(in srgb, var(--track-color) 16%, transparent);
+}
+
+.rt-drag-grip:active {
+  cursor: grabbing;
+}
+
+.rt-hdr-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rt-hdr-row.is-collapsed {
+  padding: 0 8px 0 11px;
+  justify-content: center;
+}
+
+.rt-hdr-annotation.is-collapsed {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 8px 0 11px;
+}
+
+.rt-hdr-row.is-dragging,
+.rt-lane.is-dragging {
+  opacity: 0.62;
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
+
+.rt-hdr-row.is-drop-before::after,
+.rt-hdr-row.is-drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: var(--z-sticky);
+}
+
+.rt-hdr-row.is-drop-before::after {
+  top: -1px;
+}
+
+.rt-hdr-row.is-drop-after::after {
+  bottom: -1px;
+}
+
+.rt-lane.is-collapsed {
+  background-color: color-mix(in srgb, var(--track-color) 4%, var(--panel));
+}
+
+.rt-lane-collapsed-bar {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.75rem;
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0.72;
+}
+
+.rt-tracks-menu-wrap {
+  position: relative;
+  flex: none;
+  z-index: var(--z-popover);
+}
+
+.rt-tracks-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: var(--z-popover);
+  width: 288px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--panel);
+  border: var(--border-w) solid var(--panel-border);
+  border-radius: var(--r-panel);
+  box-shadow: var(--popover-shadow, var(--panel-shadow));
+}
+
+.rt-tracks-pop-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rt-tracks-pop-hint {
+  font-size: 0.76rem;
+  line-height: 1.3;
+}
+
+.rt-tracks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rt-tracks-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--track-color) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
+}
+
+.rt-tracks-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--track-color);
+  flex: none;
+}
+
+.rt-tracks-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rt-tracks-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.rt-track-move {
+  width: 18px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rt-tracks-pop-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 68%, transparent);
 }
 </style>

@@ -459,6 +459,141 @@ export function resizeAnnotationSilenceGap(
   };
 }
 
+export interface InsertSilenceGapResult extends RetimeResult {
+  gapStartSmp: number;
+  gapEndSmp: number;
+}
+
+/**
+ * Insert (or expand) a pure blank silence gap of `durationSmp` (> 0) immediately before or after
+ * `syllableId`, ripple-shifting all following syllables, segments, targets, phonation anchors,
+ * and F0 pins without inserting any `sil` phoneme block or altering any syllable's duration.
+ */
+export function insertAnnotationSilenceGap(
+  clip: Clip,
+  syllableId: string,
+  direction: 'before' | 'after',
+  durationSmp: number,
+  controls: Pick<VcProject, 'phonation_anchors' | 'f0_pins'>,
+): InsertSilenceGapResult {
+  const syl = clip.syllables[syllableId];
+  const delta = Math.max(0, Math.round(durationSmp));
+  if (!syl || delta <= 0) {
+    const at = syl ? (direction === 'before' ? syl.start_smp : syl.end_smp) : clip.end_smp;
+    return {
+      clip,
+      phonation_anchors: { ...controls.phonation_anchors },
+      f0_pins: [...(controls.f0_pins ?? [])],
+      mappings: [],
+      warnings: [],
+      gapStartSmp: at,
+      gapEndSmp: at,
+    };
+  }
+
+  const ordered = clip.syllable_order
+    .map((id) => clip.syllables[id])
+    .filter((item): item is Syllable => Boolean(item))
+    .sort((a, b) => a.start_smp - b.start_smp);
+  const idx = ordered.findIndex((item) => item.id === syllableId);
+
+  const at = direction === 'before' ? syl.start_smp : syl.end_smp;
+  const existingGapStart = direction === 'before'
+    ? (idx > 0 ? ordered[idx - 1].end_smp : clip.start_smp)
+    : syl.end_smp;
+  const existingGapEnd = direction === 'before'
+    ? syl.start_smp
+    : (idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1].start_smp : clip.end_smp);
+
+  const shiftSpan = <T extends { start_smp: number; end_smp: number }>(span: T): T => ({
+    ...span,
+    start_smp: span.start_smp + delta,
+    end_smp: span.end_smp + delta,
+  });
+
+  const shiftedSylIds = new Set<string>();
+  const nextSyllables: Record<string, Syllable> = {};
+  for (const sid of clip.syllable_order) {
+    const item = clip.syllables[sid];
+    if (!item) continue;
+    const shouldShift = direction === 'before'
+      ? (item.id === syllableId || item.start_smp >= at)
+      : (item.id !== syllableId && item.start_smp >= at);
+    if (shouldShift) {
+      shiftedSylIds.add(sid);
+      nextSyllables[sid] = {
+        ...shiftSpan(item),
+        segments: item.segments.map((seg) => ({
+          ...seg,
+          ...cloneSegmentGeometry(seg),
+          start_smp: seg.start_smp + delta,
+          end_smp: seg.end_smp + delta,
+        })),
+        targets: item.targets.map(shiftSpan),
+      };
+    } else {
+      nextSyllables[sid] = item;
+    }
+  }
+
+  const nextEndSmp = Math.max(clip.start_smp + 1, clip.end_smp + delta);
+
+  const phonation_anchors = Object.fromEntries(
+    Object.entries(controls.phonation_anchors).map(([id, anchor]) => {
+      const shouldShift = anchor.t_smp > at
+        || (anchor.t_smp === at && Boolean(anchor.syllable_id && shiftedSylIds.has(anchor.syllable_id)));
+      const nextT = shouldShift ? anchor.t_smp + delta : anchor.t_smp;
+      return [id, { ...anchor, t_smp: Math.max(clip.start_smp, Math.min(nextEndSmp, nextT)) }];
+    }),
+  );
+
+  const f0_pins = (controls.f0_pins ?? []).flatMap((pin) => {
+    const wholeShift = pin.start_smp >= at && pin.end_smp > at;
+    const wholeStay = pin.end_smp <= at;
+    const pts = pin.points.map((pt) => {
+      const shifted = wholeShift
+        ? pt.t_smp + delta
+        : wholeStay
+          ? pt.t_smp
+          : (pt.t_smp >= at ? pt.t_smp + delta : pt.t_smp);
+      return {
+        ...pt,
+        t_smp: Math.max(clip.start_smp, Math.min(nextEndSmp, shifted)),
+      };
+    });
+    const dedup: typeof pts = [];
+    for (const pt of pts) {
+      const prev = dedup[dedup.length - 1];
+      if (prev && prev.t_smp === pt.t_smp) dedup[dedup.length - 1] = pt;
+      else dedup.push(pt);
+    }
+    if (dedup.length < 2) return [];
+    return [{
+      ...pin,
+      start_smp: dedup[0].t_smp,
+      end_smp: Math.max(dedup[0].t_smp + 1, dedup[dedup.length - 1].t_smp),
+      points: dedup,
+    }];
+  });
+
+  const gapStartSmp = Math.min(existingGapStart, at);
+  const gapEndSmp = Math.max(existingGapEnd, at) + delta;
+
+  return {
+    clip: {
+      ...clip,
+      end_smp: nextEndSmp,
+      syllables: nextSyllables,
+    },
+    phonation_anchors,
+    f0_pins,
+    mappings: [],
+    warnings: [],
+    gapStartSmp,
+    gapEndSmp,
+  };
+}
+
 export interface SlideBoundsSmp {
   minDelta: number;
   maxDelta: number;

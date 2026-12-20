@@ -68,6 +68,8 @@ export interface StageCinemaConfig {
   outroSubtitle: string;
   /** Figura look: vertical title on the right (empty = project name). */
   lookTitle: string;
+  /** Figura look: user font-size multiplier for the right-margin poster title (0.5..1.6, default 1). */
+  lookTitleScale: number;
   /** Figura look: optional edition / dialect seal badge beneath the right vertical title. */
   lookSeal: string;
   /** Figura look: live piano roll of the current sung phrase in the middle band. */
@@ -98,6 +100,7 @@ export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
   outroTitle: 'VoxFigura',
   get outroSubtitle() { return t('studio.fx.defaultOutroSubtitle'); },
   lookTitle: '',
+  lookTitleScale: 1,
   lookSeal: '',
   pianoRoll: true,
   rollKeyLabel: 'note',
@@ -204,6 +207,8 @@ export function readStageCinemaConfig(project: VcProject): StageCinemaConfig {
       outroTitle: typeof parsed.outroTitle === 'string' ? parsed.outroTitle.slice(0, 60) : DEFAULT_STAGE_CINEMA.outroTitle,
       outroSubtitle: typeof parsed.outroSubtitle === 'string' ? parsed.outroSubtitle.slice(0, 80) : DEFAULT_STAGE_CINEMA.outroSubtitle,
       lookTitle: typeof parsed.lookTitle === 'string' ? parsed.lookTitle.slice(0, 24) : DEFAULT_STAGE_CINEMA.lookTitle,
+      lookTitleScale: typeof parsed.lookTitleScale === 'number' && Number.isFinite(parsed.lookTitleScale)
+        ? Math.max(0.5, Math.min(1.6, parsed.lookTitleScale)) : DEFAULT_STAGE_CINEMA.lookTitleScale,
       lookSeal: typeof parsed.lookSeal === 'string' ? parsed.lookSeal.slice(0, 16) : DEFAULT_STAGE_CINEMA.lookSeal,
       pianoRoll: typeof parsed.pianoRoll === 'boolean' ? parsed.pianoRoll : DEFAULT_STAGE_CINEMA.pianoRoll,
       rollKeyLabel: ROLL_KEY_LABEL_OPTIONS.some(o => o.value === parsed.rollKeyLabel) ? parsed.rollKeyLabel! : DEFAULT_STAGE_CINEMA.rollKeyLabel,

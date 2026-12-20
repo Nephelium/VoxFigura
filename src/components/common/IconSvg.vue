@@ -355,6 +355,14 @@ const pxSize = computed(() => `${props.size}px`);
     <template v-else-if="name === 'star'">
       <polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26" />
     </template>
+    <template v-else-if="name === 'grip-vertical'">
+      <circle cx="9" cy="5.5" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="5.5" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="12" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="12" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="18.5" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="18.5" r="1.25" fill="currentColor" stroke="none" />
+    </template>
     <template v-else>
       <circle cx="12" cy="12" r="8" />
     </template>

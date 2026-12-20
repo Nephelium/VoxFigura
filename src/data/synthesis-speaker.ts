@@ -3,7 +3,7 @@ import { prepareRealtimeSpeakerReference } from '@/components/research/m27-realt
 import { browserModelCatalog } from './browser-models';
 import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from './onboarding-samples';
 import { loadReconstructionVoices, reconstructionVoices, saveReconstructionVoice } from './reconstruction-voices';
-import { encodeMonoWavBase64 } from './wav-encoding';
+import { encodeSpeakerReferenceAudioBufferBase64 } from './wav-encoding';
 
 const selectionKey = 'vocalcut.synthesis-speaker.v1';
 const autoPitchKey = 'vocalcut.synthesis-speaker-auto-pitch.v1';
@@ -162,11 +162,7 @@ async function readSpeakerWav(file: File, minimumSeconds: number): Promise<strin
     throw new Error('无法解码参考录音，请选择标准音频文件');
   });
   if (recording.duration < minimumSeconds) throw new Error('参考录音太短，建议使用 2–15 秒清晰单人 WAV');
-  const decodedRate = recording.sampleRate || sampleRate;
-  const channel = recording.getChannelData(0);
-  const frames = Math.min(channel.length, Math.round(15 * decodedRate));
-  const start = Math.floor((channel.length - frames) / 2);
-  return encodeMonoWavBase64(channel.subarray(start, start + frames), decodedRate);
+  return encodeSpeakerReferenceAudioBufferBase64(recording);
 }
 
 function rememberSelection(reference?: { id: string; wavBase64: string; medianF0Hz?: number | null }): void {

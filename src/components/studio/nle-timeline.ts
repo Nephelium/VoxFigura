@@ -301,6 +301,69 @@ export function mixStageTrackSettings(project: VcProject, clips: readonly NleCli
   });
 }
 
+const IMPLICIT_DEFAULT_VOICE_CLIP_IDS = new Set(['c_a1_1', 'c_v1_1', 'c_v3_1']);
+
+export function hasSavedTimeline(project: VcProject): boolean {
+  return Array.isArray(stageLayer(project, 'v0')?.keys?.nle_meta);
+}
+
+/**
+ * Prepare the base Studio timeline before receiving transferred audio from another workspace.
+ * When Studio has never saved an explicit `nle_meta` timeline yet, `readTimeline()` synthesizes
+ * implicit placeholder clips (`c_a1_1`, `c_v1_1`, `c_v3_1`) mirroring the active research clip.
+ * Replacing those implicit placeholders on first transfer prevents duplicate `V1` vocal tracts,
+ * spurious `V1 2` / `V3 2` sub-lanes, and broken default subtitle auto-hide.
+ */
+export function prepareTransferBaseTimeline(
+  project: VcProject,
+  clipId: string,
+  options: { isUpdateExisting?: boolean; clipLengthSmp?: number } = {},
+): { sequence: NleClip[]; replacedImplicitDefault: boolean } {
+  const full = readTimeline(project, clipId);
+  if (options.isUpdateExisting || hasSavedTimeline(project)) {
+    return { sequence: full, replacedImplicitDefault: false };
+  }
+  const stripped = full
+    .filter(clip => !IMPLICIT_DEFAULT_VOICE_CLIP_IDS.has(clip.id))
+    .map(clip => {
+      if (clip.id === 'c_v0_1' && options.clipLengthSmp && options.clipLengthSmp > 0) {
+        return { ...clip, startSmp: 0, endSmp: Math.max(clip.endSmp, options.clipLengthSmp) };
+      }
+      return clip;
+    });
+  return { sequence: stripped, replacedImplicitDefault: true };
+}
+
+/**
+ * Choose a vocal track for a transferred clip. Prefers an explicitly requested track if valid,
+ * otherwise picks the first vocal track (`a1`, `a2`, `a4`, ...) without an overlap in
+ * `[startSmp, startSmp + lengthSmp)`.
+ */
+export function pickTransferVocalTrack(
+  availableTracks: readonly StageAudioTrackSettings[],
+  sequence: readonly NleClip[],
+  startSmp: number,
+  lengthSmp: number,
+  preferredTrack?: StageAudioTrack,
+): StageAudioTrack {
+  if (preferredTrack && availableTracks.some(row => row.id === preferredTrack)) {
+    return preferredTrack;
+  }
+  const vocalTracks = availableTracks.filter(row => isStageVocalTrack(row.id));
+  const endSmp = startSmp + Math.max(1, lengthSmp);
+  const freeTrack = vocalTracks.find(
+    row => !sequence.some(clip => clip.track === row.id && clip.startSmp < endSmp && clip.endSmp > startSmp),
+  );
+  if (freeTrack) return freeTrack.id;
+  return vocalTracks.find(row => row.id === 'a2')?.id ?? vocalTracks[0]?.id ?? 'a1';
+}
+
+export function computeNleCanvasWidth(totalSec: number, pxPerSec: number, viewportWidth: number): number {
+  const contentWidth = Math.round(Math.max(0, totalSec) * Math.max(1, pxPerSec)) + 32;
+  const minViewportWidth = Math.max(200, Number.isFinite(viewportWidth) ? Math.round(viewportWidth) : 200);
+  return Math.max(minViewportWidth, contentWidth);
+}
+
 export function readTimeline(project: VcProject, clipId: string): NleClip[] {
   const defaults = defaultTimeline(project, clipId);
   const saved = stageLayer(project, 'v0')?.keys?.nle_meta;

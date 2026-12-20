@@ -224,9 +224,14 @@ def _decode_speaker_audio(encoded: str, *, field: str = "speaker_ref_wav_base64"
         tf.write(content)
         tmp_path = Path(tf.name)
     try:
-        return ofr.load_audio_16k(tmp_path, max_duration_sec=30.0)
+        return ofr.load_audio_16k(tmp_path, max_duration_sec=30.0, allow_truncate=True)
     except ValueError as exc:
-        raise M27InputError("invalid_audio", f"无法解码参考音频: {exc}") from exc
+        msg = str(exc)
+        if "有效时长不足" in msg:
+            raise M27InputError("audio_too_short", "参考音色录音至少需要 80 毫秒") from exc
+        if "超过上限" in msg:
+            raise M27InputError("audio_too_long", msg) from exc
+        raise M27InputError("invalid_audio", f"无法解码参考音频: {msg}") from exc
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -1913,6 +1918,6 @@ class M27Bridge:
         assert native is not None
         native = native.copy()
         native[:, 18] *= 10.0
-        spk_wav = ofr.load_audio_16k(speaker_path, max_duration_sec=30.0)
+        spk_wav = ofr.load_audio_16k(speaker_path, max_duration_sec=30.0, allow_truncate=True)
         wav_bytes, _ = self._synthesize_neural(native, spk_wav, self._preferred_vocoder_device(), audio_gain="peak")
         return wav_bytes

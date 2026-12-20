@@ -418,6 +418,49 @@ class BackendEnhancementsTest(unittest.TestCase):
             mock_custom.assert_called_once()
             np.testing.assert_allclose(captured["spk_emb"], custom_emb)
 
+    def test_long_speaker_audio_truncates_centered_and_strict_loader_reports_true_duration(self) -> None:
+        import tempfile
+        import onnx_frontends as ofr
+        from m27_bridge import M27InputError, _decode_speaker_audio
+
+        sr = 16000
+        dur_s = 39.2
+        total = int(round(dur_s * sr))
+        wav = np.full(total, 0.02, dtype=np.float32)
+        mid_len = int(30.0 * sr)
+        mid_start = (total - mid_len) // 2
+        wav[mid_start : mid_start + mid_len] = 0.25
+
+        wav_buf = io.BytesIO()
+        sf.write(wav_buf, wav, sr, format="WAV", subtype="PCM_16")
+        raw_bytes = wav_buf.getvalue()
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+
+        # Speaker reference decoding must gracefully accept >30s audio using a centered 30s window.
+        decoded = _decode_speaker_audio(b64)
+        self.assertEqual(len(decoded), mid_len)
+        self.assertAlmostEqual(float(np.mean(decoded)), 0.25, places=3)
+
+        # Strict load_audio_16k must report the true file duration (39.2s), not truncated 30.1s.
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = Path(tf.name)
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                ofr.load_audio_16k(tmp_path, max_duration_sec=30.0)
+            self.assertIn("39.2s", str(ctx.exception))
+            self.assertIn("30.0s", str(ctx.exception))
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+        # Too-short speaker audio must return audio_too_short rather than invalid_audio.
+        short_buf = io.BytesIO()
+        sf.write(short_buf, np.zeros(int(0.02 * sr), dtype=np.float32), sr, format="WAV", subtype="PCM_16")
+        short_b64 = base64.b64encode(short_buf.getvalue()).decode("ascii")
+        with self.assertRaises(M27InputError) as short_ctx:
+            _decode_speaker_audio(short_b64)
+        self.assertEqual(short_ctx.exception.detail["code"], "audio_too_short")
+
 
 if __name__ == "__main__":
     unittest.main()

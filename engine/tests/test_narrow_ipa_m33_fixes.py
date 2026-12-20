@@ -1783,6 +1783,17 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
+    def test_labiodental_superscript_erhua_fu_features(self) -> None:
+        from kf_ipa_synth.phonetics import ipa_to_phon_features_32
+
+        base_feat = ipa_to_phon_features_32("ʊ˞")
+        broad_fu = ipa_to_phon_features_32("ʊ˞ᶹ")
+        narrow_fu = ipa_to_phon_features_32("ʊ̜˞ᶹ")
+        self.assertGreaterEqual(float(broad_fu[6]), 0.8)
+        self.assertGreaterEqual(float(narrow_fu[6]), 0.8)
+        self.assertGreater(float(broad_fu[20]), 0.5)
+        self.assertAlmostEqual(float(broad_fu[21]), float(base_feat[21]), places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

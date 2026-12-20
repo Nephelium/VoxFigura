@@ -926,6 +926,8 @@ const studio = {
   'studio.stage.ui.cmdSwitchLook': '切换画面调色风格',
   'studio.stage.ui.rightTitleLabel': '海报题目（右侧标题）',
   'studio.stage.ui.rightTitlePlaceholder': '留空时自动取工程/语种方案名',
+  'studio.stage.ui.rightTitleSizeLabel': '海报标题字号',
+  'studio.stage.ui.cmdEditTitleSize': '调整海报标题字号',
   'studio.stage.ui.rightSealLabel': '右侧方案印章',
   'studio.stage.ui.rightSealPlaceholder': '可选（如：广韵 · 潘悟云）',
   'studio.stage.ui.cmdEditSeal': '编辑声形海报印章',
