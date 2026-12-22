@@ -518,9 +518,10 @@ export function resolveArrangerSegmentTiming(params: {
       : countPreBeatOnsetSegments(poses, anticipates, breath, consonantLeadPolicy);
   const safeSpanMs = Math.max(60, Number.isFinite(spanMs) ? spanMs : 400);
   const floorActive = !breath && isConsonantFloorActive(consonantFloor);
+  const nonRestPoseCount = poses.reduce((acc, phone) => acc + (phone.role === 'rest' ? 0 : 1), 0);
   const rawSegFloorsMs = poses.map((phone) =>
     floorActive && isAspiratedOrFricativeSegment(phone)
-      ? computeConsonantFloorTargetMs(consonantFloor, safeSpanMs)
+      ? computeConsonantFloorTargetMs(consonantFloor, safeSpanMs, nonRestPoseCount)
       : 0,
   );
   // Keep in-beat consonant floor totals feasible so ultra-short notes keep room for the vowel nucleus.

@@ -449,7 +449,19 @@ export function splitPhoneNotation(raw: string): string[] {
       segment += glideSuffix.text;
       index = glideSuffix.next;
     }
-    out.push(segment);
+    const segTraits = phoneTraits(segment);
+    if (segment.includes('ʰ') && !segTraits.stop && !segTraits.fricative) {
+      // Non-stop, non-fricative phone carrying voiceless aspiration `ʰ` (e.g. `mʰ`, `nʰ`, `lʰ`, `aʰ`):
+      // decompose cleanly into base segment + independent glottal `[h]` (or `[hː]` for `ʰʰ`), preserving `ʱ` murmur.
+      const hCount = (segment.match(/ʰ/gu) ?? []).length;
+      const baseSeg = segment.replace(/ʰ+/gu, '');
+      if (baseSeg) out.push(baseSeg);
+      out.push(hCount >= 2 ? 'hː' : 'h');
+    } else if (segment.includes('ʰ') && (segTraits.base === 'h' || segTraits.base === 'ɦ')) {
+      out.push(segment.replace(/ʰ+/gu, ''));
+    } else {
+      out.push(segment);
+    }
     hadBoundary = false;
   }
   return out;
@@ -853,6 +865,7 @@ export function resolveCodaReleaseForSyllable(
     phones.length >= 2 &&
     lastTraits.stop &&
     !lastTraits.affricate &&
+    !lastTraits.aspirated &&
     ['p', 't', 'k', 'q'].includes(lastTraits.base)
   ) {
     return 'unreleased';
@@ -1071,7 +1084,11 @@ export function parseIpaSuprasegmentals(
   const hasStopCoda = Boolean(
     lastTraits &&
       ((lastTraits.stop && lastTraits.unreleased) ||
-        (phones.length >= 2 && !lastTraits.vowel && !lastTraits.affricate && ['p', 't', 'k', 'q', 'ʔ'].includes(lastTraits.base))),
+        (phones.length >= 2 &&
+          !lastTraits.vowel &&
+          !lastTraits.affricate &&
+          !lastTraits.aspirated &&
+          ['p', 't', 'k', 'q', 'ʔ'].includes(lastTraits.base))),
   );
   const checked =
     options?.allowImplicitChecked === false

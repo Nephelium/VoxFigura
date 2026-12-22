@@ -374,7 +374,7 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
     sortOrder: 7,
   },
   polyhedron: {
-    title: '古韵拟音 2022',
+    title: '古韵拟音',
     seal: 'Polyhedron 2022',
     subtitle: '中古广韵 · Polyhedron 古韵拟音（2022 · 教程最新）',
     category: '拟音 · 中古广韵',
@@ -384,7 +384,7 @@ const BUILTIN_HIST_PRESENTATION: Readonly<Record<HistoricalChineseSchemeId, Buil
     sortOrder: 10,
   },
   'polyhedron-2014': {
-    title: '古韵拟音 2014',
+    title: '古韵拟音',
     seal: 'Polyhedron 2014',
     subtitle: '中古广韵 · Polyhedron 古韵拟音（2014 · 早期教程）',
     category: '拟音 · 中古广韵',
@@ -1630,7 +1630,9 @@ export class LexiconHub {
         }
 
         const isOc = item.historicalKind === 'baisha' || item.historicalKind === 'old_chinese';
-        const isNat = isOc || (item.isHistorical && /蒙古字韻|蒙古字韵/u.test(item.name));
+        // MCPDict 《蒙古字韻》 records explicit historical 4-tone classes (平/上/去/入) mapped
+        // to Chao tone letters by normalizeMcpDictItemCell, just like Tang/Song rime books.
+        const isNat = isOc;
         const perCharCandidates: RawSyllableCandidateInput[][] = [];
         const probeSamples: string[] = [];
         let missingAnyChar = false;

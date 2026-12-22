@@ -68,6 +68,7 @@ def _get_session_lock(sess: Any) -> threading.Lock:
 
 SILENCE_PR_DPA_THRESHOLD = 15.0     # <= 1.5 Pa considered silence valley
 MIN_SILENCE_RUN_FRAMES = 4          # >= 80 ms clean pause for sentence-level caching
+SILENCE_ISOLATE_FRAMES = 8          # >= 160 ms explicit pause isolates cross-silence coarticulation (keeps <=145 ms space bridge)
 
 
 @dataclass(frozen=True)
@@ -616,6 +617,44 @@ def _hash_timbre_anchor(timbre_anchor: Dict[str, Any]) -> str:
     return h.hexdigest()
 
 
+def _find_isolation_silence_splits(
+    n_frames: int,
+    proxy_pr_dpa: np.ndarray,
+    *,
+    articulation_spans: Optional[Sequence[Dict[str, Any]]],
+    step_hz: int,
+    min_sil_frames: int,
+) -> List[int]:
+    """Return 50 Hz midpoints of internal silence pauses >= min_sil_frames to weaken cross-silence coarticulation."""
+    if min_sil_frames <= 0 or n_frames < min_sil_frames + 4:
+        return []
+    sil_intervals, _, _ = _extract_span_markers_50hz(articulation_spans, step_hz, n_frames)
+    if sil_intervals:
+        # In M33 IPA2Tract, x_base_33 fills silence frames with neutral reference PR (~538 Pa),
+        # so explicit `silence` articulation spans are the authoritative silence mask.
+        sil_mask = np.zeros(n_frames, dtype=bool)
+        for a, b in sil_intervals:
+            sil_mask[a:b] = True
+    else:
+        sil_mask = np.asarray(proxy_pr_dpa, dtype=np.float32).reshape(-1) <= SILENCE_PR_DPA_THRESHOLD
+
+    splits: List[int] = []
+    idx = 0
+    while idx < n_frames:
+        if sil_mask[idx]:
+            end = idx + 1
+            while end < n_frames and sil_mask[end]:
+                end += 1
+            if idx > 0 and end < n_frames and (end - idx) >= min_sil_frames:
+                mid = (idx + end) // 2
+                if 0 < mid < n_frames:
+                    splits.append(mid)
+            idx = end
+        else:
+            idx += 1
+    return splits
+
+
 def predict_ipa2tract_m33_chunked(
     cond_104: np.ndarray,
     x_base_33: np.ndarray,
@@ -625,8 +664,9 @@ def predict_ipa2tract_m33_chunked(
     step_hz: int = 200,
     max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
     anchor_prefix: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
+    isolate_silence_frames: int = SILENCE_ISOLATE_FRAMES,
 ) -> np.ndarray:
-    """Run `IPA2Tract-M33` with <=10s chunking, 0.5s overlap context, and per-chunk hash cache."""
+    """Run `IPA2Tract-M33` with silence-isolated phrase chunking, <=10s splitting, and per-chunk hash cache."""
     from m33_onnx_runtime import run_ipa2tract_m33_session
 
     c = np.asarray(cond_104, dtype=np.float32)
@@ -661,7 +701,7 @@ def predict_ipa2tract_m33_chunked(
             return np.ascontiguousarray(run_ipa2tract_m33_session(sess, c_cat, b_cat, p_cat)[:, anc_len:, :], dtype=np.float32)
         return run_ipa2tract_m33_session(sess, c_in, b_in, p_in)
 
-    if bsz > 1 or n_frames <= DEFAULT_MIN_CHUNK_FRAMES:
+    if bsz > 1:
         key = _hash_ipa_m33_chunk(model_ver, 0, 0, c, b, p)
         cached = _IPA_CACHE.get(key)
         if cached is not None and cached.shape == (bsz, n_frames, 33):
@@ -673,13 +713,72 @@ def predict_ipa2tract_m33_chunked(
     proxy_m27 = np.zeros((n_frames, 27), dtype=np.float32)
     proxy_m27[:, :17] = b[0, :, :17]
     proxy_m27[:, 18] = np.clip((b[0, :, 20] + 1.0) * 8000.0, 0.0, 16000.0)
-    chunks = plan_control_chunks(
-        proxy_m27,
+    iso_splits = _find_isolation_silence_splits(
+        n_frames,
+        proxy_m27[:, 18],
         articulation_spans=articulation_spans,
         step_hz=step_hz,
-        max_frames=max_frames,
-        split_on_pauses=True,
+        min_sil_frames=int(isolate_silence_frames),
     )
+
+    if not iso_splits and n_frames <= DEFAULT_MIN_CHUNK_FRAMES:
+        key = _hash_ipa_m33_chunk(model_ver, 0, 0, c, b, p)
+        cached = _IPA_CACHE.get(key)
+        if cached is not None and cached.shape == (1, n_frames, 33):
+            return cached[0].copy() if squeeze else cached.copy()
+        out = _run_with_optional_anchor(c, b, p)
+        _IPA_CACHE.put(key, out)
+        return out[0] if squeeze else out
+
+    chunks: List[ChunkSpec] = []
+    if iso_splits:
+        bounds = [0, *iso_splits, n_frames]
+        c_idx = 0
+        for p_start, p_end in zip(bounds[:-1], bounds[1:]):
+            p_len = p_end - p_start
+            if p_len <= 0:
+                continue
+            if p_len > max_frames:
+                sub_chunks = plan_control_chunks(
+                    proxy_m27[p_start:p_end],
+                    articulation_spans=None,
+                    step_hz=step_hz,
+                    max_frames=max_frames,
+                    split_on_pauses=True,
+                )
+                for s_i, sc in enumerate(sub_chunks):
+                    chunks.append(
+                        ChunkSpec(
+                            index=c_idx,
+                            start_frame=p_start + sc.start_frame,
+                            end_frame=p_start + sc.end_frame,
+                            left_is_silence=(p_start > 0) if s_i == 0 else sc.left_is_silence,
+                            right_is_silence=(p_end < n_frames) if s_i == len(sub_chunks) - 1 else sc.right_is_silence,
+                            cut_reason="silence_isolate" if (s_i == len(sub_chunks) - 1 and p_end < n_frames) else sc.cut_reason,
+                        )
+                    )
+                    c_idx += 1
+            else:
+                chunks.append(
+                    ChunkSpec(
+                        index=c_idx,
+                        start_frame=p_start,
+                        end_frame=p_end,
+                        left_is_silence=(p_start > 0),
+                        right_is_silence=(p_end < n_frames),
+                        cut_reason="silence_isolate" if p_end < n_frames else "end",
+                    )
+                )
+                c_idx += 1
+    else:
+        chunks = plan_control_chunks(
+            proxy_m27,
+            articulation_spans=articulation_spans,
+            step_hz=step_hz,
+            max_frames=max_frames,
+            split_on_pauses=True,
+        )
+
     if len(chunks) == 1:
         key = _hash_ipa_m33_chunk(model_ver, 0, 0, c, b, p)
         cached = _IPA_CACHE.get(key)
@@ -692,8 +791,9 @@ def predict_ipa2tract_m33_chunked(
     out_full = np.empty((1, n_frames, 33), dtype=np.float32)
     chunk_outputs: List[Tuple[ChunkSpec, np.ndarray, int, int]] = []
     for ch in chunks:
-        pad_l = min(IPA_OVERLAP_FRAMES, ch.start_frame)
-        pad_r = min(IPA_OVERLAP_FRAMES, n_frames - ch.end_frame)
+        # Zero overlap across explicit silence boundaries eliminates cross-silence Conformer coarticulation leakage.
+        pad_l = 0 if ch.left_is_silence else min(IPA_OVERLAP_FRAMES, ch.start_frame)
+        pad_r = 0 if ch.right_is_silence else min(IPA_OVERLAP_FRAMES, n_frames - ch.end_frame)
         sl_a = ch.start_frame - pad_l
         sl_b = ch.end_frame + pad_r
         c_sl = np.ascontiguousarray(c[:, sl_a:sl_b, :], dtype=np.float32)

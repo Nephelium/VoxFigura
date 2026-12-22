@@ -46,6 +46,7 @@ import {
   type LexiconLang,
   type UserLexiconBook,
 } from '@/data/user-lexicon';
+import { filterReadingCandidates } from '@/data/reading-layer-filter';
 import { t } from '@/i18n';
 
 export { isMcpHistoricalBook };
@@ -534,7 +535,7 @@ export function buildArrangerPersonalMaps(
         if (entry.language !== lang || entry.syllableIndex !== undefined) continue;
         const normKey = entry.word.normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ');
         if (!map.has(normKey)) {
-          map.set(normKey, [...new Set([entry.ipaJoined, ...(entry.altIpas ?? [])].filter(Boolean))]);
+          map.set(normKey, filterReadingCandidates(entry, overrideBook.readingFilter));
         }
       }
     }

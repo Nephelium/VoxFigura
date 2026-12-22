@@ -22,8 +22,10 @@ import {
 } from '@/data/ipa-segments';
 import {
   CHECKED_RIME_DURATION_SCALE,
+  RELEASED_PLOSIVE_MIN_RELEASE_MS,
   applyCheckedRimeShortening,
   aspiratedFricativeSplitMs,
+  aspiratedNonStopFallbackSplitMs,
   classifySyllableSourceKind,
   isSiniticCheckedSyllable,
   speechPhoneDurations,
@@ -552,5 +554,156 @@ describe('A1: built-in aspiration guard, resplit bug fix, tone-class auto equal 
       expect(nextAff.release_ms).toBeGreaterThan(affStop.release_ms);
       expect(nextAff.release_ms).toBeLessThanOrEqual(50);
     }
+  });
+});
+
+describe('Coda aspiration timing, non-stop +ʰ decomposition, release >= 23ms, and strong ʰʰ equal-duration scaling', () => {
+  it('decomposes non-stop/non-fricative voiceless +ʰ into independent h/hː while preserving stops, fricatives, and voiced ʱ', () => {
+    expect(splitPhoneNotation('mʰi')).toEqual(['m', 'h', 'i']);
+    expect(splitPhoneNotation('mʰ')).toEqual(['m', 'h']);
+    expect(splitPhoneNotation('mʰʰi')).toEqual(['m', 'hː', 'i']);
+    expect(splitPhoneNotation('nʰa')).toEqual(['n', 'h', 'a']);
+    expect(splitPhoneNotation('lʰu')).toEqual(['l', 'h', 'u']);
+    expect(splitPhoneNotation('aʰ')).toEqual(['a', 'h']);
+    expect(splitPhoneNotation('hʰa')).toEqual(['h', 'a']);
+    // Stops, affricates, oral fricatives, and voiced breathy murmur ʱ stay intact
+    expect(splitPhoneNotation('pʰʰa')).toEqual(['pʰʰ', 'a']);
+    expect(splitPhoneNotation('sʰʰa')).toEqual(['sʰʰ', 'a']);
+    expect(splitPhoneNotation('mʱa')).toEqual(['mʱ', 'a']);
+    expect(splitPhoneNotation('bʱa')).toEqual(['bʱ', 'a']);
+
+    // Fallback splitter for saved/manually edited mʰ segments emits [m, h] spans without closure
+    const fb = aspiratedNonStopFallbackSplitMs('mʰ', 180);
+    expect(fb).not.toBeNull();
+    expect(fb!.base_ms).toBeGreaterThanOrEqual(45);
+    expect(fb!.aspiration_ms).toBeGreaterThanOrEqual(40);
+    expect(fb!.base_ms + fb!.aspiration_ms).toBe(180);
+    expect(fb!.isDouble).toBe(false);
+    expect(aspiratedNonStopFallbackSplitMs('pʰ', 180)).toBeNull();
+    expect(aspiratedNonStopFallbackSplitMs('sʰ', 180)).toBeNull();
+    expect(aspiratedNonStopFallbackSplitMs('mʱ', 180)).toBeNull();
+
+    const legacySyl: Syllable = {
+      id: 'syl_legacy_mh',
+      text: '[mʰ]',
+      ipa: ['mʰ'],
+      nucleus_index: 0,
+      start_smp: 0,
+      end_smp: msToSamples(200),
+      tone_levels: '55',
+      anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+      segments: [
+        {
+          id: 'seg_legacy_mh',
+          ipa: 'mʰ',
+          start_smp: 0,
+          end_smp: msToSamples(200),
+          role: 'onset',
+          elastic: false,
+          voiced: true,
+        },
+      ],
+      targets: [],
+      overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+    };
+    const spans = buildSpansForClip(makeSimpleClip([legacySyl]));
+    expect(spans.some((sp) => sp.phase === 'closure')).toBe(false);
+    expect(spans.some((sp) => sp.ipa === 'm' && sp.phase === 'normal' && sp.voiced === true)).toBe(true);
+    expect(spans.some((sp) => sp.ipa === 'h' && sp.phase === 'normal' && sp.voiced === false)).toBe(true);
+  });
+
+  it('enforces >= 23ms plosive release, rebalances coda aspirated stops, and prevents misclassifying toned coda pʰ/tʰ/kʰ as checked', () => {
+    expect(RELEASED_PLOSIVE_MIN_RELEASE_MS).toBeGreaterThanOrEqual(23);
+
+    const onsetAsp = speechStopTiming('pʰ', 100, { isInitial: true });
+    expect(onsetAsp.release_ms).toBeGreaterThanOrEqual(23);
+
+    const codaAsp = speechStopTiming('ʈʰ', 120, { isCoda: true });
+    expect(codaAsp.closure_ms).toBeGreaterThanOrEqual(54);
+    expect(codaAsp.release_ms).toBeGreaterThanOrEqual(23);
+    expect(codaAsp.aspiration_ms).toBeGreaterThanOrEqual(24);
+    expect(codaAsp.closure_ms + codaAsp.release_ms + codaAsp.aspiration_ms).toBe(120);
+
+    // Toned coda aspirated stops must NOT be turned into unreleased checked syllables
+    expect(resolveCodaReleaseForSyllable(['s', 'ɑː', 'tʰ'], { checked: true, allowImplicitStopCoda: true })).toBeUndefined();
+    expect(parseIpaSuprasegmentals('sɑːtʰ˥˥').checked).toBe(false);
+    expect(isSiniticCheckedSyllable({ phones: ['s', 'ɑː', 'tʰ'], effectiveTone: '55', inputOrigin: 'direct_ipa' })).toBe(false);
+    // Unaspirated toned coda stop remains checked as before
+    expect(resolveCodaReleaseForSyllable(['p', 'ɐ', 'k'], { checked: true, allowImplicitStopCoda: true })).toBe('unreleased');
+  });
+
+  it('keeps strong aspiration [tʰʰa] strictly longer than [tʰa] under 500ms equal-duration scaling without bloating tʰ', () => {
+    const makeSeg = (
+      id: string,
+      ipa: string,
+      sMs: number,
+      eMs: number,
+      role: SegmentAnchor['role'],
+      voiced: boolean,
+      stop?: SegmentAnchor['stop_timing'],
+    ): SegmentAnchor => ({
+      id,
+      ipa,
+      start_smp: msToSamples(sMs),
+      end_smp: msToSamples(eMs),
+      role,
+      elastic: role === 'nucleus',
+      voiced,
+      ...(stop ? { stop_timing: stop } : {}),
+    });
+
+    // Simulate the exact Text2Prosody non-final vs final asymmetry reproduced by user:
+    // [tʰa] = 91ms + 72ms (163ms total), [tʰʰa] = 115ms + 198ms (313ms total)
+    const s1: Syllable = {
+      id: 'syl_tha',
+      text: '[tʰa]',
+      ipa: ['tʰ', 'a'],
+      nucleus_index: 1,
+      start_smp: 0,
+      end_smp: msToSamples(163),
+      tone_levels: '55',
+      anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+      segments: [
+        makeSeg('seg_th', 'tʰ', 0, 91, 'onset', false, speechStopTiming('tʰ', 91, { isInitial: true })),
+        makeSeg('seg_a1', 'a', 91, 163, 'nucleus', true),
+      ],
+      targets: [],
+      overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+    };
+    const s2: Syllable = {
+      id: 'syl_thha',
+      text: '[tʰʰa]',
+      ipa: ['tʰʰ', 'a'],
+      nucleus_index: 1,
+      start_smp: msToSamples(163),
+      end_smp: msToSamples(476),
+      tone_levels: '55',
+      anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+      segments: [
+        makeSeg('seg_thh', 'tʰʰ', 163, 278, 'onset', false, speechStopTiming('tʰʰ', 115, { isInitial: true })),
+        makeSeg('seg_a2', 'a', 278, 476, 'nucleus', true),
+      ],
+      targets: [],
+      overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+    };
+    const clip = makeSimpleClip([s1, s2]);
+    const res = applySpeechTimingPolicy(
+      clip,
+      { phonation_anchors: {}, f0_pins: [] },
+      {
+        aspirationGuard: true,
+        equalDuration: { enabled: true, baseMs: 500, mode: 'on' },
+        syllableSourceKinds: { syl_tha: 'direct_ipa', syl_thha: 'direct_ipa' },
+        rateScale: 1,
+      },
+    );
+    const thMs = samplesToMs(
+      res.clip.syllables.syl_tha.segments[0].end_smp - res.clip.syllables.syl_tha.segments[0].start_smp,
+    );
+    const thhMs = samplesToMs(
+      res.clip.syllables.syl_thha.segments[0].end_smp - res.clip.syllables.syl_thha.segments[0].start_smp,
+    );
+    expect(thMs).toBeLessThan(200);
+    expect(thhMs).toBeGreaterThan(thMs + 20);
   });
 });

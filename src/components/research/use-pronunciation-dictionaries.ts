@@ -82,9 +82,11 @@ import {
   MCPDICT_BYOD_NOTICE,
   MCPDICT_RELEASES_URL,
   MCPDICT_REPO_URL,
+  mcpDictBookNeedsTagRefresh,
   mountMcpDictPath,
   pickLocalMcpDictFile,
   pinMcpDictDialect,
+  refreshPinnedMcpDictBook,
   scanDownloadsForMcpDict,
   unmountMcpDict,
   unpinMcpDictDialect,
@@ -113,10 +115,14 @@ import {
   isCustomOcRuleBook, isMcpDictBook, isMcpHistoricalBook, isPersonalOverrideBook, isPinnedMcpDictBook,
   isStandaloneDialectBook, isStandaloneHistoricalBook,
   isUserLexiconBookLoaded, personalOverrideBooks, removeUserLexiconEntry, renameUserLexiconBook,
-  setUiSelectedLexiconBookId, updateDictionaryPrefs, updateUserLexiconBookRules, userLexiconBooks,
-  userLexiconEntryKey, writeUserLexiconEntries,
-  type LexiconLang, type UserLexiconEntry,
+  setUiSelectedLexiconBookId, setUserLexiconBookReadingFilter, updateDictionaryPrefs, updateUserLexiconBookRules, userLexiconBooks,
+  userLexiconEntryKey, userLexiconRevision, writeUserLexiconEntries,
+  type LexiconLang, type ReadingLayerFilter, type UserLexiconEntry,
 } from '@/data/user-lexicon';
+import {
+  DEFAULT_READING_LAYER_FILTER,
+  summarizeEntriesReadingTags,
+} from '@/data/reading-layer-filter';
 import {
   activeDictionaryEntryTarget,
   sendDictionaryEntryToSynthesis,
@@ -1893,7 +1899,45 @@ export function usePronunciationDictionaries() {
   const mcpLookupResult = shallowRef<McpDictLookupResponse | null>(null);
   const mcpSelectedLangKey = ref('');
   const mcpPinningLangKey = ref('');
+  const mcpRefreshingTags = ref(false);
   const mcpUnpinPrompt = ref<{ bookId: string; name: string; userEdited: boolean } | null>(null);
+
+  const selectedBookReadingSummary = computed(() => {
+    void userLexiconRevision.value;
+    return summarizeEntriesReadingTags(book.value?.entries);
+  });
+  const selectedBookReadingFilter = computed<ReadingLayerFilter>(() => {
+    void userLexiconRevision.value;
+    return book.value?.readingFilter ?? DEFAULT_READING_LAYER_FILTER;
+  });
+  const selectedBookNeedsTagRefresh = computed(() => {
+    void userLexiconRevision.value;
+    return mcpDictBookNeedsTagRefresh(book.value);
+  });
+
+  function onUpdateSelectedBookReadingFilter(next: ReadingLayerFilter): void {
+    if (!book.value) return;
+    setUserLexiconBookReadingFilter(book.value.id, next);
+  }
+
+  async function handleRefreshMcpTags(bookId?: string): Promise<void> {
+    const targetId = bookId ?? book.value?.id;
+    if (!targetId || mcpRefreshingTags.value) return;
+    mcpRefreshingTags.value = true;
+    try {
+      const res = await refreshPinnedMcpDictBook(targetId);
+      if (disposed) return;
+      store.pushToast(
+        t('research.readingFilter.toastRefreshed', { count: res.taggedEntries }),
+        'success',
+        3400,
+      );
+    } catch (err) {
+      if (!disposed) notifyError(err);
+    } finally {
+      if (!disposed) mcpRefreshingTags.value = false;
+    }
+  }
   let mcpPollTimer: ReturnType<typeof setTimeout> | null = null;
   let mcpQuerySeq = 0;
   let mcpOpSeq = 0;
@@ -2686,7 +2730,9 @@ export function usePronunciationDictionaries() {
     setMcpSourceMode, refreshRemoteMcpIndex, previewRemoteMcpChar,
     mcpError, mcpPathInput, mcpCharQuery, mcpActiveChar, mcpDialectQuery,
     mcpGroupBy, mcpSelectedFacet, mcpIpaOnly, mcpHistoryOnly, mcpHideBuiltinDups, mcpPinnedOnly,
-    mcpCatalog, mcpLookupResult, mcpDisplayItems, mcpSelectedItem, mcpPinningLangKey, mcpUnpinPrompt,
+    mcpCatalog, mcpLookupResult, mcpDisplayItems, mcpSelectedItem, mcpPinningLangKey, mcpRefreshingTags, mcpUnpinPrompt,
+    selectedBookReadingSummary, selectedBookReadingFilter, selectedBookNeedsTagRefresh,
+    onUpdateSelectedBookReadingFilter, handleRefreshMcpTags,
     refreshMcpStatus, pickAndMountMcpDict, mountMcpDictFromInput, mountMcpDictCandidatePath, scanAndMountMcpDictDownloads, handleMcpDropFile, unmountMcpDictAction,
     formatMcpCandidateSubpath,
     loadMcpCatalog, runMcpCharLookup, clearMcpCharLookup, selectMcpItem, loadMoreMcpItems, refreshMcpQuery,

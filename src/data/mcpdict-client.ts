@@ -17,14 +17,18 @@ import { exportRemoteMcpDictDialect } from './mcpdict-remote';
 import {
   deleteUserLexiconBook,
   dictionaryPrefs,
+  ensureUserLexiconBookLoaded,
   importUserLexiconBook,
+  refreshUserLexiconBookEntries,
   updateDictionaryPrefs,
   updateUserLexiconBookMeta,
   userLexiconBooks,
   type LexiconLang,
   type UserLexiconBook,
   type UserLexiconEntry,
+  type UserLexiconReadingMeta,
 } from './user-lexicon';
+import { MCPDICT_CLEANER_VERSION } from './mcpdict-cleaner';
 
 export const MCPDICT_RELEASES_URL = 'https://github.com/osfans/MCPDict/releases/latest';
 export const MCPDICT_REPO_URL = 'https://github.com/osfans/MCPDict';
@@ -91,6 +95,8 @@ export interface McpDictReading {
   toneClass: string;
   toneName: string;
   variantTag: string;
+  tags?: string[];
+  gloss?: string;
   note: string;
 }
 
@@ -108,11 +114,18 @@ export interface McpDictLookupResponse {
   items: McpDictLookupItem[];
 }
 
+export interface McpDictExportReading {
+  ipa: string;
+  tags?: string[];
+  note?: string;
+}
+
 export interface McpDictExportEntry {
   word: string;
   ipa: string;
   altIpas: string[];
   note: string;
+  readings?: McpDictExportReading[];
 }
 
 export interface McpDictExportResponse {
@@ -397,6 +410,7 @@ export async function pinMcpDictDialect(
       undefined,
       row.note || undefined,
       row.altIpas?.length ? row.altIpas : undefined,
+      row.readings?.length ? row.readings : undefined,
     );
     if (entry) {
       entryMap[entry.key] = entry;
@@ -544,6 +558,113 @@ export async function pinMcpDictDialect(
   } finally {
     inFlightPinOps.delete(opKey);
   }
+}
+
+export function mcpDictBookNeedsTagRefresh(book?: UserLexiconBook): boolean {
+  if (!book || book.sourceMeta?.provider !== 'mcpdict' || !book.sourceMeta.langId) return false;
+  return (book.sourceMeta.cleanerVersion ?? 0) < MCPDICT_CLEANER_VERSION;
+}
+
+/**
+ * Re-fetch and refresh reading-layer tags (`readingMeta`) on an already-pinned MCPDict book
+ * in place while preserving book ID, aliases, reading filter, and any user-authored prosody/entries.
+ */
+export async function refreshPinnedMcpDictBook(
+  bookId: string,
+  options?: { source?: 'local' | 'remote'; signal?: AbortSignal },
+): Promise<{
+  book: UserLexiconBook;
+  taggedEntries: number;
+  totalEntries: number;
+}> {
+  await ensureUserLexiconBookLoaded(bookId);
+  const book = userLexiconBooks.value.find((b) => b.id === bookId);
+  if (!book || book.sourceMeta?.provider !== 'mcpdict' || !book.sourceMeta.langId) {
+    throw new Error('仅支持对已固定的《汉字音典》词典刷新读音层次标签。');
+  }
+  const langKey = book.sourceMeta.langId;
+  const preferredSource: 'local' | 'remote' =
+    options?.source ??
+    (book.sourceMeta.sourceOrigin === 'local-apk' && !isStaticWebMode() ? 'local' : 'remote');
+
+  let exported: McpDictExportResponse;
+  let actualOrigin: 'local-apk' | 'remote-repo' = preferredSource === 'local' ? 'local-apk' : 'remote-repo';
+  if (preferredSource === 'local') {
+    try {
+      exported = await exportMcpDictDialect(langKey, options?.signal);
+    } catch {
+      // Fallback to upstream repository when local APK/DB is not currently mounted.
+      exported = await exportRemoteMcpDictDialect(langKey, options?.signal);
+      actualOrigin = 'remote-repo';
+    }
+  } else {
+    exported = await exportRemoteMcpDictDialect(langKey, options?.signal);
+  }
+
+  if (!exported.entries.length) {
+    throw new Error(`「${book.name}」刷新后未获取到有效条目。`);
+  }
+
+  const entryLang: LexiconLang = exported.dialect.isHistorical ? 'ltc' : 'ipa';
+  const nextEntries: Record<string, UserLexiconEntry> = { ...book.entries };
+  let taggedEntries = 0;
+
+  for (const row of exported.entries) {
+    const readingsMeta: UserLexiconReadingMeta[] | undefined = row.readings?.length ? row.readings : undefined;
+    if (readingsMeta?.some((r) => (r.tags?.length ?? 0) > 0)) {
+      taggedEntries += 1;
+    }
+    const candidate = personalEntryForReading(
+      row.word,
+      entryLang,
+      row.ipa,
+      {},
+      undefined,
+      row.note || undefined,
+      row.altIpas?.length ? row.altIpas : undefined,
+      readingsMeta,
+    );
+    if (!candidate) continue;
+    const prev = nextEntries[candidate.key];
+    if (prev) {
+      const hasCustomProsody = Boolean(
+        prev.f0Contour?.length ||
+        prev.pressure?.length ||
+        prev.phonation?.length ||
+        prev.segmentPoses?.length ||
+        prev.entryProsody ||
+        prev.segmentRatios?.length ||
+        prev.preferredDurationMs,
+      );
+      if (hasCustomProsody || (book.sourceMeta.userEdited && prev.ipaJoined !== candidate.ipaJoined)) {
+        nextEntries[candidate.key] = {
+          ...prev,
+          ...(readingsMeta ? { readingMeta: readingsMeta } : {}),
+        };
+      } else {
+        nextEntries[candidate.key] = candidate;
+      }
+    } else {
+      nextEntries[candidate.key] = candidate;
+    }
+  }
+
+  const sourceUrl = 'sourceUrl' in exported && typeof exported.sourceUrl === 'string' ? exported.sourceUrl : book.sourceMeta.sourceUrl;
+  const ok = refreshUserLexiconBookEntries(bookId, nextEntries, {
+    ...book.sourceMeta,
+    cleanerVersion: exported.cleanerVersion,
+    sourceOrigin: actualOrigin,
+    ...(sourceUrl ? { sourceUrl } : {}),
+  });
+  if (!ok) {
+    throw new Error('刷新词典标签后写入本地存储失败。');
+  }
+  const updated = userLexiconBooks.value.find((b) => b.id === bookId) ?? book;
+  return {
+    book: updated,
+    taggedEntries,
+    totalEntries: Object.keys(nextEntries).length,
+  };
 }
 
 export function unpinMcpDictDialect(

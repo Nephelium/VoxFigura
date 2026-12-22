@@ -6,7 +6,7 @@ import {
   msToSamples,
   type TractParamName,
 } from '@vocalcut/core';
-import { parseCustomSentence, type CustomVarietyMatch } from '@/lisao-lab/lexicon-hub';
+import { parseCustomSentence, type CustomVarietyMatch, type ParsedCustomSentence } from '@/lisao-lab/lexicon-hub';
 import {
   clearLabAssetMemoryCache,
   computeSha256Hex,
@@ -356,6 +356,189 @@ describe('speech-plan: buildCustomSpeechPlan', () => {
     expect(() => buildCustomSpeechPlan(variety, sentence, { equalMs: 50 })).toThrow(RangeError);
     expect(() => buildCustomSpeechPlan(variety, sentence, { minConsonantPct: 80 })).toThrow(RangeError);
     expect(() => buildCustomSpeechPlan(variety, sentence, { refHz: 0 })).toThrow(RangeError);
+  });
+
+  it('emits closure-only spans for checked glottal stop codas while keeping release on onset glottal stops', () => {
+    const sentence = parseCustomSentence('一七');
+    const variety: CustomVarietyMatch = {
+      ...makeDialectVariety(),
+      id: 'glottal_coda_check',
+      title: '喉塞测试',
+      regionTag: '晋语',
+      syllables: [
+        {
+          char: '一',
+          displayIpa: 'ʔiəʔ˦˧',
+          rawIpa: 'ʔiəʔ˦˧',
+          synthIpa: 'ʔiəʔ˦˧',
+          toneLevels: '43',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'ʔiəʔ˦˧', raw: 'ʔiəʔ˦˧', toneLevels: '43' }],
+        },
+        {
+          char: '七',
+          displayIpa: 'tɕʰiəʔ˦˧',
+          rawIpa: 'tɕʰiəʔ˦˧',
+          synthIpa: 'tɕʰiəʔ˦˧',
+          toneLevels: '43',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'tɕʰiəʔ˦˧', raw: 'tɕʰiəʔ˦˧', toneLevels: '43' }],
+        },
+      ],
+    };
+    const plan = buildCustomSpeechPlan(variety, sentence, {
+      voice: 'male',
+      equalMs: 320,
+      minConsonantPct: 30,
+      interCharGapMs: 120,
+    });
+    const syl0 = plan.syllables[0];
+    const syl1 = plan.syllables[1];
+    // Onset `ʔ` on `一` must still have both closure and release spans; coda `ʔ` on both syllables must be closure-only!
+    const syl0Spans = plan.request.articulation_spans.filter(
+      (sp) => sp.start_sample >= syl0.start_smp && sp.end_sample <= syl0.end_smp,
+    );
+    const syl1Spans = plan.request.articulation_spans.filter(
+      (sp) => sp.start_sample >= syl1.start_smp && sp.end_sample <= syl1.end_smp,
+    );
+    const onsetGlottals = syl0Spans.filter((sp) => sp.ipa === 'ʔ' && sp.start_sample < syl0.segments[1].start_smp);
+    const coda0Glottals = syl0Spans.filter((sp) => sp.ipa === 'ʔ' && sp.start_sample >= syl0.segments[syl0.segments.length - 1].start_smp);
+    const coda1Glottals = syl1Spans.filter((sp) => sp.ipa === 'ʔ');
+
+    expect(onsetGlottals.map((sp) => sp.phase)).toContain('closure');
+    expect(onsetGlottals.map((sp) => sp.phase)).toContain('release');
+    expect(coda0Glottals.map((sp) => sp.phase)).toEqual(['closure']);
+    expect(coda1Glottals.map((sp) => sp.phase)).toEqual(['closure']);
+    // Checked syllable aspiration floor strictly >= 30%
+    const aspSeg = syl1.segments[0];
+    expect(aspSeg.dur_ms).toBeGreaterThanOrEqual(Math.ceil(syl1.dur_ms * 0.3));
+  });
+
+  it('guarantees >= 40 ms release on unaspirated affricates and >= 20 ms release on released plosives while keeping unreleased codas at 1 ms', () => {
+    const sentence = parseCustomSentence('八九十');
+    const variety: CustomVarietyMatch = {
+      ...makeDialectVariety(),
+      id: 'stop_release_floor_check',
+      title: '除阻下限测试',
+      regionTag: '官话',
+      syllables: [
+        {
+          char: '八',
+          displayIpa: 'paʔ˧',
+          rawIpa: 'paʔ˧',
+          synthIpa: 'paʔ˧',
+          toneLevels: '3',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'paʔ˧', raw: 'paʔ˧', toneLevels: '3' }],
+        },
+        {
+          char: '九',
+          displayIpa: 'tɕiou˨˩˦',
+          rawIpa: 'tɕiou˨˩˦',
+          synthIpa: 'tɕiou˨˩˦',
+          toneLevels: '214',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'tɕiou˨˩˦', raw: 'tɕiou˨˩˦', toneLevels: '214' }],
+        },
+        {
+          char: '十',
+          displayIpa: 'tsiaʔ˧',
+          rawIpa: 'tsiaʔ˧',
+          synthIpa: 'tsiaʔ˧',
+          toneLevels: '3',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'tsiaʔ˧', raw: 'tsiaʔ˧', toneLevels: '3' }],
+        },
+      ],
+    };
+    for (const equalMs of [0, 300, 400]) {
+      const plan = buildCustomSpeechPlan(variety, sentence, {
+        voice: 'male',
+        equalMs,
+        minConsonantPct: 30,
+        interCharGapMs: 120,
+      });
+      const pOnset = plan.syllables[0].segments[0];
+      const pCoda = plan.syllables[0].segments[plan.syllables[0].segments.length - 1];
+      const tcOnset = plan.syllables[1].segments[0];
+      const tsOnset = plan.syllables[2].segments[0];
+      const tsCoda = plan.syllables[2].segments[plan.syllables[2].segments.length - 1];
+
+      expect(pOnset.stop_timing?.release_ms, `equalMs=${equalMs} p release`).toBeGreaterThanOrEqual(20);
+      expect(pOnset.stop_timing?.release_ms).toBeLessThanOrEqual(50);
+      expect(tcOnset.stop_timing?.release_ms, `equalMs=${equalMs} tɕ release`).toBeGreaterThanOrEqual(40);
+      expect(tcOnset.stop_timing?.release_ms).toBeLessThanOrEqual(50);
+      expect(tsOnset.stop_timing?.release_ms, `equalMs=${equalMs} ts release`).toBeGreaterThanOrEqual(40);
+      expect(tsOnset.stop_timing?.release_ms).toBeLessThanOrEqual(50);
+      expect(pCoda.stop_timing?.release_ms, `equalMs=${equalMs} coda ʔ`).toBe(1);
+      expect(tsCoda.stop_timing?.release_ms, `equalMs=${equalMs} coda ʔ`).toBe(1);
+    }
+  });
+
+  it('uses absolute min-ms instead of percentage floor on long compound numerals (Ambulas / Aguaruna)', () => {
+    const sentence: ParsedCustomSentence = {
+      rawText: '7 6',
+      cleanText: '76',
+      hanChars: ['7', '6'],
+      tokens: [
+        { type: 'han', char: '7', hanIndex: 0 },
+        { type: 'punct', char: ' ', pauseAfterMs: 140 },
+        { type: 'han', char: '6', hanIndex: 1 },
+      ],
+    };
+    const variety: CustomVarietyMatch = {
+      ...makeDialectVariety(),
+      id: 'long_compound_numerals',
+      title: '长复合数词测试',
+      regionTag: '世界语料',
+      isNaturalIntonation: true,
+      syllables: [
+        {
+          char: '7',
+          displayIpa: 'nak+tɑba+sɨkɨt+nak+tɑbaba+kajɨk+vɨtik',
+          rawIpa: 'nak+tɑba+sɨkɨt+nak+tɑbaba+kajɨk+vɨtik',
+          synthIpa: 'naktɑbasɨkɨtnaktɑbabakajɨkvɨtik',
+          toneLevels: '',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'naktɑbasɨkɨtnaktɑbabakajɨkvɨtik', raw: 'nak+tɑba+sɨkɨt+nak+tɑbaba+kajɨk+vɨtik', toneLevels: '' }],
+        },
+        {
+          char: '6',
+          displayIpa: 'huinia+uwɨha+makitʃik+ihuk',
+          rawIpa: 'huinia+uwɨha+makitʃik+ihuk',
+          synthIpa: 'huiniauwɨhamakitʃikihuk',
+          toneLevels: '',
+          retroflexFixed: false,
+          candidates: [{ ipa: 'huiniauwɨhamakitʃikihuk', raw: 'huinia+uwɨha+makitʃik+ihuk', toneLevels: '' }],
+        },
+      ],
+    };
+
+    const plan = buildCustomSpeechPlan(variety, sentence, {
+      voice: 'male',
+      equalMs: 0,
+      minConsonantPct: 30,
+      interCharGapMs: 0,
+    });
+
+    const ambulas7 = plan.syllables[0];
+    const aguaruna6 = plan.syllables[1];
+    const sSeg = ambulas7.segments.find((s) => s.ipa === 's');
+    expect(sSeg).toBeDefined();
+    expect(sSeg!.dur_ms).toBeGreaterThanOrEqual(74);
+    expect(sSeg!.dur_ms).toBeLessThan(160);
+
+    const hSegs = aguaruna6.segments.filter((s) => s.ipa === 'h');
+    expect(hSegs.length).toBe(3);
+    for (const hSeg of hSegs) {
+      expect(hSeg.dur_ms).toBeGreaterThanOrEqual(74);
+      expect(hSeg.dur_ms).toBeLessThan(150);
+    }
+    const aguarunaVowels = aguaruna6.segments.filter((s) => 'aeiouɨ'.includes(s.ipa));
+    expect(aguarunaVowels.length).toBeGreaterThan(5);
+    for (const v of aguarunaVowels) {
+      expect(v.dur_ms, `vowel ${v.ipa} must stay healthy`).toBeGreaterThanOrEqual(45);
+    }
   });
 });
 

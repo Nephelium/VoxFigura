@@ -100,7 +100,10 @@ import {
 } from './timeline-layout';
 
 const store = useWorkbenchStore();
-const props = defineProps<{ recordingActive?: boolean }>();
+const props = defineProps<{
+  recordingActive?: boolean;
+  candidateBadgeFor?: (syl: Syllable, rawIpa: string) => string;
+}>();
 
 // Horizontal zoom & scroll container
 const hZoom = ref(1);
@@ -641,7 +644,11 @@ function openPolyphoneMenu(syl: Syllable, e: MouseEvent): void {
   if (!btn) return;
   const rect = btn.getBoundingClientRect();
   const scale = Math.max(0.5, getCurrentPageScale());
-  const menuW = 192;
+  const hasAnyBadge = Boolean(
+    props.candidateBadgeFor &&
+    syl.reading_candidates?.some((cand) => Boolean(props.candidateBadgeFor?.(syl, cand))),
+  );
+  const menuW = hasAnyBadge ? 244 : 192;
   const vw = window.innerWidth / scale;
   const vh = window.innerHeight / scale;
   let left = rect.right / scale - menuW;
@@ -5297,7 +5304,12 @@ onBeforeUnmount(() => {
           :class="{ active: isActiveReadingCandidate(readingMenuSyl, cand) }"
           @click="applyReadingCandidate(readingMenuSyl, cand)"
         >
-          <span class="ipa notranslate" translate="no">{{ cand }}</span>
+          <span class="rt-poly-main">
+            <span class="ipa notranslate" translate="no">{{ cand }}</span>
+            <span v-if="candidateBadgeFor?.(readingMenuSyl, cand)" class="rt-poly-badge">
+              {{ candidateBadgeFor(readingMenuSyl, cand) }}
+            </span>
+          </span>
           <IconSvg v-if="isActiveReadingCandidate(readingMenuSyl, cand)" name="check" :size="12" />
         </button>
       </div>
@@ -6299,6 +6311,26 @@ onBeforeUnmount(() => {
 .rt-reading-menu {
   zoom: var(--page-scale);
   overflow-y: auto;
+}
+.rt-poly-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.rt-poly-badge {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  border-radius: var(--r-pill);
+  padding: 0 5px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 120px;
 }
 .rt-pop-unit {
   font-size: 0.816667rem;

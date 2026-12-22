@@ -1,6 +1,6 @@
 # `@vocalcut/model-adapters` — Typed Engine & Neural Model Transports
 
-> Part of **VoxFigura v1.1.8 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
+> Part of **VoxFigura v1.1.9 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
 
 Standardized TypeScript client transport layer bridging the VoxFigura frontend to both **VocalTractLab 2.4** (Pyodide WebAssembly in static browser builds or native DLLs via the local Python service) and **VoxFigura Core 2.2 (M33)** ONNX inference endpoints.
 

@@ -19,7 +19,11 @@ import {
 } from '@/data/voqs-library';
 import { getFullPoseForIpa } from './research-utils';
 import { nasalPoseIpa, neuralSpanLookupIpa, phoneTraits, poseLookupIpa, splitDiphthongParts, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
-import { aspiratedFricativeSplitMs, segmentVoicingStartSmp } from '@/data/speech-timing';
+import {
+  aspiratedFricativeSplitMs,
+  aspiratedNonStopFallbackSplitMs,
+  segmentVoicingStartSmp,
+} from '@/data/speech-timing';
 import { absolutePianoNotes, evaluateControlPitch, isArrangedNote } from './control-pitch';
 import { interpolateTrackFrame, stopPhaseBoundaries, type AnnotationTractFrame } from './annotation-edit';
 
@@ -874,6 +878,23 @@ export function buildAnnotationSynthesis(
             return [
               ...makeSpan(phone.start_smp, fricEnd, 'normal', fricSplit.isMurmured ? voiced : false, baseFricIpa),
               ...makeSpan(fricEnd, phone.end_smp, 'normal', fricSplit.isMurmured, aspTailIpa),
+            ];
+          }
+          const nonStopAspSplit =
+            phone.role !== 'aspiration'
+              ? aspiratedNonStopFallbackSplitMs(phone.ipa, samplesToMs(phone.end_smp - phone.start_smp))
+              : null;
+          if (nonStopAspSplit && phone.end_smp - phone.start_smp >= msToSamples(24)) {
+            const baseEnd = Math.min(
+              phone.end_smp - 1,
+              Math.max(phone.start_smp + 1, phone.start_smp + msToSamples(nonStopAspSplit.base_ms)),
+            );
+            const rawLookup = phoneUsesModel ? neuralSpanLookupIpa(phone.ipa) : poseLookupIpa(phone.ipa);
+            const baseIpa = rawLookup.replace(/ʰ+/gu, '') || rawLookup;
+            const tailIpa = nonStopAspSplit.isDouble ? 'hː' : 'h';
+            return [
+              ...makeSpan(phone.start_smp, baseEnd, 'normal', voiced, baseIpa),
+              ...makeSpan(baseEnd, phone.end_smp, 'normal', false, tailIpa),
             ];
           }
           if (phone.role !== 'aspiration' && phoneUsesModel && !useReference) {

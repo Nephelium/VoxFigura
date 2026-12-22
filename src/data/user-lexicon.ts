@@ -34,6 +34,17 @@ import {
   type SavedPressurePoint,
 } from './lexicon-prosody';
 
+import {
+  filterReadingCandidates,
+  readingLayerFilterSignature,
+  sanitizeReadingLayerFilter,
+  sanitizeReadingMetaList,
+  type ReadingLayerFilter,
+  type UserLexiconReadingMeta,
+} from './reading-layer-filter';
+
+export type { ReadingLayerFilter, UserLexiconReadingMeta };
+
 export type LexiconLang = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'es' | 'ipa';
 
 interface LexiconScope {
@@ -59,6 +70,8 @@ export interface UserLexiconEntry extends LexiconScope {
   ipaJoined: string;
   /** Optional alternate IPA candidates for polyphonic characters/words */
   altIpas?: string[];
+  /** Optional per-reading metadata (layer tags such as wen/bai/old/new + short gloss). */
+  readingMeta?: UserLexiconReadingMeta[];
   toneLevels?: string;
   note?: string;
   /** Normalized per-segment duration ratios summing to 1.0 */
@@ -111,6 +124,8 @@ export interface UserLexiconBook {
   customOcRules?: CustomOcRuleProfile;
   entryCount?: number;
   sourceMeta?: UserLexiconSourceMeta;
+  /** Optional persisted reading-layer filter policy (literary/colloquial, old/new, excluded tags). */
+  readingFilter?: ReadingLayerFilter;
   storage?: 'local' | 'idb';
   /** Last local modification time (ms since epoch), used for backup conflict resolution. */
   updatedAt?: number;
@@ -393,6 +408,11 @@ function loadStoredBooks(): UserLexiconBook[] {
         const clean = sanitizeCustomOcRuleProfile(b.customOcRules);
         if (clean) b.customOcRules = clean;
         else delete b.customOcRules;
+      }
+      if (b.readingFilter) {
+        const cleanFilter = sanitizeReadingLayerFilter(b.readingFilter);
+        if (cleanFilter) b.readingFilter = cleanFilter;
+        else delete b.readingFilter;
       }
     }
     if (valid.length === 0) return fallback;
@@ -883,6 +903,7 @@ export async function applyRestoredUserLexiconBook(remote: UserLexiconBook): Pro
   const local = userLexiconBooks.value.find((b) => b.id === remote.id);
   const rules = remote.customOcRules !== undefined ? sanitizeCustomOcRuleProfile(remote.customOcRules) : undefined;
   const sourceMeta = remote.sourceMeta !== undefined ? sanitizeSourceMeta(remote.sourceMeta) : undefined;
+  const readingFilter = remote.readingFilter !== undefined ? sanitizeReadingLayerFilter(remote.readingFilter) : undefined;
   const entryCount = Object.keys(entries).length;
   const stamp = typeof remote.updatedAt === 'number' && Number.isFinite(remote.updatedAt) && remote.updatedAt >= 0
     ? remote.updatedAt
@@ -899,6 +920,7 @@ export async function applyRestoredUserLexiconBook(remote: UserLexiconBook): Pro
       : {}),
     ...(rules ? { customOcRules: rules } : {}),
     ...(sourceMeta ? { sourceMeta } : {}),
+    ...(readingFilter ? { readingFilter } : {}),
     ...((remote.storage === 'idb' || local?.storage === 'idb') && isIdbAvailable() ? { storage: 'idb' as const } : {}),
     updatedAt: stamp,
     entryCount,
@@ -970,6 +992,7 @@ export function createUserLexiconBook(name: string, sourceId?: string, baseDicti
     baseDictionaryId: source?.baseDictionaryId ?? baseDictionaryId,
     ...(source?.externalNotice ? { externalNotice: source.externalNotice } : {}),
     ...(copiedMeta ? { sourceMeta: copiedMeta } : {}),
+    ...(source?.readingFilter ? { readingFilter: sanitizeReadingLayerFilter(source.readingFilter) } : {}),
     ...(rules ? { customOcRules: rules } : {}),
     entryCount: Object.keys(entries).length,
     entries,
@@ -1010,6 +1033,7 @@ export function updateUserLexiconBookMeta(
     callAliases?: string[];
     externalNotice?: string;
     sourceMeta?: UserLexiconSourceMeta;
+    readingFilter?: ReadingLayerFilter | null;
   },
 ): boolean {
   const book = userLexiconBooks.value.find((item) => item.id === bookId);
@@ -1017,7 +1041,7 @@ export function updateUserLexiconBookMeta(
   return writeBooks(
     userLexiconBooks.value.map((item) => {
       if (item.id !== bookId) return item;
-      return {
+      const nextItem: UserLexiconBook = {
         ...item,
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.baseDictionaryId !== undefined ? { baseDictionaryId: patch.baseDictionaryId } : {}),
@@ -1025,7 +1049,45 @@ export function updateUserLexiconBookMeta(
         ...(patch.externalNotice !== undefined ? { externalNotice: patch.externalNotice } : {}),
         ...(patch.sourceMeta !== undefined ? { sourceMeta: patch.sourceMeta } : {}),
       };
+      if (patch.readingFilter !== undefined) {
+        const cleanFilter = patch.readingFilter ? sanitizeReadingLayerFilter(patch.readingFilter) : undefined;
+        if (cleanFilter) nextItem.readingFilter = cleanFilter;
+        else delete nextItem.readingFilter;
+      }
+      return nextItem;
     }),
+  );
+}
+
+export function setUserLexiconBookReadingFilter(
+  bookId: string,
+  filter: ReadingLayerFilter | null | undefined,
+): boolean {
+  return updateUserLexiconBookMeta(bookId, { readingFilter: filter ?? null });
+}
+
+/**
+ * Refresh entries and source metadata of a pinned MCPDict book in place without flipping `userEdited`.
+ */
+export function refreshUserLexiconBookEntries(
+  bookId: string,
+  nextEntries: Record<string, UserLexiconEntry>,
+  nextSourceMeta?: UserLexiconSourceMeta,
+): boolean {
+  const book = userLexiconBooks.value.find((item) => item.id === bookId);
+  if (!book) return false;
+  return writeBooks(
+    userLexiconBooks.value.map((item) =>
+      item.id === bookId
+        ? {
+            ...item,
+            ...(nextSourceMeta ? { sourceMeta: nextSourceMeta } : {}),
+            entryCount: Object.keys(nextEntries).length,
+            entries: nextEntries,
+          }
+        : item,
+    ),
+    new Set([bookId]),
   );
 }
 
@@ -1104,6 +1166,7 @@ export function makeUserLexiconEntry(input: LexiconScope & {
   /** Joined IPA string (including optional tone marks) for G2P review display */
   ipaJoined?: string;
   altIpas?: readonly string[];
+  readingMeta?: readonly UserLexiconReadingMeta[];
   toneLevels?: string;
   stress?: 0 | 1 | 2;
   note?: string;
@@ -1145,6 +1208,7 @@ export function makeUserLexiconEntry(input: LexiconScope & {
   const altIpas = input.altIpas
     ? [...new Set(input.altIpas.map((s) => s.trim()).filter((s) => s.length > 0 && s !== joined))]
     : [];
+  const readingMeta = input.readingMeta ? sanitizeReadingMetaList(input.readingMeta) : undefined;
 
   return {
     key,
@@ -1156,6 +1220,7 @@ export function makeUserLexiconEntry(input: LexiconScope & {
     ipaPhones: [...input.ipaPhones],
     ipaJoined: joined,
     ...(altIpas.length ? { altIpas } : {}),
+    ...(readingMeta?.length ? { readingMeta } : {}),
     toneLevels: input.toneLevels,
     note: input.note,
     segmentRatios,
@@ -1217,7 +1282,31 @@ export function lookupUserLexiconEntry(
         const first = matched[0];
         const allIpas = [...new Set(matched.flatMap((m) => [m.ipaJoined, ...(m.altIpas ?? [])]).filter(Boolean))];
         const altIpas = allIpas.filter((ipa) => ipa !== first.ipaJoined);
-        return altIpas.length ? { ...first, altIpas } : first;
+        const mergedMetaMap = new Map<string, UserLexiconReadingMeta>();
+        for (const m of matched) {
+          for (const rm of m.readingMeta ?? []) {
+            const prev = mergedMetaMap.get(rm.ipa);
+            if (!prev) {
+              mergedMetaMap.set(rm.ipa, {
+                ipa: rm.ipa,
+                ...(rm.tags?.length ? { tags: [...rm.tags] } : {}),
+                ...(rm.note ? { note: rm.note } : {}),
+              });
+            } else {
+              if (rm.tags?.length) {
+                const tags = [...new Set([...(prev.tags ?? []), ...rm.tags])];
+                prev.tags = tags;
+              }
+              if (rm.note && !prev.note) prev.note = rm.note;
+            }
+          }
+        }
+        const mergedMeta = mergedMetaMap.size > 0 ? [...mergedMetaMap.values()] : undefined;
+        return {
+          ...first,
+          ...(altIpas.length ? { altIpas } : {}),
+          ...(mergedMeta ? { readingMeta: mergedMeta } : {}),
+        };
       }
     } else {
       for (const altWord of zhScriptFallbackWords(clean)) {
@@ -1262,7 +1351,8 @@ export function buildPersonalG2pMap(
   const gateKey = bypassPrefGate
     ? '1'
     : `0:${prefs.zhUsePersonal ? 1 : 0}${prefs.enMode}${prefs.jaMode}${prefs.koMode ?? ''}`;
-  const cacheKey = `${standard}\u0000${gateKey}\u0000${langKey}`;
+  const filterKey = readingLayerFilterSignature(book.readingFilter);
+  const cacheKey = `${standard}\u0000${gateKey}\u0000${langKey}\u0000${filterKey}`;
 
   let byParams = personalG2pCache.get(book.entries);
   const hit = byParams?.get(cacheKey);
@@ -1275,7 +1365,7 @@ export function buildPersonalG2pMap(
     if (allowedLanguages && !allowedLanguages.has(entry.language)) continue;
     if (entry.standard && entry.standard !== standard) continue;
     const normKey = entry.word.normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ');
-    const candidates = [...new Set([entry.ipaJoined, ...(entry.altIpas ?? [])].filter(Boolean))];
+    const candidates = filterReadingCandidates(entry, book.readingFilter);
     if (entry.standard || !map.has(normKey)) map.set(normKey, candidates);
   }
   if (!byParams) {
@@ -1302,6 +1392,7 @@ export interface ImportUserLexiconBookInput {
   customOcRules?: CustomOcRuleProfile;
   callAliases?: readonly string[];
   sourceMeta?: UserLexiconSourceMeta;
+  readingFilter?: ReadingLayerFilter;
   entries: Record<string, UserLexiconEntry>;
 }
 
@@ -1310,8 +1401,14 @@ function sanitizeUserLexiconEntry(rawEntry: unknown): UserLexiconEntry | null {
   if (!raw || typeof raw !== 'object' || typeof raw.key !== 'string' || typeof raw.word !== 'string'
     || !['zh', 'en', 'ja', 'ko', 'yue', 'ltc', 'es', 'ipa'].includes(raw.language) || typeof raw.ipaJoined !== 'string'
     || !Array.isArray(raw.ipaPhones) || !raw.ipaPhones.every(phone => typeof phone === 'string')
-    || (raw.altIpas !== undefined && (!Array.isArray(raw.altIpas) || !raw.altIpas.every((s) => typeof s === 'string')))) return null;
+    || (raw.altIpas !== undefined && (!Array.isArray(raw.altIpas) || !raw.altIpas.every((s) => typeof s === 'string')))
+    || (raw.readingMeta !== undefined && !Array.isArray(raw.readingMeta))) return null;
   const entry: UserLexiconEntry = { ...raw };
+  if (entry.readingMeta !== undefined) {
+    const cleanMeta = sanitizeReadingMetaList(entry.readingMeta);
+    if (cleanMeta) entry.readingMeta = cleanMeta;
+    else delete entry.readingMeta;
+  }
   if (entry.f0Contour !== undefined) {
     const clean = sanitizeF0Contour(entry.f0Contour);
     if (!clean) return null;
@@ -1377,6 +1474,7 @@ export function importUserLexiconBook(input: ImportUserLexiconBookInput): UserLe
     const sanitizedRules = b.customOcRules !== undefined ? sanitizeCustomOcRuleProfile(b.customOcRules) : undefined;
     if (b.customOcRules !== undefined && !sanitizedRules) return null;
     const sanitizedSourceMeta = b.sourceMeta !== undefined ? sanitizeSourceMeta(b.sourceMeta) : undefined;
+    const sanitizedReadingFilter = b.readingFilter !== undefined ? sanitizeReadingLayerFilter(b.readingFilter) : undefined;
     const id = `ubook_${crypto.randomUUID()}`;
     let name = b.name.trim();
     for (let i = 2; userLexiconBooks.value.some(book => book.name === name); i++) name = `${b.name.trim()} · ${i}`;
@@ -1390,6 +1488,7 @@ export function importUserLexiconBook(input: ImportUserLexiconBookInput): UserLe
         : {}),
       ...(sanitizedRules ? { customOcRules: sanitizedRules } : {}),
       ...(sanitizedSourceMeta ? { sourceMeta: sanitizedSourceMeta } : {}),
+      ...(sanitizedReadingFilter ? { readingFilter: sanitizedReadingFilter } : {}),
       ...(Array.isArray(b.callAliases) && b.callAliases.every((a) => typeof a === 'string')
         ? { callAliases: b.callAliases.filter((a) => a.trim().length > 0) }
         : {}),

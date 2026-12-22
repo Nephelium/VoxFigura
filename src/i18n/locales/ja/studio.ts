@@ -1172,6 +1172,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.cmdUpdateDictPrefs': '辞書設定を更新',
   'studio.arranger.cmdUpdateJaPrefs': '日本語辞書設定を更新',
   'studio.arranger.cmdUpdateLtcPrefs': '歴史中国語再構設定を更新',
+  'studio.arranger.cmdReadingFilter': '読音層フィルタを切替',
   'studio.arranger.toastFillValidIpa': '先に「{char}」の有効な IPA を入力してください',
   'studio.arranger.unitSyllable': ' · 第 {index} 音節',
   'studio.arranger.toastSavedLexicon': '個人辞書へ保存しました：「{word}」{unit} [{ipa}]',

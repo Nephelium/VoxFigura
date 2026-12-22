@@ -1794,6 +1794,222 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         self.assertGreater(float(broad_fu[20]), 0.5)
         self.assertAlmostEqual(float(broad_fu[21]), float(base_feat[21]), places=4)
 
+    def test_unreleased_coda_glottal_stop_seals_airflow_and_protects_onset_intervocalic(self) -> None:
+        from types import SimpleNamespace
+        from ipa_reference_library import poses as jd2_poses
+        from keyframe_lite import apply_annotation_trajectory
+        from onnx_inference import (
+            apply_unreleased_zero_pressure_200hz,
+            is_unreleased_coda_glottal_stop,
+        )
+
+        # 1. Predicate strictly distinguishes coda unreleased `ʔ` from onset / standalone / released intervocalic `ʔ`
+        segs_onset = [
+            SimpleNamespace(ipa="sil", start_sec=0.0, end_sec=0.06, is_sil=True),
+            SimpleNamespace(ipa="ʔ", start_sec=0.06, end_sec=0.09, is_sil=False),
+            SimpleNamespace(ipa="ʔ", start_sec=0.09, end_sec=0.10, is_sil=False),
+            SimpleNamespace(ipa="a", start_sec=0.10, end_sec=0.26, is_sil=False),
+        ]
+        self.assertFalse(is_unreleased_coda_glottal_stop(segs_onset, ["silence", "closure", "release", "normal"], 1))
+
+        segs_interv = [
+            SimpleNamespace(ipa="a", start_sec=0.0, end_sec=0.16, is_sil=False),
+            SimpleNamespace(ipa="ʔ", start_sec=0.16, end_sec=0.20, is_sil=False),
+            SimpleNamespace(ipa="ʔ", start_sec=0.20, end_sec=0.21, is_sil=False),
+            SimpleNamespace(ipa="a", start_sec=0.21, end_sec=0.37, is_sil=False),
+        ]
+        self.assertFalse(is_unreleased_coda_glottal_stop(segs_interv, ["normal", "closure", "release", "normal"], 1))
+
+        segs_coda_sil = [
+            SimpleNamespace(ipa="ə", start_sec=0.0, end_sec=0.16, is_sil=False),
+            SimpleNamespace(ipa="ʔ", start_sec=0.16, end_sec=0.20, is_sil=False),
+            SimpleNamespace(ipa="sil", start_sec=0.20, end_sec=0.32, is_sil=True),
+        ]
+        self.assertTrue(is_unreleased_coda_glottal_stop(segs_coda_sil, ["normal", "closure", "silence"], 1))
+        self.assertTrue(is_unreleased_coda_glottal_stop(segs_coda_sil, ["normal", "normal", "silence"], 1))
+
+        segs_coda_conn = [
+            SimpleNamespace(ipa="ə", start_sec=0.0, end_sec=0.16, is_sil=False),
+            SimpleNamespace(ipa="ʔ", start_sec=0.16, end_sec=0.20, is_sil=False),
+            SimpleNamespace(ipa="ə", start_sec=0.20, end_sec=0.36, is_sil=False),
+        ]
+        self.assertTrue(is_unreleased_coda_glottal_stop(segs_coda_conn, ["normal", "closure", "normal"], 1))
+        self.assertFalse(is_unreleased_coda_glottal_stop(segs_coda_conn, ["normal", "normal", "normal"], 1))
+
+        # 2. 200 Hz zero-pressure helper zeroes PR and adducts glottis on coda `ʔ` without touching vowel
+        m27 = np.zeros((64, 27), dtype=np.float64)
+        m27[:, 18] = 9500.0
+        m27[:, 19] = 0.12
+        m27[:, 20] = 0.12
+        m27[:, 21] = 0.06
+        m27[:, 23] = 0.2
+        out_200 = apply_unreleased_zero_pressure_200hz(m27, segs_coda_sil, ["normal", "closure", "silence"])
+        self.assertEqual(float(np.max(out_200[32:40, 18])), 0.0)
+        self.assertLessEqual(float(np.max(out_200[32:40, 19])), 0.045 + 1e-6)
+        self.assertLessEqual(float(np.max(out_200[32:40, 21])), 0.015 + 1e-6)
+        self.assertAlmostEqual(float(out_200[10, 18]), 9500.0)
+
+        # 3. Full M33 trajectory seals coda `ʔ` (PR=0, ASP_G=0, XB/XT<=0.045, CA<=0.015, V=0)
+        #    while keeping onset `ʔ` untouched and sinological `ȶʰ` aligned bit-exact with `tʲʰ`
+        recorded_a = next(entry["params"] for entry in jd2_poses() if entry["symbol"] == "a")
+        total_200 = 80
+        pr_in = [0.0] * 10 + [800.0] * 50 + [0.0] * 20
+        spans = [
+            {"ipa": "sil", "phase": "silence", "start_frame": 0, "end_frame": 10, "voiced": False},
+            {"ipa": "ʔ", "phase": "closure", "start_frame": 10, "end_frame": 16, "voiced": False},
+            {"ipa": "ʔ", "phase": "release", "start_frame": 16, "end_frame": 18, "voiced": False},
+            {"ipa": "i", "phase": "normal", "start_frame": 18, "end_frame": 34, "voiced": True},
+            {"ipa": "ə", "phase": "normal", "start_frame": 34, "end_frame": 52, "voiced": True},
+            {"ipa": "ʔ", "phase": "closure", "start_frame": 52, "end_frame": 60, "voiced": False},
+            {"ipa": "sil", "phase": "silence", "start_frame": 60, "end_frame": 80, "voiced": False},
+        ]
+        res, _, _ = apply_annotation_trajectory({
+            "step_hz": 200,
+            "speaker": "JD2",
+            "synth_mode": "neural",
+            "pose_source": "model",
+            "predict_articulation": True,
+            "f0_hz": [150.0] * total_200,
+            "pressure_pa": pr_in,
+            "tract_frames": [list(recorded_a) for _ in range(total_200)],
+            "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0.7, 0.4, 0.0, 0.0] for _ in range(total_200)],
+            "articulation_spans": spans,
+        })
+        m33 = np.asarray(res["_m33_50hz_phys"], dtype=np.float32)
+        v50 = np.asarray(res["_m33_50hz_voiced"], dtype=np.float32)
+        # Coda `ʔ` frames: centers at 54 (f=13) and 58 (f=14)
+        self.assertEqual(float(np.max(m33[13:15, 20])), 0.0)
+        self.assertEqual(float(np.max(m33[13:15, 30])), 0.0)
+        self.assertEqual(float(np.max(v50[13:15])), 0.0)
+        self.assertLessEqual(float(np.max(m33[13:15, 21])), 0.045 + 1e-5)
+        self.assertLessEqual(float(np.max(m33[13:15, 23])), 0.015 + 1e-5)
+        # Onset `ʔ` frame f=3 (center=14 -> 0.070s) stays unsealed (> 200 Pa)
+        self.assertGreater(float(m33[3, 20]), 200.0)
+
+        # 4. Sinological `ȶʰ` matches `tʲʰ` bit-exact through IPA2Tract-Lite v4
+        def _run_asp(sym: str) -> np.ndarray:
+            out_a, _, _ = apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "predict_articulation": True,
+                "f0_hz": [150.0] * 60,
+                "pressure_pa": [0.0] * 10 + [800.0] * 40 + [0.0] * 10,
+                "tract_frames": [list(recorded_a) for _ in range(60)],
+                "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0.7, 0.4, 0.0, 0.0] for _ in range(60)],
+                "articulation_spans": [
+                    {"ipa": "sil", "phase": "silence", "start_frame": 0, "end_frame": 10, "voiced": False},
+                    {"ipa": sym, "phase": "closure", "start_frame": 10, "end_frame": 16, "voiced": False},
+                    {"ipa": sym, "phase": "release", "start_frame": 16, "end_frame": 20, "voiced": False},
+                    {"ipa": sym, "phase": "aspiration", "start_frame": 20, "end_frame": 34, "voiced": False},
+                    {"ipa": "i", "phase": "normal", "start_frame": 34, "end_frame": 50, "voiced": True},
+                    {"ipa": "sil", "phase": "silence", "start_frame": 50, "end_frame": 60, "voiced": False},
+                ],
+            })
+            return np.asarray(out_a["_m33_50hz_phys"], dtype=np.float32)
+
+        np.testing.assert_allclose(_run_asp("ȶʰ"), _run_asp("tʲʰ"), atol=1e-5)
+
+    def test_prepausal_coda_aspiration_decay_cross_silence_isolation_and_double_aspiration_prosody(self) -> None:
+        from ipa_reference_library import poses as jd2_poses
+        from keyframe_lite import apply_annotation_trajectory
+        import prosody_timeline as pt
+
+        recorded_a = next(entry["params"] for entry in jd2_poses() if entry["symbol"] == "a")
+
+        def _run_spans(spans: list[dict], total_200: int) -> np.ndarray:
+            pr_in = [0.0] * total_200
+            for sp in spans:
+                if sp["phase"] != "silence":
+                    for i in range(sp["start_frame"], sp["end_frame"]):
+                        pr_in[i] = 900.0
+            res, _, _ = apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "predict_articulation": True,
+                "f0_hz": [150.0] * total_200,
+                "pressure_pa": pr_in,
+                "tract_frames": [list(recorded_a) for _ in range(total_200)],
+                "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0.7, 0.4, 0.0, 0.0] for _ in range(total_200)],
+                "articulation_spans": spans,
+            })
+            return np.asarray(res["_m33_50hz_phys"], dtype=np.float32)
+
+        # 1. Pre-pausal coda [ɑːʈʰ]: smooth aerodynamic pressure decay on aspiration tail (no brick-wall / reverse-crescendo)
+        # 200 Hz: sil(0..20) + ɑ(20..68) + ʈʰ cl(68..80) + rel(80..85=25ms) + asp(85..95=50ms) + sil(95..135=200ms)
+        solo_spans = [
+            {"ipa": "sil", "phase": "silence", "start_frame": 0, "end_frame": 20, "voiced": False},
+            {"ipa": "ɑ", "phase": "normal", "start_frame": 20, "end_frame": 68, "voiced": True},
+            {"ipa": "ʈʰ", "phase": "closure", "start_frame": 68, "end_frame": 80, "voiced": False},
+            {"ipa": "ʈʰ", "phase": "release", "start_frame": 80, "end_frame": 85, "voiced": False},
+            {"ipa": "ʈʰ", "phase": "aspiration", "start_frame": 85, "end_frame": 95, "voiced": False},
+            {"ipa": "sil", "phase": "silence", "start_frame": 95, "end_frame": 135, "voiced": False},
+        ]
+        m33_solo = _run_spans(solo_spans, 135)
+        # Release center ~frame 20 (t=82), aspiration frames 21..23 (centers 86, 90, 94)
+        pr_rel = float(m33_solo[20, M33_INDEX["PR"]])
+        pr_asp_tail = float(m33_solo[23, M33_INDEX["PR"]])
+        self.assertGreater(pr_rel, 350.0, f"Release pressure too weak: {pr_rel}")
+        self.assertLess(pr_asp_tail, pr_rel * 0.75, f"Pre-pausal aspiration failed to decay smoothly: rel={pr_rel}, tail={pr_asp_tail}")
+
+        # 2. Cross-silence isolation (>= 160 ms gap = 32 frames @ 200 Hz): swapping the following word
+        # ([nəʊ] vs [kʰi]) across a 180 ms silence gap must cause ZERO leakage into word 1 [ɑːʈʰ]
+        pair_a_spans = [
+            {"ipa": "sil", "phase": "silence", "start_frame": 0, "end_frame": 20, "voiced": False},
+            {"ipa": "ɑ", "phase": "normal", "start_frame": 20, "end_frame": 68, "voiced": True},
+            {"ipa": "ʈʰ", "phase": "closure", "start_frame": 68, "end_frame": 80, "voiced": False},
+            {"ipa": "ʈʰ", "phase": "release", "start_frame": 80, "end_frame": 85, "voiced": False},
+            {"ipa": "ʈʰ", "phase": "aspiration", "start_frame": 85, "end_frame": 95, "voiced": False},
+            {"ipa": "sil", "phase": "silence", "start_frame": 95, "end_frame": 131, "voiced": False},  # 180 ms silence
+            {"ipa": "n", "phase": "normal", "start_frame": 131, "end_frame": 151, "voiced": True},
+            {"ipa": "ə", "phase": "normal", "start_frame": 151, "end_frame": 175, "voiced": True},
+            {"ipa": "ʊ", "phase": "normal", "start_frame": 175, "end_frame": 195, "voiced": True},
+            {"ipa": "sil", "phase": "silence", "start_frame": 195, "end_frame": 215, "voiced": False},
+        ]
+        pair_b_spans = pair_a_spans[:6] + [
+            {"ipa": "kʰ", "phase": "closure", "start_frame": 131, "end_frame": 143, "voiced": False},
+            {"ipa": "kʰ", "phase": "release", "start_frame": 143, "end_frame": 148, "voiced": False},
+            {"ipa": "kʰ", "phase": "aspiration", "start_frame": 148, "end_frame": 160, "voiced": False},
+            {"ipa": "i", "phase": "normal", "start_frame": 160, "end_frame": 195, "voiced": True},
+            {"ipa": "sil", "phase": "silence", "start_frame": 195, "end_frame": 215, "voiced": False},
+        ]
+        m33_pair_a = _run_spans(pair_a_spans, 215)
+        m33_pair_b = _run_spans(pair_b_spans, 215)
+        max_leak = float(np.max(np.abs(m33_pair_a[:25] - m33_pair_b[:25])))
+        self.assertLess(max_leak, 1e-5, f"Cross-silence coarticulation leaked into word 1: max_abs_diff={max_leak}")
+
+        # 3. Text2Prosody strong aspiration ʰʰ receives strictly longer predicted duration than single ʰ in identical context
+        def _run_prosody_one(phones: list[str]) -> float:
+            gen = pt.prosody_inference_steps(
+                "",
+                phon_feat_dim=32,
+                model_file="test.onnx",
+                lang="ipa",
+                ipa_syllables=[{"text": f"[{''.join(phones)}]", "phones": phones, "tone": "55", "lang": "ipa"}],
+            )
+            _, feeds = next(gen)
+            n_p = int(feeds["phon_feat"].shape[1])
+            fake_out = (
+                np.zeros((1, n_p), dtype=np.float32),
+                np.zeros((1, n_p, 3), dtype=np.float32),
+                np.zeros((1, n_p), dtype=np.float32),
+                np.full((1, n_p), -5.0, dtype=np.float32),
+                np.zeros((1, n_p), dtype=np.float32),
+            )
+            try:
+                gen.send(fake_out)
+            except StopIteration as stop:
+                res = stop.value
+                return float(res["phone_cards"][0]["dur_ms"])
+            raise AssertionError("prosody_inference_steps did not terminate")
+
+        d_th = _run_prosody_one(["tʰ", "a"])
+        d_thh = _run_prosody_one(["tʰʰ", "a"])
+        self.assertGreater(d_thh, d_th + 25.0, f"Expected tʰʰ ({d_thh}ms) > tʰ ({d_th}ms) + 25ms")
+
 
 if __name__ == "__main__":
     unittest.main()

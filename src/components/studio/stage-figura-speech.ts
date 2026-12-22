@@ -156,7 +156,7 @@ function isSegVoiced(seg: SegmentAnchor): boolean {
   if (seg.role === 'rest' || seg.role === 'aspiration') return false;
   if (seg.voiced === false) return false;
   const ipa = (seg.ipa ?? '').trim();
-  if (!ipa || ipa.includes('ʰ') || ipa.includes('̥') || ipa.includes('̊')) return false;
+  if (!ipa || ipa.includes('̥') || ipa.includes('̊')) return false;
   return !VOICELESS_IPA_RE.test(ipa);
 }
 

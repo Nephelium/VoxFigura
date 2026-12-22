@@ -4,6 +4,7 @@ import { HISTORICAL_CHINESE_SCHEMES } from '@vocalcut/g2p';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import ReadingLayerFilterBar from '@/components/common/ReadingLayerFilterBar.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
 import {
@@ -24,6 +25,7 @@ import {
 } from '@/data/user-lexicon';
 import CustomOcRuleModal from './CustomOcRuleModal.vue';
 import DialectStudioView from './DialectStudioView.vue';
+import { formatEntryCandidateBadge } from '@/data/reading-layer-ui';
 import { MCPDICT_HUB_ID, usePronunciationDictionaries } from './use-pronunciation-dictionaries';
 import { usePronunciationColumns } from './use-pronunciation-columns';
 
@@ -53,7 +55,9 @@ const {
   setMcpSourceMode, refreshRemoteMcpIndex, previewRemoteMcpChar,
   mcpError, mcpPathInput, mcpCharQuery, mcpActiveChar, mcpDialectQuery,
   mcpGroupBy, mcpSelectedFacet, mcpIpaOnly, mcpHistoryOnly, mcpHideBuiltinDups, mcpPinnedOnly,
-  mcpCatalog, mcpLookupResult, mcpDisplayItems, mcpSelectedItem, mcpPinningLangKey, mcpUnpinPrompt,
+  mcpCatalog, mcpLookupResult, mcpDisplayItems, mcpSelectedItem, mcpPinningLangKey, mcpRefreshingTags, mcpUnpinPrompt,
+  selectedBookReadingSummary, selectedBookReadingFilter, selectedBookNeedsTagRefresh,
+  onUpdateSelectedBookReadingFilter, handleRefreshMcpTags,
   pickAndMountMcpDict, mountMcpDictFromInput, mountMcpDictCandidatePath, scanAndMountMcpDictDownloads, handleMcpDropFile, unmountMcpDictAction,
   formatMcpCandidateSubpath,
   runMcpCharLookup, clearMcpCharLookup, selectMcpItem, loadMoreMcpItems, refreshMcpQuery,
@@ -210,7 +214,13 @@ const searchModeOptions = computed<ReadonlyArray<SelectOption<'word' | 'ipa'>>>(
 ]);
 
 const variantOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
-  (draft.value?.row?.variants ?? []).map(variant => ({ value: variant, label: variant })),
+  (draft.value?.row?.variants ?? []).map((variant) => {
+    const badge = formatEntryCandidateBadge(draft.value?.row?.entry, variant);
+    return {
+      value: variant,
+      label: badge ? `${variant} · ${badge}` : variant,
+    };
+  }),
 );
 
 const langOptions = computed<ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa'>>>(() => [
@@ -1038,8 +1048,8 @@ onBeforeUnmount(() => {
           </span>
           <span class="pd-row-pronunciation">
             <span class="ipa notranslate" translate="no">{{ row.ipa }}</span>
-            <small v-if="row.entry?.standard || row.tone || (row.variants?.length ?? 0) > 1">
-              {{ row.entry?.standard || row.tone || t('research.dict.ui.variantsCount', { count: row.variants?.length ?? 0 }) }}
+            <small v-if="row.entry?.standard || row.tone || formatEntryCandidateBadge(row.entry, row.ipa, false) || (row.variants?.length ?? 0) > 1">
+              {{ [row.entry?.standard || row.tone, formatEntryCandidateBadge(row.entry, row.ipa, false), (row.variants?.length ?? 0) > 1 ? t('research.dict.ui.variantsCount', { count: row.variants?.length ?? 0 }) : ''].filter(Boolean).join(' · ') }}
             </small>
           </span>
           <span class="pd-row-actions" @click.stop>
@@ -1465,6 +1475,18 @@ onBeforeUnmount(() => {
           >
             {{ t('research.dict.ui.upgradeFromMcp') }}
           </button>
+          <button
+            v-if="book?.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.langId"
+            class="btn xs"
+            :class="{ primary: selectedBookNeedsTagRefresh }"
+            type="button"
+            :disabled="mcpRefreshingTags"
+            :title="t('research.readingFilter.refreshDictTitle')"
+            @click="handleRefreshMcpTags(book.id)"
+          >
+            <IconSvg name="refresh" :size="11" />
+            {{ mcpRefreshingTags ? t('research.readingFilter.refreshingBtn') : t('research.readingFilter.refreshBtn') }}
+          </button>
           <button v-if="book?.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false" class="btn xs" type="button" @click="requestUnpinMcpDialect(book.id)">
             <IconSvg name="pin" :size="11" /> {{ t('research.dict.ui.unpinMcp') }}
           </button>
@@ -1530,6 +1552,16 @@ onBeforeUnmount(() => {
             <button type="button" class="btn xs" @click="mcpUnpinPrompt = null">{{ t('common.cancel') }}</button>
           </div>
         </section>
+        <ReadingLayerFilterBar
+          v-if="book && !isMcpDictHub && (selectedBookReadingSummary.totalTaggedEntries > 0 || selectedBookNeedsTagRefresh)"
+          compact
+          :summary="selectedBookReadingSummary"
+          :filter="selectedBookReadingFilter"
+          :legacy-count="selectedBookNeedsTagRefresh ? 1 : 0"
+          :refreshing="mcpRefreshingTags"
+          @update:filter="onUpdateSelectedBookReadingFilter"
+          @refresh-tags="handleRefreshMcpTags(book.id)"
+        />
         <section class="pd-inline pd-timing-box" :aria-label="t('research.dict.ui.timingBoxAria')">
           <div class="pd-alias-head">
             <strong>{{ t('research.dict.ui.timingBoxAria') }}</strong>

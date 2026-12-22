@@ -626,6 +626,10 @@ def prosody_inference_steps(
             has_long = ("\u02d0" in lp["ipa"]) or ("\u02d1" in lp["ipa"])
             trill_base_ms = (185.0 if has_long else 140.0) / max(0.4, float(speed_scale))
             total_d = min(750.0, max(total_d, trill_base_ms + max(0.0, total_d - 45.0) * 0.4))
+        if ("ʰʰ" in lp["ipa"]) or ("ʱʱ" in lp["ipa"]):
+            # Text2Prosody-Lite has a binary aspiration feature; preserve strong-aspiration lengthening over single ʰ/ʱ.
+            asp2_add_ms = 55.0 / max(0.4, float(speed_scale))
+            total_d = min(750.0, max(total_d * 1.42, total_d + asp2_add_ms))
         hz3 = _semitone_rel_to_hz(pred_st3[li], base_f0)
         ipa_voiced = bool(is_ipa_voiced(lp["ipa"]))
         is_v = bool(ipa_voiced and (pred_voi[li] >= 0.40 or lp["is_vowel"]))

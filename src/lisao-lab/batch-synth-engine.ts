@@ -137,6 +137,7 @@ export interface BatchSynthOptions {
   readonly appBase?: string;
   readonly voice: LabVoiceId;
   readonly equalMs: number;
+  readonly interCharGapMs?: number;
   readonly minConsonantPct: number;
   readonly cpuPct?: number;
   readonly fps?: number;
@@ -681,6 +682,7 @@ export class CustomBatchSynthEngine {
             const plan = buildCustomSpeechPlan(item, sentence, {
               voice: opts.voice,
               equalMs: opts.equalMs,
+              interCharGapMs: opts.interCharGapMs ?? 0,
               minConsonantPct: opts.minConsonantPct,
             });
             const reply = await plannerClient.call({

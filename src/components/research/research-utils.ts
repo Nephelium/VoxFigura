@@ -1,6 +1,6 @@
 import { triggerDownload } from '@/components/modals/download';
 import { normalizedPhone, poseLookupIpa, splitPhoneNotation, stripDottedCirclePlaceholders, phoneTraits, writtenToneLevels } from '@/data/ipa-segments';
-import { speechPhoneDurations, speechStopTiming } from '@/data/speech-timing';
+import { releasedStopMinDurationMs, speechPhoneDurations, speechStopTiming } from '@/data/speech-timing';
 import { ref } from 'vue';
 import {
   SAMPLE_RATE_HZ,
@@ -465,14 +465,29 @@ export function buildSegmentsForSyllable(
     : options?.speechPhoneMs ?? safeTokens.map((sym) => Math.max(12, legacyPhoneWeight(sym)));
   const weightSum = weights.reduce((a, b) => a + b, 0) || segCount;
 
-  // Allocate integer sample widths proportionally while protecting stop/segment rigid floors when space permits
-  const floors = traits.map((t) => (t.stop ? msToSamples(12) : msToSamples(15)));
+  // Allocate integer sample widths proportionally while protecting stop/segment rigid floors
+  // and 50 Hz-safe released onset stop/affricate floors when space permits.
+  const totalMs = samplesToMs(totalSmp);
+  const maxOnsetStopMs = Math.round(totalMs * 0.35);
+  const floors = traits.map((t, idx) => {
+    if (!t.stop) return msToSamples(15);
+    if (!hasValidUserRatios && options?.speechPhoneMs && idx < nucIdx && !t.unreleased && !t.aspirated) {
+      const safeMs = Math.max(12, Math.min(releasedStopMinDurationMs(safeTokens[idx]), maxOnsetStopMs));
+      return msToSamples(safeMs);
+    }
+    return msToSamples(12);
+  });
   const totalFloor = floors.reduce((a, b) => a + b, 0);
+  const effectiveFloors =
+    totalSmp >= totalFloor + msToSamples(35)
+      ? floors
+      : traits.map((t) => (t.stop ? msToSamples(12) : msToSamples(15)));
+  const effectiveTotalFloor = effectiveFloors.reduce((a, b) => a + b, 0);
   const rawWidths = weights.map((w) => Math.max(1, Math.round((totalSmp * w) / weightSum)));
 
-  if (totalSmp >= totalFloor && segCount > 1) {
+  if (totalSmp >= effectiveTotalFloor && segCount > 1) {
     for (let i = 0; i < segCount; i++) {
-      if (rawWidths[i] < floors[i]) rawWidths[i] = floors[i];
+      if (rawWidths[i] < effectiveFloors[i]) rawWidths[i] = effectiveFloors[i];
     }
   }
   let curSum = rawWidths.reduce((a, b) => a + b, 0);
@@ -488,7 +503,7 @@ export function buildSegmentsForSyllable(
       let bestIdx = -1;
       let bestSlack = 0;
       for (let i = 0; i < segCount; i++) {
-        const minAllowed = totalSmp >= totalFloor ? floors[i] : 1;
+        const minAllowed = totalSmp >= effectiveTotalFloor ? effectiveFloors[i] : 1;
         const slack = rawWidths[i] - minAllowed;
         if (slack > bestSlack) {
           bestSlack = slack;
@@ -531,11 +546,14 @@ export function buildSegmentsForSyllable(
     const larynxHeight =
       options?.larynxHeightOverrideCm !== undefined ? options.larynxHeightOverrideCm : extras.larynx_height;
 
-    const closureMs = Math.max(10, Math.min(Math.max(10, Math.floor(durMs - 1)), Math.round(durMs * 0.6)));
-    const remAfterClosure = Math.max(1, Math.floor(durMs - closureMs));
-    const releaseMs = sym.endsWith('̚') || traits[idx].unreleased ? 1 : Math.max(1, Math.min(50, remAfterClosure, Math.round(durMs * 0.14)));
-    const hasAsp = sym.includes('ʰ') || sym.includes('ʱ');
-    const aspMs = hasAsp ? Math.max(0, Math.min(Math.max(0, remAfterClosure - releaseMs), Math.round(durMs * 0.26))) : 0;
+    const isUnreleased = sym.endsWith('̚') || traits[idx].unreleased;
+    const stopTiming = isStop
+      ? speechStopTiming(sym, durMs, {
+          unreleased: isUnreleased,
+          isInitial: idx === 0,
+          isCoda: role === 'coda',
+        })
+      : undefined;
 
     return {
       id: `${sylId}_seg_${idx}`,
@@ -551,17 +569,7 @@ export function buildSegmentsForSyllable(
       manual_root: extras.manual_root,
       tongue_shape: [...extras.tongue_shape],
       lip_shape: [...extras.lip_shape],
-      ...(isStop
-        ? {
-            stop_timing: options?.speechPhoneMs ? speechStopTiming(sym, durMs) : {
-              closure_ms: closureMs,
-              release_ms: releaseMs,
-              aspiration_ms: aspMs,
-              vot_ms: voiced ? -Math.min(10, closureMs) : hasAsp ? Math.min(38, releaseMs + aspMs) : Math.min(12, releaseMs + aspMs),
-              auto_generated: true,
-            },
-          }
-        : {}),
+      ...(stopTiming ? { stop_timing: stopTiming } : {}),
     };
   });
 }
@@ -594,15 +602,13 @@ export function replaceSegmentIpa(segment: SegmentAnchor, symbol: string, speake
       ? (traits.syllabic || (traits.vowel && !traits.nonSyllabic) ? 'nucleus' : 'onset')
       : segment.role;
   const durationMs = Math.max(11, samplesToMs(segment.end_smp - segment.start_smp));
-  const closureMs = Math.max(10, Math.min(Math.max(10, Math.floor(durationMs - 1)), Math.floor(durationMs * 0.58)));
-  const remAfterClosure = Math.max(1, Math.floor(durationMs - closureMs));
-  const releaseMs = unreleased ? 1 : Math.max(1, Math.min(50, remAfterClosure, Math.floor(durationMs * 0.14)));
-  const aspMs = aspirated ? Math.max(0, Math.min(Math.max(0, remAfterClosure - releaseMs), Math.floor(durationMs * 0.24))) : 0;
-  const votMs = voiced
-    ? -Math.min(10, closureMs)
-    : aspirated
-      ? Math.min(38, releaseMs + aspMs)
-      : Math.min(12, releaseMs + aspMs);
+  const stopTiming = stop
+    ? speechStopTiming(cleanSymbol, durationMs, {
+        unreleased,
+        isInitial: nextRole === 'onset',
+        isCoda: nextRole === 'coda',
+      })
+    : undefined;
   return {
     ...segment,
     ipa: cleanSymbol,
@@ -615,13 +621,7 @@ export function replaceSegmentIpa(segment: SegmentAnchor, symbol: string, speake
     tongue_shape: [...extras.tongue_shape],
     manual_root: extras.manual_root,
     lip_shape: [...extras.lip_shape],
-    stop_timing: stop ? {
-      closure_ms: closureMs,
-      release_ms: releaseMs,
-      aspiration_ms: aspMs,
-      vot_ms: votMs,
-      auto_generated: true,
-    } : undefined,
+    stop_timing: stopTiming,
   };
 }
 

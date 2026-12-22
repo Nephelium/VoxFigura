@@ -7,11 +7,16 @@
 import type {
   McpDictDialectMeta,
   McpDictExportEntry,
+  McpDictExportReading,
   McpDictExportResponse,
   McpDictReading,
 } from './mcpdict-client';
+import {
+  MCPDICT_VARIANT_CODE_TO_TAG,
+  extractReadingTagsFromNote,
+} from './reading-layer-filter';
 
-export const MCPDICT_CLEANER_VERSION = 3;
+export const MCPDICT_CLEANER_VERSION = 4;
 
 export const NON_IPA_INFO_RE =
   /漢字|字典|字書|康熙|說文|漢大|匯纂|集韻|反切|音韻地位|地位|倉頡|五筆|鄭碼|四角|筆畫|總筆畫|異體|檢字|兩分|山人|部件|拼音|羅馬字|注音|粵拼|台羅|教羅|白話字|平話字|假名|諺文|國語字|喃字|八思巴/u;
@@ -205,7 +210,7 @@ const IPA_EXCLUSIVE_RE =
   /[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]/u;
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3347f}]/u;
 const NON_IPA_SCRIPT_RE =
-  /[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ebb\u1ebe-\u1ef7]/u;
+  /[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ebb\u1ebe-\u1ef7]/u;
 const SUPER_GLIDE_MAP: Record<string, string> = { '\u1d58': 'ʷ', '\u2071': 'ʲ', '\u02b8': 'ᶣ' };
 const SUPER_GLIDE_POST_VOWEL_MAP: Record<string, string> = { '\u1d58': 'u̯', '\u2071': 'i̯', '\u02b8': 'y̯' };
 const UNREGISTERED_SUPER_RE = /[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵑᵐᵇᵊⱼᶶᵃᵉᵒᵋᵓ]/gu;
@@ -227,7 +232,7 @@ const STOP_FINAL_RE = /([ptkq])(?=$|[˩˨˧˦˥⁰]+$)/u;
 const OUTER_PAREN_RE = /(\{[^}]*\}|\([^)]*\)|（[^）]*）|\[[^\]]*\]|〚[^〛]*〛)/gu;
 const PURE_CHAO_PAREN_RE = /^[(（]([1-5˩˨˧˦˥⁰\-~/]+)[)）]$/u;
 const TONE_CHARS_TAIL_RE = /([˩˨˧˦˥⁰]+)$/u;
-const TRAILING_VARIANT_RE = /([=\\/+*?@-])$/u;
+const TRAILING_VARIANT_RE = /([=\\/+*?@-]+)$/u;
 const TRAILING_TONE_RUN_RE = /(\d+[a-z]?)$/iu;
 const SUPERSCRIPT_DIGITS_RE = /[¹²³⁴⁵]+/gu;
 const ASCII_DIGIT_OR_CTRL_RE = /[0-9\x00-\x1f]/u;
@@ -533,6 +538,7 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
   for (const rawTok of chunks) {
     if (!rawTok || rawTok === '□' || rawTok === '-' || rawTok === '—') continue;
     const notes: string[] = [];
+    const parenNotes: string[] = [];
     let sandhiSuffix = '';
 
     let body = rawTok.replace(OUTER_PAREN_RE, (seg, _g1, offset: number) => {
@@ -543,18 +549,37 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
         return '';
       }
       const innerClean = seg.slice(1, -1).trim();
-      if (innerClean) notes.push(innerClean);
+      if (innerClean) {
+        notes.push(innerClean);
+        parenNotes.push(innerClean);
+      }
       return '';
     }).trim();
     if (!body) continue;
 
     let variantCode = '';
+    const readingTags: string[] = [];
+    const addTag = (tag?: string): void => {
+      if (tag && !readingTags.includes(tag)) readingTags.push(tag);
+    };
     const mVar = TRAILING_VARIANT_RE.exec(body);
     if (mVar) {
-      variantCode = mVar[1];
-      body = body.slice(0, -1).trim();
-      const vLabel = VARIANT_TAG_LABELS[variantCode];
-      if (vLabel) notes.push(vLabel);
+      const run = mVar[1];
+      variantCode = run[0] ?? '';
+      body = body.slice(0, body.length - run.length).trim();
+      for (const ch of run) {
+        addTag(MCPDICT_VARIANT_CODE_TO_TAG[ch]);
+        const vLabel = VARIANT_TAG_LABELS[ch];
+        if (vLabel) notes.push(vLabel);
+      }
+    }
+    const glossParts: string[] = [];
+    for (const pNote of parenNotes) {
+      const extracted = extractReadingTagsFromNote(pNote);
+      for (const tag of extracted.tags) addTag(tag);
+      if (extracted.gloss && !glossParts.includes(extracted.gloss)) {
+        glossParts.push(extracted.gloss);
+      }
     }
 
     body = replaceSuperscriptDigits(body);
@@ -636,6 +661,8 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
       toneClass,
       toneName,
       variantTag: VARIANT_TAG_LABELS[variantCode] ?? '',
+      ...(readingTags.length ? { tags: readingTags } : {}),
+      ...(glossParts.length ? { gloss: glossParts.join(' · ').slice(0, 40) } : {}),
       note: dedupNotes.join('；'),
       _priority: VARIANT_PRIORITY[variantCode] ?? 9,
     });
@@ -811,18 +838,35 @@ export function normalizeHistoricalOcCell(rawCell: string, ocKind: 'baisha' | 'o
       .replace(/〉/gu, '>');
 
     let vTag = '';
+    const ocTags: string[] = [];
+    const ocGlossParts: string[] = [];
+    const addOcTag = (tag?: string): void => {
+      if (tag && !ocTags.includes(tag)) ocTags.push(tag);
+    };
     const mVar = TRAILING_VARIANT_RE.exec(body);
     if (mVar) {
-      vTag = VARIANT_TAG_LABELS[mVar[1]] ?? '';
-      if (vTag) notes.push(vTag);
-      body = body.slice(0, -1);
+      const run = mVar[1];
+      vTag = VARIANT_TAG_LABELS[run[0] ?? ''] ?? '';
+      for (const ch of run) {
+        addOcTag(MCPDICT_VARIANT_CODE_TO_TAG[ch]);
+        const lbl = VARIANT_TAG_LABELS[ch];
+        if (lbl) notes.push(lbl);
+      }
+      body = body.slice(0, body.length - run.length);
     }
 
     body = body.replace(OUTER_PAREN_RE, (seg) => {
       if (seg.startsWith('[')) return seg;
       if (ocKind === 'baisha' && seg.startsWith('(') && !HAN_RE.test(seg)) return seg;
       const inner = seg.slice(1, -1).trim();
-      if (inner) notes.push(inner);
+      if (inner) {
+        notes.push(inner);
+        const extracted = extractReadingTagsFromNote(inner);
+        for (const tag of extracted.tags) addOcTag(tag);
+        if (extracted.gloss && !ocGlossParts.includes(extracted.gloss)) {
+          ocGlossParts.push(extracted.gloss);
+        }
+      }
       return '';
     });
     let dispRaw = body.replace(/[*~]/gu, '').trim();
@@ -875,6 +919,8 @@ export function normalizeHistoricalOcCell(rawCell: string, ocKind: 'baisha' | 'o
       toneClass: '',
       toneName: '',
       variantTag: vTag,
+      ...(ocTags.length ? { tags: ocTags } : {}),
+      ...(ocGlossParts.length ? { gloss: ocGlossParts.join(' · ').slice(0, 40) } : {}),
       note: notes.filter(Boolean).join(' · '),
     });
   }
@@ -1087,11 +1133,24 @@ export function buildMcpExportFromTsv(
       skippedRows += 1;
       continue;
     }
+    const rowExtracted = row.rowNote ? extractReadingTagsFromNote(row.rowNote) : null;
     const annotatedNorms = row.rowNote
-      ? norms.map((r) => ({
-          ...r,
-          note: r.note.includes(row.rowNote) ? r.note : r.note ? `${row.rowNote}；${r.note}` : row.rowNote,
-        }))
+      ? norms.map((r) => {
+          const mergedTags = [...(r.tags ?? [])];
+          if (rowExtracted) {
+            for (const tag of rowExtracted.tags) {
+              if (!mergedTags.includes(tag)) mergedTags.push(tag);
+            }
+          }
+          const glossParts = [r.gloss ?? '', rowExtracted?.gloss ?? ''].filter(Boolean);
+          const mergedGloss = [...new Set(glossParts)].join(' · ').slice(0, 40);
+          return {
+            ...r,
+            ...(mergedTags.length ? { tags: mergedTags } : {}),
+            ...(mergedGloss ? { gloss: mergedGloss } : {}),
+            note: r.note.includes(row.rowNote) ? r.note : r.note ? `${row.rowNote}；${r.note}` : row.rowNote,
+          };
+        })
       : norms;
     for (const w of row.words) {
       let bucket = charReadings.get(w);
@@ -1100,8 +1159,20 @@ export function buildMcpExportFromTsv(
         charReadings.set(w, bucket);
       }
       for (const r of annotatedNorms) {
-        if (!bucket.some((existing) => existing.ipa === r.ipa)) {
-          bucket.push({ ...r });
+        const existing = bucket.find((item) => item.ipa === r.ipa);
+        if (!existing) {
+          bucket.push({ ...r, ...(r.tags ? { tags: [...r.tags] } : {}) });
+        } else {
+          if (r.tags?.length) {
+            const merged = [...(existing.tags ?? [])];
+            for (const tag of r.tags) {
+              if (!merged.includes(tag)) merged.push(tag);
+            }
+            existing.tags = merged;
+          }
+          if (r.gloss && !existing.gloss) {
+            existing.gloss = r.gloss;
+          }
         }
       }
     }
@@ -1129,11 +1200,22 @@ export function buildMcpExportFromTsv(
     if (alts.length > 0) {
       noteParts.push(`又音：${alts.slice(0, 4).join(' / ')}`);
     }
+    const hasAnyTag = listR.some((r) => (r.tags?.length ?? 0) > 0);
+    const hasMultiGloss = listR.length > 1 && listR.some((r) => Boolean(r.gloss));
+    const readings: McpDictExportReading[] | undefined =
+      hasAnyTag || hasMultiGloss
+        ? listR.map((r) => ({
+            ipa: r.ipa,
+            ...(r.tags?.length ? { tags: [...r.tags] } : {}),
+            ...(r.gloss ? { note: r.gloss } : {}),
+          }))
+        : undefined;
     entries.push({
       word,
       ipa: primary.ipa,
       altIpas: alts,
       note: noteParts.join('；'),
+      ...(readings ? { readings } : {}),
     });
   }
 

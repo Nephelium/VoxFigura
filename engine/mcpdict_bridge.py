@@ -18,7 +18,7 @@ import zipfile
 from typing import Any
 
 
-CLEANER_VERSION = 3
+CLEANER_VERSION = 4
 APK_DB_MEMBER = "assets/databases/mcpdict.db"
 MAX_APK_DB_UNCOMPRESSED_BYTES = 1_500_000_000  # 1.5 GB anti-zip-bomb cap
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -129,6 +129,16 @@ VARIANT_TAG_LABELS = {
     "@": "训读",
     "?": "存疑",
 }
+VARIANT_CODE_TO_TAG = {
+    "=": "wen",
+    "-": "bai",
+    "\\": "colloquial",
+    "/": "written",
+    "+": "alt",
+    "*": "vulgar",
+    "@": "xundu",
+    "?": "uncertain",
+}
 VARIANT_PRIORITY = {
     "": 0,
     "-": 1,
@@ -140,6 +150,114 @@ VARIANT_PRIORITY = {
     "@": 5,
     "?": 6,
 }
+
+_TECH_NOTE_PREFIX_RE = re.compile(r"^(?:原式|原调值|原調值|多调值|多調值|连读|連讀|未定义调类|未定義調類|变调|變調|又音)[:：]")
+_PURE_TONE_NOTE_RE = re.compile(r"^(?:[阴陰阳陽]?[平上去入][声聲]?|轻声|輕聲|调值|調值)$")
+_NOTE_SPLIT_RE = re.compile(r"[,，、;；·\s/]+")
+_SINGLE_CHAR_NOTE_TAG = {
+    "文": "wen",
+    "白": "bai",
+    "老": "old",
+    "旧": "old",
+    "舊": "old",
+    "新": "new",
+    "又": "alt",
+    "俗": "vulgar",
+    "训": "xundu",
+    "訓": "xundu",
+    "口": "colloquial",
+    "书": "written",
+    "書": "written",
+}
+_TWO_CHAR_COMBO_TAGS: dict[str, tuple[str, ...]] = {
+    "老文": ("old", "wen"),
+    "老白": ("old", "bai"),
+    "新文": ("new", "wen"),
+    "新白": ("new", "bai"),
+    "旧文": ("old", "wen"),
+    "舊文": ("old", "wen"),
+    "旧白": ("old", "bai"),
+    "舊白": ("old", "bai"),
+    "文老": ("wen", "old"),
+    "白老": ("bai", "old"),
+    "文新": ("wen", "new"),
+    "白新": ("bai", "new"),
+    "文旧": ("wen", "old"),
+    "文舊": ("wen", "old"),
+    "白旧": ("bai", "old"),
+    "白舊": ("bai", "old"),
+    "又文": ("alt", "wen"),
+    "又白": ("alt", "bai"),
+    "文又": ("wen", "alt"),
+    "白又": ("bai", "alt"),
+    "老又": ("old", "alt"),
+    "新又": ("new", "alt"),
+    "俗白": ("vulgar", "bai"),
+    "白俗": ("bai", "vulgar"),
+    "老俗": ("old", "vulgar"),
+    "次文": ("wen",),
+    "次白": ("bai",),
+    "古文": ("old", "wen"),
+    "今文": ("new", "wen"),
+    "古白": ("old", "bai"),
+    "今白": ("new", "bai"),
+}
+_MULTI_CHAR_NOTE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"文[读讀音]|[读讀][书書]音|文言音?"), "wen"),
+    (re.compile(r"白[读讀音]|[话話]音|白[话話]音?"), "bai"),
+    (re.compile(r"老派|老[读讀音]|旧派|舊派|旧[读讀音]|舊[读讀音]|古[读讀音]|[传傳][统統][读讀音]"), "old"),
+    (re.compile(r"新派|新[读讀音]|青派|青年[读讀音]?|少派"), "new"),
+    (re.compile(r"又[读讀音]|亦[读讀音]|或[读讀音]"), "alt"),
+    (re.compile(r"俗[读讀音]"), "vulgar"),
+    (re.compile(r"[训訓][读讀音]"), "xundu"),
+    (re.compile(r"口[语語]音?"), "colloquial"),
+    (re.compile(r"[书書]面[语語音]?"), "written"),
+    (re.compile(r"存疑|待考"), "uncertain"),
+)
+_PURE_MULTI_LAYER_SEG_RE = re.compile(
+    r"^(?:老派|新派|旧派|舊派|青派|青年|少派|[传傳][统統]|文[读讀音]?|白[读讀音]?|[读讀][书書]音|[话話]音|"
+    r"老[读讀音]?|新[读讀音]?|旧[读讀音]?|舊[读讀音]?|古[读讀音]|又[读讀音]?|亦[读讀音]|或[读讀音]|"
+    r"俗[读讀音]?|[训訓][读讀音]?|口[语語]音?|[书書]面[语語音]?|存疑|待考|次文|次白)+$"
+)
+
+
+def extract_reading_tags_from_note(raw_note: str) -> tuple[list[str], str]:
+    """1:1 mirror of `extractReadingTagsFromNote` in `src/data/reading-layer-filter.ts`."""
+    text = (raw_note or "").strip()
+    if not text:
+        return [], ""
+    tags: list[str] = []
+    kept: list[str] = []
+
+    def _add(tag: str) -> None:
+        if tag and tag not in tags:
+            tags.append(tag)
+
+    for seg in (s.strip() for s in _NOTE_SPLIT_RE.split(text)):
+        if not seg:
+            continue
+        if _TECH_NOTE_PREFIX_RE.match(seg) or _PURE_TONE_NOTE_RE.match(seg):
+            continue
+        single = _SINGLE_CHAR_NOTE_TAG.get(seg)
+        if single:
+            _add(single)
+            continue
+        combo = _TWO_CHAR_COMBO_TAGS.get(seg)
+        if combo:
+            for t in combo:
+                _add(t)
+            continue
+        matched = False
+        for pat, tag in _MULTI_CHAR_NOTE_PATTERNS:
+            if pat.search(seg):
+                _add(tag)
+                matched = True
+        if matched and _PURE_MULTI_LAYER_SEG_RE.match(seg):
+            continue
+        kept.append(seg)
+
+    gloss = " · ".join(kept)[:40].strip()
+    return tags, gloss
 
 CHAO_MAP = {"1": "˩", "2": "˨", "3": "˧", "4": "˦", "5": "˥"}
 SUPER_CHAO_MAP = {"¹": "˩", "²": "˨", "³": "˧", "⁴": "˦", "⁵": "˥"}
@@ -153,7 +271,7 @@ ROMANIZATION_DIGRAM_RE = re.compile(
 ASCII_ONLY_READING_RE = re.compile(r"^[a-z0-9\s,'\-./=\\+*?@]+$", re.I)
 IPA_EXCLUSIVE_RE = re.compile(r"[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]")
 HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003347f]")
-NON_IPA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ebb\u1ebe-\u1ef7]")
+NON_IPA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ebb\u1ebe-\u1ef7]")
 SUPER_GLIDE_MAP = {"\u1d58": "ʷ", "\u2071": "ʲ", "\u02b8": "ᶣ"}
 SUPER_GLIDE_POST_VOWEL_MAP = {"\u1d58": "u̯", "\u2071": "i̯", "\u02b8": "y̯"}
 HOMOGLYPH_MAP = str.maketrans({"g": "ɡ", "ǝ": "ə", "ɂ": "ʔ", "ş": "ʂ", "ł": "ɬ"})
@@ -170,7 +288,7 @@ STOP_FINAL_RE = re.compile(r"([ptkq])(?=$|[˩˨˧˦˥⁰]+$)")
 OUTER_PAREN_RE = re.compile(r"(\{[^}]*\}|\([^)]*\)|（[^）]*）|\[[^\]]*\]|〚[^〛]*〛)")
 PURE_CHAO_PAREN_RE = re.compile(r"^[(\（]([1-5˩˨˧˦˥⁰\-~/]+)[)\）]$")
 TONE_CHARS_TAIL_RE = re.compile(r"([˩˨˧˦˥⁰]+)$")
-TRAILING_VARIANT_RE = re.compile(r"([=\\/\+\*\?@-])$")
+TRAILING_VARIANT_RE = re.compile(r"([=\\/\+\*\?@-]+)$")
 TRAILING_TONE_RUN_RE = re.compile(r"(\d+[a-z]?)$", re.I)
 SUPERSCRIPT_DIGITS_RE = re.compile(r"[¹²³⁴⁵]+")
 WHITESPACE_ONLY_RE = re.compile(r"\s+")
@@ -476,7 +594,7 @@ def _split_outer_tokens_with_mid_slash(text: str) -> list[str]:
     return chunks
 
 
-def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] | None = None) -> list[dict[str, str]]:
+def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] | None = None) -> list[dict[str, Any]]:
     """Run the 9-step phonological normalization pipeline on a raw MCPDict cell."""
     text = (raw_cell or "").strip()
     if not text or text in ("□", "-", "—", "/"):
@@ -493,6 +611,7 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
         if not raw_tok or raw_tok in ("□", "-", "—"):
             continue
         notes: list[str] = []
+        paren_notes: list[str] = []
         sandhi_suffix = ""
 
         # Step 1: Extract outer annotations (preserving trailing pure Chao sandhi parens)
@@ -508,21 +627,37 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
             inner_clean = seg[1:-1].strip()
             if inner_clean:
                 notes.append(inner_clean)
+                paren_notes.append(inner_clean)
             return ""
 
         body = OUTER_PAREN_RE.sub(_strip_paren, raw_tok).strip()
         if not body:
             continue
 
-        # Step 3: Variant marker extraction
+        # Step 3: Variant marker & layer tag extraction
         variant_code = ""
+        reading_tags: list[str] = []
         m_var = TRAILING_VARIANT_RE.search(body)
         if m_var:
-            variant_code = m_var.group(1)
-            body = body[:-1].strip()
-            v_label = VARIANT_TAG_LABELS.get(variant_code, "")
-            if v_label:
-                notes.append(v_label)
+            run = m_var.group(1)
+            variant_code = run[0] if run else ""
+            body = body[: len(body) - len(run)].strip()
+            for ch in run:
+                c_tag = VARIANT_CODE_TO_TAG.get(ch, "")
+                if c_tag and c_tag not in reading_tags:
+                    reading_tags.append(c_tag)
+                v_label = VARIANT_TAG_LABELS.get(ch, "")
+                if v_label:
+                    notes.append(v_label)
+
+        gloss_parts: list[str] = []
+        for p_note in paren_notes:
+            p_tags, p_gloss = extract_reading_tags_from_note(p_note)
+            for t in p_tags:
+                if t not in reading_tags:
+                    reading_tags.append(t)
+            if p_gloss and p_gloss not in gloss_parts:
+                gloss_parts.append(p_gloss)
 
         # Normalize superscript digits first
         body = SUPERSCRIPT_DIGITS_RE.sub(
@@ -632,18 +767,21 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
         for n in notes:
             if n and n not in dedup_notes:
                 dedup_notes.append(n)
-        normalized_items.append(
-            {
-                "ipa": ipa,
-                "displayIpa": display_ipa,
-                "raw": raw_tok,
-                "toneClass": tone_class,
-                "toneName": tone_name,
-                "variantTag": VARIANT_TAG_LABELS.get(variant_code, ""),
-                "note": "；".join(dedup_notes),
-                "_priority": str(VARIANT_PRIORITY.get(variant_code, 9)),
-            }
-        )
+        item_out: dict[str, Any] = {
+            "ipa": ipa,
+            "displayIpa": display_ipa,
+            "raw": raw_tok,
+            "toneClass": tone_class,
+            "toneName": tone_name,
+            "variantTag": VARIANT_TAG_LABELS.get(variant_code, ""),
+            "note": "；".join(dedup_notes),
+            "_priority": str(VARIANT_PRIORITY.get(variant_code, 9)),
+        }
+        if reading_tags:
+            item_out["tags"] = reading_tags
+        if gloss_parts:
+            item_out["gloss"] = " · ".join(gloss_parts)[:40]
+        normalized_items.append(item_out)
 
     normalized_items.sort(key=lambda item: int(item["_priority"]))
     for item in normalized_items:
@@ -681,8 +819,8 @@ def _strip_combining_tone_accents(text: str) -> str:
     return unicodedata.normalize("NFC", cleaned)
 
 
-def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
+def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
     seen_ipa: set[str] = set()
     for tok in _split_outer_tokens(raw_cell):
         if "/" not in tok:
@@ -761,9 +899,9 @@ def _normalize_packed_zyyy_or_zt(
     slot: int,
     kind: str,
     tones_map: dict[str, tuple[str, str]],
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     eff_tones = _fill_historical_empty_tones(tones_map, "zyyy" if kind == "zyyy" else "mc")
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for tok in _split_outer_tokens(raw_cell):
         extra_note = ""
@@ -817,11 +955,11 @@ def _assimilate_baisha_n_prefix(body: str) -> str:
     return re.sub(r"(?:^|(?<=[.\s-]))N-?([a-zɡɢʔʁɦ])", _repl, body)
 
 
-def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str, str]]:
+def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str, Any]]:
     text = (raw_cell or "").strip()
     if not text or text in ("□", "-", "—", "/"):
         return []
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for tok in _split_outer_tokens_with_mid_slash(text):
         notes: list[str] = [f"原式:{tok}"]
@@ -837,11 +975,19 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
         )
         m_var = TRAILING_VARIANT_RE.search(body)
         v_tag = ""
+        oc_tags: list[str] = []
+        oc_gloss_parts: list[str] = []
         if m_var:
-            v_tag = VARIANT_TAG_LABELS.get(m_var.group(1), "")
-            if v_tag:
-                notes.append(v_tag)
-            body = body[:-1]
+            run = m_var.group(1)
+            v_tag = VARIANT_TAG_LABELS.get(run[0] if run else "", "")
+            for ch in run:
+                c_tag = VARIANT_CODE_TO_TAG.get(ch, "")
+                if c_tag and c_tag not in oc_tags:
+                    oc_tags.append(c_tag)
+                lbl = VARIANT_TAG_LABELS.get(ch, "")
+                if lbl:
+                    notes.append(lbl)
+            body = body[: len(body) - len(run)]
 
         def _strip_oc_meta(match: re.Match[str]) -> str:
             seg = match.group(0)
@@ -853,6 +999,12 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
             inner = seg[1:-1].strip()
             if inner:
                 notes.append(inner)
+                p_tags, p_gloss = extract_reading_tags_from_note(inner)
+                for t in p_tags:
+                    if t not in oc_tags:
+                        oc_tags.append(t)
+                if p_gloss and p_gloss not in oc_gloss_parts:
+                    oc_gloss_parts.append(p_gloss)
             return ""
 
         body = OUTER_PAREN_RE.sub(_strip_oc_meta, body)
@@ -899,21 +1051,24 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
         if not _is_valid_synth_ipa(ipa) or ipa in seen:
             continue
         seen.add(ipa)
-        out.append(
-            {
-                "ipa": ipa,
-                "displayIpa": display_ipa or ipa,
-                "raw": tok,
-                "toneClass": "",
-                "toneName": "",
-                "variantTag": v_tag,
-                "note": " · ".join(n for n in notes if n),
-            }
-        )
+        oc_item: dict[str, Any] = {
+            "ipa": ipa,
+            "displayIpa": display_ipa or ipa,
+            "raw": tok,
+            "toneClass": "",
+            "toneName": "",
+            "variantTag": v_tag,
+            "note": " · ".join(n for n in notes if n),
+        }
+        if oc_tags:
+            oc_item["tags"] = oc_tags
+        if oc_gloss_parts:
+            oc_item["gloss"] = " · ".join(oc_gloss_parts)[:40]
+        out.append(oc_item)
     return out
 
 
-def normalize_mcpdict_item_cell(item: dict[str, Any], raw_cell: str) -> list[dict[str, str]]:
+def normalize_mcpdict_item_cell(item: dict[str, Any], raw_cell: str) -> list[dict[str, Any]]:
     packed_kind = item.get("packedKind") or ""
     packed_slot = int(item.get("packedSlot") or 0)
     if packed_kind == "gy":
@@ -2286,9 +2441,27 @@ class McpDictBridge:
 
         variants_map = self._load_char_variants()
         src_col = str(item.get("sourceColumn") or lk)
-        char_readings: dict[str, list[dict[str, str]]] = {}
+        char_readings: dict[str, list[dict[str, Any]]] = {}
         total_rows = 0
         skipped_rows = 0
+
+        def _merge_reading_into_bucket(bucket: list[dict[str, Any]], r: dict[str, Any]) -> None:
+            for existing in bucket:
+                if existing["ipa"] == r["ipa"]:
+                    r_tags = r.get("tags") or []
+                    if r_tags:
+                        merged = list(existing.get("tags") or [])
+                        for tag in r_tags:
+                            if tag not in merged:
+                                merged.append(tag)
+                        existing["tags"] = merged
+                    if r.get("gloss") and not existing.get("gloss"):
+                        existing["gloss"] = r["gloss"]
+                    return
+            cloned = dict(r)
+            if "tags" in r:
+                cloned["tags"] = list(r["tags"])
+            bucket.append(cloned)
 
         with self._open_ro_conn() as conn:
             self._probe_dialect(item, conn=conn)
@@ -2312,8 +2485,7 @@ class McpDictBridge:
                         continue
                     bucket = char_readings.setdefault(ch, [])
                     for r in norms:
-                        if not any(existing["ipa"] == r["ipa"] for existing in bucket):
-                            bucket.append(r)
+                        _merge_reading_into_bucket(bucket, r)
             elif schema.get("hasLangs"):
                 wcol = self._quote_ident(schema["langsWordCol"])
                 lcol = self._quote_ident(schema["langsLangCol"])
@@ -2347,14 +2519,24 @@ class McpDictBridge:
                             continue
                         row_note = str(raw_note or "").strip()
                         if row_note:
+                            row_tags, row_gloss = extract_reading_tags_from_note(row_note)
                             for r in norms:
+                                if row_tags:
+                                    merged = list(r.get("tags") or [])
+                                    for tag in row_tags:
+                                        if tag not in merged:
+                                            merged.append(tag)
+                                    r["tags"] = merged
+                                if row_gloss:
+                                    prev_g = str(r.get("gloss") or "")
+                                    if row_gloss not in prev_g:
+                                        r["gloss"] = f"{prev_g} · {row_gloss}"[:40] if prev_g else row_gloss
                                 if row_note not in r.get("note", ""):
                                     r["note"] = f"{row_note}；{r['note']}" if r.get("note") else row_note
                         for w in words:
                             bucket = char_readings.setdefault(w, [])
                             for r in norms:
-                                if not any(existing["ipa"] == r["ipa"] for existing in bucket):
-                                    bucket.append(dict(r))
+                                _merge_reading_into_bucket(bucket, r)
             else:
                 raise ValueError("数据库不包含可导出的方言字表列")
 
@@ -2362,7 +2544,7 @@ class McpDictBridge:
             self._save_probe_cache()
 
         # Add simplified/traditional alias entries where single-char variant is missing
-        expanded: dict[str, list[dict[str, str]]] = dict(char_readings)
+        expanded: dict[str, list[dict[str, Any]]] = dict(char_readings)
         for ch, list_r in char_readings.items():
             if len(ch) != 1:
                 continue
@@ -2377,14 +2559,25 @@ class McpDictBridge:
             note_parts = [primary["note"]] if primary["note"] else []
             if len(list_r) > 1:
                 note_parts.append("又音：" + " / ".join(alts[:4]))
-            entries_out.append(
-                {
-                    "word": word,
-                    "ipa": primary["ipa"],
-                    "altIpas": alts,
-                    "note": "；".join(p for p in note_parts if p),
-                }
-            )
+            has_any_tag = any(bool(r.get("tags")) for r in list_r)
+            has_multi_gloss = len(list_r) > 1 and any(bool(r.get("gloss")) for r in list_r)
+            row_out: dict[str, Any] = {
+                "word": word,
+                "ipa": primary["ipa"],
+                "altIpas": alts,
+                "note": "；".join(p for p in note_parts if p),
+            }
+            if has_any_tag or has_multi_gloss:
+                readings_meta: list[dict[str, Any]] = []
+                for r in list_r:
+                    rm: dict[str, Any] = {"ipa": r["ipa"]}
+                    if r.get("tags"):
+                        rm["tags"] = list(r["tags"])
+                    if r.get("gloss"):
+                        rm["note"] = str(r["gloss"])
+                    readings_meta.append(rm)
+                row_out["readings"] = readings_meta
+            entries_out.append(row_out)
 
         return {
             "ok": True,

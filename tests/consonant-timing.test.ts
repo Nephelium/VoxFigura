@@ -344,4 +344,100 @@ describe('consonant floor & equal syllable duration timing controls', () => {
       expect(restored.clip.syllables[sid].end_smp).toBe(clip.syllables[sid].end_smp);
     }
   });
+
+  it('switches min_ratio to absolute minMs on long syllables/notes so single fricatives or aspirates never bloat', () => {
+    // 1. Arranger long note (833 ms): `情 tɕʰiŋ` under min_ratio=30% falls back to minMs=65 rather than 250 ms
+    const bpm = 90;
+    const spb = Math.round((48000 * 60) / bpm);
+    const lead = msToSamples(105);
+    const noteDur = Math.round(1.25 * spb); // 833 ms > 500 ms
+    const roll = {
+      ok: true,
+      issueMsg: '',
+      voice: { rows: [{ char: '情', ipa: 'tɕʰiŋ', phraseEnd: true }], lyricsText: '情', fullScoreStr: '' },
+      notes: [{ rowIdx: 0, hz: 330, startSmp: lead, endSmp: lead + noteDur, dynamic: 0, pressurePa: 800 }],
+      endSmp: lead + noteDur,
+    };
+    const res = compileArrangement(roll, {
+      clipId: 'long_note_floor',
+      speakerId: 'voice_1',
+      speaker: 'JD2',
+      bpm,
+      tonic: 'E3' as const,
+      referenceHz: 220,
+      leadEnabled: true,
+      leadMs: 75,
+      biasMs: 0,
+      dampingRate: 60,
+      vibrato: false,
+      consonantFloor: { mode: 'min_ratio', minMs: 75, minRatioPct: 30 },
+    });
+    expect(res.clip).toBeDefined();
+    const onset = res.clip!.syllables.syl_1.segments[0];
+    const onsetMs = samplesToMs(onset.end_smp - onset.start_smp);
+    expect(onsetMs).toBeGreaterThanOrEqual(74.5);
+    expect(onsetMs).toBeLessThan(180);
+
+    // 2. Speech multi-phone long compound word (1700 ms, 3 × h): falls back to minMs=75 so h never balloons to 480 ms
+    const phones = Array.from('huiniauwihamakitʃikihuk');
+    let cur = 0;
+    const segs = phones.map((ipa, i) => {
+      const dur = msToSamples(75);
+      const seg = {
+        id: `seg_${i}`,
+        ipa,
+        role: (i === 0 ? 'onset' : 'nucleus') as 'onset' | 'nucleus',
+        start_smp: cur,
+        end_smp: cur + dur,
+        voiced: ipa !== 'h' && ipa !== 'k' && ipa !== 't' && ipa !== 'ʃ',
+        elastic: 'aeiouɨ'.includes(ipa),
+      };
+      cur += dur;
+      return seg;
+    });
+    const longClip: Clip = {
+      id: 'long_word_test',
+      kind: 'phrase',
+      voice_id: 'voice_1',
+      start_smp: 0,
+      end_smp: cur,
+      variants: ['synth'],
+      active_variant: 'synth',
+      syllable_order: ['syl_1'],
+      syllables: {
+        syl_1: {
+          id: 'syl_1',
+          text: '6',
+          ipa: phones,
+          anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+          start_smp: 0,
+          end_smp: cur,
+          nucleus_index: 1,
+          segments: segs,
+          targets: [],
+          overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+          coda_release: 'released',
+        },
+      },
+    };
+    const out = applySpeechTimingPolicy(
+      longClip,
+      { phonation_anchors: {}, f0_pins: [] },
+      {
+        consonantFloor: { mode: 'min_ratio', minMs: 75, minRatioPct: 30 },
+        equalDuration: { enabled: false, baseMs: 250 },
+        rateScale: 1,
+      },
+    );
+    const outSegs = out.clip.syllables.syl_1.segments;
+    for (const seg of outSegs) {
+      const durMs = samplesToMs(seg.end_smp - seg.start_smp);
+      if (seg.ipa === 'h') {
+        expect(durMs).toBeGreaterThanOrEqual(74.5);
+        expect(durMs).toBeLessThan(130);
+      } else {
+        expect(durMs, `non-fricative ${seg.ipa} must not be crushed to 15ms`).toBeGreaterThanOrEqual(50);
+      }
+    }
+  });
 });

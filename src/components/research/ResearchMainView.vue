@@ -100,6 +100,7 @@ import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMo
 import SplitPane from '@/components/common/SplitPane.vue';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import ReadingLayerFilterBar from '@/components/common/ReadingLayerFilterBar.vue';
 import SpeakerReferenceSelect from '@/components/common/SpeakerReferenceSelect.vue';
 import { localModelsRevision } from '@/data/local-models';
 import {
@@ -222,12 +223,21 @@ import {
   lookupUserLexiconEntry,
   lookupUserLexiconReading,
   personalOverrideBooks,
+  setUserLexiconBookReadingFilter,
   setUserLexiconStorageErrorHandler,
   updateDictionaryPrefs,
   userLexiconBookEntryCount,
   userLexiconBooks,
   userLexiconRevision,
+  type ReadingLayerFilter,
+  type UserLexiconBook,
 } from '@/data/user-lexicon';
+import { refreshPinnedMcpDictBook } from '@/data/mcpdict-client';
+import { DEFAULT_READING_LAYER_FILTER } from '@/data/reading-layer-filter';
+import {
+  inspectBooksReadingFilterContext,
+  lookupReadingCandidateBadgeFromBooks,
+} from '@/data/reading-layer-ui';
 import { fetchIpaReferences, ipaReferenceUrl } from '@/data/ipa-reference-library';
 import { coreDialect, planDialect, savedDialects, tokenizeDialect } from '@/data/dialect-user-library';
 import {
@@ -810,6 +820,117 @@ function onToggleErhuaItem(item: ErhuaReviewItem): void {
 
 function onSetAllErhua(mergeAll: boolean): void {
   applyErhuaOverridesUpdate(setAllErhuaPairOverrides(erhuaReviewItems.value, mergeAll));
+}
+
+const refreshingReadingTags = ref(false);
+const activeReadingFilterBooks = computed<UserLexiconBook[]>(() => {
+  void userLexiconRevision.value;
+  if (selectedDictionary.value) return [];
+  const books: UserLexiconBook[] = [];
+  const seen = new Set<string>();
+  const addById = (dictId?: string): void => {
+    if (!dictId) return;
+    const managed = findManagedDictionary(dictId);
+    if (managed?.kind === 'personal' && managed.book && !seen.has(managed.book.id)) {
+      seen.add(managed.book.id);
+      books.push(managed.book);
+    }
+  };
+  if (globalDialectDirective.value?.dictionaryId) {
+    addById(globalDialectDirective.value.dictionaryId);
+  }
+  const { plainText } = parseVoqsScopedText(g2pText.value);
+  const split = splitTextByDictionaryDirectives(plainText, globalDialectDirective.value);
+  for (const seg of split.segments) {
+    if (seg.directive?.dictionaryId) addById(seg.directive.dictionaryId);
+  }
+  for (const lang of ['zh', 'yue', 'ltc'] as const) {
+    const routed = findManagedDictionary(routedLanguageDictionaryId(lang));
+    if (routed?.kind === 'personal' && routed.book && !seen.has(routed.book.id)) {
+      if (routed.book.sourceMeta?.provider === 'mcpdict' || routed.book.baseDictionaryId?.startsWith('external:')) {
+        seen.add(routed.book.id);
+        books.push(routed.book);
+      }
+    }
+  }
+  return books;
+});
+
+const activeReadingFilterContext = computed(() =>
+  inspectBooksReadingFilterContext(activeReadingFilterBooks.value),
+);
+
+const activeReadingFilter = computed<ReadingLayerFilter>(() => {
+  const first = activeReadingFilterContext.value.taggedBooks[0];
+  return first?.readingFilter ?? DEFAULT_READING_LAYER_FILTER;
+});
+
+const activeReadingFilterLabel = computed(() => {
+  const list = activeReadingFilterContext.value.taggedBooks.length
+    ? activeReadingFilterContext.value.taggedBooks
+    : activeReadingFilterContext.value.legacyMcpBooks;
+  if (!list.length) return '';
+  if (list.length === 1) return list[0].sourceMeta?.shortName || list[0].name;
+  return t('research.readingFilter.multiBooks', { count: list.length });
+});
+
+function recompileMatchingDraftClip(): void {
+  const text = g2pText.value.trim();
+  if (
+    text &&
+    !loadedAnnotationRecording.value &&
+    activeClip.value &&
+    (activeClip.value.source?.lyrics ?? '').trim() === text
+  ) {
+    void compileG2pToTrack({ userInitiated: true });
+  }
+}
+
+function onUpdateReadingLayerFilter(next: ReadingLayerFilter): void {
+  const targets = activeReadingFilterContext.value.taggedBooks;
+  if (!targets.length) return;
+  for (const book of targets) {
+    setUserLexiconBookReadingFilter(book.id, next);
+  }
+  runG2pReview();
+  recompileMatchingDraftClip();
+}
+
+async function onRefreshActiveMcpTags(): Promise<void> {
+  if (refreshingReadingTags.value) return;
+  const targets = [...activeReadingFilterContext.value.legacyMcpBooks];
+  if (!targets.length) return;
+  refreshingReadingTags.value = true;
+  let totalTagged = 0;
+  try {
+    for (const book of targets) {
+      const res = await refreshPinnedMcpDictBook(book.id);
+      totalTagged += res.taggedEntries;
+    }
+    if (viewUnmounted) return;
+    store.pushToast(
+      t('research.readingFilter.toastRefreshed', { count: totalTagged }),
+      'success',
+      3200,
+    );
+    runG2pReview();
+    recompileMatchingDraftClip();
+  } catch (err) {
+    if (!viewUnmounted) {
+      store.pushToast(
+        err instanceof Error ? err.message : t('research.readingFilter.toastRefreshErr'),
+        'warning',
+        4200,
+      );
+    }
+  } finally {
+    if (!viewUnmounted) refreshingReadingTags.value = false;
+  }
+}
+
+function timelineCandidateBadgeFor(syl: Syllable, candidate: string): string {
+  void userLexiconRevision.value;
+  return lookupReadingCandidateBadgeFromBooks(syl.text, candidate, activeReadingFilterBooks.value);
 }
 
 const activeVoice = computed(() => store.project.value.voices[store.activeVoiceId.value]);
@@ -8780,9 +8901,21 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <ReadingLayerFilterBar
+          v-if="!selectedDictionary && (activeReadingFilterContext.summary.totalTaggedEntries > 0 || activeReadingFilterContext.legacyMcpBooks.length > 0)"
+          :summary="activeReadingFilterContext.summary"
+          :filter="activeReadingFilter"
+          :book-label="activeReadingFilterLabel"
+          :legacy-count="activeReadingFilterContext.legacyMcpBooks.length"
+          :refreshing="refreshingReadingTags"
+          @update:filter="onUpdateReadingLayerFilter"
+          @refresh-tags="onRefreshActiveMcpTags"
+        />
+
         <div class="rm-lower-timeline">
           <ResearchTimeline
             :recording-active="annotationPlaybackSource !== 'synthesis' && Boolean(loadedAnnotationRecording)"
+            :candidate-badge-for="timelineCandidateBadgeFor"
             @send-pitch="openAnnotationInArranger"
             @keyframe-open="keyframeModalOpen = $event"
             @corpus-drop="onTimelineCorpusDrop"

@@ -21,6 +21,7 @@ from mcpdict_bridge import (  # noqa: E402
     CLEANER_VERSION,
     McpDictBridge,
     _validate_local_file_path,
+    extract_reading_tags_from_note,
     normalize_mcpdict_cell,
     normalize_mcpdict_item_cell,
 )
@@ -262,6 +263,18 @@ class McpDictBridgeTest(unittest.TestCase):
                 unmatched = normalize_mcpdict_cell("nu4", {"1": ("35", "阴平"), "5": ("24", "去")})
                 self.assertEqual(unmatched[0]["ipa"], "nu")
                 self.assertIn("未定义调类:4", unmatched[0]["note"])
+
+                # 5. Combining breve short vowels (e.g. Karlgren `pwăt` -> NFC `pwăt`) pass validation
+                gy_kg_ba = "/".join(["p"] * 4 + ["pwa\u0306t"] + ["p"] * 13 + ["幫開二山入", "山", "開二山幫", "黠", "黠", "博拔"])
+                kg_res = normalize_mcpdict_item_cell(
+                    {"packedKind": "gy", "packedSlot": 4, "historicalKind": "", "tonesMap": {}},
+                    gy_kg_ba,
+                )
+                self.assertEqual(len(kg_res), 1)
+                self.assertEqual(kg_res[0]["ipa"], "pwăt̚˧")
+                # Non-IPA Vietnamese letters (`đ`, `ơ`, `ư`, `ạ`) remain rejected
+                self.assertEqual(normalize_mcpdict_cell("đường1", {"1": ("35", "平")}), [])
+                self.assertEqual(normalize_mcpdict_cell("mạ1", {"1": ("35", "平")}), [])
 
                 # Export Zhengzhang OC & verify CLEANER_VERSION
                 exported = bridge.export_dialect("鄭張上古")
@@ -881,6 +894,67 @@ class McpDictBridgeTest(unittest.TestCase):
                 pcf.write_text(json.dumps(stale), encoding="utf-8")
                 bridge.mount(str(db_path))
                 self.assertNotIn("香港", bridge._probe_cache)
+            finally:
+                bridge.unmount(delete_cache=True)
+
+    def test_reading_layer_tags_extraction_and_export_parity(self) -> None:
+        self.assertEqual(CLEANER_VERSION, 4)
+        self.assertEqual(extract_reading_tags_from_note("文讀"), (["wen"], ""))
+        self.assertEqual(extract_reading_tags_from_note("老派文讀"), (["wen", "old"], ""))
+        self.assertEqual(extract_reading_tags_from_note("新派白读"), (["bai", "new"], ""))
+        self.assertEqual(extract_reading_tags_from_note("老派，指樹木"), (["old"], "指樹木"))
+        for gloss in ("白菜", "白頭", "老人", "新年", "文章", "讀書", "人口", "青菜", "訓話", "新書"):
+            tags, rem = extract_reading_tags_from_note(gloss)
+            self.assertEqual(tags, [], f"gloss {gloss!r} should not produce layer tags")
+            self.assertEqual(rem, gloss)
+
+        tones = {"1": ("42", "陰平"), "7": ("5", "陰入")}
+        parsed = normalize_mcpdict_cell("sak7-(老派), sɿk7=(新派), pa1=+(古義)", tones)
+        by_ipa = {r["ipa"]: r for r in parsed}
+        self.assertEqual(by_ipa["sak̚˥"]["tags"], ["bai", "old"])
+        self.assertEqual(by_ipa["sɿk̚˥"]["tags"], ["wen", "new"])
+        self.assertEqual(by_ipa["pa˦˨"]["tags"], ["wen", "alt"])
+        self.assertEqual(by_ipa["pa˦˨"]["gloss"], "古義")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            db_path = tmp_dir / "mcpdict_tags.db"
+            cache_dir = tmp_dir / "cache"
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute(
+                    'CREATE TABLE info ("語言" TEXT,"簡稱" TEXT,"地點" TEXT,"地圖集二分區" TEXT,"音典分區" TEXT,"聲調" TEXT,"字表來源" TEXT,"參考文獻" TEXT,"字數" INTEGER)'
+                )
+                conn.execute('CREATE TABLE mcpdict ("漢字" TEXT,"nc" TEXT)')
+                conn.execute(
+                    'INSERT INTO info VALUES (?,?,?,?,?,?,?,?,?)',
+                    ("南昌話", "nc", "江西省 南昌市", "贛語", "大江－贛語", json.dumps({"1": ["42", "陰平"], "7": ["5", "陰入"]}), "測試", "", 5000),
+                )
+                conn.executemany(
+                    'INSERT INTO mcpdict ("漢字","nc") VALUES (?,?)',
+                    [
+                        ("石", "sak7-(老派), sɿk7="),
+                        ("人", "ȵin1"),
+                    ],
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            bridge = McpDictBridge(cache_dir=cache_dir)
+            try:
+                bridge.mount(str(db_path))
+                exported = bridge.export_dialect("nc")
+                self.assertEqual(exported["cleanerVersion"], 4)
+                by_word = {e["word"]: e for e in exported["entries"]}
+                self.assertNotIn("readings", by_word["人"])
+                self.assertEqual(
+                    by_word["石"]["readings"],
+                    [
+                        {"ipa": "sak̚˥", "tags": ["bai", "old"]},
+                        {"ipa": "sɿk̚˥", "tags": ["wen"]},
+                    ],
+                )
             finally:
                 bridge.unmount(delete_cache=True)
 

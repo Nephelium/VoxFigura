@@ -10,7 +10,7 @@ import { DIALECT_PACKS } from './dialect-packs';
 import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
 import { isValidSpeakerPitchRange } from './dialect-exchange';
 import { parseIpaSuprasegmentals, splitPhoneNotation, stripIpaToneDiacritics } from './ipa-segments';
-import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserLexiconEntry, type UserLexiconBook } from './user-lexicon';
+import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserLexiconEntry, type UserLexiconBook, type UserLexiconReadingMeta } from './user-lexicon';
 import { ensureCustomOcRuleLexicon } from './custom-oc-rules';
 import { t } from '@/i18n';
 
@@ -263,18 +263,21 @@ export function personalEntryForReading(
   previous?: UserLexiconEntry,
   note?: string,
   altIpas?: readonly string[],
+  readingMeta?: readonly UserLexiconReadingMeta[],
 ): UserLexiconEntry | null {
   if (!isDictionaryIpa(ipa)) return null;
   const clean = bareIpa(ipa);
   const prosody = parseIpaSuprasegmentals(clean);
   const ipaPhones = dictionaryIpaUnits(clean).flatMap(ipaUnitPhones);
   const mergedAlts = altIpas ?? previous?.altIpas;
+  const mergedReadingMeta = readingMeta ?? previous?.readingMeta;
   const entry = makeUserLexiconEntry({
     ...scope,
     word,
     language,
     ipaPhones,
     altIpas: mergedAlts,
+    readingMeta: mergedReadingMeta,
     stress: prosody.stress,
     toneLevels: prosody.effectiveTone ?? (clean === previous?.ipaJoined ? previous.toneLevels : undefined),
     preferredDurationMs: previous?.preferredDurationMs,

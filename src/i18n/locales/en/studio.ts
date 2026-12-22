@@ -1172,6 +1172,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.cmdUpdateDictPrefs': 'Update dictionary preferences',
   'studio.arranger.cmdUpdateJaPrefs': 'Update Japanese dictionary preferences',
   'studio.arranger.cmdUpdateLtcPrefs': 'Update historical Chinese preferences',
+  'studio.arranger.cmdReadingFilter': 'Update reading-layer filter',
   'studio.arranger.toastFillValidIpa': 'Enter a valid IPA for "{char}" first',
   'studio.arranger.unitSyllable': ' · syllable {index}',
   'studio.arranger.toastSavedLexicon': 'Saved "{word}"{unit} [{ipa}] to personal dictionary',

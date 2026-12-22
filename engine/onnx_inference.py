@@ -137,6 +137,48 @@ def enforce_release_modes_50hz(
     return arr
 
 
+def is_unreleased_coda_glottal_stop(
+    segments: Sequence[Any],
+    role_by_idx: Sequence[str],
+    idx_s: int,
+) -> bool:
+    """True for post-vocalic/coda glottal stop `ʔ` without an audible release phase.
+
+    Excludes syllable-initial hard-attack `ʔ` (preceded by start or silence), standalone `[ʔ]`,
+    and released intervocalic `ʔ` (followed by a `ʔ` release/aspiration span, or `normal` before
+    a non-silence phone).
+    """
+    if idx_s <= 0 or idx_s >= len(segments):
+        return False
+    seg = segments[idx_s]
+    if getattr(seg, "is_sil", False):
+        return False
+    role = role_by_idx[idx_s] if idx_s < len(role_by_idx) else "normal"
+    if role not in ("closure", "hold", "normal"):
+        return False
+    if getattr(segments[idx_s - 1], "is_sil", False):
+        return False
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.phonetics import validate_ipa_diacritics
+
+    seg_ipa = str(getattr(seg, "ipa", "") or "")
+    if str(validate_ipa_diacritics(seg_ipa).get("base", "")) != "ʔ":
+        return False
+    nxt_idx = idx_s + 1
+    if "\u031a" in seg_ipa:
+        return True
+    if role in ("closure", "hold"):
+        if nxt_idx < len(segments) and not getattr(segments[nxt_idx], "is_sil", False):
+            nxt_role = role_by_idx[nxt_idx] if nxt_idx < len(role_by_idx) else "normal"
+            if nxt_role in ("release", "aspiration", "nasal_release", "lateral_release"):
+                nxt_ipa = str(getattr(segments[nxt_idx], "ipa", "") or "")
+                if str(validate_ipa_diacritics(nxt_ipa).get("base", "")) == "ʔ":
+                    return False
+        return True
+    # `role == "normal"` (e.g. TextGrid without stop subphases): only pre-pause/utterance-final coda `ʔ`
+    return nxt_idx >= len(segments) or bool(getattr(segments[nxt_idx], "is_sil", False))
+
+
 def apply_unreleased_zero_pressure_200hz(
     m27_200: np.ndarray,
     segments: Sequence[Any],
@@ -151,21 +193,32 @@ def apply_unreleased_zero_pressure_200hz(
         return arr
     for idx_s, seg in enumerate(segments):
         role = role_by_idx[idx_s] if idx_s < len(role_by_idx) else "normal"
-        if role not in ("closure", "hold", "normal") or ("\u031a" not in seg.ipa):
-            continue
-        val_d = validate_ipa_diacritics(seg.ipa)
-        if ("\u031a" in val_d["ignored_diacritics"]) or str(val_d.get("base", "")) in {"m", "ɱ", "n", "ɳ", "ɲ", "ŋ", "ɴ"}:  # type: ignore[operator]
-            continue
+        is_coda_glottal = is_unreleased_coda_glottal_stop(segments, role_by_idx, idx_s)
+        if not is_coda_glottal:
+            if role not in ("closure", "hold", "normal") or ("\u031a" not in seg.ipa):
+                continue
+            val_d = validate_ipa_diacritics(seg.ipa)
+            if ("\u031a" in val_d["ignored_diacritics"]) or str(val_d.get("base", "")) in {"m", "ɱ", "n", "ɳ", "ɲ", "ŋ", "ɴ"}:  # type: ignore[operator]
+                continue
         i0 = max(0, min(n200, int(round(seg.start_sec / 0.005))))
         i1 = max(i0 + 1, min(n200, int(round(seg.end_sec / 0.005))))
-        seg_len = i1 - i0
-        n_decay = max(4, int(round(seg_len * 0.55)))
-        d0 = max(i0, i1 - n_decay)
-        u = np.linspace(0.0, 1.0, i1 - d0, dtype=np.float64)
-        arr[d0:i1, 18] *= 0.5 * (1.0 + np.cos(np.pi * u))
-        ra0 = max(i0, i1 - max(3, int(round(seg_len * 0.40))))
-        u_ra = np.linspace(0.0, 1.0, i1 - ra0, dtype=np.float64)
-        arr[ra0:i1, 23] *= 0.5 * (1.0 + np.cos(np.pi * u_ra))
+        if is_coda_glottal:
+            # Glottal stop coda has no oral seal: airflow stops at the glottis on entry (`i0`)
+            # with vocal folds staying adducted rather than abducting wide like oral voiceless stops.
+            arr[i0:i1, 18] = 0.0
+            arr[i0:i1, 19] = np.minimum(arr[i0:i1, 19], 0.045)
+            arr[i0:i1, 20] = np.minimum(arr[i0:i1, 20], 0.045)
+            arr[i0:i1, 21] = np.minimum(arr[i0:i1, 21], 0.015)
+            arr[i0:i1, 23] = np.minimum(arr[i0:i1, 23], -0.04)
+        else:
+            seg_len = i1 - i0
+            n_decay = max(4, int(round(seg_len * 0.55)))
+            d0 = max(i0, i1 - n_decay)
+            u = np.linspace(0.0, 1.0, i1 - d0, dtype=np.float64)
+            arr[d0:i1, 18] *= 0.5 * (1.0 + np.cos(np.pi * u))
+            ra0 = max(i0, i1 - max(3, int(round(seg_len * 0.40))))
+            u_ra = np.linspace(0.0, 1.0, i1 - ra0, dtype=np.float64)
+            arr[ra0:i1, 23] *= 0.5 * (1.0 + np.cos(np.pi * u_ra))
         nxt_is_sil = (idx_s + 1 >= len(segments)) or segments[idx_s + 1].is_sil
         if nxt_is_sil and i1 < n200:
             if idx_s + 1 < len(segments):
@@ -1386,6 +1439,7 @@ __all__ = [
     "ensure_pure_numpy_imports",
     "extract_speaker_embedding",
     "extract_swift_f0_50hz",
+    "is_unreleased_coda_glottal_stop",
     "load_speaker_profile_embedding",
     "predict_ipa2tract",
     "predict_prosody_timeline_onnx",

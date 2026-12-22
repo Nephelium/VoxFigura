@@ -1170,6 +1170,7 @@ const studio = {
   'studio.arranger.cmdUpdateDictPrefs': '更新词典偏好',
   'studio.arranger.cmdUpdateJaPrefs': '更新日语词典偏好',
   'studio.arranger.cmdUpdateLtcPrefs': '更新古汉语拟音偏好',
+  'studio.arranger.cmdReadingFilter': '切换读音层次筛选',
   'studio.arranger.toastFillValidIpa': '请先为「{char}」填写有效 IPA',
   'studio.arranger.unitSyllable': ' · 第 {index} 音节',
   'studio.arranger.toastSavedLexicon': '已存入个人词典「{word}」{unit} [{ipa}]',

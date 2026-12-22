@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { normalizeMcpDictCell } from './mcpdict-cleaner';
+import { normalizeMcpDictCell, normalizeMcpDictItemCell } from './mcpdict-cleaner';
 import {
   BUILTIN_DICTIONARY_SOURCES,
   addDictionaryAlias,
@@ -470,5 +470,16 @@ describe('MCPDict pin superseding, lazy lexicon storage, and universal dictionar
     expect(en.ipa).toBe('mẽ˨˩˧');
     const yn = normalizeMcpDictCell('y\u03031', toneMap)[0];
     expect(yn.ipa).toBe('ỹ˥˧');
+
+    // Combining breve short vowels (Karlgren `pwăt` -> NFC `pwăt`) pass validation while Vietnamese-only letters stay rejected
+    const gyKgBa = [...Array(4).fill('p'), 'pwa\u0306t', ...Array(13).fill('p'), '幫開二山入', '山', '開二山幫', '黠', '黠', '博拔'].join('/');
+    const kgRes = normalizeMcpDictItemCell(
+      { packedKind: 'gy', packedSlot: 4, historicalKind: '', tonesMap: {} },
+      gyKgBa,
+    );
+    expect(kgRes).toHaveLength(1);
+    expect(kgRes[0].ipa).toBe('pwăt̚˧');
+    expect(normalizeMcpDictCell('đường1', toneMap)).toHaveLength(0);
+    expect(normalizeMcpDictCell('mạ1', toneMap)).toHaveLength(0);
   });
 });

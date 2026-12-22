@@ -290,11 +290,13 @@ import { HISTORICAL_CHINESE_SCHEMES, LYRICS_LANGUAGE_OPTIONS } from '@vocalcut/g
 import {
   BUILTIN_KOREAN_ID,
   DEFAULT_HISTORICAL_CHINESE_ID,
+  findManagedDictionary,
   isBookCompatibleWithLanguage,
   isDictionarySuperseded,
   listAllPinnedDictionaries,
   mandarinStandardFromDictionaryId,
   routedLanguageDictionaryId,
+  splitTextByDictionaryDirectives,
 } from '@/data/dictionary-registry';
 import { DEFAULT_TRACT_EXTRAS, useWorkbenchStore, type PlayAudioOptions } from '@/stores/workbench';
 import {
@@ -326,11 +328,24 @@ import {
   lookupUserLexiconReading,
   personalOverrideBooks,
   saveSyllableToUserLexicon,
+  setUserLexiconBookReadingFilter,
   updateDictionaryPrefs,
   userLexiconBookEntryCount,
   userLexiconReadingTarget,
   userLexiconBooks,
+  userLexiconRevision,
+  type ReadingLayerFilter,
+  type UserLexiconBook,
 } from '@/data/user-lexicon';
+import { refreshPinnedMcpDictBook } from '@/data/mcpdict-client';
+import {
+  DEFAULT_READING_LAYER_FILTER,
+  readingLayerFilterSignature,
+} from '@/data/reading-layer-filter';
+import {
+  inspectBooksReadingFilterContext,
+  lookupReadingCandidateBadgeFromBooks,
+} from '@/data/reading-layer-ui';
 import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
 import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis } from '@/data/ipa-pose-sets';
 import { textPoseSource } from '@/data/ipa-pose-source';
@@ -351,6 +366,7 @@ import SplitPane from '@/components/common/SplitPane.vue';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import SpeakerReferenceSelect from '@/components/common/SpeakerReferenceSelect.vue';
+import ReadingLayerFilterBar from '@/components/common/ReadingLayerFilterBar.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import AlignedPianoRoll, { type RollNote, type RollPhone, type SynthF0Point } from './AlignedPianoRoll.vue';
 import ArrangerFollowText from './ArrangerFollowText.vue';
@@ -1488,9 +1504,102 @@ function buildPartDictionaryKey(
     effectiveBook.id,
     Object.keys(effectiveBook.entries).length,
     maxEntryUpdated,
+    readingLayerFilterSignature(effectiveBook.readingFilter),
     part.primaryLang ?? 'zh',
     part.secondaryLang ?? '',
   ]);
+}
+
+const refreshingArrangerTags = ref(false);
+const activePartFilterBooks = computed<UserLexiconBook[]>(() => {
+  void userLexiconRevision.value;
+  const books: UserLexiconBook[] = [];
+  const seen = new Set<string>();
+  const addBook = (b?: UserLexiconBook): void => {
+    if (!b || seen.has(b.id)) return;
+    seen.add(b.id);
+    books.push(b);
+  };
+  const resolved = resolveArrangerDictionary(activeDictionaryId.value);
+  addBook(resolved.personalBook);
+  const lyrics = active.value?.lyrics ?? '';
+  if (lyrics.includes('【')) {
+    const split = splitTextByDictionaryDirectives(lyrics, null);
+    for (const seg of split.segments) {
+      const managed = findManagedDictionary(seg.directive?.dictionaryId);
+      if (managed?.kind === 'personal') addBook(managed.book);
+    }
+  }
+  return books;
+});
+
+const activePartReadingFilterContext = computed(() =>
+  inspectBooksReadingFilterContext(activePartFilterBooks.value),
+);
+
+const activePartReadingFilter = computed<ReadingLayerFilter>(() => {
+  const first = activePartReadingFilterContext.value.taggedBooks[0];
+  return first?.readingFilter ?? DEFAULT_READING_LAYER_FILTER;
+});
+
+const activePartReadingFilterLabel = computed(() => {
+  const list = activePartReadingFilterContext.value.taggedBooks.length
+    ? activePartReadingFilterContext.value.taggedBooks
+    : activePartReadingFilterContext.value.legacyMcpBooks;
+  if (!list.length) return '';
+  if (list.length === 1) return list[0].sourceMeta?.shortName || list[0].name;
+  return t('research.readingFilter.multiBooks', { count: list.length });
+});
+
+function onUpdateArrangerReadingFilter(next: ReadingLayerFilter): void {
+  const targets = activePartReadingFilterContext.value.taggedBooks;
+  if (!targets.length) return;
+  for (const book of targets) {
+    setUserLexiconBookReadingFilter(book.id, next);
+  }
+  if (active.value && active.value.rows.some((r) => !r.instrumental)) {
+    void refreshVocalPartsForDictionary(t('studio.arranger.cmdReadingFilter'), {
+      targetParts: [active.value],
+    });
+  }
+}
+
+async function onRefreshArrangerMcpTags(): Promise<void> {
+  if (refreshingArrangerTags.value) return;
+  const targets = [...activePartReadingFilterContext.value.legacyMcpBooks];
+  if (!targets.length) return;
+  refreshingArrangerTags.value = true;
+  let totalTagged = 0;
+  try {
+    for (const book of targets) {
+      const res = await refreshPinnedMcpDictBook(book.id);
+      totalTagged += res.taggedEntries;
+    }
+    store.pushToast(
+      t('research.readingFilter.toastRefreshed', { count: totalTagged }),
+      'success',
+      3200,
+    );
+    if (active.value && active.value.rows.some((r) => !r.instrumental)) {
+      void refreshVocalPartsForDictionary(t('studio.arranger.cmdReadingFilter'), {
+        targetParts: [active.value],
+      });
+    }
+  } catch (err) {
+    store.pushToast(
+      err instanceof Error ? err.message : t('research.readingFilter.toastRefreshErr'),
+      'warning',
+      4200,
+    );
+  } finally {
+    refreshingArrangerTags.value = false;
+  }
+}
+
+function arrangerChoiceOptionLabel(row: LyricRow, choice: string): string | undefined {
+  void userLexiconRevision.value;
+  const badge = lookupReadingCandidateBadgeFromBooks(row.char, choice, activePartFilterBooks.value);
+  return badge ? `${choice} · ${badge}` : undefined;
 }
 
 function applyExampleReadingOverridesIfMatched(
@@ -8306,6 +8415,18 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
+          <ReadingLayerFilterBar
+            v-if="activePartReadingFilterContext.summary.totalTaggedEntries > 0 || activePartReadingFilterContext.legacyMcpBooks.length > 0"
+            compact
+            :summary="activePartReadingFilterContext.summary"
+            :filter="activePartReadingFilter"
+            :book-label="activePartReadingFilterLabel"
+            :legacy-count="activePartReadingFilterContext.legacyMcpBooks.length"
+            :refreshing="refreshingArrangerTags"
+            @update:filter="onUpdateArrangerReadingFilter"
+            @refresh-tags="onRefreshArrangerMcpTags"
+          />
+
           <!-- Per-Syllable Lyrics / IPA / Cell Score Table -->
           <div ref="leftTable" class="table-scroll">
             <table class="lyric-table">
@@ -8371,7 +8492,12 @@ onBeforeUnmount(() => {
                       @change="updateVoiceControl(row, 'ipa', ($event.target as HTMLInputElement).value, t('studio.arranger.ui.cmdEditIpa'))"
                     />
                     <datalist v-if="row.choices.length > 1" :id="'arranger-ipa-' + row.id">
-                      <option v-for="choice in row.choices" :key="choice" :value="choice" />
+                      <option
+                        v-for="choice in row.choices"
+                        :key="choice"
+                        :value="choice"
+                        :label="arrangerChoiceOptionLabel(row, choice)"
+                      />
                     </datalist>
                   </td>
                   <td>

@@ -1,6 +1,6 @@
 # `@vocalcut/core` — Acoustic Scheduling & Arrangement Kernel
 
-> Part of **VoxFigura v1.1.8 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
+> Part of **VoxFigura v1.1.9 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
 
 Pure, framework-agnostic TypeScript kernel powering **VoxFigura** across browser WebAssembly workers, Vite frontends, Node.js proxies, and headless Vitest test suites. All DSP timing, pitch contours, phonation interpolation, timeline editing, and command transactions execute deterministically in memory without DOM or UI framework coupling.
 

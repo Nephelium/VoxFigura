@@ -485,6 +485,7 @@ def _predict_ipa2tract_m33_modal_guarded(
     articulation_spans: Optional[List[Dict[str, Any]]] = None,
     step_hz: int = 200,
     anchor_prefix: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
+    isolate_silence_frames: Optional[int] = None,
 ) -> np.ndarray:
     """Run IPA2Tract-Lite M33 with high-F0 (> 330 Hz) modal glottis & (> 390 Hz) tract geometry guard.
 
@@ -497,6 +498,8 @@ def _predict_ipa2tract_m33_modal_guarded(
     }
     if anchor_prefix is not None:
         predict_kwargs["anchor_prefix"] = anchor_prefix
+    if isolate_silence_frames is not None:
+        predict_kwargs["isolate_silence_frames"] = isolate_silence_frames
     out_base = predict_fn(
         cond_m33,
         x_base_33,
@@ -804,6 +807,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         apply_unreleased_zero_pressure_200hz as _apply_unreleased_zero_pressure_200hz,
         enforce_release_modes_50hz as _enforce_release_modes_50hz,
         ensure_pure_numpy_imports,
+        is_unreleased_coda_glottal_stop as _is_unreleased_coda_glottal_stop,
         predict_ipa2tract,
         predict_tract_area_cm2,
     )
@@ -1009,6 +1013,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         active_diacs = set() if silent else _active_articulatory_diacritics(canon_symbol)
         features, matched = feat_checked_fn(canon_symbol) if not silent else (np.zeros(ipa_phon_dim, dtype=np.float32), False)
         default_voiced = (bool(features[17] >= 0.5) if (matched and ipa_phon_dim >= 18) else True)
+        is_stop_or_aff = bool(matched and ipa_phon_dim >= 3 and float(features[2]) >= 0.5)
         seg = SegmentEvent(
             start / 48000.0,
             end / 48000.0,
@@ -1016,7 +1021,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             is_sil=silent,
             is_closure=role in ("closure", "nasal_release", "lateral_release"),
             is_release=role in ("release", "aspiration", "nasal_release", "lateral_release"),
-            is_aspiration=role == "aspiration" or (role == "release" and "ʰ" in canon_symbol),
+            is_aspiration=(role == "aspiration") or (role == "release" and is_stop_or_aff and "ʰ" in canon_symbol),
             is_voiced=not silent and bool(span.get("voiced", default_voiced)),
             phonation_pinned=voice_locked,
         )
@@ -1354,6 +1359,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     f0 = normalized[sample, 17]
     m33_gen_phys: Optional[np.ndarray] = None
     m33_unv_clean_50: Optional[np.ndarray] = None
+    voqs_s14_mask: Optional[np.ndarray] = None
     if ipa_cond_dim in (104, 108):
         from chunked_synthesis import predict_ipa2tract_m33_chunked
         from kf_ipa_synth.phonetics import ipa_to_phon_features_32, parse_fricativized_vowel
@@ -1505,7 +1511,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             pos4[g_s1 - 1, 3] = 1.0
 
             if not rep_seg.is_sil:
-                pf32[g_s0:g_s1] = ipa_to_phon_features_32(canonicalize_ipa_lookup(rep_seg.ipa))
+                pf32_sym = canonicalize_ipa_lookup(rep_seg.ipa)
+                # Align sinological alveolo-palatal stops/nasal with `_M33_LOOKUP_ALIASES`
+                # so IPA2Tract-Lite v4 never feeds near-`cʰ` features that collapse aspiration.
+                pf32_sym = {"ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ"}.get(pf32_sym, pf32_sym)
+                pf32[g_s0:g_s1] = ipa_to_phon_features_32(pf32_sym)
             g_voiced = any(s.is_voiced for s, _, _ in group) and (not rep_seg.is_sil)
             seg_voiced_50[g_s0:g_s1] = 1.0 if g_voiced else 0.0
             phase4[g_s0:g_s1, 3] = 1.0 if g_voiced else 0.0
@@ -1517,6 +1527,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             )
             for seg, role, allow_onset_nas in group:
                 eff_ipa = "sil" if seg.is_sil else canonicalize_ipa_lookup(seg.ipa)
+                if eff_ipa in ("ȶ", "ȶʰ", "ȡ", "ȵ"):
+                    eff_ipa = {"ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ"}[eff_ipa]
                 idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
                 if idxs.size > 0:
                     s0, s1 = int(idxs[0]), int(idxs[-1]) + 1
@@ -1888,11 +1900,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         if seg.is_voiced and _has_active_creaky_diacritic(eff_ipa):
                             creak_diac_50[s0:s1] = True
 
-                    # Protect voiceless aspirated stop/affricate release when NOT followed by a vowel
-                    # (e.g. standalone `[pʰ tʰ kʰ]` or `[pʰtʰkʰ]`): keep crisp airflow PR & ASP_G so
-                    # anticipation of the next closure never chokes the burst.
+                    # Protect voiceless aspirated stop/affricate release when NOT followed by a vowel:
+                    # - Pre-consonantal (e.g. `[pʰtʰkʰ]`): keep crisp PR & ASP_G so the next closure never chokes the burst.
+                    # - Pre-pausal (`nxt_is_sil`, e.g. coda `[sɑːtʰ]`, `[ɑːʈʰ]`): protect only the release burst
+                    #   (preserving place-specific ASP_G instead of 4x boosting `ʈʰ`), and leave pure aspiration frames
+                    #   free of any flat high-PR pin so `IPA2Tract-Lite v4` produces natural aerodynamic pressure decay.
                     if seg.is_aspiration and not seg.is_voiced and not seg.is_closure:
                         nxt_seg = phone_groups[g_idx + 1][0][0] if (g_idx + 1) < len(phone_groups) else None
+                        nxt_is_sil = (nxt_seg is None) or bool(nxt_seg.is_sil)
                         nxt_is_vowel = bool(
                             nxt_seg is not None
                             and not nxt_seg.is_sil
@@ -1900,14 +1915,27 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         )
                         if not nxt_is_vowel:
                             asp_src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
-                            # Normalized M33: PR 960 Pa -> (960/1600)*2-1 = +0.20; RA -0.04; ASP_G 0.10 -> 0.10*2-1 = -0.80
-                            asp_src_13[:, 0] = np.maximum(asp_src_13[:, 0], np.float32(0.20))
-                            asp_src_13[:, 5] = np.minimum(asp_src_13[:, 5], np.float32(-0.04))
-                            asp_src_13[:, 10] = np.maximum(asp_src_13[:, 10], np.float32(-0.80))
                             asp_mask = np.zeros((span, 13), dtype=np.float32)
-                            asp_mask[:, 0] = 0.72
-                            asp_mask[:, 5] = 0.85
-                            asp_mask[:, 10] = 0.65
+                            if not nxt_is_sil:
+                                # Pre-consonantal: PR >= 960 Pa (+0.20), RA <= -0.04, ASP_G >= 0.10 (-0.80)
+                                asp_src_13[:, 0] = np.maximum(asp_src_13[:, 0], np.float32(0.20))
+                                asp_src_13[:, 5] = np.minimum(asp_src_13[:, 5], np.float32(-0.04))
+                                asp_src_13[:, 10] = np.maximum(asp_src_13[:, 10], np.float32(-0.80))
+                                asp_mask[:, 0] = 0.72
+                                asp_mask[:, 5] = 0.85
+                                asp_mask[:, 10] = 0.65
+                            else:
+                                is_asp_only = bool(np.any(phase4[s0:s1, 2] > 0.5)) and not bool(np.any(phase4[s0:s1, 1] > 0.5))
+                                asp_src_13[:, 5] = np.minimum(asp_src_13[:, 5], np.float32(-0.04))
+                                asp_mask[:, 5] = 0.85
+                                if not is_asp_only:
+                                    # Pre-pausal release burst protection without 4x ASP_G over-boosting
+                                    asp_src_13[:, 0] = np.maximum(asp_src_13[:, 0], np.float32(0.15))
+                                    pose_aspg_n = float(pose_n[30])
+                                    gentle_aspg_n = min(-0.82, max(pose_aspg_n, pose_aspg_n + 0.06))
+                                    asp_src_13[:, 10] = np.maximum(asp_src_13[:, 10], np.float32(gentle_aspg_n))
+                                    asp_mask[:, 0] = 0.65
+                                    asp_mask[:, 10] = 0.45
                             deferred_src_pins.append((s0, s1, asp_src_13, asp_mask))
 
         # Short-pause vocal-tract coarticulation bridge (<= 145 ms): keep articulators gliding between
@@ -2060,6 +2088,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 articulation_spans=payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None,
                 step_hz=int(hz),
                 anchor_prefix=ipa_anchor_prefix,
+                isolate_silence_frames=0 if reference_inpaint else None,
             )
         for s0, s1, nas_dims, nas_zone, closed_20_n, bell_n in onset_nasal_pins:
             try:
@@ -2189,10 +2218,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     rows_200[zero_pr_200, 18] = 0.0
 
     # Smooth aerodynamic pause-edge tapering (eliminate "戛然而止" pressure cliffs across silence gaps).
-    # Excludes stops/affricates/unreleased marks, locked frames, and reference-inpaint frames.
+    # Excludes hard stop bursts/closures/unreleased marks, locked frames, and reference-inpaint frames,
+    # while allowing gentle aerodynamic decay on pre-pausal `aspiration` spans!
     breathy_tail_50 = np.zeros(len(sample), dtype=bool)
     breathy_voicing_50 = np.zeros(len(sample), dtype=np.float32)
-    stop_phases = {"closure", "release", "aspiration", "nasal_release", "lateral_release"}
+    stop_phases = {"closure", "release", "nasal_release", "lateral_release"}
     non_sil_bounds: List[Tuple[int, int, str, str, bool]] = []
     for sp in spans:
         sa = int(sp["start_frame"])
@@ -2247,24 +2277,44 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     and p_b > p_a
                 ):
                     pre_pr = float(rows_200[sil_a - 1, 18])
-                    fade_out = min(8, max(2, (sil_a - p_a) // 2))
-                    if fade_out >= 2 and sil_a - fade_out >= 0 and pre_pr > 50.0:
-                        end_frac = 0.26 if is_short_internal else 0.18
-                        u_out = np.linspace(0.0, 1.0, fade_out, dtype=np.float64)
-                        curve_out = 1.0 - (1.0 - end_frac) * (0.5 * (1.0 - np.cos(np.pi * u_out)))
-                        rows_200[sil_a - fade_out : sil_a, 18] *= curve_out
-                        edge_taper_200[sil_a - fade_out : sil_a] = True
-                        if is_short_internal and (sil_b - sil_a) >= 8 and not bool(np.any(locks[sil_a : sil_a + 4, 18] > 0.5)):
-                            tail_n = 4
-                            u_tail = np.linspace(1.0 / (tail_n + 1), 1.0, tail_n, dtype=np.float64)
-                            tail_curve = end_frac * 0.5 * (1.0 + np.cos(np.pi * u_tail))
-                            rows_200[sil_a : sil_a + tail_n, 18] = pre_pr * tail_curve
-                            zero_pr_200[sil_a : sil_a + tail_n] = False
-                            edge_taper_200[sil_a : sil_a + tail_n] = True
-                            if p_voiced:
-                                tail_50_mask = (sample >= sil_a) & (sample < sil_a + tail_n)
-                                breathy_tail_50 |= tail_50_mask
-                                breathy_voicing_50[tail_50_mask] = np.float32(0.28)
+                    if p_ph == "aspiration":
+                        # Pre-pausal coda aspiration: smooth aerodynamic pressure decay across the trailing ~70%
+                        # of the aspiration span down to a soft whisper edge so finish_synthesis never chops loud noise.
+                        asp_len = max(1, sil_a - p_a)
+                        fade_out = min(14, max(3, int(round(asp_len * 0.70))))
+                        fade_out = min(fade_out, asp_len)
+                        if fade_out >= 2 and sil_a - fade_out >= 0 and pre_pr > 30.0:
+                            end_frac = 0.06
+                            u_out = np.linspace(0.0, 1.0, fade_out, dtype=np.float64)
+                            curve_out = 1.0 - (1.0 - end_frac) * (0.5 * (1.0 - np.cos(np.pi * u_out)))
+                            rows_200[sil_a - fade_out : sil_a, 18] *= curve_out
+                            edge_taper_200[sil_a - fade_out : sil_a] = True
+                            if (sil_b - sil_a) >= 6 and not bool(np.any(locks[sil_a : sil_a + 2, 18] > 0.5)):
+                                tail_n = 2
+                                u_tail = np.linspace(1.0 / (tail_n + 1), 1.0, tail_n, dtype=np.float64)
+                                tail_curve = end_frac * 0.5 * (1.0 + np.cos(np.pi * u_tail))
+                                rows_200[sil_a : sil_a + tail_n, 18] = pre_pr * tail_curve
+                                zero_pr_200[sil_a : sil_a + tail_n] = False
+                                edge_taper_200[sil_a : sil_a + tail_n] = True
+                    else:
+                        fade_out = min(8, max(2, (sil_a - p_a) // 2))
+                        if fade_out >= 2 and sil_a - fade_out >= 0 and pre_pr > 50.0:
+                            end_frac = 0.26 if is_short_internal else 0.18
+                            u_out = np.linspace(0.0, 1.0, fade_out, dtype=np.float64)
+                            curve_out = 1.0 - (1.0 - end_frac) * (0.5 * (1.0 - np.cos(np.pi * u_out)))
+                            rows_200[sil_a - fade_out : sil_a, 18] *= curve_out
+                            edge_taper_200[sil_a - fade_out : sil_a] = True
+                            if is_short_internal and (sil_b - sil_a) >= 8 and not bool(np.any(locks[sil_a : sil_a + 4, 18] > 0.5)):
+                                tail_n = 4
+                                u_tail = np.linspace(1.0 / (tail_n + 1), 1.0, tail_n, dtype=np.float64)
+                                tail_curve = end_frac * 0.5 * (1.0 + np.cos(np.pi * u_tail))
+                                rows_200[sil_a : sil_a + tail_n, 18] = pre_pr * tail_curve
+                                zero_pr_200[sil_a : sil_a + tail_n] = False
+                                edge_taper_200[sil_a : sil_a + tail_n] = True
+                                if p_voiced:
+                                    tail_50_mask = (sample >= sil_a) & (sample < sil_a + tail_n)
+                                    breathy_tail_50 |= tail_50_mask
+                                    breathy_voicing_50[tail_50_mask] = np.float32(0.28)
         if sil_a > 0 and sil_b < size:
             next_sp = _find_next_span(sil_b)
             if next_sp is not None:
@@ -2294,6 +2344,37 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     if np.any(unrel_50_sync):
         rows_50[unrel_50_sync, 18] = rows_200[sample[unrel_50_sync], 18]
         rows_50[unrel_50_sync, 23] = rows_200[sample[unrel_50_sync], 23]
+
+    # Seal unreleased coda glottal stop `ʔ` on exact 50 Hz centers (aligned with IPA2Tract-Lite
+    # `frame_t50`): prevents open-tract voiceless glottal abduction (`XB/XT/CA` flaring wide with
+    # ~1000 Pa subglottal pressure) from synthesizing an audible `[h]` air-leak puff.
+    frame_t50_post = centers / float(hz)
+    coda_glot_50 = np.zeros(len(sample), dtype=bool)
+    for idx_s, seg in enumerate(segments):
+        if not _is_unreleased_coda_glottal_stop(segments, roles, idx_s):
+            continue
+        g_hit = (frame_t50_post >= seg.start_sec) & (frame_t50_post < seg.end_sec)
+        if not np.any(g_hit):
+            nearest = int(np.clip(np.round(0.5 * (seg.start_sec + seg.end_sec) * 50.0 - 0.5), 0, len(sample) - 1))
+            if m33_unv_clean_50 is None or bool(m33_unv_clean_50[nearest]):
+                g_hit[nearest] = True
+        coda_glot_50 |= g_hit
+    coda_glot_50 &= (
+        (~zero_pr_50)
+        & (locks[sample, 18] <= 1e-3)
+        & (locks[sample, 19:].max(axis=1) <= 1e-3)
+        & (~reference_covered_200[sample])
+    )
+    if reference_inpaint and keep_ref_200 is not None:
+        coda_glot_50 &= keep_ref_200[sample] <= 1e-3
+    if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+        coda_glot_50 &= ~voqs_s14_mask
+    if np.any(coda_glot_50):
+        rows_50[coda_glot_50, 18] = 0.0
+        rows_50[coda_glot_50, 19] = np.minimum(rows_50[coda_glot_50, 19], 0.045)
+        rows_50[coda_glot_50, 20] = np.minimum(rows_50[coda_glot_50, 20], 0.045)
+        rows_50[coda_glot_50, 21] = np.minimum(rows_50[coda_glot_50, 21], 0.015)
+        rows_50[coda_glot_50, 23] = np.minimum(rows_50[coda_glot_50, 23], -0.04)
 
     if req_flutter > 0.0:
         rows_200[~zero_pr_200, 25] = np.maximum(rows_200[~zero_pr_200, 25], raw[~zero_pr_200, 25])
@@ -2555,6 +2636,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if np.any(unrel_zero_50):
             m33_final[unrel_zero_50, 30] = 0.0
             voiced_50_final[unrel_zero_50] = 0.0
+        if np.any(coda_glot_50):
+            m33_final[coda_glot_50, 20] = 0.0
+            m33_final[coda_glot_50, 21] = np.minimum(m33_final[coda_glot_50, 21], np.float32(0.045))
+            m33_final[coda_glot_50, 22] = np.minimum(m33_final[coda_glot_50, 22], np.float32(0.045))
+            m33_final[coda_glot_50, 23] = np.minimum(m33_final[coda_glot_50, 23], np.float32(0.015))
+            m33_final[coda_glot_50, 25] = np.minimum(m33_final[coda_glot_50, 25], np.float32(-0.04))
+            m33_final[coda_glot_50, 30] = 0.0
+            voiced_50_final[coda_glot_50] = 0.0
         if m33_unv_clean_50 is not None and np.any(m33_unv_clean_50):
             # Honor voiceless segment gating on unpinned voiceless consonants (prevents stop RA leakage)
             voiced_50_final[m33_unv_clean_50] = 0.0

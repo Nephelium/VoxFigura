@@ -42,13 +42,17 @@ import {
   parseIpaSuprasegmentals,
   phoneTraits,
   poseLookupIpa,
+  resolveCodaReleaseForSyllable,
   splitDiphthongParts,
   splitPhoneNotation,
   usesTrialReferenceTrajectory,
 } from '@/data/ipa-segments';
 import {
+  aspiratedFricativeSplitMs,
+  aspiratedNonStopFallbackSplitMs,
   computePhraseDeclinationSt,
   connectedRuleDurationScale,
+  releasedStopMinDurationMs,
   resolveSyllableToneAnchors,
   speechPhoneDurations,
   speechStopTiming,
@@ -69,6 +73,8 @@ export const DEFAULT_VOICE_REF_HZ: Readonly<Record<LabVoiceId, number>> = {
 export const DEFAULT_LEADING_PAD_MS = 140;
 export const DEFAULT_TRAILING_PAD_MS = 220;
 export const DEFAULT_EQUAL_SYLLABLE_MS = 300;
+export const DEFAULT_INTER_CHAR_GAP_MS = 0;
+export const MAX_INTER_CHAR_GAP_MS = 1000;
 export const DEFAULT_MIN_CONSONANT_PCT = 25;
 
 const STEP_HZ = 200 as const;
@@ -97,6 +103,8 @@ export interface CustomSpeechPlanOptions {
   readonly equalMs?: number;
   /** Minimum aspirated/fricative syllable share in percent (`5..65`), or `0` to disable. Defaults to `25`. */
   readonly minConsonantPct?: number;
+  /** Optional silence gap inserted between every adjacent pair of Hanzi in ms (`0..1000`). Defaults to `0`. */
+  readonly interCharGapMs?: number;
   /** Optional explicit speaker reference F0 in Hz (> 0). Defaults to 165 Hz (male) / 248 Hz (female). */
   readonly refHz?: number;
   /** Silence padding before first syllable in ms (`0..5000`). Defaults to `140`. */
@@ -205,6 +213,7 @@ export interface CustomSpeechPlan {
   readonly refHz: number;
   readonly isNaturalIntonation: boolean;
   readonly equalMs: number;
+  readonly interCharGapMs: number;
   readonly minConsonantPct: number;
   readonly sampleCount: number;
   readonly duration: number;
@@ -293,9 +302,13 @@ function buildInitialClip(
   sentence: ParsedCustomSentence,
   leadingPadMs: number,
   trailingPadMs: number,
+  interCharGapMs = 0,
 ): BuiltInitialClip {
   const readings = variety.syllables;
-  const gapsAfterMs = extractGapsAfterSyllables(sentence);
+  const punctGapsAfterMs = extractGapsAfterSyllables(sentence);
+  const gapsAfterMs = punctGapsAfterMs.map((gap, i) =>
+    i < readings.length - 1 ? Math.max(gap, interCharGapMs) : gap,
+  );
   const parsedPhones: string[][] = readings.map((r) => {
     const phones = splitPhoneNotation(r.synthIpa);
     return phones.length > 0 ? phones : ['ə'];
@@ -321,6 +334,10 @@ function buildInitialClip(
 
     const sylId = `syl_${i}`;
     const sylStartSmp = cursorSmp;
+    const codaRelease = resolveCodaReleaseForSyllable(phones, {
+      checked: supra.checked,
+      allowImplicitStopCoda: !variety.isNaturalIntonation,
+    });
     const segments: SegmentAnchor[] = [];
 
     for (let j = 0; j < phones.length; j++) {
@@ -328,12 +345,19 @@ function buildInitialClip(
       const traits = phoneTraits(ipa);
       const role: SegmentAnchor['role'] =
         j < nucleusIdx ? 'onset' : j === nucleusIdx ? 'nucleus' : 'coda';
-      const minMs = traits.stop ? 11 : 15;
+      const isUnreleasedCoda =
+        traits.unreleased ||
+        (j === phones.length - 1 && (codaRelease === 'glottal' || codaRelease === 'unreleased'));
+      const minMs = traits.stop
+        ? releasedStopMinDurationMs(ipa, { unreleased: isUnreleasedCoda })
+        : 15;
       const durMs = Math.max(minMs, Math.round(rawDursMs[j] * scale));
       const durSmp = msToSamples(durMs);
       const segStartSmp = cursorSmp;
       const segEndSmp = segStartSmp + durSmp;
-      const stopTiming = traits.stop ? speechStopTiming(ipa, durMs) : undefined;
+      const stopTiming = traits.stop
+        ? speechStopTiming(ipa, durMs, { unreleased: isUnreleasedCoda, isInitial: j === 0, isCoda: role === 'coda' })
+        : undefined;
 
       segments.push({
         id: `${sylId}_seg_${j}`,
@@ -360,6 +384,7 @@ function buildInitialClip(
       end_smp: sylEndSmp,
       tone_levels: reading.toneLevels || supra.effectiveTone || undefined,
       checked: supra.checked,
+      ...(codaRelease ? { coda_release: codaRelease } : {}),
       anchor: {
         policy: 'speech_timing',
         lead_ms: null,
@@ -611,12 +636,17 @@ export function buildCustomSpeechPlan(
   const trailChk = assertInRange('trailingPadMs', trailingPadMs, 0, 5000, 'ms');
   if (!trailChk.ok) throwValidationError(trailChk.error.hint, trailChk.error.code);
 
+  const interCharGapMs = options.interCharGapMs ?? DEFAULT_INTER_CHAR_GAP_MS;
+  const gapChk = assertInRange('interCharGapMs', interCharGapMs, 0, MAX_INTER_CHAR_GAP_MS, 'ms');
+  if (!gapChk.ok) throwValidationError(gapChk.error.hint, gapChk.error.code);
+
   // 1. Build initial 48 kHz integer-sample Clip with punctuation pauses & stop timings
   const { clip: rawClip, suprasegs, gapsAfterMs } = buildInitialClip(
     variety,
     sentence,
     leadingPadMs,
     trailingPadMs,
+    interCharGapMs,
   );
 
   // 2. Apply equal-duration & aspirated/fricative floor policy while preserving rigid stop floors
@@ -627,8 +657,8 @@ export function buildCustomSpeechPlan(
       equalDuration: equalMs > 0 ? { enabled: true, baseMs: equalMs } : { enabled: false, baseMs: DEFAULT_EQUAL_SYLLABLE_MS },
       consonantFloor:
         minConsonantPct > 0
-          ? { mode: 'min_ratio', minMs: 65, minRatioPct: minConsonantPct }
-          : { mode: 'off', minMs: 65, minRatioPct: DEFAULT_MIN_CONSONANT_PCT },
+          ? { mode: 'min_ratio', minMs: 75, minRatioPct: minConsonantPct }
+          : { mode: 'off', minMs: 75, minRatioPct: DEFAULT_MIN_CONSONANT_PCT },
       rateScale: 1,
     },
   );
@@ -787,10 +817,18 @@ export function buildCustomSpeechPlan(
 
   for (const syl of syllables) {
     const firstVowelIdx = syl.segments.findIndex((seg) => seg.role !== 'rest' && phoneTraits(seg.ipa).vowel);
+    let lastNonRestIdx = -1;
+    for (let k = syl.segments.length - 1; k >= 0; k--) {
+      if (syl.segments[k].role !== 'rest') {
+        lastNonRestIdx = k;
+        break;
+      }
+    }
     for (let segIdx = 0; segIdx < syl.segments.length; segIdx++) {
       const phone = syl.segments[segIdx];
       const isSyllableOnset =
         phone.role !== 'rest' && (firstVowelIdx >= 0 ? segIdx < firstVowelIdx : phone.role === 'onset');
+      const isLastNonRestSeg = segIdx === lastNonRestIdx;
       const traits = phoneTraits(phone.ipa);
       const stop = stopPhaseBounds(phone);
 
@@ -836,6 +874,30 @@ export function buildCustomSpeechPlan(
 
       if (!stop) {
         if (phone.role !== 'aspiration') {
+          const fricSplit = aspiratedFricativeSplitMs(phone.ipa, samplesToMs(phone.end_smp - phone.start_smp));
+          if (fricSplit && phone.end_smp - phone.start_smp >= msToSamples(20)) {
+            const fricEnd = Math.min(
+              phone.end_smp - 1,
+              Math.max(phone.start_smp + 1, phone.start_smp + msToSamples(fricSplit.frication_ms)),
+            );
+            const rawLookup = poseLookupIpa(phone.ipa);
+            const baseFricIpa = rawLookup.replace(/[ʰʱ]+/gu, '') || rawLookup;
+            pushSpan(phone.start_smp, fricEnd, 'normal', fricSplit.isMurmured ? phone.voiced : false, baseFricIpa);
+            pushSpan(fricEnd, phone.end_smp, 'normal', fricSplit.isMurmured, fricSplit.isMurmured ? 'ɦ' : 'h');
+            continue;
+          }
+          const nonStopAspSplit = aspiratedNonStopFallbackSplitMs(phone.ipa, samplesToMs(phone.end_smp - phone.start_smp));
+          if (nonStopAspSplit && phone.end_smp - phone.start_smp >= msToSamples(20)) {
+            const baseEnd = Math.min(
+              phone.end_smp - 1,
+              Math.max(phone.start_smp + 1, phone.start_smp + msToSamples(nonStopAspSplit.base_ms)),
+            );
+            const rawLookup = poseLookupIpa(phone.ipa);
+            const baseIpa = rawLookup.replace(/ʰ+/gu, '') || rawLookup;
+            pushSpan(phone.start_smp, baseEnd, 'normal', phone.voiced, baseIpa);
+            pushSpan(baseEnd, phone.end_smp, 'normal', false, 'h');
+            continue;
+          }
           const dipParts = splitDiphthongParts(phone.ipa);
           if (dipParts.length >= 2 && phone.end_smp - phone.start_smp >= msToSamples(40)) {
             const weights = dipParts.map((part) => (phoneTraits(part).nonSyllabic ? 1.0 : 1.5));
@@ -865,9 +927,12 @@ export function buildCustomSpeechPlan(
         continue;
       }
 
-      const closureEnd = traits.unreleased ? phone.end_smp : stop.releaseStart;
+      const effectiveUnreleased =
+        traits.unreleased ||
+        (isLastNonRestSeg && (syl.coda_release === 'glottal' || syl.coda_release === 'unreleased'));
+      const closureEnd = effectiveUnreleased ? phone.end_smp : stop.releaseStart;
       pushSpan(phone.start_smp, closureEnd, 'closure', phone.voiced);
-      if (traits.unreleased) continue;
+      if (effectiveUnreleased) continue;
 
       const releasePhase: AnnotationArticulationSpan['phase'] =
         traits.releaseMode === 'nasal'
@@ -1056,6 +1121,7 @@ export function buildCustomSpeechPlan(
     refHz,
     isNaturalIntonation: variety.isNaturalIntonation,
     equalMs,
+    interCharGapMs,
     minConsonantPct,
     sampleCount: totalSmp,
     duration: durationSec,

@@ -70,6 +70,7 @@ export interface CustomPlaylistItem {
   readonly durationSec: number;
   readonly planMode: 'neural' | 'qta-fallback';
   readonly sentenceText: string;
+  readonly timingLabel?: string;
 }
 
 export interface LisaoLabHostApi {
@@ -111,6 +112,7 @@ const PRESET_POEMS = [
 ] as const;
 
 const EQUAL_MS_CHOICES = [240, 270, 300, 340, 380, 420] as const;
+const INTER_CHAR_GAP_CHOICES = [0, 60, 100, 120, 180, 240] as const;
 
 const CURATED_DIALECT_TIERS: readonly RegExp[] = [
   /普通话|北京/u,
@@ -1199,6 +1201,7 @@ function toPlaylistItem(
   oneBasedIndex: number,
   sentenceText: string,
   lang: LisaoLabLang,
+  timingLabel?: string,
 ): CustomPlaylistItem {
   const v = res.item;
   return {
@@ -1227,6 +1230,7 @@ function toPlaylistItem(
     durationSec: res.durationSec,
     planMode: res.planMode,
     sentenceText,
+    ...(timingLabel ? { timingLabel } : {}),
   };
 }
 
@@ -1250,6 +1254,7 @@ export class LisaoLabController {
   private voice: LabVoiceId = 'male';
   private equalEnabled = true;
   private equalMs = 300;
+  private interCharGapMs = 0;
   private minConsonantEnabled = true;
   private cpuPct = 80;
 
@@ -1303,6 +1308,8 @@ export class LisaoLabController {
   private equalToggleEl: HTMLButtonElement | null = null;
   private equalToggleLabelEl: Text | null = null;
   private equalMsWrapEl: HTMLDivElement | null = null;
+  private gapLabelEl: HTMLSpanElement | null = null;
+  private gapWrapEl: HTMLDivElement | null = null;
   private aspToggleEl: HTMLButtonElement | null = null;
   private aspToggleLabelEl: Text | null = null;
   private cpuSliderEl: HTMLInputElement | null = null;
@@ -1460,6 +1467,8 @@ export class LisaoLabController {
     if (this.voiceMaleBtnEl) this.voiceMaleBtnEl.textContent = labT('voiceMale', undefined, l);
     if (this.voiceFemaleBtnEl) this.voiceFemaleBtnEl.textContent = labT('voiceFemale', undefined, l);
     if (this.equalToggleLabelEl) this.equalToggleLabelEl.nodeValue = labT('equalDur', undefined, l);
+    if (this.gapLabelEl) this.gapLabelEl.textContent = labT('interCharGap', undefined, l);
+    this.gapWrapEl?.setAttribute('aria-label', labT('interCharGapAria', undefined, l));
     if (this.aspToggleLabelEl) this.aspToggleLabelEl.nodeValue = labT('aspFloor', undefined, l);
     this.cpuSliderEl?.setAttribute('aria-label', labT('cpuAria', undefined, l));
     if (this.batchAllHistBtnEl) this.batchAllHistBtnEl.textContent = labT('batchAllHist', undefined, l);
@@ -1977,6 +1986,30 @@ export class LisaoLabController {
     });
     this.aspToggleEl = aspToggle;
 
+    // Inter-character silence gap pills (defaults to 0 ms)
+    const gapLabel = document.createElement('span');
+    gapLabel.className = 'lisao-lab-cpu-label';
+    gapLabel.textContent = labT('interCharGap', undefined, this.lang);
+    this.gapLabelEl = gapLabel;
+
+    const gapWrap = document.createElement('div');
+    gapWrap.className = 'lisao-lab-ms-group';
+    gapWrap.setAttribute('role', 'group');
+    gapWrap.setAttribute('aria-label', labT('interCharGapAria', undefined, this.lang));
+    for (const ms of INTER_CHAR_GAP_CHOICES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lisao-lab-ms-btn';
+      btn.dataset.gapMs = String(ms);
+      btn.textContent = `${ms}ms`;
+      btn.addEventListener('click', () => {
+        this.interCharGapMs = ms;
+        this.syncSettingsUI();
+      });
+      gapWrap.appendChild(btn);
+    }
+    this.gapWrapEl = gapWrap;
+
     // CPU Concurrency Control
     const cpuBox = document.createElement('div');
     cpuBox.className = 'lisao-lab-cpu-box';
@@ -1999,7 +2032,7 @@ export class LisaoLabController {
     this.cpuSliderEl = cpuSlider;
     cpuBox.append(cpuLabel, cpuSlider);
 
-    row.append(voiceSeg, equalToggle, msWrap, aspToggle, cpuBox);
+    row.append(voiceSeg, equalToggle, msWrap, aspToggle, gapLabel, gapWrap, cpuBox);
     return row;
   }
 
@@ -3023,6 +3056,13 @@ export class LisaoLabController {
       }
     }
 
+    if (this.gapWrapEl) {
+      for (const el of this.gapWrapEl.querySelectorAll('.lisao-lab-ms-btn')) {
+        const btn = el as HTMLButtonElement;
+        btn.classList.toggle('is-active', Number(btn.dataset.gapMs) === this.interCharGapMs);
+      }
+    }
+
     if (this.cpuSliderEl) this.cpuSliderEl.value = String(this.cpuPct);
     if (this.cpuLabelEl) {
       const plan = computeCpuWorkerPlan(this.cpuPct, Math.max(1, this.selectedIds.size || 8));
@@ -3232,13 +3272,22 @@ export class LisaoLabController {
 
     const myRunSeq = ++this.batchRunSeq;
     const sentenceText = this.summary.sentence.cleanText;
+    const batchEqualMs = this.equalEnabled ? this.equalMs : 0;
+    const batchGapMs = this.interCharGapMs;
+    const voiceZh = this.voice === 'male' ? '默认男声' : '默认女声';
+    const timingLabel = [
+      voiceZh,
+      batchEqualMs > 0 ? `${batchEqualMs}ms/字` : '自然语速',
+      ...(batchGapMs > 0 ? [`字间 ${batchGapMs}ms`] : []),
+    ].join(' · ');
     this.renderVarietyList();
 
     try {
       await this.engine.startBatch(chosen, this.summary.sentence, {
         appBase: this.appBase,
         voice: this.voice,
-        equalMs: this.equalEnabled ? this.equalMs : 0,
+        equalMs: batchEqualMs,
+        interCharGapMs: batchGapMs,
         minConsonantPct: this.minConsonantEnabled ? 25 : 0,
         cpuPct: this.cpuPct,
         onProgress: (progress) => {
@@ -3250,7 +3299,7 @@ export class LisaoLabController {
         },
         onItemReady: (res) => {
           if (myRunSeq !== this.batchRunSeq) return;
-          const playlistItem = toPlaylistItem(res, this.readyMap.size + 1, sentenceText, this.lang);
+          const playlistItem = toPlaylistItem(res, this.readyMap.size + 1, sentenceText, this.lang, timingLabel);
           this.readyMap.set(res.item.id, playlistItem);
           this.itemStates.set(res.item.id, 'ready');
           this.renderVarietyList();
