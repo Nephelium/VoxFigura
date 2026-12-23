@@ -1,3 +1,5 @@
+import { decodeAudioBlob } from '@/data/audio-decode';
+
 /**
  * Lightweight Worker-backed STFT spectrogram generator for VoiceMixerView's curve canvas.
  * Reuses `alignment-spectrogram.worker.ts` so spectrogram rendering matches ReconstructionAlignment.
@@ -49,9 +51,7 @@ export class MixerSpectrogramCache {
     if (this.destroyed) return null;
 
     const id = ++this.reqId;
-    const bytes = await blob.arrayBuffer();
-    if (this.destroyed || id !== this.reqId) return null;
-    const decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes);
+    const decoded = await decodeAudioBlob(blob, { sampleRate: 16000 });
     if (this.destroyed || id !== this.reqId) return null;
     const mono = new Float32Array(decoded.length);
     for (let ch = 0; ch < decoded.numberOfChannels; ch++) {

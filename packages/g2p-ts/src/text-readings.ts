@@ -567,9 +567,40 @@ export function reviewText(
   let leadingPause=0;
   let leadingPausePhraseEnd = false;
   let leadingPauseTimed = false;
+  let pendingSuprasegPrefix = '';
+  const attachPendingSuprasegToRow = (target: ReadingRow | undefined) => {
+    if (!pendingSuprasegPrefix || !target) return;
+    const prefix = pendingSuprasegPrefix;
+    pendingSuprasegPrefix = '';
+    if (target.ipa) {
+      target.ipa = `${prefix}${target.ipa}`;
+    }
+    if (target.choices.length > 0 && target.choices[0]) {
+      target.choices = target.choices.map((c) => `${prefix}${c}`);
+    }
+    if (startsIpa(target.word) && target.word.length > 2) {
+      target.word = `[${prefix}${target.word.slice(1, -1)}]`;
+    }
+  };
+  const flushTrailingIntonationToPrev = () => {
+    if (!pendingSuprasegPrefix) return;
+    const trailingInton = pendingSuprasegPrefix.match(/[↗↘]+/gu)?.join('') ?? '';
+    pendingSuprasegPrefix = '';
+    const prev = rows.at(-1);
+    if (!trailingInton || !prev) return;
+    if (prev.ipa) {
+      prev.ipa = `${prev.ipa}${trailingInton}`;
+    }
+    if (prev.choices.length > 0 && prev.choices[0]) {
+      prev.choices = prev.choices.map((c) => `${c}${trailingInton}`);
+    }
+    if (startsIpa(prev.word) && prev.word.length > 2) {
+      prev.word = `[${prev.word.slice(1, -1)}${trailingInton}]`;
+    }
+  };
   function row(word:string,choices:string[],language?:ReadingRow['language'],extra?:Partial<ReadingRow>){
     const clean=[...new Set(choices.filter(v=>v&&v!=='?'))];
-    rows.push({
+    const nextRow: ReadingRow = {
       word,
       choices:clean,
       ipa:clean[0]??'',
@@ -578,7 +609,9 @@ export function reviewText(
       inputOrigin: 'text',
       ...(activeLangTag ? { bracketLangTag: activeLangTag } : {}),
       ...extra,
-    });
+    };
+    rows.push(nextRow);
+    attachPendingSuprasegToRow(nextRow);
   }
   function pushEnglishVariants(word: string, sylVariants: string[][], sentenceFinal: boolean, sourceWord = word) {
     const targetLang: ReadingRow['language'] = activeLangTag === 'other' ? 'ipa' : 'en';
@@ -877,7 +910,7 @@ export function reviewText(
       if (linkedToNext) inner = inner.slice(0, -1).trim();
       if (!inner) continue;
       const hint = activeProsodyHint();
-      rows.push({
+      const nextIpaRow: ReadingRow = {
         word:`[${inner}]`,
         ipa:inner,
         choices:[inner],
@@ -887,7 +920,9 @@ export function reviewText(
         linkedToNext,
         ...(activeLangTag ? { bracketLangTag: activeLangTag } : {}),
         ...(hint ? { prosodyLangHint: hint } : {}),
-      });
+      };
+      rows.push(nextIpaRow);
+      attachPendingSuprasegToRow(nextIpaRow);
       continue;
     }
     const normalized = key(word);
@@ -1066,8 +1101,13 @@ export function reviewText(
       }
       continue;
     }
+    if (/^[ˈˌꜛꜜ↗↘]+$/u.test(word)) {
+      pendingSuprasegPrefix += word;
+      continue;
+    }
     const extPause = parseExtIpaPause(word);
     if (extPause) {
+      flushTrailingIntonationToPrev();
       const previous = rows.at(-1);
       if (previous && !previous.linkedToNext) {
         if (extPause.durationMs > previous.pause) {
@@ -1090,6 +1130,7 @@ export function reviewText(
       continue;
     }
     if(pauseMark.test(word)){
+      flushTrailingIntonationToPrev();
       const previous=rows.at(-1);
       const duration=longPause.test(word)?IPA_LONG_PAUSE_MS:IPA_MEDIUM_PAUSE_MS;
       if(previous && !previous.linkedToNext){
@@ -1340,6 +1381,7 @@ export function reviewText(
     }
     row(word, [], undefined);
   }
+  flushTrailingIntonationToPrev();
   if (leadingPause && rows.length) {
     rows[0].leadingPause = leadingPause;
     if (leadingPausePhraseEnd) rows[0].leadingPausePhraseEnd = true;

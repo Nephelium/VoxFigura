@@ -68,6 +68,7 @@ const SIMPLE_FORM_MEDIA_TYPES = new Set([
   'multipart/form-data',
 ]);
 const BINARY_ENGINE_ROUTES = new Set([
+  '/api/models/audio-decode',
   '/api/models/dpdfnet',
   '/api/models/local/mount-binary',
 ]);

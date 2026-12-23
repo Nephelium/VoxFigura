@@ -11,6 +11,10 @@ import {
 } from '@vocalcut/core';
 import { normalizedPhone, phoneTraits } from './ipa-segments';
 import {
+  computeEqualDurationSuprasegmentalFactor,
+  isExplicitlyLengthenedSegment,
+} from './suprasegmental-prosody';
+import {
   mapPiecewiseTime,
   releasedStopMinDurationMs,
   speechStopTiming,
@@ -822,10 +826,13 @@ export function applySpeechTimingPolicy(
     let widths: number[];
 
     if (equalForSyl) {
-      const lengthFactor = plan.hasLongVowel ? (plan.isClosedSyl ? 1.15 : 1.30) : 1.0;
+      const { lengthFactor, stressFactor } = computeEqualDurationSuprasegmentalFactor(syl, {
+        isClosedSyl: plan.isClosedSyl,
+        isDirectIpa: plan.sourceKind === 'direct_ipa',
+      });
       const phraseFinalFactor =
         equalMode === 'auto' && plans.length >= 2 && plan.isPhraseFinal && !plan.isCheckedSyl ? 1.15 : 1.0;
-      const openTargetMs = Math.round(baseOpenEqualMs * lengthFactor * phraseFinalFactor);
+      const openTargetMs = Math.round(baseOpenEqualMs * lengthFactor * stressFactor * phraseFinalFactor);
       const openTargetSmp = Math.max(msToSamples(openTargetMs), legacyUniformMinNeedSmp);
 
       if (plan.isCheckedSyl && plan.onsetEndIdx > 0 && plan.onsetEndIdx < syl.segments.length) {
@@ -879,7 +886,7 @@ export function applySpeechTimingPolicy(
           let reclaimedSmp = 0;
           for (let j = 0; j < widths.length; j++) {
             const seg = syl.segments[j];
-            if (plan.manualStopMask[j] || seg.elastic || isVocoidSegment(seg)) continue;
+            if (plan.manualStopMask[j] || seg.elastic || isVocoidSegment(seg) || isExplicitlyLengthenedSegment(seg.ipa)) continue;
             const t = phoneTraits(seg.ipa);
             if (!t.stop) continue;
             const baseMs = samplesToMs(plan.baseSegDursSmp[j]);

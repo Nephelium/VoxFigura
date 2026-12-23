@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
+import unicodedata
 
 import numpy as np
 from pyodide.ffi import run_sync
@@ -182,17 +183,28 @@ def _ensure_legacy_pose_bank_from_m33():
         return
     from kf_ipa_synth.baseline import m27_to_kf26
     from kf_ipa_synth.m27_contract import normalize_m27
-    from m33_onnx_runtime import denormalize_m33, m33_phys_to_m27_dpa
+    from m33_onnx_runtime import (
+        _M33_RECOMPOSE_CLOSURE_FROM_BASE,
+        denormalize_m33,
+        load_canonical_m33_poses,
+        lookup_canonical_m33_pose_norm,
+        m33_phys_to_m27_dpa,
+    )
 
     raw = json.loads(m33_path.read_text(encoding="utf-8"))
+    bank = load_canonical_m33_poses(m33_path)
     f0_one = np.array([130.0], dtype=np.float32)
 
-    def _convert_map(src):
+    def _convert_map(src, *, is_closure=False):
         out = {}
         for sym, vec in (src or {}).items():
             if not isinstance(vec, list) or len(vec) != 33:
                 continue
-            phys33 = denormalize_m33(np.asarray(vec, dtype=np.float32))
+            if is_closure and unicodedata.normalize("NFC", sym) in _M33_RECOMPOSE_CLOSURE_FROM_BASE:
+                pose_norm = lookup_canonical_m33_pose_norm(bank, sym, is_closure=True)
+            else:
+                pose_norm = np.asarray(vec, dtype=np.float32)
+            phys33 = denormalize_m33(pose_norm)
             m27 = m33_phys_to_m27_dpa(phys33[None, :], f0_one)
             kf26 = m27_to_kf26(normalize_m27(m27))[0]
             out[sym] = [round(float(v), 5) for v in kf26]
@@ -200,7 +212,7 @@ def _ensure_legacy_pose_bank_from_m33():
 
     converted = {
         "poses": _convert_map(raw.get("poses_norm")),
-        "closure_poses": _convert_map(raw.get("closure_poses_norm")),
+        "closure_poses": _convert_map(raw.get("closure_poses_norm"), is_closure=True),
     }
     legacy_path.write_text(json.dumps(converted, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 

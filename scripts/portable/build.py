@@ -23,7 +23,7 @@ SCRIPTS = Path(__file__).resolve().parent
 OUTPUT = ROOT / "build" / "portable"
 DOWNLOADS = ROOT / "build" / "portable-inputs"
 ENGINE_FILES = """
-asr_features asr_install asr_models audio_transitions bell_overlay chunked_synthesis dense_channel dpdf_audio
+asr_features asr_install asr_models audio_io audio_transitions bell_overlay chunked_synthesis dense_channel dpdf_audio
 ipa_articulation ipa_glottis_movie ipa_library_bundle ipa_materials
 ipa_recording_edits ipa_reference_library ipa_reference_trajectory keyframe_lite m27_bridge
 m33_onnx_runtime m33_qta_baseline m33_voice_morph mcpdict_bridge

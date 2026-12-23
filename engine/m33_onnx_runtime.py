@@ -3491,6 +3491,17 @@ _M33_RECOMPOSE_FROM_BASE = frozenset({
     )
 })
 
+# Canonical closure entries with corrupted dorsal occlusion in `canonical_m33_poses_narrow.json`
+# (`kʷ` dorsal 1.276 cm², `qʷ` dorsal 0.553 cm²): recompose closures from base stop closures (`k`/`q`)
+# plus supraglottal labialization while enforcing voiceless glottal sealing (`RA <= -0.15`).
+# Defensive note: raw `ɡ̥` in the frozen closure bank also has loose dorsal area (0.506 cm²), but is
+# currently unreachable at runtime because `resolve_voicing_counterpart("ɡ̥") == "k"` routes it to `k`;
+# if future PF35 voicing separation exposes `ɡ̥` directly, include it here as well.
+_M33_RECOMPOSE_CLOSURE_FROM_BASE = frozenset({
+    _unicodedata.normalize("NFC", s)
+    for s in ("kʷ", "qʷ")
+})
+
 
 def needs_m33_recompose_pin(symbol: str) -> bool:
     """Return True when an in-vocab canonical symbol has corrupted median geometry and needs runtime pinning."""
@@ -3525,7 +3536,8 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
     """Apply Place x Manner x DAC 27D articulatory diacritic rules plus native M33 TRX/TRY/LH & 13D glottis rules."""
     api = _get_phonetics_api()
 
-    out = np.asarray(phys33, dtype=np.float32).copy()
+    phys33_in = np.asarray(phys33, dtype=np.float32)
+    out = phys33_in.copy()
     s = _unicodedata.normalize("NFD", api["canonicalize_affricate_ipa"]((ipa_sym or "").strip()))
     if not s:
         return out
@@ -3570,9 +3582,21 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[18] += 0.15
         out[19] -= 0.12
     if _active("\u0319"):  # RTR (̙)
-        out[17] -= 0.45
-        out[18] -= 0.18
-        out[19] += 0.12
+        rtr_scale = 1.0
+        if str(base_info.get("kind")) == "vowel":
+            # Synchronize back/low vowel pharyngeal attenuation with `phonetics.py` to avoid wall pinch.
+            tcx0, tcy0 = float(phys33_in[8]), float(phys33_in[9])
+            if tcx0 > -0.15:
+                rtr_scale = 1.0
+            elif tcy0 < -2.25:
+                rtr_scale = 0.25
+            elif tcy0 < -2.15:
+                rtr_scale = 0.35
+            else:
+                rtr_scale = 0.36
+        out[17] -= 0.45 * rtr_scale
+        out[18] -= 0.18 * rtr_scale
+        out[19] += 0.12 * rtr_scale
     if _active("ˤ") or _active("ˁ"):  # pharyngealized (ˤ / ˁ)
         out[17] -= 0.65
         out[18] -= 0.25
@@ -3682,6 +3706,23 @@ def lookup_canonical_m33_pose_norm(
     s_clean = _clean_m33_lookup_key(s_raw)
     if is_closure:
         closures = bank.get("closure_poses_norm") or {}
+        canonical_cl_key = _M33_LOOKUP_ALIASES.get(s_clean, s_clean)
+        recompose_cl_sym = (
+            canonical_cl_key
+            if canonical_cl_key in _M33_RECOMPOSE_CLOSURE_FROM_BASE
+            else (s_clean if s_clean in _M33_RECOMPOSE_CLOSURE_FROM_BASE else "")
+        )
+        if recompose_cl_sym:
+            cl_base = api["strip_ipa_diacritics"](recompose_cl_sym)
+            base_cl_hit = closures.get(cl_base)
+            if base_cl_hit is None:
+                base_cl_hit = closures.get(_M33_LOOKUP_ALIASES.get(cl_base, ""))
+            if base_cl_hit is not None:
+                base_phys = denormalize_m33(base_cl_hit)
+                mod_phys = apply_diacritics_to_phys33(base_phys, recompose_cl_sym)
+                mod_phys[20:33] = base_phys[20:33]
+                mod_phys[25] = min(float(mod_phys[25]), -0.15)
+                return normalize_m33(mod_phys)
         for cand in (s_raw, s_nfc, s_clean, _M33_LOOKUP_ALIASES.get(s_clean, "")):
             if cand and cand in closures:
                 return closures[cand].copy()

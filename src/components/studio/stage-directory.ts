@@ -1,3 +1,4 @@
+import { STUDIO_AUDIO_ONLY_EXTENSIONS } from '@/data/audio-decode';
 import { currentLocale, t } from '@/i18n';
 
 export interface StageDirectoryFolder {
@@ -16,7 +17,10 @@ type DirectoryHandle = FileSystemDirectoryHandle & {
   values(): AsyncIterableIterator<FileSystemHandle>;
 };
 
-export const supportedStageFile = /\.(?:wav|mp3|ogg|flac|m4a|textgrid|png|gif|jpe?g|webp|mp4|webm|mov|jianpu|txt|vcproj|ptb-duet)$/iu;
+export const supportedStageFile = new RegExp(
+  `\\.(?:${STUDIO_AUDIO_ONLY_EXTENSIONS.join('|')}|textgrid|png|gif|jpe?g|webp|mp4|webm|mov|jianpu|txt|vcproj|ptb-duet)$`,
+  'iu',
+);
 export const supportsStageDirectoryPicker = () => Boolean((window as DirectoryWindow).showDirectoryPicker);
 type DirectoryWindow = Window & { showDirectoryPicker?: (opts: { mode: 'read' }) => Promise<DirectoryHandle> };
 

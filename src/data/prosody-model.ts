@@ -333,10 +333,11 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
           }
           parts.push(`[${cleanPhones.join(' ')}]`);
           prevLang = 'ipa';
+          const ipaToneStr = row.prosodyTone ?? row.ipaTone;
           ipaSyllables.push({
             text: row.word || cleanPhones.join(''),
             phones: cleanPhones,
-            ...(row.ipaTone ? { tone: row.ipaTone } : {}),
+            ...(ipaToneStr ? { tone: ipaToneStr } : {}),
             lang_hint: hint,
             pause_ms: row.linkedToNext ? 0 : Math.max(0, row.pause),
             phrase_end: Boolean(row.phraseEnd || (!row.linkedToNext && row.pause >= 180)),

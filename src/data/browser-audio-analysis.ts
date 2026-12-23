@@ -7,6 +7,7 @@ import {
   ANALYSIS_HOP_SAMPLES,
   type AnatomyVtlnMode,
 } from './browser-analysis-frontends';
+import { decodeAudioBlob } from './audio-decode';
 import { trackForegroundModelAction } from './browser-model-activity';
 
 const pending = new Map<number, { resolve: (value: AnalysisTasks[keyof AnalysisTasks]['result']) => void; reject: (error: unknown) => void }>();
@@ -60,8 +61,7 @@ async function run<K extends keyof AnalysisTasks>(
 }
 
 export async function decodeBrowserAnalysisAudio(file: Blob): Promise<Float32Array> {
-  const decoder = new OfflineAudioContext(1, 1, ANALYSIS_SAMPLE_RATE_HZ);
-  const audio = await decoder.decodeAudioData(await file.arrayBuffer());
+  const audio = await decodeAudioBlob(file, { sampleRate: ANALYSIS_SAMPLE_RATE_HZ });
   if (audio.numberOfChannels === 1) return audio.getChannelData(0);
   const mono = new Float32Array(audio.length);
   for (let channel = 0; channel < audio.numberOfChannels; channel++) {

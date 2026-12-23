@@ -596,7 +596,7 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
         const [tVal, tName] = tones[candKey];
         toneName = tName;
         body = body.slice(0, body.length - candKey.length);
-        if (candKey === '0' || tVal === '0') {
+        if (tVal === '0' || (!tVal && candKey === '0')) {
           toneBars = '⁰';
         } else if (tVal) {
           let primaryVal = tVal.split(/[/~]/u)[0];

@@ -264,10 +264,14 @@ const core: Record<CoreMessageKey, string> = {
   'splitter.dragTitle': 'ドラッグして区画幅を調整（ダブルクリックで既定に戻す）',
   'toast.closeAria': '通知を閉じる',
 
+  // Audio Decoding
+  'audio.decode.webUnsupported': 'お使いのブラウザーはこの音声形式を直接デコードできません。Web版では WAV・FLAC・MP3・OGG・Opus・M4A (AAC)・AAC・WebM に対応しています。AIFF・WMA・ALAC・AMR 等はデスクトップ版を使用するか WAV / FLAC に変換してください。',
+  'audio.decode.failed': 'この音声ファイルをデコードできませんでした。ファイルが破損しておらず、対応形式（WAV・FLAC・MP3・M4A・OGG・AIFF・WMA 等）であることを確認してください。',
+
   // Speaker Reference & Voice Renderer
   'speakerRef.aria': '参照話者声紋',
-  'speakerRef.uploading': 'WAV を処理中…',
-  'speakerRef.uploadWav': 'WAV から声紋抽出',
+  'speakerRef.uploading': '音声を処理中…',
+  'speakerRef.uploadWav': '音声から声紋抽出',
   'speakerRef.renameTitle': '現在の話者名を変更',
   'speakerRef.nameAria': '話者声紋の名前',
   'speakerRef.renameFailed': 'このブラウザーでは話者名を保存できませんでした',
@@ -690,7 +694,7 @@ const core: Record<CoreMessageKey, string> = {
   'settings.prosodyEnabledToast': 'Text2Prosody-Lite 自然テキスト韻律を有効にしました',
   'settings.prosodyDisabledToast': 'Text2Prosody-Lite を無効にしました。以降のコンパイルでは辞書・規則韻律を使用します。',
   'settings.speakerRefTitle': '神経合成の参照音色',
-  'settings.speakerRefDesc': '内蔵の既定男性・既定女性話者に加え、2–15 秒の明瞭な単一話者 WAV をアップロードして Vox2Spk-Lite で声紋抽出し、Tract2Vox-Lite 神経合成に使用できます。',
+  'settings.speakerRefDesc': '内蔵の既定男性・既定女性話者に加え、2–15 秒の明瞭な単一話者音声（WAV・FLAC・MP3・M4A・OGG 等）をアップロードして Vox2Spk-Lite で声紋抽出し、Tract2Vox-Lite 神経合成に使用できます。',
   'settings.modelsPanelTitle': 'ローカル軽量モデルマトリックス（純 ONNX {count} モデル）',
   'settings.modelsDefaultMsg': '既定で {count} 個の M33 コア ONNX モデルが有効です（起動後すぐ利用可能）',
   'settings.modelsCheckingMsg': 'ローカル ONNX エンジンとモデル状態を確認中…',

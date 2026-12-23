@@ -1,3 +1,5 @@
+import { decodeAudioBlob } from './audio-decode';
+
 export const SPEAKER_REFERENCE_MAX_SECONDS = 15;
 export const SPEAKER_REFERENCE_SAMPLE_RATE_HZ = 16000;
 
@@ -140,8 +142,10 @@ export async function encodeSpeakerReferenceBlobBase64(
 ): Promise<string> {
   if (typeof OfflineAudioContext !== 'undefined') {
     try {
-      const context = new OfflineAudioContext(1, 1, SPEAKER_REFERENCE_SAMPLE_RATE_HZ);
-      const decoded = await context.decodeAudioData(await blob.arrayBuffer());
+      const decoded = await decodeAudioBlob(blob, {
+        sampleRate: SPEAKER_REFERENCE_SAMPLE_RATE_HZ,
+        maxSec: 60,
+      });
       if (decoded.length >= Math.round(0.05 * (decoded.sampleRate || SPEAKER_REFERENCE_SAMPLE_RATE_HZ))) {
         return encodeSpeakerReferenceAudioBufferBase64(decoded, maxSeconds);
       }

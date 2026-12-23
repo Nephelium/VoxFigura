@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d94326">
-  <meta name="description" content="VoxFigura v1.1.9 Core 2.2 M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。" data-i18n-attr="content:meta.description">
+  <meta name="description" content="VoxFigura v1.1.10 Core 2.2 M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。" data-i18n-attr="content:meta.description">
   <title data-i18n="meta.title">VoxFigura · 声音的形状 — Core 2.2 M33 声腔谱一体化工作台</title>
   <link rel="icon" href="media/app-icon-blue.png">
   <link rel="preload" href="media/fonts/display-serif.woff2?v=20261218v114" as="font" type="font/woff2" crossorigin>
@@ -13,8 +13,8 @@
   <link rel="preload" href="media/examples/pipa-stage.json?v=20261214v110" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/bishangguan-stage.json?v=20261218v114" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/experiment-atlas.json?v=20261214v110" as="fetch" crossorigin>
-  <link rel="stylesheet" href="editions/figura-site.css?v=20261218v114">
-  <script defer src="editions/figura-i18n.js?v=20261222v119"></script>
+  <link rel="stylesheet" href="editions/figura-site.css?v=20261224v1110">
+  <script defer src="editions/figura-i18n.js?v=20261224v1110"></script>
   <script defer src="editions/figura-site.js?v=20261222v119"></script>
 </head>
 <body>
@@ -28,7 +28,7 @@
         <a href="#top" class="brand" aria-label="VoxFigura 首页" data-i18n-attr="aria-label:nav.brandAria">
           <img src="media/app-icon-blue.png" width="28" height="28" alt="">
           <span>VoxFigura</span>
-          <span class="brand-tag mono">v1.1.9 · M33</span>
+          <span class="brand-tag mono">v1.1.10 · M33</span>
         </a>
         <a class="sister-link" href="https://www.phonetictoolbox.com/" title="返回 PhoneticToolbox 主站" data-i18n-attr="title:nav.sisterTitle">PhoneticToolbox ↗</a>
       </div>
@@ -40,7 +40,28 @@
         <a href="#voice" data-i18n="nav.voice">声门语谱</a>
         <a href="#engine" data-i18n="nav.engine">M33 引擎</a>
         <a href="#access" data-i18n="nav.access">下载体验</a>
-        <a href="https://www.phonetictoolbox.com/voxfigura/lisao/" data-i18n="nav.lisao">古今全音</a>
+        <div class="nav-dropdown" data-nav-dropdown>
+          <button type="button" class="nav-dropdown-btn" data-nav-dropdown-trigger aria-haspopup="menu" aria-expanded="false">
+            <span data-i18n="nav.tools">其他工具</span>
+            <svg class="nav-dropdown-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M3 4.5L6 7.5L9 4.5"/>
+            </svg>
+          </button>
+          <div class="nav-dropdown-menu" data-nav-dropdown-menu role="menu" aria-label="其他工具" data-i18n-attr="aria-label:nav.tools" hidden>
+            <a class="nav-dropdown-item" role="menuitem" href="https://www.phonetictoolbox.com/voxfigura/lisao/">
+              <span class="nav-dropdown-label" data-i18n="nav.lisao">古今全音</span>
+              <span class="nav-dropdown-tag mono" data-i18n="nav.lisaoTag">离骚</span>
+            </a>
+            <a class="nav-dropdown-item" role="menuitem" href="https://www.phonetictoolbox.com/voxfigura/ipa/">
+              <span class="nav-dropdown-label" data-i18n="nav.ipaPlus">国际音标表 Plus</span>
+              <span class="nav-dropdown-tag mono" data-i18n="nav.ipaPlusTag">261 音</span>
+            </a>
+            <a class="nav-dropdown-item" role="menuitem" href="https://www.phonetictoolbox.com/voxfigura/mandarin/">
+              <span class="nav-dropdown-label" data-i18n="nav.mandarin">普通话声道课堂</span>
+              <span class="nav-dropdown-tag mono" data-i18n="nav.mandarinTag">1283 音</span>
+            </a>
+          </div>
+        </div>
         <a href="credits/" data-i18n="nav.credits">致谢与引用</a>
       </nav>
 
@@ -965,6 +986,8 @@
         <a href="https://www.phonetictoolbox.com/" data-i18n="footer.ptb">PhoneticToolbox 主站 ↗</a>
         <a href="app/" data-i18n="footer.web">在线工作台 ↗</a>
         <a href="https://www.phonetictoolbox.com/voxfigura/lisao/" data-i18n="footer.lisao">古今全音《离骚》 ↗</a>
+        <a href="https://www.phonetictoolbox.com/voxfigura/ipa/" data-i18n="footer.ipaPlus">国际音标表 Plus ↗</a>
+        <a href="https://www.phonetictoolbox.com/voxfigura/mandarin/" data-i18n="footer.mandarin">普通话声道课堂 ↗</a>
         <a href="credits/" data-i18n="footer.credits">致谢与引用</a>
         <a href="https://github.com/Nephelium/VoxFigura" target="_blank" rel="noopener" data-i18n="footer.github">GitHub ↗</a>
         <a href="https://nephelium.github.io/VoxFigura/" target="_blank" rel="noopener" data-i18n="footer.ghPages">GitHub Pages ↗</a>

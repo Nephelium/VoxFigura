@@ -2,6 +2,7 @@
 import { nextTick, ref } from 'vue';
 import IconSvg from './IconSvg.vue';
 import SpeakerReferenceSelect from './SpeakerReferenceSelect.vue';
+import { AUDIO_FILE_ACCEPT } from '@/data/audio-decode';
 import {
   isBuiltinSpeakerReferenceId, renameSpeakerReference, speakerReferenceAudio, speakerReferenceBusy,
   speakerReferenceId, speakerReferenceName, speakerReferenceSupportsCustom, uploadSpeakerReference,
@@ -57,7 +58,7 @@ async function saveName() {
     <div v-if="!renaming" class="speaker-reference-actions">
       <SpeakerReferenceSelect class="reference-select" />
       <template v-if="speakerReferenceSupportsCustom">
-        <input ref="fileInput" type="file" accept=".wav,audio/wav,audio/x-wav" hidden @change="upload" />
+        <input ref="fileInput" type="file" :accept="AUDIO_FILE_ACCEPT" hidden @change="upload" />
         <button type="button" class="btn sm primary" :disabled="speakerReferenceBusy" @click="fileInput?.click()">
           <IconSvg name="upload" :size="13" />{{ uploading ? t('speakerRef.uploading') : t('speakerRef.uploadWav') }}
         </button>

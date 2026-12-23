@@ -11,7 +11,7 @@
   'use strict';
 
   const STORAGE_KEY = 'vc.locale.v1';
-  const LOCALE_VER = '20261222v119';
+  const LOCALE_VER = '20261224v1110';
   const SUPPORTED = ['zh-CN', 'en', 'ja'];
   const ENDONYMS = {
     'zh-CN': '简体中文',
@@ -382,6 +382,147 @@
     }
   }
 
+  let navDropdownsBound = false;
+
+  function bindNavDropdowns(root) {
+    const scope = root || document;
+    const dropdowns = Array.from(scope.querySelectorAll('[data-nav-dropdown]'));
+    if (!dropdowns.length) return;
+
+    function closeAll(except) {
+      document.querySelectorAll('[data-nav-dropdown]').forEach((dd) => {
+        if (dd === except) return;
+        const trigger = dd.querySelector('[data-nav-dropdown-trigger]');
+        const menu = dd.querySelector('[data-nav-dropdown-menu]');
+        if (trigger) trigger.setAttribute('aria-expanded', 'false');
+        if (menu) menu.hidden = true;
+        dd.classList.remove('is-open');
+      });
+    }
+
+    dropdowns.forEach((dd) => {
+      if (dd.dataset.navDropdownBound === '1') return;
+      dd.dataset.navDropdownBound = '1';
+
+      const trigger = dd.querySelector('[data-nav-dropdown-trigger]');
+      const menu = dd.querySelector('[data-nav-dropdown-menu]');
+      const items = Array.from(dd.querySelectorAll('[role="menuitem"]'));
+      if (!trigger || !menu || !items.length) return;
+
+      let closeTimer = null;
+      let openedByHoverAt = 0;
+
+      function cancelClose() {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      }
+
+      function openMenu(focusTarget, fromHover) {
+        cancelClose();
+        closeAll(dd);
+        // Close language menu if open so menus never overlap
+        document.querySelectorAll('[data-lang-switcher]').forEach((sw) => {
+          const lt = sw.querySelector('[data-lang-trigger]');
+          const lm = sw.querySelector('[data-lang-menu]');
+          if (lt) lt.setAttribute('aria-expanded', 'false');
+          if (lm) lm.hidden = true;
+          sw.classList.remove('is-open');
+        });
+        const wasHidden = menu.hidden;
+        menu.hidden = false;
+        dd.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        if (fromHover && wasHidden) {
+          openedByHoverAt = Date.now();
+        } else if (!fromHover) {
+          openedByHoverAt = 0;
+        }
+        if (focusTarget === 'first') items[0].focus();
+        else if (focusTarget === 'last') items[items.length - 1].focus();
+      }
+
+      function closeMenu(restoreFocus) {
+        cancelClose();
+        openedByHoverAt = 0;
+        menu.hidden = true;
+        dd.classList.remove('is-open');
+        trigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) trigger.focus();
+      }
+
+      dd.addEventListener('mouseenter', () => {
+        if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+          openMenu(null, true);
+        }
+      });
+
+      dd.addEventListener('mouseleave', () => {
+        if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+          cancelClose();
+          closeTimer = setTimeout(() => closeMenu(false), 160);
+        }
+      });
+
+      trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (menu.hidden) {
+          openMenu(null, false);
+        } else if (openedByHoverAt && (Date.now() - openedByHoverAt) < 600) {
+          // Hover just opened the menu right before click: keep it open cleanly!
+          openedByHoverAt = 0;
+        } else {
+          closeMenu(false);
+        }
+      });
+
+      trigger.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openMenu('first');
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          openMenu('last');
+        } else if (e.key === 'Escape' && !menu.hidden) {
+          e.preventDefault();
+          closeMenu(true);
+        }
+      });
+
+      menu.addEventListener('keydown', (e) => {
+        const idx = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          items[(idx + 1 + items.length) % items.length].focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          items[(idx - 1 + items.length) % items.length].focus();
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          items[0].focus();
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          closeMenu(true);
+        } else if (e.key === 'Tab') {
+          closeMenu(false);
+        }
+      });
+    });
+
+    if (!navDropdownsBound) {
+      navDropdownsBound = true;
+      document.addEventListener('click', (e) => {
+        const target = e.target;
+        if (target && target.closest && target.closest('[data-nav-dropdown]')) return;
+        closeAll(null);
+      });
+    }
+  }
+
   async function setLocale(nextLocale, opts) {
     const norm = normalizeLocale(nextLocale);
     if (!norm) return currentLocale;
@@ -428,6 +569,7 @@
     }
 
     bindLanguageSwitchers(document);
+    bindNavDropdowns(document);
     updateSwitcherUI(document, currentLocale);
     decorateOutboundLinks(document, currentLocale);
 

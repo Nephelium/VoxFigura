@@ -14,6 +14,7 @@ import { createModalBackdropGuard } from './modal-backdrop-guard';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { isDeepSeekApiBase } from '@/data/deepseek';
+import { decodeAudioBlob } from '@/data/audio-decode';
 import { denoiseFile } from '@/data/denoise';
 import { readTextGridFile } from '@/data/textgrid-alignment';
 import { applyPeakAudioGain, synthesisGainMode } from '@/data/voice-renderer';
@@ -292,9 +293,7 @@ function stopMicCapture(): void {
 
 async function decodeAndMeasure(file: File): Promise<void> {
   const seq = ++loadSeq;
-  const bytes = await file.arrayBuffer();
-  const ctx = studioAudioContext();
-  const buf = await ctx.decodeAudioData(bytes.slice(0));
+  const buf = await decodeAudioBlob(file, { sampleRate: 48000, filename: file.name });
   if (seq !== loadSeq) return;
   decodedBuf.value = buf;
   durationSec.value = buf.duration;

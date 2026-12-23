@@ -264,10 +264,14 @@ const core: Record<CoreMessageKey, string> = {
   'splitter.dragTitle': 'Drag to resize pane (double-click to reset)',
   'toast.closeAria': 'Dismiss notification',
 
+  // Audio Decoding
+  'audio.decode.webUnsupported': 'This browser cannot decode that audio format directly. The web app supports WAV, FLAC, MP3, OGG, Opus, M4A (AAC), AAC, and WebM; formats such as AIFF, WMA, ALAC, or AMR require the desktop app or conversion to WAV/FLAC.',
+  'audio.decode.failed': 'Could not decode this audio file. Ensure the file is intact and in a supported format (WAV, FLAC, MP3, M4A, OGG, AIFF, WMA, etc.).',
+
   // Speaker Reference & Voice Renderer
   'speakerRef.aria': 'Speaker Reference',
-  'speakerRef.uploading': 'Processing WAV…',
-  'speakerRef.uploadWav': 'Upload WAV Voiceprint',
+  'speakerRef.uploading': 'Processing audio…',
+  'speakerRef.uploadWav': 'Upload Voice Audio',
   'speakerRef.renameTitle': 'Rename current speaker reference',
   'speakerRef.nameAria': 'Speaker reference name',
   'speakerRef.renameFailed': 'Could not save speaker name in this browser',
@@ -690,7 +694,7 @@ const core: Record<CoreMessageKey, string> = {
   'settings.prosodyEnabledToast': 'Enabled Text2Prosody-Lite neural text prosody',
   'settings.prosodyDisabledToast': 'Disabled Text2Prosody-Lite; subsequent compiles will use lexicon & rule prosody',
   'settings.speakerRefTitle': 'Neural Speaker Reference',
-  'settings.speakerRefDesc': 'Includes built-in Default Male and Default Female references, or upload a clean 2–15 s single-speaker WAV to extract a voiceprint via Vox2Spk-Lite for Tract2Vox-Lite.',
+  'settings.speakerRefDesc': 'Includes built-in Default Male and Default Female references, or upload a clean 2–15 s single-speaker audio clip (WAV, FLAC, MP3, M4A, OGG, etc.) to extract a voiceprint via Vox2Spk-Lite for Tract2Vox-Lite.',
   'settings.modelsPanelTitle': 'Local Lightweight Model Matrix ({count} Pure ONNX Models)',
   'settings.modelsDefaultMsg': '{count} M33 core ONNX models enabled by default (ready out of the box)',
   'settings.modelsCheckingMsg': 'Verifying local ONNX engine and model states…',

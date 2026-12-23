@@ -1,5 +1,6 @@
 import { defaultM27Adapter } from '@vocalcut/model-adapters';
 import { blobToBase64 } from './research-utils';
+import { decodeAudioBlob } from '@/data/audio-decode';
 import { audioBufferFile } from '@/data/workspace-transfer';
 import { DEFAULT_LOCAL_ASR_MODEL, localWhisperEnabled, type WhisperModelId } from '@/data/whisper-models';
 import { t } from '@/i18n';
@@ -39,10 +40,12 @@ export async function requestTranscription(
 
 async function prepareDeepSeekAudio(file: Blob, cancel: AbortSignal): Promise<File> {
   const sampleRateHz = 16000;
-  const bytes = await file.arrayBuffer();
   cancel.throwIfAborted();
-  const decoded = await new OfflineAudioContext(1, 1, sampleRateHz).decodeAudioData(bytes)
-    .catch(() => { throw new Error(t('research.recon.err.decodeAudio')); });
+  const decoded = await decodeAudioBlob(file, { sampleRate: sampleRateHz, maxSec: 120, signal: cancel })
+    .catch((err) => {
+      if (cancel.aborted) throw err;
+      throw new Error(t('research.recon.err.decodeAudio'));
+    });
   cancel.throwIfAborted();
   if (decoded.duration > 120) throw new Error(t('research.recon.err.deepSeekMaxLen'));
   if (decoded.numberOfChannels === 1) return audioBufferFile(decoded, 'speech');

@@ -262,10 +262,14 @@ const core = {
   'splitter.dragTitle': '拖拽调整分栏尺寸（双击恢复默认）',
   'toast.closeAria': '关闭通知',
 
+  // Audio Decoding
+  'audio.decode.webUnsupported': '当前浏览器无法直接解码该音频格式。纯网页版支持 WAV / FLAC / MP3 / OGG / Opus / M4A (AAC) / AAC / WebM；AIFF / WMA / ALAC / AMR 等格式请在桌面版使用或先转为 WAV / FLAC。',
+  'audio.decode.failed': '无法解码该音频文件，请确认文件完整且为受支持的音频格式（WAV / FLAC / MP3 / M4A / OGG / AIFF / WMA 等）。',
+
   // Speaker Reference & Voice Renderer
   'speakerRef.aria': '参考声纹',
-  'speakerRef.uploading': '正在处理 WAV…',
-  'speakerRef.uploadWav': '上传 WAV 提取声纹',
+  'speakerRef.uploading': '正在处理音频…',
+  'speakerRef.uploadWav': '上传音频提取声纹',
   'speakerRef.renameTitle': '重命名当前声纹',
   'speakerRef.nameAria': '声纹名称',
   'speakerRef.renameFailed': '当前浏览器无法保存声纹名称',
@@ -688,7 +692,7 @@ const core = {
   'settings.prosodyEnabledToast': '已开启 Text2Prosody-Lite 自然文本韵律（修改局部音标时同样保留韵律）',
   'settings.prosodyDisabledToast': '已关闭 Text2Prosody-Lite 自然文本韵律，后续编译将统一使用词典与规则韵律',
   'settings.speakerRefTitle': '神经合成参考音色',
-  'settings.speakerRefDesc': '内置「默认男声」与「默认女声」两套参考音色；也可上传 2–15 秒清晰单人 WAV，经 Vox2Spk-Lite 提取声纹后用于 Tract2Vox-Lite 神经合成。',
+  'settings.speakerRefDesc': '内置「默认男声」与「默认女声」两套参考音色；也可上传 2–15 秒清晰单人音频（支持 WAV / FLAC / MP3 / M4A / OGG 等），经 Vox2Spk-Lite 提取声纹后用于 Tract2Vox-Lite 神经合成。',
   'settings.modelsPanelTitle': '本地轻量化模型矩阵（{count} 项纯 ONNX 模型）',
   'settings.modelsDefaultMsg': '默认启用 {count} 项 M33 核心 ONNX 模型（全量开箱即用）',
   'settings.modelsCheckingMsg': '正在核验本地 ONNX 引擎与模型状态…',

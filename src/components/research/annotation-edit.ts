@@ -1,12 +1,12 @@
 import { SAMPLE_RATE_HZ, msToSamples, samplesToMs, type Clip, type F0PinSegment, type PhonationAnchor, type RetimeResult, type SegmentAnchor, type StopTiming, type Syllable, type VcProject } from '@vocalcut/core';
 import { t } from '@/i18n';
-import { phoneTraits } from '@/data/ipa-segments';
-import { aspiratedFricativeSplitMs } from '@/data/speech-timing';
+import { phoneTraits, resolveCodaReleaseForSyllable } from '@/data/ipa-segments';
+import { aspiratedFricativeSplitMs, isSegmentVoicedAt, speechStopTiming } from '@/data/speech-timing';
 import { resolveEqualDurationMode, type EqualSyllableDurationConfig } from '@/data/consonant-timing';
 
 const BRACKETED_IPA_RE = /^([\[［])(.*)([\]］])$/u;
-const LEADING_PROSODY_RE = /^([ˈˌꜛꜜ]+)/u;
-const TRAILING_TONE_RE = /((?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+)?(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+\))?‿?)$/u;
+const LEADING_PROSODY_RE = /^([ˈˌꜛꜜ↗↘]+)/u;
+const TRAILING_TONE_RE = /((?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+)?(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+\))?[↗↘]*‿?)$/u;
 
 /**
  * Synchronize `syllable.ipa` with `syllable.segments` and, when `syllable.text` is an
@@ -47,6 +47,124 @@ export function syncSyllableTextFromSegments(
       syllable.text = `${lead}${newBody || 'sil'}${trail}`;
     }
   }
+}
+
+/**
+ * Synchronize all syllable-level metadata after replacing or overlaying IPA diacritics on one
+ * or more segments:
+ *  - Clears stale `overrides.poses` on edited segments
+ *  - Gives newly aspirated stops (`ʰ`/`ʱ`) audible aspiration room by borrowing from an adjacent
+ *    elastic vowel in the same syllable when the stop was previously a short unaspirated segment
+ *  - Updates `role` & `nucleus_index` for `̩` (syllabic) / `̯` (non-syllabic)
+ *  - Updates `coda_release` & coda `stop_timing` for `̚` (unreleased) or coda `ʔ`
+ *  - Syncs `targets[].voiced` for `̥`/`̊` (voiceless) and `̬` (voiced)
+ *  - Syncs `syllable.ipa` and `syllable.text`
+ */
+export function syncSyllableAfterSegmentEdits(
+  syllable: Syllable,
+  previousSegmentsIpa: readonly string[],
+  replacedIndices: ReadonlySet<number>,
+  replacedIds: ReadonlySet<string>,
+  options?: { skipAspirationBorrow?: boolean },
+): void {
+  if (syllable.overrides?.poses?.length) {
+    syllable.overrides.poses = syllable.overrides.poses.filter(
+      (pose) => !replacedIndices.has(pose.seg_index) && (!pose.seg_id || !replacedIds.has(pose.seg_id)),
+    );
+  }
+
+  // 1. Give newly aspirated stops (`ʰ`/`ʱ`) audible closure + aspiration duration when overlaid onto a short unaspirated stop.
+  const minAspStopSmp = msToSamples(95);
+  const minNeighborVowelSmp = msToSamples(55);
+  if (!options?.skipAspirationBorrow) {
+    for (const idx of replacedIndices) {
+      const seg = syllable.segments[idx];
+      if (!seg || !seg.stop_timing) continue;
+      const traits = phoneTraits(seg.ipa);
+      const prevWasAspirated = phoneTraits(previousSegmentsIpa[idx] ?? '').aspirated;
+      if (!traits.stop || !traits.aspirated || traits.unreleased || prevWasAspirated) continue;
+      const curDurSmp = seg.end_smp - seg.start_smp;
+      if (curDurSmp < minAspStopSmp) {
+        const nextSeg = syllable.segments[idx + 1];
+        if (nextSeg && (nextSeg.elastic || phoneTraits(nextSeg.ipa).vowel)) {
+          const availSmp = (nextSeg.end_smp - nextSeg.start_smp) - minNeighborVowelSmp;
+          const needSmp = minAspStopSmp - curDurSmp;
+          if (availSmp > 0) {
+            const borrowSmp = Math.min(availSmp, needSmp);
+            seg.end_smp += borrowSmp;
+            nextSeg.start_smp += borrowSmp;
+            seg.stop_timing = speechStopTiming(seg.ipa, samplesToMs(seg.end_smp - seg.start_smp), {
+              unreleased: false,
+              isInitial: seg.role === 'onset',
+              isCoda: seg.role === 'coda',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Reconcile `̩` (syllabic) / `̯` (non-syllabic) roles and syllable `nucleus_index`.
+  const otherNucleusCandidate = (excludeIdx: number) =>
+    syllable.segments.findIndex((s, j) => {
+      if (j === excludeIdx || s.role === 'rest' || s.ipa === 'sil') return false;
+      const tr = phoneTraits(s.ipa);
+      return tr.syllabic || (tr.vowel && !tr.nonSyllabic);
+    });
+  for (const idx of replacedIndices) {
+    const seg = syllable.segments[idx];
+    if (!seg || seg.role === 'rest' || seg.ipa === 'sil') continue;
+    const traits = phoneTraits(seg.ipa);
+    if (traits.syllabic) {
+      seg.role = 'nucleus';
+      seg.elastic = !traits.stop;
+    } else if (traits.nonSyllabic && seg.role === 'nucleus') {
+      const otherNuc = otherNucleusCandidate(idx);
+      if (otherNuc >= 0) {
+        seg.role = idx < otherNuc ? 'onset' : 'coda';
+        syllable.segments[otherNuc].role = 'nucleus';
+      }
+    }
+  }
+  const nucIdx = syllable.segments.findIndex((s) => s.role === 'nucleus');
+  if (nucIdx >= 0) {
+    syllable.nucleus_index = nucIdx;
+  }
+
+  // 3. Recompute coda_release (`unreleased` for `̚`, `glottal` for coda `ʔ`) & coda stop_timing.
+  syllable.ipa = syllable.segments.map((s) => s.ipa);
+  const codaRelease = resolveCodaReleaseForSyllable(syllable.ipa, {
+    checked: Boolean(syllable.checked),
+    allowImplicitStopCoda: Boolean(syllable.checked),
+  });
+  if (codaRelease) {
+    syllable.coda_release = codaRelease;
+  } else {
+    delete syllable.coda_release;
+  }
+  const lastSeg = syllable.segments.at(-1);
+  if (lastSeg?.stop_timing) {
+    const lastTraits = phoneTraits(lastSeg.ipa);
+    const shouldBeUnreleased =
+      lastTraits.unreleased || codaRelease === 'unreleased' || codaRelease === 'glottal';
+    lastSeg.stop_timing = speechStopTiming(lastSeg.ipa, samplesToMs(lastSeg.end_smp - lastSeg.start_smp), {
+      unreleased: shouldBeUnreleased,
+      isInitial: syllable.segments.length === 1,
+      isCoda: syllable.segments.length > 1,
+    });
+  }
+
+  // 4. Sync qTA target voicing (`̥`/`̊` devoicing vs `̬` voicing).
+  const hasVoicedSeg = syllable.segments.some((s) =>
+    isSegmentVoicedAt(s, Math.max(s.start_smp, s.end_smp - 1)),
+  );
+  for (const target of syllable.targets) {
+    if (!target.id.endsWith('_unvoiced_pre')) {
+      target.voiced = hasVoicedSeg;
+    }
+  }
+
+  syncSyllableTextFromSegments(syllable, previousSegmentsIpa);
 }
 
 function cloneSegmentGeometry(phone: SegmentAnchor): Pick<SegmentAnchor, 'params' | 'tongue_shape' | 'lip_shape'> {

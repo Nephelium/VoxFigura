@@ -9,8 +9,8 @@ import { paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-
 import { studioAudioContext } from '@/components/studio/studio-media';
 import { blobToBase64 } from './research-utils';
 import { phoneTraits } from '@/data/ipa-segments';
+import { decodeAudioBlob } from '@/data/audio-decode';
 import { applyPeakAudioGain } from '@/data/voice-renderer';
-import { waveSampleRate } from './annotation-edit';
 import { strToU8, zipSync } from 'fflate';
 import type { TractViewBox } from '@/vendor/m27-tract-studio/tract-renderer.js';
 import { t } from '@/i18n';
@@ -576,9 +576,7 @@ export function inspectWavHeader(bytes: ArrayBuffer): WavHeaderSummary | null {
 }
 
 export async function peakContinuumWav(file: File): Promise<File> {
-  const bytes = await file.arrayBuffer();
-  const context = new OfflineAudioContext(1, 1, waveSampleRate(bytes) ?? SAMPLE_RATE_HZ);
-  const buffer = await context.decodeAudioData(bytes);
+  const buffer = await decodeAudioBlob(file, { filename: file.name });
   applyPeakAudioGain(buffer);
   return audioBufferFile(buffer, file.name);
 }

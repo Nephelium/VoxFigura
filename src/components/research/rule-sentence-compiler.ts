@@ -59,6 +59,11 @@ import {
 import { scaleContourForReferenceF0 } from '@/data/lexicon-prosody';
 import { builtInDialectProfile } from '@/data/pronunciation-dictionaries';
 import {
+  applySuprasegmentalOverlayToF0Pin,
+  calibrateNeuralSuprasegmentalDurations,
+  computeSuprasegmentalProsodyPlan,
+} from '@/data/suprasegmental-prosody';
+import {
   extractMixedProsodyRuns,
   mapProsodyRunDurationsMs,
   mapProsodyRunPhoneDurationsMs,
@@ -273,24 +278,41 @@ function speechLangOf(lang: ReadingRow['language']): 'zh' | 'en' | 'ja' | 'ko' |
       : undefined;
 }
 
+type PendingInitialPause = {
+  durationMs: number;
+  phraseEnd: boolean;
+  timed: boolean;
+};
+
 function appendChunkRowsToScoped(
   chunk: ReturnType<typeof voqsReadingChunks>[number],
   chunkRows: ReadingRow[],
   jaToneByIndex: string[] | null,
   scopedRows: ScopedRow[],
+  pendingInitialPause?: PendingInitialPause,
 ): void {
   const valid = chunkRows.flatMap((r, rIdx) =>
     r.word.trim().length > 0 ? [{ row: r, jaTone: jaToneByIndex?.[rIdx] }] : [],
   );
   if (valid.length === 0) {
     const chunkPause = extractChunkOnlyPause(chunk.text);
-    if (chunkPause && scopedRows.length > 0) {
-      const prev = scopedRows[scopedRows.length - 1].row;
-      if (!prev.linkedToNext) {
-        prev.pause = Math.max(prev.pause, chunkPause.durationMs);
-        if (chunkPause.phraseEnd) prev.phraseEnd = true;
-        if (chunkPause.timed) prev.explicitTimedPause = true;
-        if (chunkPause.isQuestion) prev.endsWithQuestion = true;
+    if (chunkPause) {
+      if (scopedRows.length > 0) {
+        const prev = scopedRows[scopedRows.length - 1].row;
+        if (!prev.linkedToNext) {
+          prev.pause = Math.max(prev.pause, chunkPause.durationMs);
+          if (chunkPause.phraseEnd) prev.phraseEnd = true;
+          if (chunkPause.timed) prev.explicitTimedPause = true;
+          if (chunkPause.isQuestion) prev.endsWithQuestion = true;
+        }
+      } else if (pendingInitialPause) {
+        if (chunkPause.durationMs > pendingInitialPause.durationMs) {
+          pendingInitialPause.durationMs = chunkPause.durationMs;
+          pendingInitialPause.timed = chunkPause.timed;
+        } else if (chunkPause.durationMs === pendingInitialPause.durationMs && chunkPause.timed) {
+          pendingInitialPause.timed = true;
+        }
+        if (chunkPause.phraseEnd) pendingInitialPause.phraseEnd = true;
       }
     }
     return;
@@ -300,6 +322,18 @@ function appendChunkRowsToScoped(
     prevRow.pause = Math.max(prevRow.pause, valid[0].row.leadingPause);
     if (valid[0].row.leadingPausePhraseEnd) prevRow.phraseEnd = true;
     if (valid[0].row.leadingPauseTimed) prevRow.explicitTimedPause = true;
+  } else if (!prevRow && pendingInitialPause && pendingInitialPause.durationMs > 0) {
+    const curLead = valid[0].row.leadingPause ?? 0;
+    if (pendingInitialPause.durationMs > curLead) {
+      valid[0].row.leadingPause = pendingInitialPause.durationMs;
+      valid[0].row.leadingPauseTimed = pendingInitialPause.timed;
+    } else if (pendingInitialPause.durationMs === curLead && pendingInitialPause.timed) {
+      valid[0].row.leadingPauseTimed = true;
+    }
+    if (pendingInitialPause.phraseEnd) valid[0].row.leadingPausePhraseEnd = true;
+    pendingInitialPause.durationMs = 0;
+    pendingInitialPause.phraseEnd = false;
+    pendingInitialPause.timed = false;
   }
   for (const item of valid) {
     scopedRows.push({ row: item.row, voqsState: chunk.state, jaTone: item.jaTone });
@@ -574,7 +608,9 @@ function finalizeCompiledSpeechRows(params: {
         supraseg.effectiveTone ||
           userEntry?.toneLevels ||
           supraseg.neutralTone ||
-          supraseg.stress > 0,
+          supraseg.stress > 0 ||
+          supraseg.stepOffsetSt !== 0 ||
+          supraseg.globalIntonation !== undefined,
       );
       return {
         gapAfterMs: effGapMs,
@@ -584,8 +620,30 @@ function finalizeCompiledSpeechRows(params: {
     }),
   );
 
-  let curSmp = 0;
-  let cumulativeStepOffsetSt = 0;
+  const supraPlan = computeSuprasegmentalProsodyPlan(
+    speechRows.map(({ row, supraseg, userEntry, gapMs }, i) => {
+      const durMs = userEntry?.preferredDurationMs
+        ? Math.max(55, Math.round(userEntry.preferredDurationMs * opts.rateScale))
+        : (predictedDurMsByRow.get(i) ?? naturalDurationWeightsMs[i] ?? 180);
+      return {
+        supraseg,
+        phraseEndAfter: Boolean(
+          row.phraseEnd || (!row.linkedToNext && !supraseg.linkedAfter && gapMs >= 180),
+        ),
+        applyNeuralStressOverlay: row.language === 'ipa',
+        durationMs: durMs,
+      };
+    }),
+  );
+
+  const firstLeadingPauseMs = speechRows[0]?.row.leadingPause ?? 0;
+  const initialGapMs =
+    firstLeadingPauseMs > 0
+      ? speechRows[0]?.row.leadingPauseTimed
+        ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, firstLeadingPauseMs)
+        : Math.min(380, firstLeadingPauseMs * opts.rateScale)
+      : 0;
+  let curSmp = msToSamples(initialGapMs);
   const syllableOrder: string[] = [];
   const syllables: Record<string, Syllable> = {};
   const syllableSourceKinds: Record<string, SyllableSourceKind> = {};
@@ -675,13 +733,12 @@ function finalizeCompiledSpeechRows(params: {
         ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, tailItem.gapMs)
         : Math.min(380, tailItem.gapMs * opts.rateScale);
       curSmp = shift + sub.totalSmp + msToSamples(tailItem.row.linkedToNext ? 0 : effectiveSpanGapMs);
-      if (tailItem.row.phraseEnd) cumulativeStepOffsetSt = 0;
       idx += consumedSpanRows - 1;
       continue;
     }
 
     const sid = `syl_${String(idx + 1).padStart(2, '0')}`;
-    cumulativeStepOffsetSt += supraseg.stepOffsetSt;
+    const rowSupra = supraPlan[idx];
     const phoneDurations = predictedPhoneMsByRow.get(idx) ?? phoneDurationsList[idx];
     const predictedMs = predictedDurMsByRow.get(idx);
     const isStandaloneStop =
@@ -758,11 +815,15 @@ function finalizeCompiledSpeechRows(params: {
     const effectiveTone = yueOverride?.levels ?? supraseg.effectiveTone ?? userEntry?.toneLevels;
     const hasVoicedSeg = segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1));
     const toneAnchors = resolveSyllableToneAnchors(segments, startSmp, endSmp);
+    const hasGlobalIntonation =
+      Math.abs(rowSupra.globalIntonationStartSt) > 1e-4 || Math.abs(rowSupra.globalIntonationEndSt) > 1e-4;
     const targets = buildSyllableQtaTargets(sid, startSmp, endSmp, {
       effectiveTone,
       stress: supraseg.stress,
-      stepOffsetSt: cumulativeStepOffsetSt,
-      declinationSt: declinationsSt[idx] ?? 0,
+      stepOffsetSt: rowSupra.cumulativeStepSt,
+      globalIntonationStartSt: rowSupra.globalIntonationStartSt,
+      globalIntonationEndSt: rowSupra.globalIntonationEndSt,
+      declinationSt: hasGlobalIntonation ? 0 : (declinationsSt[idx] ?? 0),
       fRefHz: opts.fRef,
       voiced: hasVoicedSeg,
       checked: isCheckedSyllable,
@@ -884,7 +945,6 @@ function finalizeCompiledSpeechRows(params: {
           ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
           : Math.min(380, Math.max(gapMs * opts.rateScale, predictedGapMs));
     curSmp = endSmp + msToSamples(effectiveScaledGapMs);
-    if (row.phraseEnd) cumulativeStepOffsetSt = 0;
   }
 
   const voqsAnchors = dedupePhonationResetAnchors([
@@ -905,7 +965,12 @@ function finalizeCompiledSpeechRows(params: {
       .map((id) => syllables[id])
       .filter((s): s is Syllable => Boolean(s));
     const runRows = speechRows.slice(run.startIndex, run.endIndex).map((s) => s.row);
-    const points = mapProsodyRunPitchToTimeline(prediction, targetSyls, runRows);
+    const rawPoints = mapProsodyRunPitchToTimeline(prediction, targetSyls, runRows);
+    const runRowPlans = supraPlan.slice(run.startIndex, run.endIndex);
+    const points =
+      targetSyls.length === runRowPlans.length
+        ? applySuprasegmentalOverlayToF0Pin(rawPoints, targetSyls, runRowPlans)
+        : rawPoints;
     if (points.length >= 2) {
       f0Pins.push({ id: `prosody-${opts.clipId}-run-${runIdx + 1}`, points });
       appliedMixedProsodyRuns++;
@@ -1028,6 +1093,7 @@ export function compileRuleSentenceSync(
 ): CompiledSentenceData | null {
   const voqsParsed = parseVoqsScopedText(sentenceText);
   const scopedRows: ScopedRow[] = [];
+  const pendingInitialPause: PendingInitialPause = { durationMs: 0, phraseEnd: false, timed: false };
   let activeBracketLang: BracketLanguageTag | null = opts.initialBracketLang ?? null;
   const cmu = opts.cmuLexicon ?? new Map();
 
@@ -1066,7 +1132,7 @@ export function compileRuleSentenceSync(
     if (chunkLastTag !== null) {
       activeBracketLang = chunkLastTag === 'auto' ? null : chunkLastTag;
     }
-    appendChunkRowsToScoped(chunk, chunkRows, null, scopedRows);
+    appendChunkRowsToScoped(chunk, chunkRows, null, scopedRows, pendingInitialPause);
   }
 
   if (scopedRows.length === 0) return null;
@@ -1106,6 +1172,7 @@ export async function compileRuleSentence(
   const voqsParsed = parseVoqsScopedText(sentenceText);
   const sentenceStartErhuaCounters = opts.erhuaPairCounters ? new Map(opts.erhuaPairCounters) : undefined;
   const scopedRows: ScopedRow[] = [];
+  const pendingInitialPause: PendingInitialPause = { durationMs: 0, phraseEnd: false, timed: false };
   let activeBracketLang: BracketLanguageTag | null = opts.initialBracketLang ?? null;
   const cmu = opts.cmuLexicon ?? new Map();
 
@@ -1177,7 +1244,7 @@ export async function compileRuleSentence(
     if (chunkLastTag !== null) {
       activeBracketLang = chunkLastTag === 'auto' ? null : chunkLastTag;
     }
-    appendChunkRowsToScoped(chunk, chunkRows, jaToneByIndex, scopedRows);
+    appendChunkRowsToScoped(chunk, chunkRows, jaToneByIndex, scopedRows, pendingInitialPause);
   }
 
   if (scopedRows.length === 0) return null;
@@ -1237,7 +1304,7 @@ export async function compileRuleSentence(
           row.language === 'ipa' &&
           (supraseg.effectiveTone !== undefined ||
             userEntry?.toneLevels !== undefined ||
-            /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word));
+            /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖]/u.test(row.word));
         const defaultToneForWord = (() => {
           if (row.language !== 'zh') return undefined;
           const match = defaultPlainRows.find(
@@ -1253,11 +1320,11 @@ export async function compileRuleSentence(
           isUntrainedLang ||
           isDirectIpaWithTone ||
           userChangedTone ||
-          (row.language !== 'zh' && /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word));
+          (row.language !== 'zh' && /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖]/u.test(row.word));
         const canPredict = phonemes.length > 0 && !hasSavedCustomProsody;
         const lang = speechLangOf(row.language);
         const prosodyTone =
-          lang === 'en'
+          lang === 'en' || (lang === 'ipa' && row.prosodyLangHint === 'en')
             ? String(supraseg.stress)
             : lang === 'ja'
               ? (jaTone ?? supraseg.effectiveTone ?? userEntry?.toneLevels)
@@ -1340,6 +1407,19 @@ export async function compileRuleSentence(
             if (pMs) predictedPhoneMsByRow.set(run.startIndex + offset, pMs);
           });
         }
+        // Calibrate neural durations for explicit IPA length (`ˑ`, `̆`, `ːː`) & direct-IPA stress (`ˈ`/`ˌ`)
+        runSlice.forEach((item, offset) => {
+          const rowIdx = run.startIndex + offset;
+          const cal = calibrateNeuralSuprasegmentalDurations(
+            item.phonemes,
+            item.supraseg,
+            predictedPhoneMsByRow.get(rowIdx),
+            predictedDurMsByRow.get(rowIdx),
+            { applyStress: item.row.language === 'ipa' },
+          );
+          if (cal.phoneMs) predictedPhoneMsByRow.set(rowIdx, cal.phoneMs);
+          if (cal.sylMs !== undefined) predictedDurMsByRow.set(rowIdx, cal.sylMs);
+        });
         const mappedPauses = mapProsodyRunTrailingPausesMs(
           runSlice.map((s) => s.row),
           prediction,

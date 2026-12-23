@@ -6,16 +6,18 @@ and `tt3.inference` without importing `torch`.
 from __future__ import annotations
 
 from math import ceil, gcd
-import os
 from pathlib import Path
-import shutil
-import subprocess
-import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy.signal import resample_poly
-import soundfile as sf
+
+from audio_io import (
+    AudioDurationError,
+    decode_audio_path,
+    extract_speech_mono,
+    format_duration_exceeded as _format_duration_exceeded,
+)
 
 SAMPLE_RATE_16K = 16000
 SAMPLE_RATE_48K = 48000
@@ -281,43 +283,6 @@ def make_vocoder_noise(n_frames: int, *, batch_size: int = 1, hop_samples: int =
     return np.ascontiguousarray(env_rand), np.ascontiguousarray(n_wb)
 
 
-def extract_speech_mono(data: np.ndarray, sr: int) -> np.ndarray:
-    """Convert mono or multi-channel audio to mono speech, stripping an EGG channel if present."""
-    arr = np.asarray(data, dtype=np.float32)
-    if arr.ndim == 1:
-        return arr
-    if arr.shape[1] == 1:
-        return arr[:, 0]
-    if arr.shape[1] == 2:
-        c0, c1 = arr[:, 0], arr[:, 1]
-        s0, s1 = float(np.std(c0)), float(np.std(c1))
-        if s0 > 1e-7 and s1 > 1e-7:
-            n = min(len(c0), 65536)
-            corr = float(np.corrcoef(c0[:n], c1[:n])[0, 1])
-            if corr < 0.85 and int(sr) >= 8000:
-                freqs = np.fft.rfftfreq(n, 1.0 / float(sr))
-                lo_m = (freqs >= 50.0) & (freqs < 500.0)
-                hi_m = (freqs >= 1000.0) & (freqs < min(8000.0, 0.48 * float(sr)))
-                if np.any(lo_m) and np.any(hi_m):
-                    p0 = np.abs(np.fft.rfft(c0[:n])) ** 2
-                    p1 = np.abs(np.fft.rfft(c1[:n])) ** 2
-                    r0 = (float(np.sum(p0[hi_m])) + 1e-12) / (float(np.sum(p0[lo_m])) + 1e-12)
-                    r1 = (float(np.sum(p1[hi_m])) + 1e-12) / (float(np.sum(p1[lo_m])) + 1e-12)
-                    if r1 < 0.025 and r0 >= 5.0 * r1:
-                        return c0
-                    if r0 < 0.025 and r1 >= 5.0 * r0:
-                        return c1
-    return arr.mean(axis=1)
-
-
-def _format_duration_exceeded(actual_sec: float, max_sec: float) -> str:
-    actual_txt = f"{actual_sec:.1f}"
-    max_txt = f"{max_sec:.1f}"
-    if actual_txt == max_txt:
-        actual_txt = f"{actual_sec:.2f}"
-    return f"音频时长 {actual_txt}s 超过上限 {max_txt}s"
-
-
 def load_audio_16k(
     path: Path,
     max_duration_sec: Optional[float] = None,
@@ -325,102 +290,16 @@ def load_audio_16k(
     allow_truncate: bool = False,
 ) -> np.ndarray:
     """Pure-NumPy / soundfile / ffmpeg audio loader returning mono float32 @ 16 kHz."""
-    audio_path = Path(path)
-    if not audio_path.is_file():
-        raise FileNotFoundError(f"输入音频不存在: {audio_path}")
-
-    audio: Optional[np.ndarray] = None
-    duration_exceeded_msg: Optional[str] = None
-    try:
-        with sf.SoundFile(str(audio_path)) as sf_file:
-            sr = int(sf_file.samplerate)
-            if sr <= 0 or sf_file.channels <= 0:
-                raise ValueError("导入文件缺少有效音轨")
-            if max_duration_sec is not None:
-                max_src_allowed = int(round(float(max_duration_sec) * sr))
-                if allow_truncate:
-                    if sf_file.frames > max_src_allowed:
-                        start_frame = max(0, (sf_file.frames - max_src_allowed) // 2)
-                        try:
-                            sf_file.seek(start_frame)
-                        except Exception:
-                            pass
-                    data = sf_file.read(frames=max_src_allowed, dtype="float32", always_2d=False)
-                elif sf_file.frames > 0 and sf_file.frames > max_src_allowed:
-                    duration_exceeded_msg = _format_duration_exceeded(
-                        sf_file.frames / float(sr), float(max_duration_sec)
-                    )
-                    data = None
-                else:
-                    max_src_frames = int(ceil((float(max_duration_sec) + 0.05) * sr))
-                    data = sf_file.read(frames=max_src_frames + 1, dtype="float32", always_2d=False)
-            else:
-                data = sf_file.read(dtype="float32", always_2d=False)
-        if duration_exceeded_msg is None:
-            arr = extract_speech_mono(data, sr)
-            if sr != SAMPLE_RATE_16K:
-                g = gcd(sr, SAMPLE_RATE_16K)
-                arr = resample_poly(arr, SAMPLE_RATE_16K // g, sr // g).astype(np.float32)
-            audio = arr
-    except Exception:
-        with audio_path.open("rb") as head_f:
-            head_raw = head_f.read(4096)
-        head_stripped = head_raw.lstrip(b"\xef\xbb\xbf \t\r\n").lower()
-        for bad_sig in (b"ffconcat", b"#extm3u", b"#ext-x-", b"[playlist]", b"<asx", b"<smil", b"#!", b"<?xml", b"<html", b"<!doctype"):
-            if head_stripped.startswith(bad_sig) or (bad_sig in (b"ffconcat", b"#extm3u", b"#ext-x-", b"[playlist]", b"<asx", b"<smil") and bad_sig in head_stripped):
-                if bad_sig == b"#!" and head_raw.startswith(b"#!AMR"):
-                    continue
-                raise ValueError(f"拒绝通过 ffmpeg 解码播放列表或脚本文件 ({audio_path.name})")
-        has_media_magic = (
-            head_raw.startswith((b"RIFF", b"RF64", b"fLaC", b"OggS", b"ID3", b"FORM", b"caff", b".snd", b"#!AMR", b"wvpk", b"MAC ", b"MPCK", b"MP+", b"TTA1", b"\x1a\x45\xdf\xa3", b"\x30\x26\xb2\x75\x8e\x66\xcf\x11"))
-            or (len(head_raw) >= 8 and head_raw[4:8] in (b"ftyp", b"moov", b"mdat", b"wide", b"free"))
-            or (len(head_raw) >= 2 and head_raw[0] == 0xFF and (head_raw[1] & 0xE0) == 0xE0)
-            or (head_raw.startswith(b"\x00\x00") and b"\xff" in head_raw[:512])
-        )
-        if not has_media_magic:
-            raise ValueError(f"拒绝通过 ffmpeg 解码未识别的容器格式 ({audio_path.name})")
-        env_ff = (os.environ.get("VOCALCUT_FFMPEG") or "").strip()
-        ff = env_ff if (env_ff and Path(env_ff).is_file()) else shutil.which("ffmpeg")
-        if not ff:
-            raise ValueError(f"soundfile 无法读取 {audio_path.name} 且系统未找到 ffmpeg")
-        cmd = [
-            ff,
-            "-nostdin",
-            "-v", "error",
-            "-protocol_whitelist", "file,pipe",
-            "-i", str(audio_path.resolve()),
-            "-vn", "-sn", "-dn",
-            "-ac", "1",
-            "-ar", str(SAMPLE_RATE_16K),
-        ]
-        if max_duration_sec is not None:
-            ff_limit = float(max_duration_sec) if allow_truncate else float(max_duration_sec) + 1.0
-            cmd.extend(["-t", f"{ff_limit:.3f}"])
-        cmd.extend(["-f", "f32le", "-"])
-        run_kwargs: Dict[str, Any] = {"capture_output": True, "timeout": 120, "check": False}
-        if sys.platform == "win32":
-            run_kwargs["creationflags"] = 0x08000000
-        proc = subprocess.run(cmd, **run_kwargs)
-        if proc.returncode != 0 or not proc.stdout:
-            err = proc.stderr.decode("utf-8", errors="replace").strip()
-            raise ValueError(f"ffmpeg 解码失败 ({audio_path.name}): {err[:240]}")
-        audio = np.frombuffer(proc.stdout, dtype=np.float32).copy()
-
-    if duration_exceeded_msg is not None:
-        raise ValueError(duration_exceeded_msg)
-
+    audio, _ = decode_audio_path(
+        Path(path),
+        target_sr=SAMPLE_RATE_16K,
+        mono=True,
+        max_duration_sec=max_duration_sec,
+        allow_truncate=allow_truncate,
+    )
     audio = np.asarray(audio, dtype=np.float32).reshape(-1)
-    if not np.isfinite(audio).all():
-        audio = np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0)
     if len(audio) < int(0.05 * SAMPLE_RATE_16K):
         raise ValueError("音频有效时长不足 0.05 秒，无法进行声道反演")
-    if max_duration_sec is not None:
-        max_16k = int(round(float(max_duration_sec) * SAMPLE_RATE_16K))
-        if len(audio) > max_16k:
-            if allow_truncate:
-                audio = np.ascontiguousarray(audio[:max_16k], dtype=np.float32)
-            else:
-                raise ValueError(_format_duration_exceeded(len(audio) / SAMPLE_RATE_16K, float(max_duration_sec)))
     return audio
 
 

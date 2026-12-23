@@ -598,9 +598,11 @@ export function replaceSegmentIpa(segment: SegmentAnchor, symbol: string, speake
   const traits = phoneTraits(cleanSymbol);
   const { stop, voiced, aspirated, unreleased } = traits;
   const nextRole: SegmentAnchor['role'] =
-    segment.role === 'rest'
-      ? (traits.syllabic || (traits.vowel && !traits.nonSyllabic) ? 'nucleus' : 'onset')
-      : segment.role;
+    traits.syllabic
+      ? 'nucleus'
+      : segment.role === 'rest'
+        ? (traits.vowel && !traits.nonSyllabic ? 'nucleus' : 'onset')
+        : segment.role;
   const durationMs = Math.max(11, samplesToMs(segment.end_smp - segment.start_smp));
   const stopTiming = stop
     ? speechStopTiming(cleanSymbol, durationMs, {

@@ -11,6 +11,7 @@ import {
   isValidF0Hz,
   type SandhiSyllableOutput,
 } from '@vocalcut/core';
+import { AUDIO_FILE_ACCEPT, ensureBrowserPlayableFile } from '@/data/audio-decode';
 import { denoiseFile } from "@/data/denoise";
 import { normalizeAudioFile } from '@/data/voice-renderer';
 import {
@@ -560,7 +561,7 @@ async function analyzeRecordingTake(blob: Blob, name: string) {
    try { chosen = await denoiseFile(file); clean = true; }
    catch (error) { if (mounted) store.pushToast(t('research.dialect.ui.toastDenoiseFallback', { err: String(error) }), 'warning'); }
  }
- if (!clean) chosen = await normalizeAudioFile(file, file.name);
+ if (!clean) chosen = await ensureBrowserPlayableFile(await normalizeAudioFile(file, file.name)).catch(() => file);
  let points: RecordedTake['pts'] = [];
  try { points = await swiftPitchRecording(chosen); }
  catch (error) { if (mounted) store.pushToast(t('research.dialect.ui.toastF0Fail', { err: String(error) }), 'warning'); }
@@ -577,7 +578,9 @@ async function analyzeRecordingTake(blob: Blob, name: string) {
 async function toggleTakeNoise(r:typeof recordings.value[number]){
  try {
    const clean = !r.clean;
-   const file = clean ? await denoiseFile(r.original) : await normalizeAudioFile(r.original, r.original.name);
+   const file = clean
+     ? await denoiseFile(r.original)
+     : await ensureBrowserPlayableFile(await normalizeAudioFile(r.original, r.original.name)).catch(() => r.original);
    if (!mounted) return;
    URL.revokeObjectURL(r.url);
    r.url = URL.createObjectURL(file);
@@ -1420,7 +1423,7 @@ watchEffect(() => {
         <div class="dia-rec-acts">
           <label class="btn xs">
             {{ analyzingRecording ? t('research.dialect.ui.extractingF0') : t('research.dialect.ui.loadLocalAudio') }}
-            <input hidden type="file" :disabled="analyzingRecording || isRecording || requestingMic" accept="audio/*" @change="e => { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f) analyzeRecording(f, f.name); i.value = ''; }" />
+            <input hidden type="file" :disabled="analyzingRecording || isRecording || requestingMic" :accept="AUDIO_FILE_ACCEPT" @change="e => { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f) analyzeRecording(f, f.name); i.value = ''; }" />
           </label>
           <button
             type="button"

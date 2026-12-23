@@ -675,7 +675,7 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
                 tone_class = cand_key
                 t_val, tone_name = tones[cand_key]
                 body = body[: len(body) - len(cand_key)]
-                if cand_key == "0" or t_val == "0":
+                if t_val == "0" or (not t_val and cand_key == "0"):
                     tone_bars = "⁰"
                 elif t_val:
                     primary_val = re.split(r"[/~]", t_val)[0]

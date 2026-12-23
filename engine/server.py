@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -548,6 +549,39 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "hint": hint, "error": {"code": "model_mount_failed", "hint": hint}})
             return
 
+        if path == "/models/audio-decode":
+            try:
+                from audio_io import AudioDurationError, transcode_to_wav_bytes
+                query = parse_qs(parsed.query)
+                filename = (query.get("filename", ["audio"])[0] or "audio").strip()
+                raw_max_sec = query.get("max_sec", [None])[0]
+                max_sec = 600.0
+                if raw_max_sec is not None and str(raw_max_sec).strip():
+                    try:
+                        parsed_max = float(raw_max_sec)
+                    except ValueError:
+                        hint = "max_sec 须为正数"
+                        self._send_json(400, {"ok": False, "hint": hint, "error": {"code": "validation_error", "field": "max_sec", "hint": hint}})
+                        return
+                    if not (math.isfinite(parsed_max) and 0.05 <= parsed_max <= 600.0):
+                        hint = "max_sec 须在 0.05–600 秒之间"
+                        self._send_json(400, {"ok": False, "hint": hint, "error": {"code": "out_of_range", "field": "max_sec", "value": parsed_max if math.isfinite(parsed_max) else str(raw_max_sec), "allowed": {"min": 0.05, "max": 600.0, "unit": "s"}, "hint": hint}})
+                        return
+                    max_sec = parsed_max
+                raw = self._read_exact_body(max_bytes=MAX_BODY_BYTES)
+                if len(raw) < 12:
+                    raise ValueError("缺少有效音频数据")
+                wav_bytes = transcode_to_wav_bytes(raw, filename=filename, max_duration_sec=max_sec)
+                self._send_bytes(200, wav_bytes, "audio/wav")
+            except PayloadTooLargeError as exc:
+                self._send_json(413, {"ok": False, "hint": str(exc), "error": {"code": "payload_too_large", "hint": str(exc)}})
+            except AudioDurationError as exc:
+                self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "audio_too_long", "hint": str(exc)}})
+            except Exception as exc:
+                hint = "音频解码失败：" + str(exc)
+                self._send_json(400, {"ok": False, "hint": hint, "error": {"code": "audio_decode_failed", "hint": hint}})
+            return
+
         if path == "/models/dpdfnet":
             try:
                 from dpdf_audio import denoise
@@ -557,8 +591,8 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"ok": False, "hint": hint, "error": {"code": "validation_error", "field": "audio_gain", "hint": hint}})
                     return
                 raw = self._read_exact_body(max_bytes=MAX_BODY_BYTES)
-                if len(raw) < 44:
-                    raise ValueError("缺少 WAV 音频")
+                if len(raw) < 12:
+                    raise ValueError("缺少有效音频数据")
                 self._send_bytes(200, denoise(raw, audio_gain=audio_gain), "audio/wav")
             except PayloadTooLargeError as exc:
                 self._send_json(413, {"ok": False, "error": {"code": "payload_too_large", "hint": str(exc)}})

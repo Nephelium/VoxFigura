@@ -181,31 +181,121 @@ function hasPhoneticSegmentBase(syl: string): boolean {
 }
 
 /**
- * Split a contiguous IPA syllable run right after a trailing tone contour cluster
- * (Chao bars `˥˦˧˨˩`, left-stem sandhi bars `꜒-꜖`, superscript tone digits `⁰-⁹`,
- * and optional parenthesized sandhi contour) whenever another phonetic segment immediately follows.
- * Example: `kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩` -> `['kʰɛ˥', 'ɕin˥', 'tɕjəʊ˦˩', 'xaʊ˨˩']`.
+ * Split a contiguous IPA syllable run:
+ *  1) right before internal leading suprasegmentals (`ˈ`, `ˌ`, `ꜛ`, `ꜜ`, `↗`, `↘`) when phonetic
+ *     segments exist on both sides (e.g. `paˈta` -> `['pa', 'ˈta']`, `ˌfoʊnəˈtɪʃən` -> `['ˌfoʊnə', 'ˈtɪʃən']`,
+ *     `paꜜta` -> `['pa', 'ꜜta']`, while preserving trailing `pa↗` intact);
+ *  2) right after a trailing Chao/superscript tone contour cluster whenever another phonetic segment follows;
+ *  3) between multiple combining tone marks (e.g. `pátà` -> `['pá', 'tà']`) using single-consonant MOP.
  */
+const INTERNAL_SUPRA_SPLIT_RE = /(?<=[^\sˈˌꜛꜜ↗↘])(?=[ˈˌꜛꜜ↗↘]+[^\sˈˌꜛꜜ↗↘])/gu;
 const TONE_CONTOUR_SPLIT_RE =
-  /(?<=[^\s˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹()‿])((?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?)|(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\)))(?=[^\s˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹()‿])/gu;
+  /(?<=[^\s˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹()‿])((?:(?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹])+(?:\((?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹])+\))?)|(?:\((?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹])+\)))(?=[^\s˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹()‿\u0330\u0324])/gu;
+const COMBINING_TONE_MARK_RE = /[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9]/u;
+const IPA_UNIT_MODIFIER_RE = /[\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʴʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ]/u;
+
+function splitByInternalSuprasegmentals(syl: string): string[] {
+  if (!/[ˈˌꜛꜜ↗↘]/u.test(syl)) return [syl];
+  const rawParts = syl.split(INTERNAL_SUPRA_SPLIT_RE).filter(Boolean);
+  if (rawParts.length <= 1) return [syl];
+  const merged: string[] = [];
+  for (const part of rawParts) {
+    if (merged.length > 0 && !hasPhoneticSegmentBase(part)) {
+      merged[merged.length - 1] += part;
+    } else if (merged.length > 0 && !hasPhoneticSegmentBase(merged[merged.length - 1])) {
+      merged[merged.length - 1] += part;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
+}
+
+function splitByCombiningToneMarks(syl: string): string[] {
+  const hasCedilla = syl.includes('ç');
+  const protectedSrc = hasCedilla ? syl.replaceAll('ç', '\ue000') : syl;
+  const nfd = protectedSrc.normalize('NFD');
+  if (!COMBINING_TONE_MARK_RE.test(nfd)) return [syl];
+
+  const glyphs = Array.from(nfd);
+  const units: string[] = [];
+  const markedUnitIndices: number[] = [];
+  let i = 0;
+  while (i < glyphs.length) {
+    let unit = glyphs[i++];
+    // Attach leading prosody marks to the following base glyph
+    if (LEADING_IPA_SUPRA_RE.test(unit) && i < glyphs.length) {
+      unit += glyphs[i++];
+    }
+    while (i < glyphs.length) {
+      const ch = glyphs[i];
+      if (IPA_UNIT_MODIFIER_RE.test(ch)) {
+        unit += ch;
+        i++;
+        if ((ch === '͡' || ch === '͜' || ch === '͢') && i < glyphs.length) {
+          unit += glyphs[i++];
+        }
+        continue;
+      }
+      break;
+    }
+    if (COMBINING_TONE_MARK_RE.test(unit)) {
+      markedUnitIndices.push(units.length);
+    }
+    units.push(unit);
+  }
+  if (markedUnitIndices.length < 2) return [syl];
+
+  const cutBefore = new Set<number>();
+  for (let k = 1; k < markedUnitIndices.length; k++) {
+    const prevIdx = markedUnitIndices[k - 1];
+    const currIdx = markedUnitIndices[k];
+    if (currIdx <= prevIdx + 1) {
+      cutBefore.add(currIdx);
+    } else {
+      cutBefore.add(currIdx - 1);
+    }
+  }
+
+  const out: string[] = [];
+  let buf = '';
+  for (let uIdx = 0; uIdx < units.length; uIdx++) {
+    if (cutBefore.has(uIdx) && buf) {
+      const restored = (hasCedilla ? buf.replaceAll('\ue000', 'ç') : buf).normalize('NFC');
+      out.push(restored);
+      buf = '';
+    }
+    buf += units[uIdx];
+  }
+  if (buf) {
+    const restored = (hasCedilla ? buf.replaceAll('\ue000', 'ç') : buf).normalize('NFC');
+    out.push(restored);
+  }
+  return out.length > 0 ? out : [syl];
+}
 
 function splitByToneContours(syl: string): string[] {
-  if (!/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]/u.test(syl)) return [syl];
-  return syl
-    .replace(TONE_CONTOUR_SPLIT_RE, '$1\0')
-    .split('\0')
-    .filter(Boolean);
+  const afterSupra = splitByInternalSuprasegmentals(syl);
+  const afterChao = afterSupra.flatMap((chunk) =>
+    /[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]/u.test(chunk)
+      ? chunk
+          .replace(TONE_CONTOUR_SPLIT_RE, '$1\0')
+          .split('\0')
+          .filter(Boolean)
+      : [chunk],
+  );
+  return afterChao.flatMap(splitByCombiningToneMarks);
 }
 
 /**
  * Characters that unambiguously mark bare phonetic/IPA notation (never ordinary English orthography):
  *  - IPA extensions, spacing modifiers, superscript tone digits, Chao tone bars, left-stem sandhi bars,
- *    combining diacritics on phonetic bases, tie bars, stress/length/step marks.
+ *    combining diacritics on phonetic bases, tie bars, stress/length/step/intonation marks.
  */
 const BARE_IPA_MARKER_RE =
-  /[ɐ-ʯᴀ-ᶿꟹꭧꭦꞎ𝼅⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖ˈˌːˑʰʱʷᵝʲᶨᶣᶹˠˤʶˀˁᵚᶤ˞̚ʼⁿˡ˔˕˖˗˓˒˚ˬ˭˘͜͡‿ꜛꜜθðβɸχʁħʕʡʢʘǀǃǂǁɓɗʄɠʛɱɳȵɲɴȶȡɬɮʋɹɻɰɭʎʟɾɽʀʙɚɝɪʏʊɛœøɯɤʌɑɒɔəɨʉɶɘɵɜɞɿʅ]|[\u0300-\u036F\u1DC0-\u1DFF]/u;
+  /[ɐ-ʯᴀ-ᶿꟹꭧꭦꞎ𝼅⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖ˈˌːˑʰʱʷᵝʲᶨᶣᶹˠˤʶˀˁᵚᶤ˞̚ʼⁿˡ˔˕˖˗˓˒˚ˬ˭˘͜͡‿ꜛꜜ↗↘θðβɸχʁħʕʡʢʘǀǃǂǁɓɗʄɠʛɱɳȵɲɴȶȡɬɮʋɹɻɰɭʎʟɾɽʀʙɚɝɪʏʊɛœøɯɤʌɑɒɔəɨʉɶɘɵɜɞɿʅ]|[\u0300-\u036F\u1DC0-\u1DFF]/u;
 
-const PHONETIC_PRECOMPOSED_RE = /[ḁḛḭṵṳȃȇȋȏȗ]/u;
+const PHONETIC_PRECOMPOSED_RE = /[ḁḛḭṵṳȃȇȋȏȗȁȅȉȍȕăĕĭŏŭāēīōūǎěǐǒǔ]/u;
 const PRECOMPOSED_NASAL_VOWEL_RE = /[ãẽĩõũ]/u;
 const EURO_ORTHO_ACCENT_RE = /[áéíóúýàèìòùâêîôûäëïöüÿñçå]/iu;
 const PORTUGUESE_NASAL_DIPHTHONG_RE = /ão|ães|ões|ãe|õe/u;
@@ -280,6 +370,17 @@ export function splitIpaSpanTokens(
     }
     pendingSpace = false;
   };
+  const flushTrailingIntonationPrefix = () => {
+    if (!pendingPrefix) return;
+    const trailingInton = pendingPrefix.match(/[↗↘]+/gu)?.join('') ?? '';
+    if (trailingInton) {
+      const prev = out.at(-1);
+      if (prev && startsIpa(prev)) {
+        out[out.length - 1] = `[${prev.slice(1, -1)}${trailingInton}]`;
+      }
+    }
+    pendingPrefix = '';
+  };
 
   for (const piece of pieces) {
     if (/^\s+$/u.test(piece)) {
@@ -292,7 +393,7 @@ export function splitIpaSpanTokens(
     }
     if (parseExtIpaPause(piece) !== null || pauseMark.test(piece)) {
       pendingSpace = false;
-      pendingPrefix = '';
+      flushTrailingIntonationPrefix();
       out.push(piece);
       continue;
     }
@@ -304,7 +405,7 @@ export function splitIpaSpanTokens(
       pendingPrefix += piece;
       continue;
     }
-    const orphanDiacritic = /^(?:\u25cc)?([\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ]+)$/u.exec(piece);
+    const orphanDiacritic = /^(?:\u25cc)?([\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)$/u.exec(piece);
     if (orphanDiacritic) {
       pendingSpace = false;
       const prev = out.at(-1);
@@ -371,6 +472,7 @@ export function splitIpaSpanTokens(
       }
     }
   }
+  flushTrailingIntonationPrefix();
   return out;
 }
 

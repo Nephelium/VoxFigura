@@ -389,7 +389,19 @@ function hasNonSyllabicGlideAt(glyphs: readonly string[], vowelIndex: number): b
 export function splitPhoneNotation(raw: string): string[] {
   // Strip parenthesized tone sandhi annotations like `(˦˥˦꜓꜓)` before segmenting phones
   const withoutToneParen = raw.trim().replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '');
-  const glyphs = Array.from(withoutToneParen);
+  // Preserve creaky/breathy phonation diacritics written after Chao tone bars (e.g. `ma˨˩̰`, `pʰa˥̤`)
+  // and transfer them onto the syllable nucleus instead of dropping them as orphaned suffixes.
+  const tonePhonationMarks: string[] = [];
+  const withoutTonePhonation = withoutToneParen.replace(
+    /([˥˦˧˨˩꜒꜓꜔꜕꜖]+)([\u0330\u0324]+)/gu,
+    (_m, bars: string, marks: string) => {
+      for (const ch of marks) {
+        if (!tonePhonationMarks.includes(ch)) tonePhonationMarks.push(ch);
+      }
+      return bars;
+    },
+  );
+  const glyphs = Array.from(withoutTonePhonation);
   const out: string[] = [];
   let index = 0;
   let hadBoundary = true;
@@ -463,6 +475,29 @@ export function splitPhoneNotation(raw: string): string[] {
       out.push(segment);
     }
     hadBoundary = false;
+  }
+  if (tonePhonationMarks.length > 0 && out.length > 0) {
+    let targetIdx = -1;
+    for (let i = out.length - 1; i >= 0; i--) {
+      const tr = phoneTraits(out[i]);
+      if ((tr.vowel && !tr.nonSyllabic) || tr.syllabic) {
+        targetIdx = i;
+        break;
+      }
+    }
+    if (targetIdx < 0) {
+      for (let i = out.length - 1; i >= 0; i--) {
+        if (phoneTraits(out[i]).voiced) {
+          targetIdx = i;
+          break;
+        }
+      }
+    }
+    if (targetIdx >= 0) {
+      for (const mark of tonePhonationMarks) {
+        out[targetIdx] = combineIpaDiacritic(out[targetIdx], mark);
+      }
+    }
   }
   return out;
 }
@@ -976,11 +1011,15 @@ function parseChaoOrSuperscriptDigits(seq: string): {
   };
 }
 
+export type GlobalIntonationDirection = 'rise' | 'fall';
+
 export interface ParsedIpaSuprasegmentals {
   /** Primary (`1`), secondary (`2`), or unstressed (`0`) */
   stress: 0 | 1 | 2;
-  /** Upstep/downstep cumulative semitone offset (`ꜛ` +1.5 st, `ꜜ` -1.5 st) */
+  /** Upstep/downstep cumulative semitone offset (`ꜛ` +2.0 st, `ꜜ` -2.0 st) */
   stepOffsetSt: number;
+  /** Global intonation contour initiated or marked on this syllable (`↗` rise / `↘` fall) */
+  globalIntonation?: GlobalIntonationDirection;
   /** Liaison tie `‿` removing inter-syllable gap */
   linkedAfter: boolean;
   /** Citation tone digits (e.g. "33", "45") */
@@ -1014,9 +1053,12 @@ export function parseIpaSuprasegmentals(
   const stress: 0 | 1 | 2 = trimmed.includes('ˈ') ? 1 : trimmed.includes('ˌ') ? 2 : 0;
 
   let stepOffsetSt = 0;
+  let globalIntonation: GlobalIntonationDirection | undefined;
   for (const ch of trimmed) {
-    if (ch === 'ꜛ') stepOffsetSt += 1.5;
-    else if (ch === 'ꜜ') stepOffsetSt -= 1.5;
+    if (ch === 'ꜛ') stepOffsetSt += 2.0;
+    else if (ch === 'ꜜ') stepOffsetSt -= 2.0;
+    else if (ch === '↗') globalIntonation = 'rise';
+    else if (ch === '↘') globalIntonation = 'fall';
   }
 
   // Extract trailing tone cluster including optional `⁻` sandhi, parenthesized sandhi,
@@ -1030,7 +1072,7 @@ export function parseIpaSuprasegmentals(
   let citationNeutral = false;
   let sandhiNeutral = false;
 
-  const cleanForTone = trimmed.replace(/‿$/u, '');
+  const cleanForTone = trimmed.replace(/[↗↘‿]+$/gu, '');
   const m = tonePattern.exec(cleanForTone);
   if (m && (m[1] || m[2] || m[3])) {
     const outsideRaw = m[1] ?? '';
@@ -1116,6 +1158,7 @@ export function parseIpaSuprasegmentals(
   return {
     stress,
     stepOffsetSt,
+    ...(globalIntonation ? { globalIntonation } : {}),
     linkedAfter,
     citationTone,
     sandhiTone,
@@ -1168,6 +1211,8 @@ export function buildSyllableQtaTargets(
     effectiveTone?: string;
     stress?: 0 | 1 | 2;
     stepOffsetSt?: number;
+    globalIntonationStartSt?: number;
+    globalIntonationEndSt?: number;
     declinationSt?: number;
     fRefHz?: number;
     voiced?: boolean;
@@ -1180,6 +1225,8 @@ export function buildSyllableQtaTargets(
   const fRefHz = options.fRefHz ?? 165;
   const stressBoostSt = options.stress === 1 ? 3.0 : options.stress === 2 ? 1.2 : 0;
   const baseShiftSt = stressBoostSt + (options.stepOffsetSt ?? 0) + (options.declinationSt ?? 0);
+  const gStartSt = options.globalIntonationStartSt ?? 0;
+  const gEndSt = options.globalIntonationEndSt ?? 0;
   const voiced = options.voiced !== false;
   const checked = Boolean(options.checked);
   const pitchRangeSt = options.pitchRangeSt;
@@ -1233,9 +1280,11 @@ export function buildSyllableQtaTargets(
   };
 
   if (options.neutralTone) {
-    const bEnd = chaoLevelToSemitone(2.6, fRefHz, baseShiftSt, pitchRangeSt);
+    const bStart = chaoLevelToSemitone(2.6, fRefHz, baseShiftSt + gStartSt, pitchRangeSt);
+    const bEnd = chaoLevelToSemitone(2.6, fRefHz, baseShiftSt + gEndSt, pitchRangeSt);
+    const slope = Math.max(-95, Math.min(95, (bEnd - bStart) / contourDurSec));
     return [
-      ...prefixSpans(bEnd),
+      ...prefixSpans(bStart),
       {
         id: `${sylId}_t0`,
         span_id: sylId,
@@ -1244,7 +1293,7 @@ export function buildSyllableQtaTargets(
         voiced,
         candidates: {
           default: {
-            m_st_per_s: 0,
+            m_st_per_s: Number(slope.toFixed(2)),
             b_end_st: Number(bEnd.toFixed(2)),
             lambda_per_s: 26,
             source: 'default',
@@ -1256,10 +1305,13 @@ export function buildSyllableQtaTargets(
 
   if (digits.length === 0) {
     // Intonational stress/neutral pitch target (e.g. English stressed vs unstressed syllable)
-    const bEnd = (options.stress === 0 ? -1.0 : 0) + baseShiftSt;
-    const mSlope = options.stress === 1 ? -4.5 : 0;
+    const bStart = (options.stress === 0 ? -1.0 : 0) + baseShiftSt + gStartSt;
+    const bEnd = (options.stress === 0 ? -1.0 : 0) + baseShiftSt + gEndSt;
+    const baseSlope = options.stress === 1 ? -4.5 : 0;
+    const gSlope = (gEndSt - gStartSt) / contourDurSec;
+    const mSlope = Math.max(-95, Math.min(95, baseSlope + gSlope));
     return [
-      ...prefixSpans(bEnd),
+      ...prefixSpans(bStart),
       {
         id: `${sylId}_t0`,
         span_id: sylId,
@@ -1268,7 +1320,7 @@ export function buildSyllableQtaTargets(
         voiced,
         candidates: {
           default: {
-            m_st_per_s: mSlope,
+            m_st_per_s: Number(mSlope.toFixed(2)),
             b_end_st: Number(bEnd.toFixed(2)),
             lambda_per_s: 36,
             source: 'default',
@@ -1279,9 +1331,11 @@ export function buildSyllableQtaTargets(
   }
 
   if (digits.length === 1 || (digits.length === 2 && digits[0] === digits[1])) {
-    const bEnd = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt, pitchRangeSt);
+    const bStart = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt + gStartSt, pitchRangeSt);
+    const bEnd = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt + gEndSt, pitchRangeSt);
+    const slope = Math.max(-95, Math.min(95, (bEnd - bStart) / contourDurSec));
     return [
-      ...prefixSpans(bEnd),
+      ...prefixSpans(bStart),
       {
         id: `${sylId}_t0`,
         span_id: sylId,
@@ -1290,7 +1344,7 @@ export function buildSyllableQtaTargets(
         voiced,
         candidates: {
           default: {
-            m_st_per_s: 0,
+            m_st_per_s: Number(slope.toFixed(2)),
             b_end_st: Number(bEnd.toFixed(2)),
             lambda_per_s: checked ? 50 : 46,
             source: 'default',
@@ -1301,8 +1355,8 @@ export function buildSyllableQtaTargets(
   }
 
   if (digits.length === 2) {
-    const stStart = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt, pitchRangeSt);
-    const stEnd = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt, pitchRangeSt);
+    const stStart = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt + gStartSt, pitchRangeSt);
+    const stEnd = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt + gEndSt, pitchRangeSt);
     const slope = Math.max(-95, Math.min(95, (stEnd - stStart) / contourDurSec));
     const startHz = stToHz(stEnd - slope * contourDurSec, fRefHz);
     const safeSlope = Number.isFinite(startHz) && startHz > 0 ? slope : 0;
@@ -1330,9 +1384,10 @@ export function buildSyllableQtaTargets(
   const midSmp = contourStartSmp + Math.round((endSmp - contourStartSmp) * 0.45);
   const dur1 = Math.max(0.025, (midSmp - contourStartSmp) / SAMPLE_RATE_HZ);
   const dur2 = Math.max(0.025, (endSmp - midSmp) / SAMPLE_RATE_HZ);
-  const st0 = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt, pitchRangeSt);
-  const st1 = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt, pitchRangeSt);
-  const st2 = chaoLevelToSemitone(digits[digits.length - 1], fRefHz, baseShiftSt, pitchRangeSt);
+  const gMidSt = gStartSt + (gEndSt - gStartSt) * 0.45;
+  const st0 = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt + gStartSt, pitchRangeSt);
+  const st1 = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt + gMidSt, pitchRangeSt);
+  const st2 = chaoLevelToSemitone(digits[digits.length - 1], fRefHz, baseShiftSt + gEndSt, pitchRangeSt);
   const m1 = Math.max(-95, Math.min(95, (st1 - st0) / dur1));
   const m2 = Math.max(-95, Math.min(95, (st2 - st1) / dur2));
 

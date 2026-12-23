@@ -17,6 +17,7 @@ import CustomSelect, { type SelectOption } from '@/components/common/CustomSelec
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import { getActiveSplitterValue } from '@/data/splitter-layout';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
+import { AUDIO_FILE_ACCEPT, decodeAudioBlob, ensureBrowserPlayableFile } from '@/data/audio-decode';
 import { applyPeakAudioGain, normalizeAudioFile, synthesisGainMode, voiceRenderLabels, voiceRenderMode } from '@/data/voice-renderer';
 import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -1109,9 +1110,13 @@ function chooseFile(file: File, normalizedAlready = false) {
   originalSource.value = sourceFile.value = file;
   replaceM27Url('source', URL.createObjectURL(file));
   rememberSource();
-  if (!normalizedAlready && synthesisGainMode.value === 'peak') {
+  if (!normalizedAlready) {
     normalizingSource.value = true;
-    const task = normalizeAudioFile(file, file.name, 'peak')
+    const task = (
+      synthesisGainMode.value === 'peak'
+        ? normalizeAudioFile(file, file.name, 'peak')
+        : ensureBrowserPlayableFile(file).catch(() => file)
+    )
       .then((normalized) => {
         if (
           unmounted
@@ -2329,10 +2334,7 @@ function activeBlobForAudition(): Blob | null {
 function decodeBlobCached(blob: Blob): Promise<AudioBuffer> {
   let pending = decodedBlobCache.get(blob);
   if (!pending) {
-    pending = (async () => {
-      const offline = new OfflineAudioContext(1, 1, 48000);
-      return offline.decodeAudioData(await blob.arrayBuffer());
-    })().catch((err) => {
+    pending = decodeAudioBlob(blob, { sampleRate: 48000 }).catch((err) => {
       decodedBlobCache.delete(blob);
       throw err;
     });
@@ -4008,7 +4010,7 @@ onBeforeUnmount(() => {
               </button>
             </ReconstructionMicControl>
           </div>
-          <input ref="input" type="file" hidden accept="audio/*" @change="onFileChange($event)" />
+          <input ref="input" type="file" hidden :accept="AUDIO_FILE_ACCEPT" @change="onFileChange($event)" />
 
           <div v-if="sourceFile" class="button-row">
             <button
@@ -4085,7 +4087,7 @@ onBeforeUnmount(() => {
               <IconSvg name="close" :size="11" />
             </button>
           </div>
-          <input ref="speakerInput" type="file" hidden accept="audio/*" @change="onFileChange($event, true)" />
+          <input ref="speakerInput" type="file" hidden :accept="AUDIO_FILE_ACCEPT" @change="onFileChange($event, true)" />
           <div v-if="speakerFile" class="button-row">
             <button
               type="button"

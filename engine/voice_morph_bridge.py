@@ -17,6 +17,7 @@ import numpy as np
 from scipy.signal import resample_poly
 import soundfile as sf
 
+from audio_io import AudioDurationError, decode_audio_bytes
 from dense_channel import apply_synthesis_gain, pcm_float_to_wav_bytes
 from keyframe_lite import AnnotationControlError
 from m27_bridge import M27Bridge
@@ -216,14 +217,13 @@ class VoiceMorphBridge:
 
     @staticmethod
     def _decode_audio_16k(wav_bytes: bytes, max_sec: float = 15.0) -> np.ndarray:
-        data, sr = sf.read(BytesIO(wav_bytes), dtype="float32", always_2d=False)
-        audio = ofr.extract_speech_mono(np.asarray(data, dtype=np.float32), int(sr))
-        if int(sr) != ofr.SAMPLE_RATE_16K:
-            g = gcd(int(sr), ofr.SAMPLE_RATE_16K)
-            audio = resample_poly(audio, ofr.SAMPLE_RATE_16K // g, int(sr) // g).astype(np.float32)
-        max_samp = int(round(max_sec * ofr.SAMPLE_RATE_16K))
-        if len(audio) > max_samp:
-            audio = audio[:max_samp]
+        audio, _ = decode_audio_bytes(
+            wav_bytes,
+            target_sr=ofr.SAMPLE_RATE_16K,
+            mono=True,
+            max_duration_sec=max_sec,
+            allow_truncate=True,
+        )
         n_frames = max(1, len(audio) // ofr.HOP_SAMPLES_16K)
         return np.ascontiguousarray(audio[: n_frames * ofr.HOP_SAMPLES_16K], dtype=np.float32)
 
@@ -298,15 +298,26 @@ class VoiceMorphBridge:
             raise AnnotationControlError(error)
         wav = decode_base64_payload(serialized, field=f"{name}.wav_base64", max_bytes=8 * 1024 * 1024)
         try:
-            if not 0.04 <= sf.info(BytesIO(wav)).duration <= 15:
-                raise ValueError(f"{name}片段时长须为 0.04–15 秒")
-        except sf.LibsndfileError as error:
+            raw_16k, _ = decode_audio_bytes(
+                wav,
+                target_sr=ofr.SAMPLE_RATE_16K,
+                mono=True,
+                max_duration_sec=15.0,
+                allow_truncate=False,
+            )
+        except AudioDurationError as error:
+            raise ValueError(f"{name}片段时长须为 0.04–15 秒") from error
+        except Exception as error:
             raise ValueError(f"{name}片段的音频格式无效") from error
+
+        dur_sec = len(raw_16k) / float(ofr.SAMPLE_RATE_16K)
+        if not 0.04 <= dur_sec <= 15.0:
+            raise ValueError(f"{name}片段时长须为 0.04–15 秒")
 
         ensure_pure_numpy_imports()
         t0 = time.perf_counter()
-        wav_16k = self._decode_audio_16k(wav)
-        n_frames = len(wav_16k) // ofr.HOP_SAMPLES_16K
+        n_frames = len(raw_16k) // ofr.HOP_SAMPLES_16K
+        wav_16k = np.ascontiguousarray(raw_16k[: n_frames * ofr.HOP_SAMPLES_16K], dtype=np.float32)
         if not 2 <= n_frames <= MAX_FRAMES:
             raise ValueError(f"{name}音频帧数不在可处理范围内")
 

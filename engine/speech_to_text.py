@@ -90,9 +90,20 @@ def _resample_linear_or_poly(audio: np.ndarray, src_sr: int, dst_sr: int) -> np.
 
 
 def _read_audio_ffmpeg(content: bytes) -> np.ndarray:
+    from audio_io import validate_audio_header_safe
+
+    try:
+        validate_audio_header_safe(content[:4096], "speech", require_magic=True)
+    except ValueError as error:
+        raise TranscriptionError("invalid_audio", "wav_base64", str(error)) from error
     ffmpeg = _find_ffmpeg()
     if not ffmpeg:
         raise TranscriptionError("invalid_audio", "wav_base64", "无法解码该音频格式，请转换为 WAV/FLAC 后重试")
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as tf:
+        tf.write(content)
+        tmp_path = Path(tf.name)
     cmd = [
         ffmpeg,
         "-nostdin",
@@ -100,9 +111,9 @@ def _read_audio_ffmpeg(content: bytes) -> np.ndarray:
         "-loglevel",
         "error",
         "-protocol_whitelist",
-        "pipe",
+        "file,pipe",
         "-i",
-        "pipe:0",
+        str(tmp_path.resolve()),
         "-vn",
         "-sn",
         "-dn",
@@ -118,19 +129,18 @@ def _read_audio_ffmpeg(content: bytes) -> np.ndarray:
         str(MAX_INPUT_DURATION_S + 0.5),
         "pipe:1",
     ]
-    # Note: remove -nostdin because we feed audio via pipe:0
-    cmd.remove("-nostdin")
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.run(
             cmd,
-            input=content,
             capture_output=True,
             timeout=30,
             creationflags=creationflags,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise TranscriptionError("invalid_audio", "wav_base64", "音频解码超时或失败，请检查录音文件") from error
+    finally:
+        tmp_path.unlink(missing_ok=True)
     if proc.returncode != 0 or not proc.stdout:
         raise TranscriptionError("invalid_audio", "wav_base64", "无法解码音频，请重新导入受支持的录音文件")
     audio = np.frombuffer(proc.stdout, dtype="<f4").copy()

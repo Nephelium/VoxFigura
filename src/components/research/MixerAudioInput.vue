@@ -9,7 +9,8 @@ import { t } from '@/i18n';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { denoiseFile } from '@/data/denoise';
-import { applyPeakAudioGain, parseWavSampleRate, synthesisGainMode } from '@/data/voice-renderer';
+import { AUDIO_FILE_ACCEPT, decodeAudioBlob, resolvePlayableAudioBlob, stripAudioExtension } from '@/data/audio-decode';
+import { applyPeakAudioGain, synthesisGainMode } from '@/data/voice-renderer';
 import MixerAudioPlayer from './MixerAudioPlayer.vue';
 import { encodeMonoWavBase64 } from './research-utils';
 import {
@@ -143,11 +144,19 @@ async function load(
   try {
     const { blob, name } = await getAudio(controller.signal);
     if (blob.size > 32 * 1024 * 1024) throw new Error(t('research.mixer.in.errTooLarge'));
-    const bytes = await blob.arrayBuffer();
     let decoded: AudioBuffer;
+    let playableBlob: Blob;
     try {
-      decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes.slice(0));
-    } catch {
+      const resolved = await resolvePlayableAudioBlob(blob, {
+        sampleRate: 16000,
+        filename: name,
+        maxSec: 15,
+        signal: controller.signal,
+      });
+      decoded = resolved.buffer;
+      playableBlob = resolved.playableBlob;
+    } catch (err) {
+      if (controller.signal.aborted) throw err;
       throw new Error(t('research.mixer.in.errDecode'));
     }
     if (decoded.duration < 0.04 || decoded.duration > 15) throw new Error(t('research.mixer.in.errDuration'));
@@ -156,17 +165,18 @@ async function load(
       const data = decoded.getChannelData(channel);
       for (let i = 0; i < data.length; i++) samples[i] += data[i] / decoded.numberOfChannels;
     }
-    let playableBlob: Blob = blob;
     if (synthesisGainMode.value === 'peak') {
       try {
-        const parsedRate = parseWavSampleRate(bytes);
-        const rate = parsedRate && parsedRate >= 8000 && parsedRate <= 192000 ? parsedRate : 48000;
-        const playable = await new OfflineAudioContext(1, 1, rate).decodeAudioData(bytes.slice(0));
+        const playable = await decodeAudioBlob(playableBlob, {
+          filename: name,
+          maxSec: 15,
+          signal: controller.signal,
+        });
         applyPeakAudioGain(playable);
-        const wavName = (name.replace(/\.[^./\\]+$/, '') || 'audio') + '.wav';
+        const wavName = `${stripAudioExtension(name)}.wav`;
         playableBlob = new File([encodeWavFromAudioBuffer(playable)], wavName, { type: 'audio/wav' });
       } catch {
-        // Keep original blob if native-rate re-encoding fails
+        // Keep playable blob if native-rate re-encoding fails
       }
     }
     if (disposed) return false;
@@ -384,7 +394,7 @@ defineExpose({ loadExternalBlob, retry, pausePlayer });
 
     <div class="mx-in-controls">
       <div class="mx-in-row mx-in-btns">
-        <input ref="fileInput" type="file" accept="audio/*,.wav,.flac" hidden @change="chooseFile" />
+        <input ref="fileInput" type="file" :accept="AUDIO_FILE_ACCEPT" hidden @change="chooseFile" />
         <button type="button" class="btn sm" :disabled="busy || disabled" @click="fileInput?.click()">
           <IconSvg name="upload" :size="13" />
           <span>{{ compact ? t('research.mixer.in.uploadCompact') : t('research.mixer.in.uploadFull') }}</span>

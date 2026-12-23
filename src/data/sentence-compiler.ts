@@ -32,7 +32,7 @@ const SENTENCE_END_PUNCT_RE = /^[。！？!?.…]+$/u;
 const SENTENCE_TRAIL_CLOSERS = new Set(Array.from('”’"\'」』》）)]'));
 const INITIALISM_PREFIX_RE = /(?:^|[\s(（"“'‘])(?:[A-Za-z]\.){1,}[A-Za-z]$/u;
 const SINGLE_CAP_INITIAL_RE = /(?:^|[\s(（"“'‘])[A-Z]$/u;
-const EXPLICIT_IPA_MARK_RE = /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖‿ꜛꜜ|‖]/u;
+const EXPLICIT_IPA_MARK_RE = /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖‿ꜛꜜ↗↘|‖]/u;
 const SPEAKABLE_RE = /[\p{L}\p{N}]/u;
 
 function nextNonSpaceChar(text: string, fromIndex: number): string {
@@ -51,8 +51,8 @@ function shouldSplitAsciiDot(text: string, dotIndex: number, fragmentSoFar: stri
   if (/\d/u.test(prev) && /\d/u.test(next)) return false;
 
   // Embedded dot directly inside identifier, initialism, or bare IPA syllable boundary
-  // (e.g. `U.S.A.`, `foo.bar`, `pʰa.ɕi`, `ˈnɔ.ˈməl`, `a.ə`) -> keep in the same sentence (0 ms syllable break).
-  if (!/(?:\p{Script=Han}|[\uac00-\ud7a3])/u.test(next) && /[\p{L}\p{N}\p{M}ˈˌʰʱʷʲˠˤ˞̚ʼⁿˡ]/u.test(next)) return false;
+  // (e.g. `U.S.A.`, `foo.bar`, `pʰa.ɕi`, `ˈnɔ.ˈməl`, `pʰa.ꜛtʰa`, `a.ə`) -> keep in the same sentence (0 ms syllable break).
+  if (!/(?:\p{Script=Han}|[\uac00-\ud7a3])/u.test(next) && /[\p{L}\p{N}\p{M}ˈˌꜛꜜ↗↘ʰʱʷʲˠˤ˞̚ʼⁿˡ]/u.test(next)) return false;
 
   // Ellipsis `...` at top level acts as a real pause boundary.
   if (next === '.' || prev === '.') return true;

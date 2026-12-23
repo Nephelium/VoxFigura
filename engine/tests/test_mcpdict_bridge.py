@@ -179,6 +179,13 @@ class McpDictBridgeTest(unittest.TestCase):
         self.assertEqual(sandhi[0]["ipa"], "ma˥˧")
         self.assertIn("变调:(˧˧)", sandhi[0]["note"])
 
+        # Explicit non-zero tone value mapped under key "0" (e.g. Nanhai Yue diminutive 25) vs empty neutral tone
+        tone0_explicit = normalize_mcpdict_cell("ŋ̍0", {"0": ("25", "小稱變調")})
+        self.assertEqual(tone0_explicit[0]["ipa"], "ŋ̩˨˥")
+        self.assertEqual(tone0_explicit[0]["displayIpa"], "ŋ̍˨˥")
+        tone0_neutral = normalize_mcpdict_cell("a0", {"0": ("", "輕聲")})
+        self.assertEqual(tone0_neutral[0]["ipa"], "a⁰")
+
     def test_db_mount_historical_unpack_dedup_probe_and_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)

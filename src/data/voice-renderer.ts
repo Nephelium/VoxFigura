@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import type { SynthesisGainMode } from '@vocalcut/model-adapters';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
+import { decodeAudioBlob, detectAudioSampleRate, stripAudioExtension } from './audio-decode';
 
 export type VoiceRenderMode = 'physical' | 'neural';
 export const PEAK_AUDIO_TARGET = 0.8;
@@ -71,26 +72,7 @@ export function applyPeakAudioGain(
 }
 
 export function parseWavSampleRate(bytes: ArrayBuffer): number | undefined {
-  if (bytes.byteLength < 12) return undefined;
-  const u8 = new Uint8Array(bytes);
-  const view = new DataView(bytes);
-  const tag = (off: number) => String.fromCharCode(u8[off], u8[off + 1], u8[off + 2], u8[off + 3]);
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return undefined;
-  let offset = 12;
-  while (offset + 8 <= bytes.byteLength) {
-    const id = tag(offset);
-    const size = view.getUint32(offset + 4, true);
-    const body = offset + 8;
-    if (body > bytes.byteLength) break;
-    if (id === 'fmt ' && body + 8 <= bytes.byteLength) {
-      const rate = view.getUint32(body + 4, true);
-      return rate >= 8000 && rate <= 192000 ? rate : undefined;
-    }
-    const step = 8 + ((size + 1) & ~1);
-    if (step <= 8) break;
-    offset += step;
-  }
-  return undefined;
+  return detectAudioSampleRate(bytes);
 }
 
 export async function normalizeAudioFile(
@@ -104,13 +86,11 @@ export async function normalizeAudioFile(
     : new File([blob], rawName, { type: blob.type || 'audio/wav' });
   if (mode === 'original' || typeof OfflineAudioContext === 'undefined') return fallback;
   try {
-    const bytes = await blob.arrayBuffer();
-    const rate = parseWavSampleRate(bytes) ?? SAMPLE_RATE_HZ;
-    const decoded = await new OfflineAudioContext(1, 1, rate).decodeAudioData(bytes.slice(0));
+    const decoded = await decodeAudioBlob(blob, { filename: rawName });
     const peak = measureAudioBufferPeak(decoded);
     if (!Number.isFinite(peak) || peak < MIN_NORMALIZE_PEAK) return fallback;
     applyPeakAudioGain(decoded, PEAK_AUDIO_TARGET);
-    const wavName = rawName.replace(/\.[^./\\]+$/, '') + '.wav';
+    const wavName = `${stripAudioExtension(rawName)}.wav`;
     return new File([encodeWavFromAudioBuffer(decoded)], wavName, { type: 'audio/wav' });
   } catch {
     return fallback;

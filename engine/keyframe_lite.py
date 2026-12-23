@@ -198,6 +198,95 @@ def _secondary_diacritic_dims(active_diacs: set[str], features: np.ndarray) -> T
     return tuple(sorted(dims))
 
 
+# Internal M33 single-pass state-conditioned vowel quality diacritic delta switch
+# (default True; intentionally NOT exposed to HTTP API or UI).
+_ENABLE_M33_VOWEL_DIACRITIC_DELTA = True
+
+_M33_VOWEL_QUAL_DIACRITICS = frozenset("\u031d\u031e\u031f\u0320\u0308\u033d\u0318\u0319\u0339\u031c")
+_M33_VOWEL_TONGUE_DIACRITICS = frozenset("\u031d\u031e\u031f\u0320\u0308\u033d")
+_M33_VOWEL_DELTA_ALLOWED_OTHER = frozenset("\u0303\u0330\u0324\u0325\u030a\u0306ːˑˈˌ˘")
+_M33_VOWEL_DELTA_FORBIDDEN = frozenset("˞ʴᵝʷᶣʲˠˤˁʶ\u0334ᵚᶤꟹᶨ")
+
+
+def _m33_secondary_diacritic_dims(active_diacs: set[str], features: np.ndarray) -> Tuple[int, ...]:
+    """Return M33 tract20 indices controlled by orthogonal secondary diacritics (including native TRX/TRY/LH)."""
+    dims = set(_secondary_diacritic_dims(active_diacs, features))
+    is_primary_phar = (
+        (features.shape[0] > 25 and float(features[25]) >= 0.5)
+        or (features.shape[0] > 9 and float(features[9]) >= 0.5)
+    )
+    if (not is_primary_phar) and active_diacs.intersection({"ˤ", "ˁ", "ʶ", "\u0318", "\u0319", "\u0334"}):
+        dims.update((17, 18, 19))
+    return tuple(sorted(dims))
+
+
+def _flat_top_secondary_env(length: int, peak: float = 0.88, edge_scale: float = 0.6) -> np.ndarray:
+    """Single-arch flat-top envelope for orthogonal secondary diacritic dims with center-sampled 2-frame peak."""
+    if length <= 1:
+        return np.array([peak], dtype=np.float32)
+    if length == 2:
+        u = (np.arange(2, dtype=np.float32) + np.float32(0.5)) / np.float32(2.0)
+        return (peak * (edge_scale + (1.0 - edge_scale) * np.sin(np.pi * u))).astype(np.float32)
+    out = np.full(length, peak, dtype=np.float32)
+    out[0] = np.float32(peak * edge_scale)
+    out[-1] = np.float32(peak * edge_scale)
+    return out
+
+
+def _resolve_phase3_vowel_diacritic_job(
+    eff_ipa: str,
+    m33_bank: Dict[str, Any],
+    parse_fric_fn: Any,
+) -> Optional[Dict[str, Any]]:
+    """Whitelist gate for M33 single-pass state-conditioned vowel quality diacritic delta."""
+    from kf_ipa_synth.phonetics import (
+        _classify_ipa_for_diacritics,
+        _decompose_precomposed_ipa,
+        canonicalize_affricate_ipa,
+        validate_ipa_diacritics,
+    )
+    from m33_onnx_runtime import is_exact_canonical_m33_symbol, needs_m33_recompose_pin
+
+    if parse_fric_fn(eff_ipa) is not None:
+        return None
+    eff_nfd = _decompose_precomposed_ipa(canonicalize_affricate_ipa(eff_ipa))
+    if any(ch in _M33_VOWEL_DELTA_FORBIDDEN for ch in eff_nfd):
+        return None
+    val = validate_ipa_diacritics(eff_nfd)
+    base = str(val["base"])
+    info = _classify_ipa_for_diacritics(base)
+    if str(info["kind"]) != "vowel":
+        return None
+    ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
+    active_all = [ch for ch in val["diacritics"] if ch not in ignored]  # type: ignore[union-attr]
+    active_q = [ch for ch in active_all if ch in _M33_VOWEL_QUAL_DIACRITICS]
+    if not active_q:
+        return None
+    # Preserve exact trained in-vocab non-recompose vowels (e.g. [ä], [e̝]) untouched.
+    if is_exact_canonical_m33_symbol(m33_bank, eff_ipa) and (not needs_m33_recompose_pin(eff_ipa)):
+        return None
+    other_active = [ch for ch in active_all if ch not in _M33_VOWEL_QUAL_DIACRITICS]
+    if any(ch not in _M33_VOWEL_DELTA_ALLOWED_OTHER for ch in other_active):
+        return None
+    stripped_q = unicodedata.normalize(
+        "NFC", "".join(ch for ch in eff_nfd if ch not in _M33_VOWEL_QUAL_DIACRITICS),
+    )
+    if is_exact_canonical_m33_symbol(m33_bank, stripped_q) and (not needs_m33_recompose_pin(stripped_q)):
+        model_sym = stripped_q
+    else:
+        if not (is_exact_canonical_m33_symbol(m33_bank, base) and (not needs_m33_recompose_pin(base))):
+            return None
+        model_sym = base
+    return {
+        "base": base,
+        "active_q": tuple(active_q),
+        "model_sym": model_sym,
+        "qual_sym": unicodedata.normalize("NFC", base + "".join(active_q)),
+        "has_atr_rtr": ("\u0318" in active_q) or ("\u0319" in active_q),
+        "orig_ipa": eff_ipa,
+    }
+
+
 def _guard_diacritic_rounding_norm(
     selected_norm: np.ndarray,
     active_diacs: set[str],
@@ -1360,6 +1449,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     m33_gen_phys: Optional[np.ndarray] = None
     m33_unv_clean_50: Optional[np.ndarray] = None
     voqs_s14_mask: Optional[np.ndarray] = None
+    phase3_lh_base_50 = np.zeros(len(sample), dtype=np.float32)
+    phase3_lh_delta_50 = np.zeros(len(sample), dtype=np.float32)
     if ipa_cond_dim in (104, 108):
         from chunked_synthesis import predict_ipa2tract_m33_chunked
         from kf_ipa_synth.phonetics import ipa_to_phon_features_32, parse_fricativized_vowel
@@ -1469,6 +1560,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         deferred_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
         deferred_src_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
         onset_nasal_pins: List[Tuple[int, int, Tuple[int, ...], int, np.ndarray, np.ndarray]] = []
+        phase3_vowel_jobs: List[Dict[str, Any]] = []
         unv_dyn_pr_cap_50 = np.zeros(n_50, dtype=bool)
         fv_post_aspg_50 = np.zeros(n_50, dtype=np.float32)
 
@@ -1510,11 +1602,34 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             pos4[g_s0, 2] = 1.0
             pos4[g_s1 - 1, 3] = 1.0
 
+            p3_group_info: Optional[Dict[str, Any]] = None
+            p2_ra_oov_entries: List[Tuple[str, int, int, int, np.ndarray, np.ndarray, str]] = []
             if not rep_seg.is_sil:
                 pf32_sym = canonicalize_ipa_lookup(rep_seg.ipa)
                 # Align sinological alveolo-palatal stops/nasal with `_M33_LOOKUP_ALIASES`
                 # so IPA2Tract-Lite v4 never feeds near-`cʰ` features that collapse aspiration.
                 pf32_sym = {"ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ"}.get(pf32_sym, pf32_sym)
+                if (
+                    _ENABLE_M33_VOWEL_DIACRITIC_DELTA
+                    and len(group) == 1
+                    and (not rep_seg.is_closure)
+                    and str(payload.get("pose_source", "model")).strip().lower() != "custom"
+                ):
+                    cand_p3 = _resolve_phase3_vowel_diacritic_job(pf32_sym, m33_bank, parse_fricativized_vowel)
+                    if cand_p3 is not None:
+                        s_idx_g = sample[g_s0:g_s1]
+                        lk_blocked = (
+                            bool(np.any(locks[s_idx_g, :17] > 1e-3))
+                            or bool(np.any(custom_span_200[s_idx_g]))
+                            or bool(np.any(protected_weights[s_idx_g] > 1e-3))
+                            or bool(np.any(reference_covered_200[s_idx_g]))
+                            or bool(reference_inpaint and keep_ref_200 is not None and np.any(keep_ref_200[s_idx_g] >= 0.99))
+                            or bool(np.any(manual_root_50[g_s0:g_s1]))
+                            or bool(np.any(lh_active_50[g_s0:g_s1]))
+                        )
+                        if not lk_blocked:
+                            p3_group_info = cand_p3
+                            pf32_sym = cand_p3["model_sym"]
                 pf32[g_s0:g_s1] = ipa_to_phon_features_32(pf32_sym)
             g_voiced = any(s.is_voiced for s, _, _ in group) and (not rep_seg.is_sil)
             seg_voiced_50[g_s0:g_s1] = 1.0 if g_voiced else 0.0
@@ -1526,9 +1641,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 and any(r == "aspiration" for _, r, _ in group)
             )
             for seg, role, allow_onset_nas in group:
-                eff_ipa = "sil" if seg.is_sil else canonicalize_ipa_lookup(seg.ipa)
-                if eff_ipa in ("ȶ", "ȶʰ", "ȡ", "ȵ"):
-                    eff_ipa = {"ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ"}[eff_ipa]
+                eff_ipa_orig = "sil" if seg.is_sil else canonicalize_ipa_lookup(seg.ipa)
+                if eff_ipa_orig in ("ȶ", "ȶʰ", "ȡ", "ȵ"):
+                    eff_ipa_orig = {"ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ"}[eff_ipa_orig]
+                eff_ipa = (
+                    p3_group_info["model_sym"]
+                    if (p3_group_info is not None and not seg.is_sil)
+                    else eff_ipa_orig
+                )
                 idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
                 if idxs.size > 0:
                     s0, s1 = int(idxs[0]), int(idxs[-1]) + 1
@@ -1600,7 +1720,17 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
                 # Rare/OOV IPA+ dynamic prototype injection & unseen stacked-diacritic DAC organ-selective bell pinning
                 if not seg.is_sil:
-                    eff_nfd = unicodedata.normalize("NFD", canonicalize_affricate_ipa(eff_ipa))
+                    if p3_group_info is not None:
+                        left_is_sil = (g_idx == 0) or bool(phone_groups[g_idx - 1][0][0].is_sil)
+                        right_is_sil = (g_idx + 1 >= len(phone_groups)) or bool(phone_groups[g_idx + 1][0][0].is_sil)
+                        phase3_vowel_jobs.append({
+                            "s0": s0,
+                            "s1": s1,
+                            "left_is_sil": left_is_sil,
+                            "right_is_sil": right_is_sil,
+                            **p3_group_info,
+                        })
+                    eff_nfd = unicodedata.normalize("NFD", canonicalize_affricate_ipa(eff_ipa_orig))
                     eff_ignored = set(validate_ipa_diacritics(eff_nfd)["ignored_diacritics"])  # type: ignore[arg-type]
                     recompose_pin = (not seg.is_closure) and needs_m33_recompose_pin(eff_ipa)
                     exact_in_vocab = is_exact_canonical_m33_symbol(m33_bank, eff_ipa)
@@ -1672,6 +1802,15 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         bell = _bell_env(span, peak=0.88, edge=0.14 if span >= 3 else 0.25)[:, None]
                         pin_2d = bell * org20[None, :]
                         fv_seg = parse_fricativized_vowel(eff_ipa)
+                        if span == 2 and fv_seg is None and role not in ("nasal_release", "lateral_release"):
+                            # Restore center-sampled peak for 2-frame OOV spans strictly on orthogonal secondary dims
+                            # (never widens primary affricate/stop constrictions such as tsʷʰ / tʃʷʰ).
+                            act_d_2 = _active_articulatory_diacritics(eff_ipa)
+                            sec_dims_2 = _m33_secondary_diacritic_dims(act_d_2, pf32[s0])
+                            if sec_dims_2:
+                                sec_env_2 = _flat_top_secondary_env(2, peak=0.88, edge_scale=0.6)
+                                for sd in sec_dims_2:
+                                    pin_2d[:, sd] = sec_env_2 * org20[sd]
                         pose_20_target = pose_n[:20].copy()
                         if fv_seg is not None:
                             v_part, f_part, fw = fv_seg
@@ -1719,12 +1858,20 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                     _bell_env(span, peak=0.58 if fw >= 0.45 else 0.52, edge=0.22),
                                 )
                         static_20 = np.broadcast_to(pose_20_target[None, :], (span, 20)).copy()
+                        pin_idx_added = len(deferred_pins)
                         deferred_pins.append((s0, s1, static_20, pin_2d))
+                        if (role in ("release", "aspiration")) and (not seg.is_closure) and (fv_seg is None):
+                            p2_ra_oov_entries.append((role, s0, s1, pin_idx_added, pose_20_target.copy(), org20.copy(), eff_ipa))
 
                     # Pure velum opening (VO/VS) bell pin for nasalized vowels/continuants (\u0303) and nasal release (ⁿ),
                     # keeping oral articulators free while guaranteeing open velopharyngeal coupling without alveolar [n] closure.
                     if not seg.is_closure and "\u0303" in eff_nfd and "\u0303" not in eff_ignored:
-                        vel_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        vel_pose_n = (
+                            lookup_canonical_m33_pose_norm(m33_bank, p3_group_info["base"] + "\u0303", is_closure=False)
+                            if p3_group_info is not None
+                            else pose_n
+                        )
+                        vel_20 = np.broadcast_to(vel_pose_n[None, :20], (span, 20)).copy()
                         vel_mask = np.zeros((span, 20), dtype=np.float32)
                         vel_mask[:, 6] = _bell_env(span, peak=0.88, edge=0.35)
                         vel_mask[:, 7] = _bell_env(span, peak=0.92, edge=0.35)
@@ -1879,14 +2026,19 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                 bell_n = np.array([[1.0]], dtype=np.float32)
                             onset_nasal_pins.append((s0, s1, nas_dims, nas_zone, closed_pose[:20].copy(), bell_n))
 
-                    if not seg.is_closure and has_phonation_diacritics(eff_ipa):
+                    if not seg.is_closure and has_phonation_diacritics(eff_ipa_orig):
                         bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
-                        src_pose = pose_n[20:33].copy()
+                        phon_pose_n = (
+                            lookup_canonical_m33_pose_norm(m33_bank, eff_ipa_orig, is_closure=False)
+                            if (p3_group_info is not None and not has_phonation_diacritics(eff_ipa))
+                            else pose_n
+                        )
+                        src_pose = phon_pose_n[20:33].copy()
                         # Korean fortis (`\u0348`) on voiceless stop/affricate release (`p͈, t͈, k͈, tɕ͈`):
                         # keep glottis open enough for the release burst/frication (XB>=0.085, CA>=0.024)
                         # instead of sealing it to XB=0.015/CA=0.0 which causes a -68..-96 dB silence black-hole in V5.
                         if (not seg.is_voiced) and ("\u0348" in eff_nfd) and ("\u0348" not in eff_ignored) and seg.is_release:
-                            f_phys = denormalize_m33(pose_n)
+                            f_phys = denormalize_m33(phon_pose_n)
                             f_phys[20] = max(float(f_phys[20]), 920.0)
                             f_phys[21] = max(float(f_phys[21]), 0.085)
                             f_phys[22] = max(float(f_phys[22]), 0.085)
@@ -1897,7 +2049,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                             src_pose = normalize_m33(f_phys)[20:33]
                         src_13 = np.broadcast_to(src_pose[None, :], (span, 13)).copy()
                         deferred_src_pins.append((s0, s1, src_13, np.broadcast_to(bell_s, (span, 13)).copy()))
-                        if seg.is_voiced and _has_active_creaky_diacritic(eff_ipa):
+                        if seg.is_voiced and _has_active_creaky_diacritic(eff_ipa_orig):
                             creak_diac_50[s0:s1] = True
 
                     # Protect voiceless aspirated stop/affricate release when NOT followed by a vowel:
@@ -1937,6 +2089,34 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                     asp_mask[:, 0] = 0.65
                                     asp_mask[:, 10] = 0.45
                             deferred_src_pins.append((s0, s1, asp_src_13, asp_mask))
+
+            if p2_ra_oov_entries:
+                rel_items = [e for e in p2_ra_oov_entries if e[0] == "release"]
+                asp_items = [e for e in p2_ra_oov_entries if e[0] == "aspiration"]
+                if rel_items and asp_items:
+                    rep_ipa_p2 = rel_items[0][6]
+                    act_d_p2 = _active_articulatory_diacritics(rep_ipa_p2)
+                    sec_dims_p2 = _m33_secondary_diacritic_dims(act_d_p2, pf32[g_s0])
+                    if sec_dims_p2:
+                        u0 = min(e[1] for e in p2_ra_oov_entries)
+                        u1 = max(e[2] for e in p2_ra_oov_entries)
+                        span_ra = max(1, u1 - u0)
+                        # Keep primary release/aspiration pins separated while merging orthogonal secondary
+                        # diacritic dims (e.g. LP/LD on tʷ/kʷ/tʃʷʰ, TRX/TRY/LH on kˤ) into one flat-top arch.
+                        for _, _, _, pidx, _, _, _ in p2_ra_oov_entries:
+                            ps0, ps1, pt20, pm2d = deferred_pins[pidx]
+                            pm2d_new = pm2d.copy()
+                            for sd in sec_dims_p2:
+                                pm2d_new[:, sd] = 0.0
+                            deferred_pins[pidx] = (ps0, ps1, pt20, pm2d_new)
+                        sec_env = _flat_top_secondary_env(span_ra, peak=0.88, edge_scale=0.6)
+                        rel_pose20 = rel_items[0][4]
+                        rel_org20 = rel_items[0][5]
+                        sec_tgt = np.broadcast_to(rel_pose20[None, :], (span_ra, 20)).copy()
+                        sec_mask = np.zeros((span_ra, 20), dtype=np.float32)
+                        for sd in sec_dims_p2:
+                            sec_mask[:, sd] = sec_env * np.float32(max(float(rel_org20[sd]), 0.85))
+                        deferred_pins.append((u0, u1, sec_tgt, sec_mask))
 
         # Short-pause vocal-tract coarticulation bridge (<= 145 ms): keep articulators gliding between
         # adjacent syllables across brief breath/space pauses instead of snapping to neutral rest.
@@ -2105,6 +2285,139 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     (np.float32(1.0) - w_n) * output_33_norm[s0:s1, :20] + w_n * closed_20_n[None, :]
                 )
         m33_gen_phys = denormalize_m33(output_33_norm)
+        if _ENABLE_M33_VOWEL_DIACRITIC_DELTA and phase3_vowel_jobs:
+            from m33_onnx_runtime import apply_diacritics_to_phys33 as _p3_apply_diac
+
+            for job in phase3_vowel_jobs:
+                js0, js1 = int(job["s0"]), int(job["s1"])
+                jspan = max(1, js1 - js0)
+                seg_m33 = m33_gen_phys[js0:js1]
+                if jspan == 1:
+                    m_core = seg_m33[0].copy()
+                elif jspan == 2:
+                    m_core = np.mean(seg_m33, axis=0).astype(np.float32)
+                else:
+                    w_sin2 = (
+                        np.sin(
+                            np.pi
+                            * (np.arange(jspan, dtype=np.float32) + np.float32(0.5))
+                            / np.float32(jspan)
+                        )
+                        ** 2
+                    )
+                    m_core = (w_sin2[:, None] * seg_m33).sum(axis=0) / np.maximum(w_sin2.sum(), np.float32(1e-6))
+
+                m_mod = _p3_apply_diac(m_core, job["qual_sym"])
+                delta_20 = (m_mod[:20] - m_core[:20]).astype(np.float32).copy()
+
+                # P3+HX+TBY anatomical coupling + extreme high-front retraction palatal-dome clearance.
+                act_q_set = set(job["active_q"])
+                act_tongue = [ch for ch in job["active_q"] if ch in _M33_VOWEL_TONGUE_DIACRITICS]
+                if act_tongue:
+                    tongue_sym = unicodedata.normalize("NFC", job["base"] + "".join(act_tongue))
+                    m_tmod = m_mod if tongue_sym == job["qual_sym"] else _p3_apply_diac(m_core, tongue_sym)
+                    d_tcx = float(m_tmod[8] - m_core[8])
+                    d_tcy_base = float(m_tmod[9] - m_core[9])
+                    is_palate_dip = (
+                        ("\u031f" in act_q_set)
+                        and (not act_q_set.intersection({"\u031d", "\u031e", "\u033d"}))
+                        and (d_tcy_base < -1e-4)
+                    )
+                    d_tcy_no_dip = 0.0 if is_palate_dip else d_tcy_base
+                    d_tcy_clear = 0.0
+                    if "\u0320" in act_q_set:
+                        wx = float(np.clip((float(m_core[8]) - 2.25) / 0.15, 0.0, 1.0))
+                        wy = float(np.clip((float(m_core[9]) - (-0.85)) / 0.15, 0.0, 1.0))
+                        d_tcy_clear = -0.25 * wx * wy
+                        if abs(d_tcy_clear) > 1e-6:
+                            delta_20[9] += np.float32(d_tcy_clear)
+                    # Keep d_tcy_clear in TRX/TRY root coupling, but deduct it from HX (preserves female [i̠] F2 drop).
+                    d_tcy_root = d_tcy_no_dip + d_tcy_clear
+                    d_tcy_hx = d_tcy_no_dip
+                    delta_20[17] += np.float32(1.09 * d_tcy_root)
+                    delta_20[18] += np.float32(0.75 * d_tcx + 0.11 * d_tcy_root)
+                    if not job["has_atr_rtr"]:
+                        delta_20[0] += np.float32(0.36 * d_tcy_hx)
+                    delta_20[13] += np.float32(0.26 * d_tcx)
+
+                # Adaptive cosine trapezoid envelope: ramp = min(40 ms, 0.35 * dur), 1.0 on silence edges.
+                dur_ms = jspan * 20.0
+                ramp_ms = min(40.0, 0.35 * dur_ms)
+                t_rel = (np.arange(jspan, dtype=np.float32) + np.float32(0.5)) * np.float32(20.0)
+                if job["left_is_sil"] or ramp_ms <= 1e-3:
+                    env_l = np.ones(jspan, dtype=np.float32)
+                else:
+                    env_l = (
+                        0.5 * (1.0 - np.cos(np.pi * np.clip(t_rel / np.float32(ramp_ms), 0.0, 1.0)))
+                    ).astype(np.float32)
+                if job["right_is_sil"] or ramp_ms <= 1e-3:
+                    env_r = np.ones(jspan, dtype=np.float32)
+                else:
+                    env_r = (
+                        0.5
+                        * (
+                            1.0
+                            - np.cos(
+                                np.pi * np.clip((np.float32(dur_ms) - t_rel) / np.float32(ramp_ms), 0.0, 1.0)
+                            )
+                        )
+                    ).astype(np.float32)
+                env = (env_l * env_r).astype(np.float32)
+
+                has_neg_ld = float(delta_20[5]) < -1e-6
+
+                def _apply_p3_delta_20(base_phys20: np.ndarray, env_w: np.ndarray, scale: float) -> np.ndarray:
+                    cand = base_phys20 + (env_w * np.float32(scale)) * delta_20
+                    if has_neg_ld:
+                        # Per-frame LD floor >= min(base_frame_LD, 0.23) prevents silence-edge lip pinch on [ɤ̹]/[e̹].
+                        ld_floor = np.minimum(base_phys20[..., 5], np.float32(0.23))
+                        cand[..., 5] = np.maximum(cand[..., 5], ld_floor)
+                    return np.clip(cand, M33_MIN[:20], M33_MAX[:20]).astype(np.float32)
+
+                # 3-point Tract2Area-Proxy bisection guard ([first_frame, m_core, last_frame]) >= 0.20 cm².
+                guard_scale = 1.0
+                if LOCAL_MODEL_MANAGER is None or LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
+                    try:
+                        probe_base_33 = (
+                            np.stack([seg_m33[0], m_core, seg_m33[-1]], axis=0).astype(np.float32)
+                            if jspan >= 2
+                            else m_core[None, :].astype(np.float32)
+                        )
+                        probe_env = (
+                            np.array([[env[0]], [1.0], [env[-1]]], dtype=np.float32)
+                            if jspan >= 2
+                            else np.array([[env[0]]], dtype=np.float32)
+                        )
+                        base_a6 = predict_area(normalize_m33(probe_base_33)[:, :20])
+                        floor_probe = np.minimum(np.float32(0.20), np.min(base_a6[:, :5], axis=-1))
+
+                        def _probes_ok(scale: float) -> bool:
+                            cand_33 = probe_base_33.copy()
+                            cand_33[:, :20] = _apply_p3_delta_20(probe_base_33[:, :20], probe_env, scale)
+                            cand_a6 = predict_area(normalize_m33(cand_33)[:, :20])
+                            return bool(np.all(np.min(cand_a6[:, :5], axis=-1) >= floor_probe - np.float32(1e-4)))
+
+                        if not _probes_ok(1.0):
+                            lo_s, hi_s = 0.0, 1.0
+                            for _ in range(7):
+                                mid_s = 0.5 * (lo_s + hi_s)
+                                if _probes_ok(mid_s):
+                                    lo_s = mid_s
+                                else:
+                                    hi_s = mid_s
+                            guard_scale = lo_s
+                    except Exception:
+                        pass
+
+                pre_lh_seg = seg_m33[:, 19].copy()
+                applied_20 = _apply_p3_delta_20(seg_m33[:, :20], env[:, None], guard_scale)
+                # Do not overwrite LH (19) on VoQS-locked frames.
+                if voqs_s14_mask is not None and np.any(voqs_s14_mask[js0:js1]):
+                    applied_20[voqs_s14_mask[js0:js1], 19] = pre_lh_seg[voqs_s14_mask[js0:js1]]
+                m33_gen_phys[js0:js1, :20] = applied_20
+                if job["has_atr_rtr"]:
+                    phase3_lh_base_50[js0:js1] = pre_lh_seg
+                    phase3_lh_delta_50[js0:js1] = applied_20[:, 19] - pre_lh_seg
         # Keep unpinned voiceless ref-dynamic stop/affricate releases & aspirations (e.g. cʰ, kxʰ, t̪ʰ, p͆f͆ʰ)
         # safely below the female >900 Pa V5 resonance cliff even when IPA2Tract-Lite predicts an overshoot residual.
         unv_pr_guard = unv_dyn_pr_cap_50 & (pr_lk_50 <= 1e-3) & (vo_lk_50 <= 1e-3) & (~anchor_50)
@@ -2661,7 +2974,23 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             if reference_inpaint and keep_ref_200 is not None:
                 unmarked_lh = unmarked_lh & (keep_ref_200[sample] <= 1e-3)
             if np.any(unmarked_lh):
-                m33_final[unmarked_lh, 19] = np.clip(m33_final[unmarked_lh, 19], np.float32(-0.14), np.float32(0.14))
+                p3_lh_mask = unmarked_lh & (np.abs(phase3_lh_delta_50) > 1e-6)
+                plain_lh_mask = unmarked_lh & (~p3_lh_mask)
+                if np.any(plain_lh_mask):
+                    m33_final[plain_lh_mask, 19] = np.clip(
+                        m33_final[plain_lh_mask, 19], np.float32(-0.14), np.float32(0.14),
+                    )
+                if np.any(p3_lh_mask):
+                    # Clip unmarked pre-delta baseline LH into [-0.14, +0.14] first, then re-apply ATR/RTR delta
+                    # so singing [e̘] < [e] < [e̙] preserves monotonic direction instead of exposing raw drift.
+                    clipped_base_lh = np.clip(
+                        phase3_lh_base_50[p3_lh_mask], np.float32(-0.14), np.float32(0.14),
+                    )
+                    m33_final[p3_lh_mask, 19] = np.clip(
+                        clipped_base_lh + phase3_lh_delta_50[p3_lh_mask],
+                        M33_MIN[19],
+                        M33_MAX[19],
+                    )
         m33_final = np.clip(m33_final, M33_MIN, M33_MAX).astype(np.float32)
         voiced_50_final[zero_pr_50] = 0.0
         if np.any(breathy_tail_50):

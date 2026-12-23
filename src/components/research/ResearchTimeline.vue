@@ -27,6 +27,7 @@ import {
 } from '@/stores/workbench';
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { isAudioFile } from '@/data/audio-decode';
 import { sendWorkspaceAudio } from '@/data/workspace-transfer';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
@@ -62,6 +63,7 @@ import {
   spliceAnnotationPcm,
   splitAnnotationPhone,
   stopPhaseBoundaries,
+  syncSyllableAfterSegmentEdits,
   syncSyllableTextFromSegments,
   type AnnotationClipboardPayload,
   type StopPhaseVisualLayout,
@@ -842,15 +844,14 @@ function applyAnnotationEdit(): void {
     }
     const prevIpa = syllable.segments.map((s) => s.ipa);
     syllable.segments[index] = replaceSegmentIpa(phone, symbol, activeVoice.value?.speaker ?? 'JD2');
-    syllable.ipa[index] = symbol;
-    if (syllable.overrides?.poses?.length) {
-      syllable.overrides.poses = syllable.overrides.poses.filter(
-        (pose) => pose.seg_index !== index && pose.seg_id !== phone.id,
-      );
-    }
-    const nucIdx = syllable.segments.findIndex((s) => s.role === 'nucleus');
-    if (nucIdx >= 0) syllable.nucleus_index = nucIdx;
-    syncSyllableTextFromSegments(syllable, prevIpa);
+    syllable.ipa[index] = syllable.segments[index].ipa;
+    syncSyllableAfterSegmentEdits(
+      syllable,
+      prevIpa,
+      new Set([index]),
+      new Set([phone.id]),
+      { skipAspirationBorrow: durChanged },
+    );
     if (durChanged) {
       const rt = retime(
         nextClip,
@@ -1124,15 +1125,8 @@ function applyQuickIpaEdit(): void {
   if (!syl) return;
   const prevIpa = syl.segments.map((s) => s.ipa);
   syl.segments[idx] = replaceSegmentIpa(syl.segments[idx], symbol, activeVoice.value?.speaker ?? 'JD2');
-  syl.ipa[idx] = symbol;
-  if (syl.overrides?.poses?.length) {
-    syl.overrides.poses = syl.overrides.poses.filter(
-      (pose) => pose.seg_index !== idx && pose.seg_id !== item.seg.id,
-    );
-  }
-  const nucIdx = syl.segments.findIndex((s) => s.role === 'nucleus');
-  if (nucIdx >= 0) syl.nucleus_index = nucIdx;
-  syncSyllableTextFromSegments(syl, prevIpa);
+  syl.ipa[idx] = syl.segments[idx].ipa;
+  syncSyllableAfterSegmentEdits(syl, prevIpa, new Set([idx]), new Set([item.seg.id]));
   const res = store.executeCommand({
     type: 'clip.edit',
     label: t('research.tl.cmdSetPhone', { sym: symbol }),
@@ -2339,12 +2333,6 @@ function startSyllableBoundaryDrag(syl: Syllable, side: 'left' | 'right', e: Poi
 // ===== Drag & Drop: TextGrid Tier Direct to M27 Reconstruct (T-04) vs Timeline Track Load (T-02) =====
 const tgDropActive = ref(false);
 const shellDropActive = ref(false);
-const AUDIO_EXT_RE = /\.(wav|mp3|ogg|flac|m4a|aac|webm)$/i;
-
-function isAudioFile(file: File): boolean {
-  return AUDIO_EXT_RE.test(file.name) || file.type.startsWith('audio/');
-}
-
 function extractDroppedPayload(dt: DataTransfer | null): { files: File[]; corpusIds: string[] } {
   if (!dt) return { files: [], corpusIds: [] };
   const rawCorpus = dt.getData(CORPUS_DRAG_MIME);

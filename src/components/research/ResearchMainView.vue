@@ -109,6 +109,7 @@ import {
   speakerReferenceId,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
+import { AUDIO_FILE_ACCEPT, decodeAudioBlob, isAudioFile, stripAudioExtension } from '@/data/audio-decode';
 import { encodeSpeakerReferenceAudioBufferBase64 } from '@/data/wav-encoding';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { positionDictionaryPopover } from './dictionary-popover';
@@ -130,9 +131,9 @@ import {
 import {
   interpolateTrackFrame,
   resolveLiveSpeechTimingPlan,
+  syncSyllableAfterSegmentEdits,
   syncSyllableTextFromSegments,
   trackFrameAt,
-  waveSampleRate,
   withImportedTractFrames,
   type AnnotationTractFrame,
 } from './annotation-edit';
@@ -571,6 +572,7 @@ const visibleCallTagChips = computed(() => {
 // Top G2P & Multi-Language Dictionary Controls (T-45)
 const g2pText = ref(store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? '');
 const g2pInputRef = ref<HTMLInputElement | null>(null);
+const g2pInputFocused = ref(false);
 const mandarinStandards = mappingStandards;
 const preferredMapping = store.project.value.clips[store.activeClipId.value]?.source?.transcription ?? '';
 const g2pStandard = ref<string>(
@@ -992,10 +994,7 @@ function localizedSpeechRateLabel(rate: number): string {
 }
 
 async function decodeRecording(file: File): Promise<AudioBuffer> {
-  const bytes = await file.arrayBuffer();
-  const rate = waveSampleRate(bytes) ?? SAMPLE_RATE_HZ;
-  const ctx = new OfflineAudioContext(1, 1, rate >= 8000 && rate <= 192000 ? rate : SAMPLE_RATE_HZ);
-  const decoded = await ctx.decodeAudioData(bytes);
+  const decoded = await decodeAudioBlob(file, { filename: file.name });
   if (synthesisGainMode.value === 'peak') applyPeakAudioGain(decoded);
   return decoded;
 }
@@ -3644,7 +3643,8 @@ function clearCorpusList(): void {
   selectedCorpusId.value = '';
 }
 
-const SUPPORTED_CORPUS_RE = /\.(wav|mp3|ogg|flac|m4a|aac|webm|textgrid|vcproj|json)$/i;
+const MAIN_FILE_ACCEPT = `${AUDIO_FILE_ACCEPT},.TextGrid,.textgrid,.vcproj,.json`;
+const SUPPORTED_NON_AUDIO_CORPUS_RE = /\.(textgrid|vcproj|json)$/i;
 
 function ingestCorpusFiles(files: CorpusFile[], notify = true): void {
   const byPath = new Map(localFiles.value.map((item) => [item.relativePath, item]));
@@ -3653,7 +3653,7 @@ function ingestCorpusFiles(files: CorpusFile[], notify = true): void {
 
   for (const { file, relativePath } of files) {
     const lower = file.name.toLowerCase();
-    if (!SUPPORTED_CORPUS_RE.test(lower) && !file.type.startsWith('audio/')) continue;
+    if (!SUPPORTED_NON_AUDIO_CORPUS_RE.test(lower) && !isAudioFile(file)) continue;
     const ext = file.name.includes('.') ? (file.name.split('.').pop() ?? '').toLowerCase() : '';
     const topFolder = relativePath.includes('/') ? relativePath.split('/')[0] : '';
     if (topFolder) newlyExpanded.add(topFolder);
@@ -3905,7 +3905,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
     }
   }
 
-  const audioFile = files.find((f) => /\.(wav|mp3|ogg|flac|m4a|aac|webm)$/i.test(f.name) || f.type.startsWith('audio/'));
+  const audioFile = files.find((f) => isAudioFile(f));
   let gridFile = files.find((f) => /\.textgrid$/i.test(f.name));
 
   // Ensure externally dropped files are also registered in the corpus tree
@@ -4325,10 +4325,18 @@ function quickIpaTitle(item: QuickIpaItem): string {
     return t('research.main.quickTipInsert', { sym, name: item.nameZh });
   }
   const segment = primarySelectedEntry.value?.seg;
+  if (item.category === 'diacritic') {
+    if (segment && !g2pInputFocused.value) {
+      return t('research.main.quickTipEdit', {
+        sym,
+        name: item.nameZh,
+        action: t('research.main.quickActOverlay', { ipa: segment.ipa }),
+      });
+    }
+    return t('research.main.quickTipInsert', { sym, name: item.nameZh });
+  }
   if (segment) {
-    const action = item.category === 'diacritic'
-      ? t('research.main.quickActOverlay', { ipa: segment.ipa })
-      : t('research.main.quickActReplace', { ipa: segment.ipa });
+    const action = t('research.main.quickActReplace', { ipa: segment.ipa });
     return t('research.main.quickTipEdit', { sym, name: item.nameZh, action });
   }
   return t('research.main.quickTipCopy', { sym, name: item.nameZh });
@@ -4342,12 +4350,17 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
   else if (isMark) focusedQuickDiacritic.value = item;
   else focusedQuickIpa.value = item;
 
-  if (isTextSymbol) {
+  const clip = activeClip.value;
+  const selected = new Set(store.selectedPhonemeIds.value);
+  const insertDiacriticToText = isMark && (g2pInputFocused.value || !clip || !selected.size);
+
+  if (isTextSymbol || insertDiacriticToText) {
     const copyOnlyText = Boolean(e && (e.ctrlKey || e.metaKey));
-    if (!copyOnlyText) {
-      insertTextAtG2pCursor(item.symbol);
+    const cleanSymbol = isMark ? item.symbol.replaceAll('\u25cc', '') : item.symbol;
+    if (!copyOnlyText && cleanSymbol) {
+      insertTextAtG2pCursor(cleanSymbol);
     }
-    void copyTextToClipboard(item.symbol).then((copied) => {
+    void copyTextToClipboard(cleanSymbol || item.symbol).then((copied) => {
       const sym = item.display ?? item.symbol;
       if (copyOnlyText) {
         store.pushToast(
@@ -4362,8 +4375,6 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
     return;
   }
 
-  const clip = activeClip.value;
-  const selected = new Set(store.selectedPhonemeIds.value);
   const copyOnly = Boolean(e && (e.ctrlKey || e.metaKey)) || !clip || !selected.size;
 
   if (copyOnly) {
@@ -4418,14 +4429,7 @@ function replaceSelectedWithIpa(item: QuickIpaItem, e?: MouseEvent): void {
       sylTouched = true;
     });
     if (sylTouched) {
-      if (syl.overrides?.poses?.length) {
-        syl.overrides.poses = syl.overrides.poses.filter(
-          (pose) => !replacedIdx.has(pose.seg_index) && (!pose.seg_id || !replacedIds.has(pose.seg_id)),
-        );
-      }
-      const nucIdx = syl.segments.findIndex((s) => s.role === 'nucleus');
-      if (nucIdx >= 0) syl.nucleus_index = nucIdx;
-      syncSyllableTextFromSegments(syl, prevIpa);
+      syncSyllableAfterSegmentEdits(syl, prevIpa, replacedIdx, replacedIds);
     }
   }
 
@@ -7264,7 +7268,7 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       const phone = changedPhones.find(seg => sample >= seg.start_smp && sample < seg.end_smp);
       return phone?.params ? { ...frame, params: [...phone.params] } : frame;
     }) : renderedFrames);
-    const label = clip.source?.lyrics?.slice(0, 25) || recording?.raw.name.replace(/\.wav$/i,'') || t('research.main.annotAudioFallback');
+    const label = clip.source?.lyrics?.slice(0, 25) || (recording ? stripAudioExtension(recording.raw.name) : '') || t('research.main.annotAudioFallback');
     const isMixerTarget = target === 'mixer' || target === 'mixerA' || target === 'mixerB';
     const textGridForTarget = isMixerTarget
       ? (recording?.uploadedTextGrid ?? buildClipTextGridForHandoff(clip, duration))
@@ -7799,7 +7803,7 @@ onBeforeUnmount(() => {
       ref="openFileInputRef"
       type="file"
       multiple
-      accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,.webm,.TextGrid,.textgrid,.vcproj,.json"
+      :accept="MAIN_FILE_ACCEPT"
       class="hidden"
       @change="(e) => { const el = e.target as HTMLInputElement; if (el.files) void ingestFiles(el.files, { autoLoadDirect: true }); el.value = ''; }"
     />
@@ -7807,7 +7811,7 @@ onBeforeUnmount(() => {
       ref="fileInputRef"
       type="file"
       multiple
-      accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,.webm,.TextGrid,.textgrid,.vcproj,.json"
+      :accept="MAIN_FILE_ACCEPT"
       class="hidden"
       @change="(e) => { const el = e.target as HTMLInputElement; if (el.files) void ingestFiles(el.files); el.value = ''; }"
     />
@@ -8096,7 +8100,7 @@ onBeforeUnmount(() => {
                   preview: hoveredQuickIpa?.symbol === it.symbol && quickSelectedKey !== quickIpaKey(it.symbol),
                 }"
                 :title="quickIpaTitle(it)"
-                @mousedown="(it.category === 'tone' || it.category === 'prosody') && $event.preventDefault()"
+                @mousedown="(it.category === 'tone' || it.category === 'prosody' || (it.category === 'diacritic' && (!primarySelectedEntry || g2pInputFocused))) && $event.preventDefault()"
                 @mouseenter="hoveredQuickIpa = it"
                 @focus="hoveredQuickIpa = it"
                 @blur="hoveredQuickIpa = null"
@@ -8118,7 +8122,7 @@ onBeforeUnmount(() => {
                 displayQuickIpa.category === 'tone' || displayQuickIpa.category === 'prosody'
                   ? t('research.main.ui.tagInsertText')
                   : displayQuickIpa.category === 'diacritic'
-                    ? (primarySelectedEntry ? t('research.main.ui.tagOverlay') : t('research.main.ui.tagCopy'))
+                    ? (primarySelectedEntry && !g2pInputFocused ? t('research.main.ui.tagOverlay') : t('research.main.ui.tagInsertText'))
                     : hoveredQuickIpa
                       ? (primarySelectedEntry ? t('research.main.ui.tagReplace') : t('research.main.ui.tagCopy'))
                       : quickSelectedKey === quickIpaKey(displayQuickIpa.symbol)
@@ -8674,6 +8678,8 @@ onBeforeUnmount(() => {
               translate="no"
               :placeholder="t('research.main.ui.textInputPh')"
               :title="t('research.main.ui.textInputTitle')"
+              @focus="g2pInputFocused = true"
+              @blur="g2pInputFocused = false"
               @keydown.enter="onUserCompileG2pToTrack"
             />
           </div>
@@ -9349,6 +9355,16 @@ onBeforeUnmount(() => {
                 <td><code>[IPA]</code></td>
                 <td><code>[saːm⁵⁵ kɐu³⁵]</code></td>
                 <td>{{ t('research.main.ui.synIpaEff') }}</td>
+              </tr>
+              <tr>
+                <td><code>ˈ / ˌ · ː / ˑ / ̆</code></td>
+                <td><code>[ˈpaː ˌpaˑ pă]</code></td>
+                <td>{{ t('research.main.ui.synStressLenEff') }}</td>
+              </tr>
+              <tr>
+                <td><code>ꜛ / ꜜ · ↗ / ↘</code></td>
+                <td><code>[pa ꜜpa | ↗pa ta]</code></td>
+                <td>{{ t('research.main.ui.synStepIntonEff') }}</td>
               </tr>
               <tr>
                 <td><code>{{ t('research.main.ui.synSpaceCell') }}</code></td>

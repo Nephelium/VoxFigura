@@ -1,5 +1,6 @@
 import { shallowReactive } from 'vue';
 import type { AssetRef } from '@vocalcut/core';
+import { STUDIO_AUDIO_ONLY_EXT_RE, resolvePlayableAudioBlob } from '@/data/audio-decode';
 import { publicAssetUrl } from '@/utils/asset-url';
 import type { VocalSourceKind } from './nle-timeline';
 import { t } from '@/i18n';
@@ -91,7 +92,7 @@ export async function importMedia(file: File, renderedAudio?: AudioBuffer, hold?
   const id = 'media_' + sha256;
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   let kind: AssetRef['kind'];
-  if (file.type.startsWith('audio/') || /^(wav|mp3|ogg|flac|m4a)$/.test(ext)) kind = 'audio';
+  if (file.type.startsWith('audio/') || STUDIO_AUDIO_ONLY_EXT_RE.test(ext)) kind = 'audio';
   else if (file.type.startsWith('video/') || /^(mp4|webm|mov)$/.test(ext)) kind = 'video';
   else if (file.type.startsWith('image/') && !file.type.includes('svg') || /^(gif|png|jpe?g|webp)$/.test(ext)) kind = 'image';
   else if (/^(txt|jianpu)$/.test(ext)) kind = 'score';
@@ -102,7 +103,18 @@ export async function importMedia(file: File, renderedAudio?: AudioBuffer, hold?
   try {
     if (kind === 'score') media.content = await file.text();
     if (kind === 'audio') {
-      media.audio = renderedAudio ?? sessionMedia.get(id)?.audio ?? await studioAudioContext().decodeAudioData(bytes);
+      const existingAudio = renderedAudio ?? sessionMedia.get(id)?.audio;
+      if (existingAudio) {
+        media.audio = existingAudio;
+      } else {
+        const resolved = await resolvePlayableAudioBlob(file, { sampleRate: 48000, filename: file.name });
+        media.audio = resolved.buffer;
+        if (resolved.transcoded) {
+          URL.revokeObjectURL(url);
+          url = URL.createObjectURL(resolved.playableBlob);
+          media.url = url;
+        }
+      }
       asset.duration_smp = Math.round(media.audio.duration * 48000);
     }
     if (kind === 'video') {

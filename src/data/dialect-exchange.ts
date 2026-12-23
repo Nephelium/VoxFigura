@@ -1,4 +1,5 @@
 import { isValidF0Hz } from '@vocalcut/core';
+import { decodeAudioBlob } from './audio-decode';
 
 export interface SpeakerPitchRange {
   minHz: number;
@@ -111,9 +112,7 @@ export function readDialectTable(text:string):string[][] {
   return rows.filter(r=>r.some(v=>v.trim()));
 }
 export async function swiftPitchRecording(blob:Blob){
-  const ctx=new AudioContext();
-  let decoded:AudioBuffer;
-  try{decoded=await ctx.decodeAudioData(await blob.arrayBuffer());}finally{await ctx.close();}
+  const decoded = await decodeAudioBlob(blob, { maxSec: 120 });
   if(decoded.duration<0.02)throw new Error('录音有效时长不足 20 毫秒');
   if(decoded.duration>120)throw new Error('请选择两分钟以内的录音');
   const offline=new OfflineAudioContext(1,Math.ceil(decoded.duration*16000),16000);

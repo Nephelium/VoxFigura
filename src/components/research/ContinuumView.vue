@@ -2,6 +2,7 @@
 import { renderM27TractSvg } from '@/vendor/m27-tract-studio/tract-renderer.js';
 import { audioBufferFile, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
+import { AUDIO_FILE_ACCEPT } from '@/data/audio-decode';
 import { denoiseFile } from '@/data/denoise';
 import { VOQS_PROFILES, voqsProfile } from '@/data/voqs-library';
 import { M27Adapter, defaultVtlTransport } from '@vocalcut/model-adapters';
@@ -2571,7 +2572,7 @@ watchEffect(() => {
                   :ref="(element) => (audioInputs[panel.side] = element as HTMLInputElement | null)"
                   :aria-label="t('research.cont.ui.epAudioAria', { side: panel.side })"
                   type="file"
-                  accept="audio/*"
+                  :accept="AUDIO_FILE_ACCEPT"
                   hidden
                   @change="uploadEndpoint(panel.side, $event)"
                 />

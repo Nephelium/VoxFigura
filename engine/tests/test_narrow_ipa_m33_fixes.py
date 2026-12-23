@@ -1503,6 +1503,11 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
             phys_k = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, k_vf))
             t19_k = np.clip(phys_k[M33_TO_VTL19].astype(np.float64), kl.TRACT19_JD2_MIN, kl.TRACT19_JD2_MAX)
             np.testing.assert_allclose(np.asarray(vf_map[k_vf][0], dtype=np.float64), t19_k, atol=1e-5)
+        for k_cl in ("kʷ", "qʷ", "tʃ̺", "ɡʷ"):
+            self.assertIn(k_cl, vf_map)
+            phys_cl = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, k_cl, is_closure=True))
+            t19_cl = np.clip(phys_cl[M33_TO_VTL19].astype(np.float64), kl.TRACT19_JD2_MIN, kl.TRACT19_JD2_MAX)
+            np.testing.assert_allclose(np.asarray(vf_map[k_cl][1], dtype=np.float64), t19_cl, atol=1e-5)
 
     def test_uvular_fricative_chi_after_nasal_avoids_stop_burst(self) -> None:
         import keyframe_lite as kl
@@ -1742,12 +1747,26 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         p27_pal = apply_diacritics_to_phys27(dummy27, "tᶨ")
         self.assertGreater(float(p27_pal[8]), 1.5)
 
-        # 3. is_closure=True uses exact closure hit when present (`qʷ`, `tʃ̺`, `tʃ̺ʰ`, `tʃʷ`) and resolves unlisted modified stops (`ɡʷ`, `pʰʷ`) from base closures rather than open poses
+        # 3. is_closure=True uses exact closure hit when valid (`tʃ̺`, `tʃ̺ʰ`, `tʃʷ`), recomposes corrupted
+        #    dorsal closures (`kʷ`, `qʷ`) from base closures with RA <= -0.15, and resolves unlisted modified
+        #    stops (`ɡʷ`, `pʰʷ`) from base closures rather than open poses
         from m33_onnx_runtime import apply_diacritics_to_phys33, normalize_m33
+        from onnx_inference import predict_tract_area_cm2
 
-        for exact_cl in ("qʷ", "tʃ̺", "tʃ̺ʰ", "tʃʷ"):
+        for exact_cl in ("tʃ̺", "tʃ̺ʰ", "tʃʷ"):
             cl_exact = lookup_canonical_m33_pose_norm(can_bank, exact_cl, is_closure=True)
             self.assertLess(float(np.max(np.abs(cl_exact - can_bank["closure_poses_norm"][exact_cl]))), 1e-5, exact_cl)
+        for rc_cl, rc_base in (("kʷ", "k"), ("qʷ", "q")):
+            cl_rc = lookup_canonical_m33_pose_norm(can_bank, rc_cl, is_closure=True)
+            base_phys = denormalize_m33(can_bank["closure_poses_norm"][rc_base])
+            exp_phys = apply_diacritics_to_phys33(base_phys, rc_cl)
+            exp_phys[20:33] = base_phys[20:33]
+            exp_phys[25] = min(float(exp_phys[25]), -0.15)
+            self.assertLess(float(np.max(np.abs(cl_rc - normalize_m33(exp_phys)))), 1e-5, rc_cl)
+            rc_area = predict_tract_area_cm2(cl_rc[:20])
+            self.assertLess(float(rc_area[3]), 0.03, f"{rc_cl} dorsal closure area must be < 0.03 cm²")
+            self.assertGreater(float(rc_area[1]), 0.25, f"{rc_cl} labial area must remain open during dorsal closure")
+            self.assertLessEqual(float(denormalize_m33(cl_rc)[M33_INDEX["RA"]]), -0.15 + 1e-5, rc_cl)
         for closed_sym, base_sym in (("ɡʷ", "ɡ"), ("pʰʷ", "pʰ")):
             cl_mod = lookup_canonical_m33_pose_norm(can_bank, closed_sym, is_closure=True)
             cl_base = can_bank["closure_poses_norm"][base_sym]

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AudioFormatExport from "./AudioFormatExport.vue";
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
+import { STUDIO_AUDIO_ONLY_EXTENSIONS, decodeAudioBlob } from '@/data/audio-decode';
 import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from '@/data/onboarding-samples';
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import {
@@ -1768,7 +1769,7 @@ async function denoiseAsset(){
    const blob=await response.blob();
    let source=new File([blob],asset.name,{type:blob.type});
    if(asset.kind==='video') {
-     const decoded=await studioAudioContext().decodeAudioData(await blob.arrayBuffer()).catch(() => { throw new Error(t('studio.stage.errNoVideoAudio')); });
+     const decoded=await decodeAudioBlob(blob, { sampleRate: 48000, filename: asset.name }).catch(() => { throw new Error(t('studio.stage.errNoVideoAudio')); });
      source=audioBufferFile(decoded,`${asset.name.replace(/\.[^.]+$/,'')} · ${t('studio.stage.audioTrackFileSuffix')}.wav`);
    }
    await ingestStudioFiles([await denoiseFile(source)]);
@@ -4699,7 +4700,7 @@ onBeforeUnmount(() => {
         ref="fileInputRef"
         type="file"
         multiple
-        accept=".wav,.mp3,.ogg,.flac,.m4a,.TextGrid,.png,.gif,.jpg,.jpeg,.webp,.mp4,.webm,.mov,.jianpu,.txt,.vcproj,.ptb-duet"
+        :accept="`${STUDIO_AUDIO_ONLY_EXTENSIONS.map((e) => '.' + e).join(',')},audio/*,.TextGrid,.png,.gif,.jpg,.jpeg,.webp,.mp4,.webm,.mov,.jianpu,.txt,.vcproj,.ptb-duet`"
         class="hidden"
         @change="importFromPicker"
       />

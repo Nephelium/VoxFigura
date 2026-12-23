@@ -25,8 +25,8 @@ body:
     id: version
     attributes:
       label: App Version & Browser / OS
-      description: e.g., VoxFigura v1.1.9, Windows 11 x64, Chrome 134 / Edge WebView2
-      placeholder: "v1.1.9 · Windows 11 · Chrome / WebView2"
+      description: e.g., VoxFigura v1.1.10, Windows 11 x64, Chrome 134 / Edge WebView2
+      placeholder: "v1.1.10 · Windows 11 · Chrome / WebView2"
     validations:
       required: true
 

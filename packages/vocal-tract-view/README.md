@@ -1,8 +1,8 @@
 # `@vocalcut/vocal-tract-view` — Standalone 2D / 3D Anatomical Vocal Tract Viewport
 
-> Part of **VoxFigura v1.1.9 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
+> Part of **VoxFigura v1.1.10 (Core 2.2 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
 
-Zero-framework-dependency **2D Midsagittal Canvas/SVG & 3D Three.js Anatomical Vocal Tract** component package, ported from `PhoneticToolbox v3` and enhanced in **VoxFigura v1.1.9** for interactive phonetic education, live articulatory reconstruction, and standalone third-party embedding.
+Zero-framework-dependency **2D Midsagittal Canvas/SVG & 3D Three.js Anatomical Vocal Tract** component package, ported from `PhoneticToolbox v3` and enhanced in **VoxFigura v1.1.10** for interactive phonetic education, live articulatory reconstruction, and standalone third-party embedding.
 
 > **Mirror Parity Requirement**: Core runtime modules in `packages/vocal-tract-view/` are mirrored byte-for-byte into `public/vocal-tract/` for direct browser asset loading. Any edit to `geometry.mjs`, `anatomy.mjs`, `scene.js`, `embed.mjs`, `i18n.mjs`, `manifest.json`, or `locales/*.mjs` must be synced to `public/vocal-tract/` (enforced by `npm run check:i18n` and `tests/synthesis-page-fixes.test.ts`).
 

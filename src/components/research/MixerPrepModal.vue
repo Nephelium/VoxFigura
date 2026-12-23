@@ -9,6 +9,7 @@ import { ALIGNMENT_LANG_OPTIONS, isPurePhoneLang, toTranscriptionLang } from './
 import { createModalBackdropGuard } from './modal-backdrop-guard';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { decodeAudioBlob } from '@/data/audio-decode';
 import { denoiseFile } from '@/data/denoise';
 import { isDeepSeekApiBase } from '@/data/deepseek';
 import { readTextGridFile } from '@/data/textgrid-alignment';
@@ -234,8 +235,7 @@ const otherSpeakerLabels = computed(() => {
 async function decodeBlob(blob: Blob): Promise<AudioBuffer> {
   const cached = decodedCache.get(blob);
   if (cached) return cached;
-  const bytes = await blob.arrayBuffer();
-  const decoded = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(bytes.slice(0));
+  const decoded = await decodeAudioBlob(blob, { sampleRate: 16000 });
   decodedCache.set(blob, decoded);
   return decoded;
 }

@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue';
 import { prepareRealtimeSpeakerReference } from '@/components/research/m27-realtime';
+import { decodeAudioBlob } from './audio-decode';
 import { browserModelCatalog } from './browser-models';
 import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from './onboarding-samples';
 import { loadReconstructionVoices, reconstructionVoices, saveReconstructionVoice } from './reconstruction-voices';
@@ -157,11 +158,14 @@ async function syncSpeakerMedianF0(id: string, wavBase64: string, timeoutMs = 45
 
 async function readSpeakerWav(file: File, minimumSeconds: number): Promise<string> {
   const sampleRate = 16000;
-  const context = new OfflineAudioContext(1, 1, sampleRate);
-  const recording = await context.decodeAudioData(await file.arrayBuffer()).catch(() => {
-    throw new Error('无法解码参考录音，请选择标准音频文件');
+  const recording = await decodeAudioBlob(file, {
+    sampleRate,
+    filename: file.name,
+    maxSec: 60,
+  }).catch((err) => {
+    throw new Error(err instanceof Error && err.message ? err.message : '无法解码参考录音，请选择受支持的音频文件');
   });
-  if (recording.duration < minimumSeconds) throw new Error('参考录音太短，建议使用 2–15 秒清晰单人 WAV');
+  if (recording.duration < minimumSeconds) throw new Error('参考录音太短，建议使用 2–15 秒清晰单人音频');
   return encodeSpeakerReferenceAudioBufferBase64(recording);
 }
 

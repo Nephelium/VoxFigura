@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from audio_io import safe_audio_suffix
 from audio_transitions import finish_synthesis
 from dense_channel import (
     DenseEngineManager,
@@ -197,7 +198,8 @@ def _decode_input_audio(payload: Dict[str, Any]) -> np.ndarray:
         content = decode_base64_payload(encoded, field="wav_base64")
     except ValueError as exc:
         raise M27InputError("invalid_audio", str(exc)) from exc
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+    suffix = safe_audio_suffix(str(payload.get("filename") or "audio.wav"))
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
         tf.write(content)
         tmp_path = Path(tf.name)
     try:
@@ -215,12 +217,18 @@ def _decode_input_audio(payload: Dict[str, Any]) -> np.ndarray:
     return wav
 
 
-def _decode_speaker_audio(encoded: str, *, field: str = "speaker_ref_wav_base64") -> np.ndarray:
+def _decode_speaker_audio(
+    encoded: str,
+    *,
+    field: str = "speaker_ref_wav_base64",
+    filename: str = "speaker.wav",
+) -> np.ndarray:
     try:
         content = decode_base64_payload(encoded, field=field, max_bytes=32 * 1024 * 1024)
     except ValueError as exc:
         raise M27InputError("invalid_audio", str(exc)) from exc
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+    suffix = safe_audio_suffix(filename)
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
         tf.write(content)
         tmp_path = Path(tf.name)
     try:

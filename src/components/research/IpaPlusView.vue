@@ -37,6 +37,7 @@ import {
   useWorkbenchStore,
 } from '@/stores/workbench';
 import { combineIpaDiacritic } from '@/data/ipa-segments';
+import { syncSyllableAfterSegmentEdits } from './annotation-edit';
 import { ipaFavorites, toggleIpaFavorite } from './research-utils';
 import {
   DEFAULT_TRACT_EXTRAS,
@@ -1404,6 +1405,11 @@ function isStandaloneDiacriticEntry(entry: CatalogEntry | null): boolean {
   return entry.insertionMode === 'combining' || entry.section === 'diacritics';
 }
 
+function isNonSegmentalProsodyEntry(entry: CatalogEntry | null): boolean {
+  if (!entry || entry.system === 'voqs' || entry.isExample) return false;
+  return entry.section === 'tones' || entry.section === 'suprasegmentals' || entry.section === 'rhythm';
+}
+
 function entryPreviewSymbol(entry: CatalogEntry): string {
   if (isStandaloneDiacriticEntry(entry)) {
     const example = entry.examples?.[0]?.text?.trim();
@@ -1603,7 +1609,7 @@ async function auditionAcaContext(): Promise<void> {
 
 function writeToTimelinePhoneme(): void {
   const entry = selectedEntry.value;
-  if (!entry) return;
+  if (!entry || isNonSegmentalProsodyEntry(entry)) return;
   const combiningDiacritic = isStandaloneDiacriticEntry(entry);
   const ex = cloneTractExtras(editorExtras.value);
   store.currentTractExtras.value = ex;
@@ -1636,6 +1642,9 @@ function writeToTimelinePhoneme(): void {
   for (const sid of cloned.syllable_order) {
     const syl = cloned.syllables[sid];
     if (!syl) continue;
+    const prevIpa = syl.segments.map((s) => s.ipa);
+    const replacedIdx = new Set<number>();
+    const replacedIds = new Set<string>();
     for (let idx = 0; idx < syl.segments.length; idx++) {
       const seg = syl.segments[idx];
       if (!selIds.includes(seg.id)) continue;
@@ -1647,6 +1656,8 @@ function writeToTimelinePhoneme(): void {
         syl.segments[idx] = updated;
         syl.ipa[idx] = updated.ipa;
         lastCombined = updated;
+        replacedIdx.add(idx);
+        replacedIds.add(seg.id);
         count++;
         continue;
       }
@@ -1654,7 +1665,12 @@ function writeToTimelinePhoneme(): void {
       syl.segments[idx] = { ...updated, params: [...vec19], lip_width: ex.lip_width, larynx_height_cm: ex.larynx_height,
         tongue_shape: [...ex.tongue_shape], lip_shape: [...ex.lip_shape] };
       syl.ipa[idx] = updated.ipa;
+      replacedIdx.add(idx);
+      replacedIds.add(seg.id);
       count++;
+    }
+    if (replacedIdx.size > 0) {
+      syncSyllableAfterSegmentEdits(syl, prevIpa, replacedIdx, replacedIds);
     }
   }
   if (!count) {
@@ -3072,7 +3088,7 @@ onBeforeUnmount(() => {
                 <IconSvg name="volume" :size="12" />
                 <span>{{ t('research.ipa.act.acaAudition') }}</span>
               </button>
-              <button type="button" class="btn sm primary ipa-btn-write" :disabled="excludedPose" @click="writeToTimelinePhoneme">
+              <button type="button" class="btn sm primary ipa-btn-write" :disabled="excludedPose || isNonSegmentalProsodyEntry(selectedEntry)" @click="writeToTimelinePhoneme">
                 <IconSvg name="send" :size="12" />
                 <span>{{ isStandaloneDiacriticEntry(selectedEntry) ? t('research.ipa.act.overlayTimeline') : t('research.ipa.act.writeTimeline') }}</span>
               </button>

@@ -47,6 +47,11 @@ import {
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { synthesisGainMode } from '@/data/voice-renderer';
 import {
+  applySuprasegmentalOverlayToF0Pin,
+  calibrateNeuralSuprasegmentalDurations,
+  computeSuprasegmentalProsodyPlan,
+} from '@/data/suprasegmental-prosody';
+import {
   extractMixedProsodyRuns,
   mapProsodyRunDurationsMs,
   mapProsodyRunPhoneDurationsMs,
@@ -198,7 +203,6 @@ function assembleSourceClip(
   }> = [];
 
   let cursorSmp = 0;
-  let cumulativeStepOffsetSt = 0;
   const clampPa = (v: number) => Math.max(PRESSURE_LIMIT_PA.min, Math.min(PRESSURE_LIMIT_PA.max, Math.round(v)));
   const prosodyCoveredRows = new Set<number>();
   prosodyOverrides?.mixedProsodyByRun?.forEach(({ run }) => {
@@ -215,7 +219,13 @@ function assembleSourceClip(
           : row.explicitTimedPause
             ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
             : Math.min(380, Math.max(gapMs * safeScale, predictedGapMs));
-      const hasAnyTone = Boolean(supraseg.effectiveTone || supraseg.neutralTone || supraseg.stress > 0);
+      const hasAnyTone = Boolean(
+        supraseg.effectiveTone ||
+          supraseg.neutralTone ||
+          supraseg.stress > 0 ||
+          supraseg.stepOffsetSt !== 0 ||
+          supraseg.globalIntonation !== undefined,
+      );
       return {
         gapAfterMs: effGapMs,
         phraseEnd: row.phraseEnd,
@@ -224,9 +234,34 @@ function assembleSourceClip(
     }),
   );
 
+  const supraPlan = computeSuprasegmentalProsodyPlan(
+    speechRows.map(({ row, supraseg, phonemes, gapMs }, index) => {
+      const effectiveScale = connectedRuleDurationScale(phonemes, supraseg.durationScale, 'ipa');
+      const naturalMs = estimateSyllableNaturalDurationMs(phonemes, effectiveScale, safeScale, phoneDurationsList[index]);
+      const durMs = prosodyOverrides?.predictedDurMsByRow?.get(index) ?? naturalMs;
+      return {
+        supraseg,
+        phraseEndAfter: Boolean(
+          row.phraseEnd || (!row.linkedToNext && !supraseg.linkedAfter && gapMs >= 180),
+        ),
+        applyNeuralStressOverlay: true,
+        durationMs: durMs,
+      };
+    }),
+  );
+
+  const firstLeadMs = speechRows[0]?.row.leadingPause ?? 0;
+  const initialLeadMs =
+    firstLeadMs > 0
+      ? speechRows[0]?.row.leadingPauseTimed
+        ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, firstLeadMs)
+        : Math.min(380, firstLeadMs * safeScale)
+      : 0;
+  cursorSmp = msToSamples(initialLeadMs);
+
   speechRows.forEach(({ row, voqsState, supraseg, phonemes, gapMs }, index) => {
     const id = `source_${index + 1}`;
-    cumulativeStepOffsetSt += supraseg.stepOffsetSt;
+    const rowSupra = supraPlan[index];
     const phoneMs = prosodyOverrides?.predictedPhoneMsByRow?.get(index) ?? phoneDurationsList[index];
     const predictedMs = prosodyOverrides?.predictedDurMsByRow?.get(index);
     const isStandaloneStop =
@@ -287,8 +322,13 @@ function assembleSourceClip(
       targets: buildSyllableQtaTargets(id, start, end, {
         effectiveTone: supraseg.effectiveTone,
         stress: supraseg.stress,
-        stepOffsetSt: cumulativeStepOffsetSt,
-        declinationSt: declinationsSt[index] ?? 0,
+        stepOffsetSt: rowSupra.cumulativeStepSt,
+        globalIntonationStartSt: rowSupra.globalIntonationStartSt,
+        globalIntonationEndSt: rowSupra.globalIntonationEndSt,
+        declinationSt:
+          Math.abs(rowSupra.globalIntonationStartSt) > 1e-4 || Math.abs(rowSupra.globalIntonationEndSt) > 1e-4
+            ? 0
+            : (declinationsSt[index] ?? 0),
         fRefHz: f0Hz,
         voiced: segments.some((segment) => isSegmentVoicedAt(segment, segment.end_smp - 1)),
         checked: supraseg.checked,
@@ -318,7 +358,6 @@ function assembleSourceClip(
             : Math.min(380, Math.max(gapMs * safeScale, predictedGapMs));
       cursorSmp = end + msToSamples(effectiveGapMs);
     }
-    if (row.phraseEnd) cumulativeStepOffsetSt = 0;
   });
 
   const voqsAnchors = buildPhonationAnchorsFromVoqsSyllables(voqsSyllableItems);
@@ -329,7 +368,12 @@ function assembleSourceClip(
       .map((id) => syllables[id])
       .filter((s): s is Syllable => Boolean(s));
     const runRows = speechRows.slice(run.startIndex, run.endIndex).map((s) => s.row);
-    const points = mapProsodyRunPitchToTimeline(prediction, targetSyls, runRows);
+    const rawPoints = mapProsodyRunPitchToTimeline(prediction, targetSyls, runRows);
+    const runRowPlans = supraPlan.slice(run.startIndex, run.endIndex);
+    const points =
+      targetSyls.length === runRowPlans.length
+        ? applySuprasegmentalOverlayToF0Pin(rawPoints, targetSyls, runRowPlans)
+        : rawPoints;
     if (points.length >= 2) {
       f0Pins.push({ id: `prosody-explore-run-${runIdx + 1}`, points });
     }
@@ -455,7 +499,7 @@ export async function buildSourcePronunciationWithProsody(
     speechRows.map(({ row, voqsState, supraseg, phonemes }) => {
       const hasExplicitToneMark =
         supraseg.effectiveTone !== undefined ||
-        /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word);
+        /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖]/u.test(row.word);
       const isUntrainedOrToned = row.language === 'yue' || row.language === 'es' || hasExplicitToneMark;
       const canPredict = phonemes.length > 0 && !isUntrainedOrToned;
       return {
@@ -522,6 +566,18 @@ export async function buildSourcePronunciationWithProsody(
           if (pMs) predictedPhoneMsByRow.set(run.startIndex + offset, pMs);
         });
       }
+      runSlice.forEach((item, offset) => {
+        const rowIdx = run.startIndex + offset;
+        const cal = calibrateNeuralSuprasegmentalDurations(
+          item.phonemes,
+          item.supraseg,
+          predictedPhoneMsByRow.get(rowIdx),
+          predictedDurMsByRow.get(rowIdx),
+          { applyStress: true },
+        );
+        if (cal.phoneMs) predictedPhoneMsByRow.set(rowIdx, cal.phoneMs);
+        if (cal.sylMs !== undefined) predictedDurMsByRow.set(rowIdx, cal.sylMs);
+      });
       const mappedPauses = mapProsodyRunTrailingPausesMs(
         runSlice.map((s) => s.row),
         prediction,
