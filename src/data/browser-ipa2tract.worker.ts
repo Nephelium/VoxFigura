@@ -13,6 +13,7 @@ import m33OnnxRuntime from '../../engine/m33_onnx_runtime.py?raw';
 import m33QtaBaseline from '../../engine/m33_qta_baseline.py?raw';
 import onnxInference from '../../engine/onnx_inference.py?raw';
 import onnxFrontends from '../../engine/onnx_frontends.py?raw';
+import audioIo from '../../engine/audio_io.py?raw';
 import onnxGuidedAlignment from '../../engine/onnx_guided_alignment.py?raw';
 import chunkedSynthesis from '../../engine/chunked_synthesis.py?raw';
 import prosodyTimeline from '../../engine/prosody_timeline.py?raw';
@@ -45,7 +46,7 @@ interface Request {
 
 // ORT Web owns a single thread pool per Worker. The area proxy has its own
 // native-equivalent light pool while IPA2Tract uses the heavy pool.
-const callArea = synthesisWorkerCall<AreaRequest, string>(() => new AreaWorker(), 'Tract2Area-Proxy');
+const callArea = synthesisWorkerCall<AreaRequest, string>(() => new AreaWorker(), 'Tract2Area-Proxy', undefined, false, true);
 function runModel(name: string, namesJson: string, inputsJson: string): Promise<string> {
   if (name === 'Tract2Area-Proxy') return callArea({ namesJson, inputsJson });
   return runArticulationModel(name, namesJson, inputsJson);
@@ -84,6 +85,7 @@ async function initializePoses(firstPackage: BrowserPythonPackage): Promise<Pyth
     m33_onnx_runtime: m33OnnxRuntime,
     onnx_inference: onnxInference,
     onnx_frontends: onnxFrontends,
+    audio_io: audioIo,
     prosody_timeline: prosodyTimeline,
     onnx_guided_alignment: onnxGuidedAlignment,
     validation,
@@ -140,6 +142,7 @@ async function initializeTrajectory(): Promise<PythonRuntime> {
     m33_qta_baseline: m33QtaBaseline,
     onnx_inference: onnxInference,
     onnx_frontends: onnxFrontends,
+    audio_io: audioIo,
     onnx_guided_alignment: onnxGuidedAlignment,
     chunked_synthesis: chunkedSynthesis,
     prosody_timeline: prosodyTimeline,
@@ -176,8 +179,13 @@ function trajectoryRuntime(): Promise<PythonRuntime> {
 }
 
 let queue = Promise.resolve();
+const queued = new Set<number>();
 const worker = self as unknown as Pick<Worker, 'onmessage' | 'postMessage'>;
-worker.onmessage = ({ data }: MessageEvent<Request>) => {
+worker.onmessage = ({ data }: MessageEvent<Request | { cancel: number }>) => {
+  if ('cancel' in data) {
+    queued.delete(data.cancel);
+    return;
+  }
   const work = async () => {
     try {
       if (data.operation !== 'poses' && (!('Suspending' in WebAssembly) || !('promising' in WebAssembly))) {
@@ -202,5 +210,11 @@ worker.onmessage = ({ data }: MessageEvent<Request>) => {
     }
   };
   if (data.operation === 'prepare') void work();
-  else queue = queue.then(work);
+  else {
+    queued.add(data.id);
+    queue = queue.then(() => {
+      if (!queued.delete(data.id)) return;
+      return work();
+    });
+  }
 };

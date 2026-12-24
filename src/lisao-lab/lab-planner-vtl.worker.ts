@@ -45,6 +45,7 @@ import m33OnnxRuntime from '../../engine/m33_onnx_runtime.py?raw';
 import m33QtaBaseline from '../../engine/m33_qta_baseline.py?raw';
 import onnxInference from '../../engine/onnx_inference.py?raw';
 import onnxFrontends from '../../engine/onnx_frontends.py?raw';
+import audioIo from '../../engine/audio_io.py?raw';
 import onnxGuidedAlignment from '../../engine/onnx_guided_alignment.py?raw';
 import chunkedSynthesis from '../../engine/chunked_synthesis.py?raw';
 import prosodyTimeline from '../../engine/prosody_timeline.py?raw';
@@ -525,6 +526,7 @@ async function initializeRuntime(rawAppBase?: string): Promise<InitializedRuntim
     m33_qta_baseline: m33QtaBaseline,
     onnx_inference: onnxInference,
     onnx_frontends: onnxFrontends,
+    audio_io: audioIo,
     onnx_guided_alignment: onnxGuidedAlignment,
     chunked_synthesis: chunkedSynthesis,
     prosody_timeline: prosodyTimeline,

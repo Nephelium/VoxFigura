@@ -1397,6 +1397,7 @@ const studio = {
   'studio.arranger.toastNoContentAfterCursor': '播放起点之后没有可播放的内容',
   'studio.arranger.toastMixInstFailed': '合奏乐器未能播放',
   'studio.arranger.toastMixFailed': '合奏试听未能播放',
+  'studio.arranger.toastWebMultiTrackPrep': '网页版正在依次预渲染 {count} 条未缓存人声轨，完成后将同步齐奏（再次点击播放可取消）',
 
   'studio.arranger.send.stageCurrent': '发送到剪辑（当前轨）',
   'studio.arranger.send.stageCurrentTitle': '将当前轨道「{name}」发送到剪辑',
@@ -1446,6 +1447,7 @@ const studio = {
   'studio.arranger.ui.mixPlayTitle': '从当前位置合奏试听全部已启用轨道（若开启轨道独奏 S 则仅播独奏轨；Space 原地播放/暂停，有选区时优先在选区内播停）',
   'studio.arranger.ui.stopMix': '停止合奏',
   'studio.arranger.ui.prepMix': '准备合奏…',
+  'studio.arranger.ui.prepMixProgress': '合成 {track}/{tracks} · {done}/{total}',
   'studio.arranger.ui.mixPlay': '合奏试听',
   'studio.arranger.ui.vocalPlayTitle': '试听全部已启用人声轨（若开启轨道独奏 S 则仅播独奏轨，不叠加乐器伴奏）',
   'studio.arranger.ui.stopVocal': '停止人声',

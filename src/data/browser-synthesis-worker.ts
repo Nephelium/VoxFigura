@@ -5,6 +5,7 @@ export function synthesisWorkerCall<TRequest extends object, TReply>(
   model: string,
   onReset?: () => void,
   cancelQueued?: boolean,
+  keepAliveOnAbort?: boolean,
 ): (request: TRequest, signal?: AbortSignal) => Promise<TReply> {
   const pending = new Map<number, (reply: SynthesisWorkerReply<TReply>) => void>();
   let worker: Worker | undefined;
@@ -27,7 +28,7 @@ export function synthesisWorkerCall<TRequest extends object, TReply>(
     };
     instance.onmessage = ({ data }: MessageEvent<SynthesisWorkerReply<TReply>>) => {
       pending.get(data.id)?.(data);
-      if ('error' in data && pending.size === 0) reset();
+      if ('error' in data && !keepAliveOnAbort && pending.size === 0) reset();
     };
     instance.onerror = reset;
     instance.onmessageerror = reset;
@@ -51,8 +52,8 @@ export function synthesisWorkerCall<TRequest extends object, TReply>(
       };
       const abort = () => {
         cleanup();
-        if (pending.size === 0) retire(instance);
-        else if (cancelQueued) instance.postMessage({ cancel: id });
+        if (cancelQueued) instance.postMessage({ cancel: id });
+        if (!keepAliveOnAbort && pending.size === 0) retire(instance);
         reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
       };
       pending.set(id, finish);

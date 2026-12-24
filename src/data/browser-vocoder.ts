@@ -7,7 +7,7 @@ import { m27PaToM33Phys } from './browser-m33';
 import type { SynthesisTimbreAnchor } from './timbre-anchor';
 
 const createRenderer = () => synthesisWorkerCall<VocoderRenderRequest, Float32Array<ArrayBuffer> | void>(
-  () => new VocoderWorker(), 'Tract2Vox-Lite', undefined, true,
+  () => new VocoderWorker(), 'Tract2Vox-Lite', undefined, true, true,
 );
 const render = createRenderer();
 // Each slot has its own Worker and ORT runtime. The pool is initialized only when a request splits.

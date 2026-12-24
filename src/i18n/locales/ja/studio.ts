@@ -1399,6 +1399,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.toastNoContentAfterCursor': '再生開始位置以降に再生可能な内容がありません',
   'studio.arranger.toastMixInstFailed': 'アンサンブル楽器の再生に失敗しました',
   'studio.arranger.toastMixFailed': 'アンサンブル試聴に失敗しました',
+  'studio.arranger.toastWebMultiTrackPrep': 'ブラウザーで未キャッシュの {count} ボーカルトラックを順に事前合成しています。完了後に同期再生します（再クリックで中止）',
 
   'studio.arranger.send.stageCurrent': '動画編集へ送る（現トラック）',
   'studio.arranger.send.stageCurrentTitle': '現在のトラック「{name}」を動画編集へ送ります',
@@ -1448,6 +1449,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.ui.mixPlayTitle': 'カーソル位置から全有効トラックを合奏試聴（ソロ S 有効時はソロのみ）。Space で現在位置から再生/一時停止（選択範囲内を優先）',
   'studio.arranger.ui.stopMix': '合奏停止',
   'studio.arranger.ui.prepMix': '準備中…',
+  'studio.arranger.ui.prepMixProgress': '合成 {track}/{tracks} · {done}/{total}',
   'studio.arranger.ui.mixPlay': '合奏試聴',
   'studio.arranger.ui.vocalPlayTitle': '有効なボーカルトラックのみを試聴（ソロ S 反映、伴奏なし）',
   'studio.arranger.ui.stopVocal': '歌唱停止',

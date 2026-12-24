@@ -42,6 +42,8 @@ const predict = synthesisWorkerCall<
   () => new ArticulationWorker(),
   'IPA2Tract-Lite',
   () => { prepareReady = undefined; },
+  true,
+  true,
 );
 
 export async function predictBrowserArticulation(payload: Record<string, unknown>, signal?: AbortSignal): Promise<BrowserArticulation> {

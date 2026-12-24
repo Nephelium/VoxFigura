@@ -179,6 +179,8 @@ export interface ArrangementSynthProgress {
 export interface SynthesizeArrangementCallbacks {
   firstWindowSeconds?: number;
   maxWindowSeconds?: number;
+  /** Optional concurrency limiter wrapping each uncached window's engine synthesis call. */
+  scheduleWindow?: <T>(task: () => Promise<T>) => Promise<T>;
   /** Called immediately as each crossfade-shaped window becomes ready (cache hit or fresh synthesis). */
   onWindowReady?: (window: ArrangementStreamWindow) => void | Promise<void>;
   /** Called immediately as each sub-window audio chunk arrives (for real-time multi-track streaming). */
@@ -437,6 +439,61 @@ export function arrangementAudioWindows(
   return windows;
 }
 
+function buildArrangementWindowMeta(
+  store: WorkbenchStore,
+  clip: Clip,
+  windows: readonly ArrangementAudioWindow[],
+  options: SynthesizeRangeOptions,
+) {
+  const voiceInfo = clip.voice_id ? store.project.value.voices[clip.voice_id] : undefined;
+  const effectiveMode = options.mode ?? voiceRenderMode.value;
+  const effectiveGain = options.audioGain ?? synthesisGainMode.value;
+  const needsSongAnchor = effectiveMode === 'neural'
+    && (clip.end_smp - clip.start_smp > 10 * SAMPLE_RATE_HZ || windows.length > 1);
+  const timbreAnchor = needsSongAnchor
+    ? (options.timbreAnchor ?? buildClipTimbreAnchor(clip, voiceInfo?.f0_ref_hz, options.referenceTrack))
+    : options.timbreAnchor;
+  const timbreAnchorKey = timbreAnchorCacheKey(timbreAnchor);
+  const windowGain = 'original' as const;
+  const keyMeta = {
+    mode: effectiveMode,
+    audioGain: windowGain,
+    speaker: options.speaker ?? voiceInfo?.speaker,
+    speakerProfile: options.speakerProfile,
+    ipaPoseSource: options.ipaPoseSource,
+    speakerWavBase64: options.speakerWavBase64,
+    f0RefHz: voiceInfo?.f0_ref_hz,
+    returnControlTrack: options.returnControlTrack,
+    localModelsRevision: localModelsRevision.value,
+    timbreAnchorKey,
+  };
+  return { effectiveMode, effectiveGain, timbreAnchor, windowGain, keyMeta };
+}
+
+/** Count how many non-silent windows in `[startSmp, endSmp)` are missing from the per-window render cache. */
+export function countUncachedArrangementWindows(
+  store: WorkbenchStore,
+  clip: Clip,
+  options: SynthesizeRangeOptions,
+  windowOptions?: ArrangementWindowOptions,
+): { totalWindows: number; uncachedWindows: number } {
+  const fromSmp = Math.max(clip.start_smp, options.startSmp ?? clip.start_smp);
+  const toSmp = Math.min(clip.end_smp, options.endSmp ?? clip.end_smp);
+  const windows = arrangementAudioWindows(clip, fromSmp, toSmp, windowOptions);
+  if (!windows.length) return { totalWindows: 0, uncachedWindows: 0 };
+  if (options.referenceTrack) {
+    return { totalWindows: windows.length, uncachedWindows: windows.length };
+  }
+  const { keyMeta } = buildArrangementWindowMeta(store, clip, windows, options);
+  let uncachedWindows = 0;
+  for (const w of windows) {
+    if (!windowHasVoiceContent(clip, w)) continue;
+    const key = computeArrangementWindowKey(clip, w, keyMeta);
+    if (!windowRenderCache.has(key)) uncachedWindows++;
+  }
+  return { totalWindows: windows.length, uncachedWindows };
+}
+
 export async function synthesizeArrangement(
   store: WorkbenchStore,
   clip: Clip,
@@ -453,31 +510,15 @@ export async function synthesizeArrangement(
   if (!windows.length) return;
 
   const canCacheWindows = !options.referenceTrack;
-  const voiceInfo = clip.voice_id ? store.project.value.voices[clip.voice_id] : undefined;
-  const effectiveMode = options.mode ?? voiceRenderMode.value;
-  const effectiveGain = options.audioGain ?? synthesisGainMode.value;
-  const needsSongAnchor = effectiveMode === 'neural'
-    && (clip.end_smp - clip.start_smp > 10 * SAMPLE_RATE_HZ || windows.length > 1);
-  const timbreAnchor = needsSongAnchor
-    ? (options.timbreAnchor ?? buildClipTimbreAnchor(clip, voiceInfo?.f0_ref_hz, options.referenceTrack))
-    : options.timbreAnchor;
-  const timbreAnchorKey = timbreAnchorCacheKey(timbreAnchor);
   // Always render and cache individual windows at `'original'` gain so adjacent windows and
   // live streamed chunks share one uniform amplitude scale (no per-window loudness jump or
   // soft-limiter distortion), then apply peak normalization once across the full stitched song.
-  const windowGain = 'original' as const;
-  const keyMeta = {
-    mode: effectiveMode,
-    audioGain: windowGain,
-    speaker: options.speaker ?? voiceInfo?.speaker,
-    speakerProfile: options.speakerProfile,
-    ipaPoseSource: options.ipaPoseSource,
-    speakerWavBase64: options.speakerWavBase64,
-    f0RefHz: voiceInfo?.f0_ref_hz,
-    returnControlTrack: options.returnControlTrack,
-    localModelsRevision: localModelsRevision.value,
-    timbreAnchorKey,
-  };
+  const { effectiveGain, timbreAnchor, windowGain, keyMeta } = buildArrangementWindowMeta(
+    store,
+    clip,
+    windows,
+    options,
+  );
   const keys = canCacheWindows
     ? windows.map((w) => computeArrangementWindowKey(clip, w, keyMeta))
     : windows.map(() => '');
@@ -585,38 +626,42 @@ export async function synthesizeArrangement(
         streamChain.finalWindow = wi === windows.length - 1;
       }
       const onChunkReady = callbacks?.onChunkReady;
-      audio = await store.synthesizeRange({
-        ...options,
-        audioGain: windowGain,
-        timbreAnchor,
-        startSmp: window.startSmp,
-        endSmp: window.endSmp,
-        streamPlay: streamChain ? options.streamPlay : undefined,
-        streamChain,
-        onStreamChunk: onChunkReady
-          ? ({ samples, sampleRate, startSample, overlapLeftSamples }) => {
-            if (!isCurrent() || !samples.length || sampleRate !== SAMPLE_RATE_HZ) return;
-            const chunkBuf = new AudioBuffer({
-              numberOfChannels: 1,
-              sampleRate,
-              length: samples.length,
-            });
-            chunkBuf.copyToChannel(samples, 0);
-            const absStartSmp = window.startSmp + startSample;
-            const chunkIndex = streamedChunkCount++;
-            void onChunkReady({
-              audio: chunkBuf,
-              startSmp: absStartSmp,
-              endSmp: absStartSmp + samples.length,
-              overlapInSmp: chunkIndex === 0 ? windowOverlapSmp : overlapLeftSamples,
-              windowIndex: wi,
-              totalWindows: windows.length,
-              chunkIndex,
-              fromCache: false,
-            });
-          }
-          : undefined,
-      });
+      const runWindowSynth = () => {
+        if (!isCurrent()) return Promise.resolve(null);
+        return store.synthesizeRange({
+          ...options,
+          audioGain: windowGain,
+          timbreAnchor,
+          startSmp: window.startSmp,
+          endSmp: window.endSmp,
+          streamPlay: streamChain ? options.streamPlay : undefined,
+          streamChain,
+          onStreamChunk: onChunkReady
+            ? ({ samples, sampleRate, startSample, overlapLeftSamples }) => {
+              if (!isCurrent() || !samples.length || sampleRate !== SAMPLE_RATE_HZ) return;
+              const chunkBuf = new AudioBuffer({
+                numberOfChannels: 1,
+                sampleRate,
+                length: samples.length,
+              });
+              chunkBuf.copyToChannel(samples, 0);
+              const absStartSmp = window.startSmp + startSample;
+              const chunkIndex = streamedChunkCount++;
+              void onChunkReady({
+                audio: chunkBuf,
+                startSmp: absStartSmp,
+                endSmp: absStartSmp + samples.length,
+                overlapInSmp: chunkIndex === 0 ? windowOverlapSmp : overlapLeftSamples,
+                windowIndex: wi,
+                totalWindows: windows.length,
+                chunkIndex,
+                fromCache: false,
+              });
+            }
+            : undefined,
+        });
+      };
+      audio = callbacks?.scheduleWindow ? await callbacks.scheduleWindow(runWindowSynth) : await runWindowSynth();
       if (!audio || !isCurrent()) {
         if (streamChain?.started) store.stopStreamPlayback(streamChain);
         return;

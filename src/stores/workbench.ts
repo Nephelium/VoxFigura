@@ -1133,15 +1133,35 @@ function createWorkbenchStore(): WorkbenchStore {
 
   // Toasts
   const toasts = ref<ToastItem[]>([]);
+  const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const pushToast = (message: string, kind: ToastKind = 'info', durationMs = 3400): void => {
-    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    toasts.value = [...toasts.value.slice(-4), { id, message, kind, createdAt: Date.now() }];
+    const now = Date.now();
+    // Deduplicate identical consecutive/concurrent toasts (e.g. 4 tracks hitting an offline engine at once).
+    const existing = toasts.value.find(
+      (item) => item.message === message && item.kind === kind && now - item.createdAt < 2500,
+    );
+    if (existing) {
+      existing.createdAt = now;
+      const prevTimer = toastTimers.get(existing.id);
+      if (prevTimer !== undefined) globalThis.clearTimeout(prevTimer);
+      if (durationMs > 0) {
+        toastTimers.set(existing.id, globalThis.setTimeout(() => dismissToast(existing.id), durationMs));
+      }
+      return;
+    }
+    const id = `toast_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    toasts.value = [...toasts.value.slice(-4), { id, message, kind, createdAt: now }];
     if (durationMs > 0) {
-      globalThis.setTimeout(() => dismissToast(id), durationMs);
+      toastTimers.set(id, globalThis.setTimeout(() => dismissToast(id), durationMs));
     }
   };
 
   const dismissToast = (id: string): void => {
+    const timer = toastTimers.get(id);
+    if (timer !== undefined) {
+      globalThis.clearTimeout(timer);
+      toastTimers.delete(id);
+    }
     toasts.value = toasts.value.filter((t) => t.id !== id);
   };
   setBrowserModelToastSink((message, kind = 'info') => pushToast(message, kind, 4500));
@@ -2807,7 +2827,7 @@ function createWorkbenchStore(): WorkbenchStore {
     engineStatus.value = 'checking';
     activeProbePromise = (async () => {
       const speaker = project.value.voices[activeVoiceId.value]?.speaker ?? 'JD2';
-      const metaRes = await defaultVtlTransport.fetchMetaRaw(speaker, { timeoutMs: __APP_STATIC_WEB__ ? 60_000 : 4000 });
+      const metaRes = await defaultVtlTransport.fetchMetaRaw(speaker, { timeoutMs: __APP_STATIC_WEB__ ? 60_000 : 12_000 });
       if (metaRes.ok) {
         const meta = metaRes.value;
         engineMeta.value = (meta.metadata as Record<string, unknown>) ?? meta;
@@ -3086,10 +3106,17 @@ function createWorkbenchStore(): WorkbenchStore {
     let streamPlayback: ReturnType<typeof createStreamPlayback> | undefined;
     opts.signal?.addEventListener('abort', abortSynthesis, { once: true });
     let timedOut = false;
-    const timeoutId = window.setTimeout(() => {
-      timedOut = true;
-      synthController.abort();
-    }, 90_000);
+    const inactivityTimeoutMs = __APP_STATIC_WEB__ && mode === 'neural' ? 180_000 : 90_000;
+    let timeoutId = 0;
+    const bumpTimeout = () => {
+      window.clearTimeout(timeoutId);
+      if (synthController.signal.aborted) return;
+      timeoutId = window.setTimeout(() => {
+        timedOut = true;
+        synthController.abort();
+      }, inactivityTimeoutMs);
+    };
+    bumpTimeout();
     if (isMainTrack) {
       activeMainSynthController?.abort();
       activeMainSynthController = synthController;
@@ -3212,10 +3239,12 @@ function createWorkbenchStore(): WorkbenchStore {
           const rendered = await synthesizeBrowserDense(
             { ...body, audio_gain: audioGain }, ctx, synthController.signal,
             (playback || wantsChunkStream) ? ({ samples, startSample, overlapLeftSamples }) => {
+              bumpTimeout();
               playback?.append(samples, SAMPLE_RATE_HZ, startSample, overlapLeftSamples);
               opts.onStreamChunk?.({ samples, sampleRate: SAMPLE_RATE_HZ, startSample, overlapLeftSamples });
             } : undefined,
             (playback || wantsChunkStream) && opts.onStreamTractFrames && typeof sampleCount === 'number' ? (rows, visual) => {
+              bumpTimeout();
               if (isCurrent()) {
                 const frames = synthesisTractFrames(
                   visual?.tract19, rows, sampleCount, visual?.larynxHeight, visual?.manualRoot,
@@ -3288,6 +3317,7 @@ function createWorkbenchStore(): WorkbenchStore {
 
             const processEvent = (evt: Record<string, unknown>): void => {
               if (!isCurrent()) return;
+              bumpTimeout();
               const etype = evt.type;
               if (etype === 'meta') {
                 totalSamples = typeof evt.total_samples === 'number' ? evt.total_samples : totalSamples;
@@ -3534,9 +3564,10 @@ function createWorkbenchStore(): WorkbenchStore {
       }
 
       if (isStaleGeneration() || (synthController.signal.aborted && !timedOut)) return null;
+      const isPortable = typeof __APP_PORTABLE__ !== 'undefined' && Boolean(__APP_PORTABLE__);
       pushToast(__APP_STATIC_WEB__
         ? t('workbench.synthBrowserNotReady', { mode: voiceRenderLabels[mode] })
-        : t('workbench.synthEngineOffline', { mode: voiceRenderLabels[mode] }), 'warning');
+        : t(isPortable ? 'workbench.synthEngineOfflinePortable' : 'workbench.synthEngineOffline', { mode: voiceRenderLabels[mode] }), 'warning');
       return null;
     } catch (err) {
       if (streamPlayback?.isActive()) stopPlayback();

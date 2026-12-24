@@ -2,6 +2,7 @@ import { computed, ref } from 'vue';
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import type { SynthesisGainMode } from '@vocalcut/model-adapters';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
+import { t } from '@/i18n';
 import { decodeAudioBlob, detectAudioSampleRate, stripAudioExtension } from './audio-decode';
 
 export type VoiceRenderMode = 'physical' | 'neural';
@@ -25,8 +26,12 @@ export const voiceRenderMode = computed<VoiceRenderMode>({
 });
 
 export const voiceRenderLabels: Record<VoiceRenderMode, string> = {
-  neural: 'Tract2Vox-Lite 神经合成',
-  physical: 'VTL 2.4 物理合成',
+  get neural() {
+    return t('workbench.voiceModeNeural');
+  },
+  get physical() {
+    return t('workbench.voiceModePhysical');
+  },
 };
 
 const gainPreferenceKey = 'vocalcut.synthesis-gain.v1';

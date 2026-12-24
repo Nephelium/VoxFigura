@@ -1399,6 +1399,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.toastNoContentAfterCursor': 'No playable content after playhead',
   'studio.arranger.toastMixInstFailed': 'Ensemble instruments failed to play',
   'studio.arranger.toastMixFailed': 'Ensemble preview failed',
+  'studio.arranger.toastWebMultiTrackPrep': 'Pre-rendering {count} uncached vocal tracks in browser for gapless ensemble playback (click Play again to cancel)',
 
   'studio.arranger.send.stageCurrent': 'Send to Editor (Current Track)',
   'studio.arranger.send.stageCurrentTitle': 'Send track "{name}" to Video Editor',
@@ -1448,6 +1449,7 @@ const studio: Record<StudioMessageKey, string> = {
   'studio.arranger.ui.mixPlayTitle': 'Play all enabled tracks from cursor (or soloed tracks only; Space plays/pauses in place, preferring active selection)',
   'studio.arranger.ui.stopMix': 'Stop Mix',
   'studio.arranger.ui.prepMix': 'Preparing…',
+  'studio.arranger.ui.prepMixProgress': 'Synth {track}/{tracks} · {done}/{total}',
   'studio.arranger.ui.mixPlay': 'Play Mix',
   'studio.arranger.ui.vocalPlayTitle': 'Play enabled vocal tracks only (respects Solo S, without instruments)',
   'studio.arranger.ui.stopVocal': 'Stop Vocal',

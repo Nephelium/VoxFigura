@@ -351,7 +351,7 @@ import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSyn
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
-import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
+import { synthesisGainMode, voiceRenderLabels, voiceRenderMode } from '@/data/voice-renderer';
 import { localModelsRevision } from '@/data/local-models';
 import {
   resolveSpeakerReferenceAudio,
@@ -463,6 +463,7 @@ import {
   arrangementInstrumentCues,
   arrangementInstrumentPieces,
   arrangementInstrumentRegions,
+  countUncachedArrangementWindows,
   cropVoicePreview,
   fadeVoicePreview,
   synthesizeArrangement,
@@ -513,6 +514,13 @@ interface RenderedVoice {
 type VoiceRenderJob = SharedRenderJob<RenderedVoice, ArrangementSynthProgress>;
 
 const ARRANGER_VOICE_WINDOW_OPTIONS = { firstWindowSeconds: 4, maxWindowSeconds: 16 } as const;
+const ARRANGER_WEB_STREAM_WINDOW_OPTIONS = { firstWindowSeconds: 6, maxWindowSeconds: 10 } as const;
+const ARRANGER_WEB_PREBUFFER_WINDOW_OPTIONS = { maxWindowSeconds: 12 } as const;
+function arrangerStreamWindowOptions() {
+  return __APP_STATIC_WEB__ && voiceRenderMode.value === 'neural'
+    ? ARRANGER_WEB_STREAM_WINDOW_OPTIONS
+    : ARRANGER_VOICE_WINDOW_OPTIONS;
+}
 
 const store = useWorkbenchStore();
 const { t, locale: currentLocale } = useI18n();
@@ -5859,6 +5867,7 @@ const stageSendStatus = ref('');
 const sendProgress = ref<ArrangerSendProgressState | null>(null);
 const mixState = ref<'rendering' | 'starting' | 'playing'>();
 const mixMode = ref<'all' | 'vocals'>('all');
+const mixPrepLabel = ref('');
 const mixRangeActive = ref(false);
 const mixEndSmp = ref(0);
 const hasEnabledVocalTracks = computed(() => parts.value.some((part) => includedInMix(part) && voiceRowsFor(part).length > 0));
@@ -6218,6 +6227,7 @@ function stopMixPreview(opts?: { preserveCursor?: boolean; finalSmp?: number }) 
   cancelMix = undefined;
   setLiveMixMasterGain = undefined;
   mixState.value = undefined;
+  mixPrepLabel.value = '';
   mixRangeActive.value = false;
   playheadSmp.value = null;
 }
@@ -6891,7 +6901,7 @@ function voiceRenderJobOptions(
         { ...options, returnControlTrack: true, streamPlay },
         isCurrent,
         {
-          ...ARRANGER_VOICE_WINDOW_OPTIONS,
+          ...arrangerStreamWindowOptions(),
           onProgress: emitProgress,
         },
       );
@@ -7090,8 +7100,25 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
     const marginSmp = msToSamples(80);
     const startSec = boundedStartSmp / SAMPLE_RATE_HZ;
     const useAutoGain = synthesisGainMode.value === 'peak';
+    const isBrowserNeuralMix = __APP_STATIC_WEB__ && voiceRenderMode.value === 'neural';
 
-    await Promise.all(voiceTracks.map(async ({ part, timeline, gain }) => {
+    type PreparedMixTrack = {
+      part: VoiceDraft;
+      gain: number;
+      signature: string;
+      key: string;
+      clip: Clip;
+      sourceKind: VocalSourceKind;
+      warpedRef: ReturnType<typeof voiceSynthesisOptions>['warpedRef'];
+      options: ReturnType<typeof voiceSynthesisOptions>['options'];
+      synthFromSmp: number;
+      synthToSmp: number;
+      isFullSongFromZero: boolean;
+      uncachedWindows: number;
+    };
+
+    const uncachedCandidates: Array<{ part: VoiceDraft; timeline: ReturnType<typeof timingForPart>; gain: number; signature: string; key: string }> = [];
+    for (const { part, timeline, gain } of voiceTracks) {
       const signature = renderSignature(part);
       const key = voiceRenderKey(part);
       const ready = voiceJobs.get(key)?.ready;
@@ -7114,16 +7141,36 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
             gain: ((useAutoGain ? voicePlaybackGain(ready.audio) : 1) / Math.sqrt(voiceTrackCount)) * gain,
           });
         }
+        continue;
+      }
+      uncachedCandidates.push({ part, timeline, gain, signature, key });
+    }
+
+    // Fail fast once if the local desktop engine is offline instead of spamming N duplicate toasts across N tracks.
+    if (uncachedCandidates.length > 0 && !__APP_STATIC_WEB__ && store.engineStatus.value !== 'python-vtl') {
+      const probed = await store.probeEngine();
+      if (!isCurrent()) return;
+      if (probed !== 'python-vtl') {
+        const isPortable = typeof __APP_PORTABLE__ !== 'undefined' && Boolean(__APP_PORTABLE__);
+        stopMixPreview();
+        store.pushToast(
+          t(isPortable ? 'workbench.synthEngineOfflinePortable' : 'workbench.synthEngineOffline', {
+            mode: voiceRenderLabels[voiceRenderMode.value],
+          }),
+          'warning',
+        );
         return;
       }
+    }
 
-      // Real-time range-scoped & sub-window streaming synthesis: synthesize ONLY [boundedStartSmp, boundedEndSmp)
-      // with a short ~4s opening window and live sub-chunk streaming so playback starts almost immediately
-      // and subsequent chunks stream continuously behind the playhead on both local CPU and browser WASM.
-      const prepared = await prepareCompiledVoice(part, timeline, voiceId, request.signal, signature);
-      if (!prepared || !isCurrent()) return;
+    const preparedTracks: PreparedMixTrack[] = [];
+    const probeWinOpts = isBrowserNeuralMix ? ARRANGER_WEB_PREBUFFER_WINDOW_OPTIONS : arrangerStreamWindowOptions();
+    for (const item of uncachedCandidates) {
+      const prepared = await prepareCompiledVoice(item.part, item.timeline, voiceId, request.signal, item.signature);
+      if (!isCurrent()) return;
+      if (!prepared) continue;
       const { clip, sourceKind, partSpeakerWav } = prepared;
-      if (clip.end_smp <= boundedStartSmp || clip.start_smp >= boundedEndSmp) return;
+      if (clip.end_smp <= boundedStartSmp || clip.start_smp >= boundedEndSmp) continue;
 
       const rawFrom = boundedStartSmp > clip.start_smp
         ? Math.floor((boundedStartSmp - marginSmp) / FRAME_SMP) * FRAME_SMP
@@ -7133,26 +7180,11 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
         : clip.end_smp;
       const synthFromSmp = Math.max(clip.start_smp, rawFrom);
       const synthToSmp = Math.min(clip.end_smp, rawTo);
-      if (synthToSmp <= synthFromSmp) return;
+      if (synthToSmp <= synthFromSmp) continue;
 
       const isFullSongFromZero = !isRange && synthFromSmp <= clip.start_smp && synthToSmp >= clip.end_smp;
-      const { warpedRef, options } = voiceSynthesisOptions(part, clip, request.signal, partSpeakerWav);
-
-      let resolveFirstChunk!: () => void;
-      let rejectFirstChunk!: (err: unknown) => void;
-      let firstSettled = false;
-      const firstChunkReady = new Promise<void>((resolve, reject) => {
-        resolveFirstChunk = resolve;
-        rejectFirstChunk = reject;
-      });
-      const baseTrackGain = (1 / Math.sqrt(voiceTrackCount)) * gain;
-      // Both cached windows and live streamed chunks arrive on the same `'original'` scale,
-      // so one unified gain keeps loudness seamless across cached and newly synthesized regions.
-      let trackVoiceGain = baseTrackGain;
-      let trackGainMeasured = !useAutoGain;
-      let emittedToMix = 0;
-
-      const synthPromise = synthesizeArrangement(
+      const { warpedRef, options } = voiceSynthesisOptions(item.part, clip, request.signal, partSpeakerWav);
+      const cacheProbe = countUncachedArrangementWindows(
         store,
         clip,
         {
@@ -7161,78 +7193,215 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
           endSmp: synthToSmp,
           returnControlTrack: isFullSongFromZero,
         },
-        isCurrent,
-        {
-          firstWindowSeconds: 4,
-          maxWindowSeconds: 16,
-          onChunkReady: (chunk) => {
-            if (!isCurrent()) return;
-            if (!trackGainMeasured) {
-              const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
-              const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
-              if (measured !== undefined) {
-                trackVoiceGain = measured * baseTrackGain;
-                trackGainMeasured = true;
-              }
-            }
-            const chunkGain = trackVoiceGain;
-            const clipped = clipWindowBufferToPlaybackRange(
-              chunk.audio,
-              chunk.startSmp,
-              boundedStartSmp,
-              boundedEndSmp,
-              isRange && emittedToMix === 0,
-              isRange && chunk.endSmp >= boundedEndSmp,
-            );
-            if (clipped) {
-              const trimLeftSmp = clipped.startSmp - chunk.startSmp;
-              const effectiveOverlapSmp = emittedToMix === 0 ? 0 : Math.max(0, chunk.overlapInSmp - trimLeftSmp);
-              const stem: PlaybackStem = {
-                audio: clipped.audio,
-                at: Math.max(0, clipped.startSmp / SAMPLE_RATE_HZ - startSec),
-                offset: 0,
-                gain: chunkGain,
-                trackKey: part.id,
-                overlapInSec: effectiveOverlapSmp / SAMPLE_RATE_HZ,
-              };
-              const isFirstStem = emittedToMix++ === 0;
-              if (isFirstStem && !pushLiveStem) initialStems.push(stem);
-              else enqueueOrPushStem(stem);
-            }
-            if (!firstSettled && (clipped || chunk.endSmp >= boundedEndSmp)) {
-              firstSettled = true;
-              resolveFirstChunk();
-            }
+        probeWinOpts,
+      );
+      preparedTracks.push({
+        part: item.part,
+        gain: item.gain,
+        signature: item.signature,
+        key: item.key,
+        clip,
+        sourceKind,
+        warpedRef,
+        options,
+        synthFromSmp,
+        synthToSmp,
+        isFullSongFromZero,
+        uncachedWindows: cacheProbe.uncachedWindows,
+      });
+    }
+
+    const uncachedPreparedCount = preparedTracks.filter((tr) => tr.uncachedWindows > 0).length;
+
+    // On browser WASM CPU, launching 2+ uncached vocal tracks concurrently into one Pyodide + shared ORT
+    // pool causes severe playback underruns (vocals drop out after the 4 s opening window) and queue timeouts.
+    // Pre-render uncached tracks sequentially into the window cache with live progress, then play gaplessly.
+    if (isBrowserNeuralMix && uncachedPreparedCount >= 2) {
+      store.pushToast(t('studio.arranger.toastWebMultiTrackPrep', { count: uncachedPreparedCount }), 'info', 4200);
+      let activeTrackOrdinal = 0;
+      for (const tr of preparedTracks) {
+        if (!isCurrent()) return;
+        const trackNum = tr.uncachedWindows > 0 ? ++activeTrackOrdinal : activeTrackOrdinal;
+        const synthesis = await synthesizeArrangement(
+          store,
+          tr.clip,
+          {
+            ...tr.options,
+            startSmp: tr.synthFromSmp,
+            endSmp: tr.synthToSmp,
+            returnControlTrack: tr.isFullSongFromZero,
           },
-        },
-      ).then((synthesis) => {
-        if (!firstSettled) {
-          firstSettled = true;
-          resolveFirstChunk();
+          isCurrent,
+          {
+            ...ARRANGER_WEB_PREBUFFER_WINDOW_OPTIONS,
+            onProgress: (prog) => {
+              if (!isCurrent() || tr.uncachedWindows === 0) return;
+              const currentWin = Math.min(
+                Math.max(1, prog.totalWindows),
+                prog.completedWindows + (prog.completedWindows < prog.totalWindows ? 1 : 0),
+              );
+              mixPrepLabel.value = t('studio.arranger.ui.prepMixProgress', {
+                track: Math.max(1, trackNum),
+                tracks: uncachedPreparedCount,
+                done: currentWin,
+                total: Math.max(1, prog.totalWindows),
+              });
+            },
+          },
+        );
+        if (!isCurrent()) return;
+        if (!synthesis) {
+          stopMixPreview();
+          return;
         }
-        if (synthesis && isFullSongFromZero && isCurrent() && renderSignature(part) === signature) {
-          const rendered = buildRenderedVoiceFromSynthesis(signature, clip, sourceKind, warpedRef, synthesis);
+        if (tr.isFullSongFromZero && renderSignature(tr.part) === tr.signature) {
+          const rendered = buildRenderedVoiceFromSynthesis(tr.signature, tr.clip, tr.sourceKind, tr.warpedRef, synthesis);
           const readyJob: VoiceRenderJob = {
-            signature,
+            signature: tr.signature,
             controller: new AbortController(),
             task: Promise.resolve(rendered),
             ready: rendered,
           };
-          voiceJobs.set(key, readyJob);
-          if (active.value === part) renderedVoice.value = rendered;
+          voiceJobs.set(tr.key, readyJob);
+          if (active.value === tr.part) renderedVoice.value = rendered;
         }
-      }).catch((err) => {
-        if (!firstSettled) {
-          firstSettled = true;
-          rejectFirstChunk(err);
-        } else if (isCurrent()) {
-          store.pushToast(err instanceof Error ? err.message : t('studio.arranger.toastStreamChunkFailed', { name: part.name }), 'warning');
+        const clipped = clipWindowBufferToPlaybackRange(
+          synthesis.audio,
+          tr.synthFromSmp,
+          boundedStartSmp,
+          boundedEndSmp,
+          isRange,
+          isRange,
+        );
+        if (clipped) {
+          initialStems.push({
+            audio: clipped.audio,
+            at: Math.max(0, clipped.startSmp / SAMPLE_RATE_HZ - startSec),
+            offset: 0,
+            gain: ((useAutoGain ? voicePlaybackGain(synthesis.audio) : 1) / Math.sqrt(voiceTrackCount)) * tr.gain,
+          });
         }
-      });
+      }
+      mixPrepLabel.value = '';
+    } else {
+      // Single uncached track (browser or desktop) or local multi-track streaming:
+      // Cap concurrent uncached windows at 2 on local engine so every track gets its opening window
+      // quickly without 4+ choirs thrashing CPU/RAM simultaneously.
+      const streamWinOpts = arrangerStreamWindowOptions();
+      let activeWindows = 0;
+      const maxParallelWindows = isBrowserNeuralMix ? 1 : 2;
+      const slotWaiters: Array<() => void> = [];
+      const scheduleWindow = async <T>(task: () => Promise<T>): Promise<T> => {
+        if (activeWindows >= maxParallelWindows) {
+          await new Promise<void>((resolve) => slotWaiters.push(resolve));
+        }
+        activeWindows++;
+        try {
+          return await task();
+        } finally {
+          activeWindows = Math.max(0, activeWindows - 1);
+          const next = slotWaiters.shift();
+          if (next) next();
+        }
+      };
 
-      backgroundTasks.push(synthPromise);
-      await firstChunkReady;
-    }));
+      await Promise.all(preparedTracks.map(async (tr) => {
+        let resolveFirstChunk!: () => void;
+        let rejectFirstChunk!: (err: unknown) => void;
+        let firstSettled = false;
+        const firstChunkReady = new Promise<void>((resolve, reject) => {
+          resolveFirstChunk = resolve;
+          rejectFirstChunk = reject;
+        });
+        const baseTrackGain = (1 / Math.sqrt(voiceTrackCount)) * tr.gain;
+        // Both cached windows and live streamed chunks arrive on the same `'original'` scale,
+        // so one unified gain keeps loudness seamless across cached and newly synthesized regions.
+        let trackVoiceGain = baseTrackGain;
+        let trackGainMeasured = !useAutoGain;
+        let emittedToMix = 0;
+
+        const synthPromise = synthesizeArrangement(
+          store,
+          tr.clip,
+          {
+            ...tr.options,
+            startSmp: tr.synthFromSmp,
+            endSmp: tr.synthToSmp,
+            returnControlTrack: tr.isFullSongFromZero,
+          },
+          isCurrent,
+          {
+            ...streamWinOpts,
+            scheduleWindow: preparedTracks.length > 1 ? scheduleWindow : undefined,
+            onChunkReady: (chunk) => {
+              if (!isCurrent()) return;
+              if (!trackGainMeasured) {
+                const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
+                const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
+                if (measured !== undefined) {
+                  trackVoiceGain = measured * baseTrackGain;
+                  trackGainMeasured = true;
+                }
+              }
+              const chunkGain = trackVoiceGain;
+              const clipped = clipWindowBufferToPlaybackRange(
+                chunk.audio,
+                chunk.startSmp,
+                boundedStartSmp,
+                boundedEndSmp,
+                isRange && emittedToMix === 0,
+                isRange && chunk.endSmp >= boundedEndSmp,
+              );
+              if (clipped) {
+                const trimLeftSmp = clipped.startSmp - chunk.startSmp;
+                const effectiveOverlapSmp = emittedToMix === 0 ? 0 : Math.max(0, chunk.overlapInSmp - trimLeftSmp);
+                const stem: PlaybackStem = {
+                  audio: clipped.audio,
+                  at: Math.max(0, clipped.startSmp / SAMPLE_RATE_HZ - startSec),
+                  offset: 0,
+                  gain: chunkGain,
+                  trackKey: tr.part.id,
+                  overlapInSec: effectiveOverlapSmp / SAMPLE_RATE_HZ,
+                };
+                const isFirstStem = emittedToMix++ === 0;
+                if (isFirstStem && !pushLiveStem) initialStems.push(stem);
+                else enqueueOrPushStem(stem);
+              }
+              if (!firstSettled && (clipped || chunk.endSmp >= boundedEndSmp)) {
+                firstSettled = true;
+                resolveFirstChunk();
+              }
+            },
+          },
+        ).then((synthesis) => {
+          if (!firstSettled) {
+            firstSettled = true;
+            resolveFirstChunk();
+          }
+          if (synthesis && tr.isFullSongFromZero && isCurrent() && renderSignature(tr.part) === tr.signature) {
+            const rendered = buildRenderedVoiceFromSynthesis(tr.signature, tr.clip, tr.sourceKind, tr.warpedRef, synthesis);
+            const readyJob: VoiceRenderJob = {
+              signature: tr.signature,
+              controller: new AbortController(),
+              task: Promise.resolve(rendered),
+              ready: rendered,
+            };
+            voiceJobs.set(tr.key, readyJob);
+            if (active.value === tr.part) renderedVoice.value = rendered;
+          }
+        }).catch((err) => {
+          if (!firstSettled) {
+            firstSettled = true;
+            rejectFirstChunk(err);
+          } else if (isCurrent()) {
+            store.pushToast(err instanceof Error ? err.message : t('studio.arranger.toastStreamChunkFailed', { name: tr.part.name }), 'warning');
+          }
+        });
+
+        backgroundTasks.push(synthPromise);
+        await firstChunkReady;
+      }));
+    }
 
     if (!isCurrent()) return;
     const duration = (boundedEndSmp - boundedStartSmp) / SAMPLE_RATE_HZ;
@@ -7700,7 +7869,7 @@ async function renderVoice(
           streamPlay: streamOpts,
         },
         isCurrent,
-        { firstWindowSeconds: 4, maxWindowSeconds: 16 },
+        arrangerStreamWindowOptions(),
       );
       if (!synthesis || !isCurrent()) return;
       if (!store.consumeStreamPlayed(synthesis.audio)) {
@@ -7838,7 +8007,7 @@ onBeforeUnmount(() => {
           @click="previewMix(undefined, 'all')"
         >
           <IconSvg :name="mixState && !mixRangeActive && mixMode === 'all' ? 'stop' : 'play'" :size="13" />
-          <span class="lbl-pri">{{ mixState && !mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? t('studio.arranger.ui.stopMix') : t('studio.arranger.ui.prepMix')) : t('studio.arranger.ui.mixPlay') }}</span>
+          <span class="lbl-pri">{{ mixState && !mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? t('studio.arranger.ui.stopMix') : (mixPrepLabel || t('studio.arranger.ui.prepMix'))) : t('studio.arranger.ui.mixPlay') }}</span>
         </button>
         <button
           type="button"
@@ -7854,7 +8023,7 @@ onBeforeUnmount(() => {
               voicePlaybackSource === 'ipa-synth'
                 ? (store.isPlaying.value ? t('studio.arranger.ui.stopVocal') : t('studio.arranger.ui.synthesizing'))
                 : mixState && !mixRangeActive && mixMode === 'vocals'
-                  ? (mixState === 'playing' ? t('studio.arranger.ui.stopVocal') : t('studio.arranger.ui.synthesizing'))
+                  ? (mixState === 'playing' ? t('studio.arranger.ui.stopVocal') : (mixPrepLabel || t('studio.arranger.ui.synthesizing')))
                   : t('studio.arranger.ui.vocalPlay')
             }}
           </span>
@@ -8866,7 +9035,7 @@ onBeforeUnmount(() => {
               @click="previewSelectionMix('all')"
             >
               <IconSvg :name="mixState && mixRangeActive && mixMode === 'all' ? 'stop' : 'play'" :size="11" />
-              <span>{{ mixState && mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? t('studio.arranger.ui.stopRangeMix') : t('studio.arranger.ui.synthRange')) : t('studio.arranger.ui.rangeMix') }}</span>
+              <span>{{ mixState && mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? t('studio.arranger.ui.stopRangeMix') : (mixPrepLabel || t('studio.arranger.ui.synthRange'))) : t('studio.arranger.ui.rangeMix') }}</span>
             </button>
             <button
               type="button"
@@ -8877,7 +9046,7 @@ onBeforeUnmount(() => {
               @click="previewSelectionMix('vocals')"
             >
               <IconSvg :name="mixState && mixRangeActive && mixMode === 'vocals' ? 'stop' : 'volume'" :size="11" />
-              <span>{{ mixState && mixRangeActive && mixMode === 'vocals' ? (mixState === 'playing' ? t('studio.arranger.ui.stopRangeVocal') : t('studio.arranger.ui.synthRange')) : t('studio.arranger.ui.rangeVocal') }}</span>
+              <span>{{ mixState && mixRangeActive && mixMode === 'vocals' ? (mixState === 'playing' ? t('studio.arranger.ui.stopRangeVocal') : (mixPrepLabel || t('studio.arranger.ui.synthRange'))) : t('studio.arranger.ui.rangeVocal') }}</span>
             </button>
           </div>
           <div class="range-group">

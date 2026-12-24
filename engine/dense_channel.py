@@ -530,6 +530,7 @@ class DenseEngineManager:
         self._worker_pools: Dict[str, List[Tuple[Engine, threading.RLock]]] = {}
         self._live_sessions: Dict[str, Dict[str, Any]] = {}
         self._resonance_caches: Dict[str, OrderedDict[Tuple[str, int, bool, Tuple[float, ...]], Tuple[float, float, float]]] = {}
+        self._meta_cache: Dict[str, Dict[str, Any]] = {}
         self._pool_lock = threading.Lock()
         atexit.register(self.close_all)
 
@@ -972,8 +973,15 @@ class DenseEngineManager:
         }
 
     def metadata(self, speaker: str = "JD2") -> Dict[str, Any]:
+        with self._pool_lock:
+            cached = self._meta_cache.get(speaker)
+        if cached is not None:
+            return dict(cached)
         with self.lease(speaker) as eng:
-            return eng.metadata()
+            meta = eng.metadata()
+        with self._pool_lock:
+            self._meta_cache[speaker] = dict(meta)
+        return dict(meta)
 
     def pose_snapshot(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         speaker = str(payload.get("speaker", "JD2"))

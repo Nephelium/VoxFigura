@@ -567,6 +567,7 @@ export function resolveUpdateModalNotesMarkdown(options: {
 }
 
 export const webReleaseNotesModalOpen = ref(false);
+export const webReleaseNotesAutoCheckedVersion = ref<string | null>(null);
 export const currentBundledReleaseNotes = computed<BundledReleaseNotes | null>(() =>
   getBundledReleaseNotes(APP_VERSION),
 );
@@ -597,6 +598,24 @@ export function markWebReleaseNotesSeen(version: string = APP_VERSION): boolean 
   }
 }
 
+/**
+ * Whether the static web release notes modal is still queued to auto-open on this visit.
+ * Used to strictly serialize startup dialogs so release notes always appear before
+ * the onboarding spotlight tour and never overlap it.
+ */
+export function isWebReleaseNotesAutoPending(options: {
+  isStaticWeb?: boolean;
+  version?: string;
+} = {}): boolean {
+  const isStatic = options.isStaticWeb ?? (typeof __APP_STATIC_WEB__ !== 'undefined' && __APP_STATIC_WEB__);
+  if (!isStatic) return false;
+  const version = options.version ?? APP_VERSION;
+  if (webReleaseNotesAutoCheckedVersion.value === version) return false;
+  if (webReleaseNotesModalOpen.value) return false;
+  if (!getBundledReleaseNotes(version)) return false;
+  return !hasSeenWebReleaseNotes(version);
+}
+
 export function maybeAutoOpenWebReleaseNotes(options: {
   isStaticWeb?: boolean;
   version?: string;
@@ -604,6 +623,7 @@ export function maybeAutoOpenWebReleaseNotes(options: {
   const isStatic = options.isStaticWeb ?? (typeof __APP_STATIC_WEB__ !== 'undefined' && __APP_STATIC_WEB__);
   if (!isStatic) return false;
   const version = options.version ?? APP_VERSION;
+  webReleaseNotesAutoCheckedVersion.value = version;
   const notes = getBundledReleaseNotes(version);
   if (!notes || webReleaseNotesModalOpen.value) return false;
   if (hasSeenWebReleaseNotes(version)) return false;
@@ -617,6 +637,7 @@ export function openWebReleaseNotesModal(): void {
   if (currentLocale.value !== 'zh-CN') {
     void ensureNamespace('prose');
   }
+  webReleaseNotesAutoCheckedVersion.value = APP_VERSION;
   webReleaseNotesModalOpen.value = true;
 }
 
@@ -626,4 +647,5 @@ export function closeWebReleaseNotesModal(): void {
 
 export function resetWebReleaseNotesStateForTests(): void {
   webReleaseNotesModalOpen.value = false;
+  webReleaseNotesAutoCheckedVersion.value = null;
 }

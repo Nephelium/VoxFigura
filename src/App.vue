@@ -28,7 +28,12 @@ import BrowserModelStatusBanner from '@/components/common/BrowserModelStatusBann
 import TooltipHost from '@/components/common/TooltipHost.vue';
 import { browserModelStatusSummary } from '@/data/browser-model-activity';
 import { cancelUpdateCheck, checkForAppUpdate, closeUpdateModal, updateModalOpen } from '@/data/app-update';
-import { closeWebReleaseNotesModal, maybeAutoOpenWebReleaseNotes, webReleaseNotesModalOpen } from '@/data/release-notes';
+import {
+  closeWebReleaseNotesModal,
+  isWebReleaseNotesAutoPending,
+  maybeAutoOpenWebReleaseNotes,
+  webReleaseNotesModalOpen,
+} from '@/data/release-notes';
 import { announcementModalOpen, cancelAnnouncementCheck, checkForAppAnnouncements, closeAnnouncementModal } from '@/data/app-announcements';
 import { startupBootCompleted } from '@/data/startup-splash';
 import { useOnboardingStore } from '@/stores/onboarding';
@@ -437,6 +442,15 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', updateDesktop);
 });
 
+const hasBlockingModalForTour = computed(
+  () =>
+    staticWebNoticeOpen.value
+    || webReleaseNotesModalOpen.value
+    || isWebReleaseNotesAutoPending()
+    || updateModalOpen.value
+    || announcementModalOpen.value,
+);
+
 watch(
   startupBootCompleted,
   (booted) => {
@@ -444,7 +458,8 @@ watch(
     if (!startupAnnouncementChecked) {
       startupAnnouncementChecked = true;
       autoAnnouncementTimer = window.setTimeout(() => {
-        void checkForAppAnnouncements({ silent: true, autoOpenUnread: true });
+        const canAutoOpen = !hasBlockingModalForTour.value && !onboarding.isActive.value;
+        void checkForAppAnnouncements({ silent: true, autoOpenUnread: canAutoOpen });
       }, 2800);
     }
     if (__APP_STATIC_WEB__ || startupUpdateChecked) return;
@@ -468,7 +483,7 @@ watch(
     autoReleaseNotesTimer = window.setTimeout(() => {
       if (staticWebNoticeOpen.value || updateModalOpen.value || announcementModalOpen.value) return;
       maybeAutoOpenWebReleaseNotes();
-    }, 320);
+    }, 200);
   },
   { immediate: true },
 );
@@ -486,12 +501,16 @@ watch(
     () => store.styleLabOpen.value,
     () => cardStudioOpen.value,
     () => cardDemoNoticeOpen.value,
-    staticWebNoticeOpen,
-    webReleaseNotesModalOpen,
+    hasBlockingModalForTour,
   ],
   ([booted]) => {
     window.clearTimeout(autoTourTimer);
-    if (!booted || staticWebNoticeOpen.value || webReleaseNotesModalOpen.value) return;
+    if (!booted || hasBlockingModalForTour.value) {
+      if (onboarding.isActive.value) {
+        onboarding.pauseWithoutCompleting();
+      }
+      return;
+    }
     const pageId = onboarding.resolvePageIdFromWorkbench(store);
     if (!pageId) {
       if (onboarding.isActive.value) {
@@ -503,6 +522,7 @@ watch(
       onboarding.pauseWithoutCompleting();
     }
     autoTourTimer = window.setTimeout(() => {
+      if (!startupBootCompleted.value || hasBlockingModalForTour.value) return;
       const latestPageId = onboarding.resolvePageIdFromWorkbench(store);
       if (latestPageId) {
         onboarding.maybeAutoStart(latestPageId);

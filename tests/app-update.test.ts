@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { computed, nextTick, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   checkForAppUpdate,
@@ -22,6 +25,7 @@ import {
   closeWebReleaseNotesModal,
   getBundledReleaseNotes,
   hasSeenWebReleaseNotes,
+  isWebReleaseNotesAutoPending,
   maybeAutoOpenWebReleaseNotes,
   resetWebReleaseNotesStateForTests,
   resolveUpdateModalNotesMarkdown,
@@ -414,7 +418,151 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
         },
       },
     });
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.0' })).toBe(true);
     expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.0' })).toBe(false);
     expect(webReleaseNotesModalOpen.value).toBe(false);
+    // Once attempted, pending must clear so onboarding tour is never permanently blocked.
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.0' })).toBe(false);
+  });
+
+  it('strictly serializes web release notes ahead of onboarding tour with zero overlap window', () => {
+    // Desktop never queues web release notes
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: false, version: '1.1.10' })).toBe(false);
+
+    // First static-web visit: pending=true blocks tour BEFORE release notes timer fires
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })).toBe(true);
+    expect(webReleaseNotesModalOpen.value).toBe(false);
+
+    // Release notes opens: modal=true continues blocking tour seamlessly
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.10' })).toBe(true);
+    expect(webReleaseNotesModalOpen.value).toBe(true);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })).toBe(false);
+
+    // User closes release notes: both modal and pending are false -> tour may now start
+    closeWebReleaseNotesModal();
+    expect(webReleaseNotesModalOpen.value).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })).toBe(false);
+
+    // Verify App.vue gates onboarding on hasBlockingModalForTour (including pending release notes)
+    // and pauses any active tour immediately if a blocking modal opens.
+    const appSrc = readFileSync(resolve(__dirname, '../src/App.vue'), 'utf8');
+    expect(appSrc).toContain('isWebReleaseNotesAutoPending()');
+    expect(appSrc).toContain('hasBlockingModalForTour');
+    expect(appSrc).toMatch(/if\s*\(!booted\s*\|\|\s*hasBlockingModalForTour\.value\)\s*\{[\s\S]*?onboarding\.pauseWithoutCompleting\(\)/);
+  });
+
+  it('reproduces the full Vue reactive startup timeline: offline notice -> release notes -> onboarding tour', async () => {
+    vi.useFakeTimers();
+    const events: string[] = [];
+    const startupBootCompleted = ref(false);
+    const staticWebNoticeOpen = ref(false);
+    const announcementModalOpen = ref(false);
+    const tourActive = ref(false);
+    const hasBlockingModalForTour = computed(
+      () =>
+        staticWebNoticeOpen.value
+        || webReleaseNotesModalOpen.value
+        || isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })
+        || updateModalOpen.value
+        || announcementModalOpen.value,
+    );
+
+    let autoReleaseNotesTimer: ReturnType<typeof setTimeout> | undefined;
+    let autoTourTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const stopRel = watch(
+      [startupBootCompleted, staticWebNoticeOpen, updateModalOpen, announcementModalOpen],
+      ([booted, webNoticeOpen, updOpen, annOpen]) => {
+        clearTimeout(autoReleaseNotesTimer);
+        if (!booted || webNoticeOpen || updOpen || annOpen) return;
+        autoReleaseNotesTimer = setTimeout(() => {
+          if (staticWebNoticeOpen.value || updateModalOpen.value || announcementModalOpen.value) return;
+          if (maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.10' })) {
+            events.push('release-notes-opened');
+          }
+        }, 200);
+      },
+      { immediate: true },
+    );
+
+    const stopTour = watch(
+      [startupBootCompleted, hasBlockingModalForTour],
+      ([booted]) => {
+        clearTimeout(autoTourTimer);
+        if (!booted || hasBlockingModalForTour.value) {
+          if (tourActive.value) {
+            tourActive.value = false;
+            events.push('tour-paused');
+          }
+          return;
+        }
+        autoTourTimer = setTimeout(() => {
+          if (!startupBootCompleted.value || hasBlockingModalForTour.value) return;
+          tourActive.value = true;
+          events.push('tour-started');
+        }, 280);
+      },
+      { immediate: true },
+    );
+
+    try {
+      // 1. Startup completes & WebOfflineNoticeModal opens
+      startupBootCompleted.value = true;
+      staticWebNoticeOpen.value = true;
+      await nextTick();
+      vi.advanceTimersByTime(1000);
+      expect(events).toEqual([]);
+      expect(webReleaseNotesModalOpen.value).toBe(false);
+      expect(tourActive.value).toBe(false);
+
+      // 2. User closes WebOfflineNoticeModal -> ReleaseNotes opens first, tour MUST stay blocked
+      staticWebNoticeOpen.value = false;
+      await nextTick();
+      vi.advanceTimersByTime(199);
+      expect(webReleaseNotesModalOpen.value).toBe(false);
+      expect(tourActive.value).toBe(false);
+
+      vi.advanceTimersByTime(1); // 200ms -> release notes opens
+      await nextTick();
+      expect(webReleaseNotesModalOpen.value).toBe(true);
+      expect(tourActive.value).toBe(false);
+      expect(events).toEqual(['release-notes-opened']);
+
+      // Even after waiting several seconds with release notes open, tour must NOT appear
+      vi.advanceTimersByTime(5000);
+      await nextTick();
+      expect(tourActive.value).toBe(false);
+
+      // 3. User closes ReleaseNotesModal -> tour starts 280ms later
+      closeWebReleaseNotesModal();
+      await nextTick();
+      vi.advanceTimersByTime(279);
+      expect(tourActive.value).toBe(false);
+
+      vi.advanceTimersByTime(1); // 280ms
+      await nextTick();
+      expect(tourActive.value).toBe(true);
+      expect(events).toEqual(['release-notes-opened', 'tour-started']);
+
+      // 4. If user re-opens ReleaseNotesModal manually while tour is active -> tour pauses cleanly
+      webReleaseNotesModalOpen.value = true;
+      await nextTick();
+      expect(tourActive.value).toBe(false);
+      expect(events).toEqual(['release-notes-opened', 'tour-started', 'tour-paused']);
+
+      // 5. Closing ReleaseNotesModal again -> tour resumes cleanly
+      closeWebReleaseNotesModal();
+      await nextTick();
+      vi.advanceTimersByTime(280);
+      await nextTick();
+      expect(tourActive.value).toBe(true);
+      expect(events).toEqual(['release-notes-opened', 'tour-started', 'tour-paused', 'tour-started']);
+    } finally {
+      clearTimeout(autoReleaseNotesTimer);
+      clearTimeout(autoTourTimer);
+      stopRel();
+      stopTour();
+      vi.useRealTimers();
+    }
   });
 });
