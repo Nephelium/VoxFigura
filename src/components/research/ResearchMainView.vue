@@ -3344,13 +3344,24 @@ function applyDictionaryTranscription(
           const priorAspirated = prior.stop_timing.aspiration_ms > 0;
           const curTraits = phoneTraits(segment.ipa);
           const segDurMs = samplesToMs(segment.end_smp - segment.start_smp);
+          const priorReleaseHealthy =
+            curTraits.unreleased ||
+            prior.stop_timing.release_ms >= (curTraits.affricate ? 35 : 20);
           if (
             priorAspirated === curTraits.aspirated &&
+            priorReleaseHealthy &&
             prior.stop_timing.closure_ms + prior.stop_timing.release_ms <= Math.max(11, Math.round(segDurMs))
           ) {
             segment.stop_timing = prior.stop_timing;
           } else {
-            segment.stop_timing = speechStopTiming(segment.ipa, segDurMs);
+            const hasFollowingVowel = segments.slice(i + 1).some((s) => {
+              const tr = phoneTraits(s.ipa);
+              return tr.vowel || tr.syllabic;
+            });
+            segment.stop_timing = speechStopTiming(segment.ipa, segDurMs, {
+              unreleased: curTraits.unreleased,
+              isCoda: segment.role === 'coda' && !hasFollowingVowel,
+            });
           }
         }
       }
@@ -3366,9 +3377,12 @@ function applyDictionaryTranscription(
           const priorAspirated = syllable.segments[0].stop_timing.aspiration_ms > 0;
           const curTraits = phoneTraits(segments[0].ipa);
           const segDurMs = samplesToMs(splitSmp - syllable.start_smp);
-          segments[0].stop_timing = priorAspirated === curTraits.aspirated
+          const priorReleaseHealthy =
+            curTraits.unreleased ||
+            syllable.segments[0].stop_timing.release_ms >= (curTraits.affricate ? 35 : 20);
+          segments[0].stop_timing = priorAspirated === curTraits.aspirated && priorReleaseHealthy
             ? syllable.segments[0].stop_timing
-            : speechStopTiming(segments[0].ipa, segDurMs);
+            : speechStopTiming(segments[0].ipa, segDurMs, { unreleased: curTraits.unreleased });
         }
         const rem = buildSegmentsForSyllable(syllable.id, phones.slice(1), splitSmp, syllable.end_smp, speakerModel.value);
         for (let i = 1; i < segments.length; i++) {

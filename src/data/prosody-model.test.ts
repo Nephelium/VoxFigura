@@ -610,4 +610,65 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
       }
     }
   });
+
+  it('splits neural-prosody aspirated stops/affricates into 3 distinct phases (closure + release >= 23/36 ms + aspiration) with valid VOT', async () => {
+    const { buildSpeechProsodyClipData } = await import('./prosody-model');
+    const pred = {
+      ok: true as const,
+      syllables: [
+        { id: 's1', text: '怕', tone: '51', candidates: [{ ipa_display: 'pʰ a' }] },
+        { id: 's2', text: '欺', tone: '55', candidates: [{ ipa_display: 'tɕʰ i' }] },
+        { id: 's3', text: '积', tone: '55', candidates: [{ ipa_display: 'tɕ i' }] },
+        { id: 's4', text: 'potato', tone: '', candidates: [{ ipa_display: 'pʰ ə tʰ eɪ tʰ oʊ' }] },
+      ],
+      keyframes: [
+        { ipa: 'pʰ', duration_ms: 46, f0_hz: 180, role: 'closure', syl_id: 's1' },
+        { ipa: 'pʰ', duration_ms: 66, f0_hz: 180, role: 'aspiration', syl_id: 's1' },
+        { ipa: 'a', duration_ms: 170, f0_hz: 180, role: 'normal', syl_id: 's1' },
+        { ipa: 'tɕʰ', duration_ms: 50, f0_hz: 200, role: 'closure', syl_id: 's2' },
+        { ipa: 'tɕʰ', duration_ms: 90, f0_hz: 200, role: 'aspiration', syl_id: 's2' },
+        { ipa: 'i', duration_ms: 160, f0_hz: 200, role: 'normal', syl_id: 's2' },
+        { ipa: 'tɕ', duration_ms: 34, f0_hz: 200, role: 'closure', syl_id: 's3' },
+        { ipa: 'tɕ', duration_ms: 42, f0_hz: 200, role: 'release', syl_id: 's3' },
+        { ipa: 'i', duration_ms: 150, f0_hz: 200, role: 'normal', syl_id: 's3' },
+        { ipa: 'pʰ', duration_ms: 42, f0_hz: 170, role: 'closure', syl_id: 's4' },
+        { ipa: 'pʰ', duration_ms: 66, f0_hz: 170, role: 'aspiration', syl_id: 's4' },
+        { ipa: 'ə', duration_ms: 70, f0_hz: 170, role: 'normal', syl_id: 's4' },
+        { ipa: 'tʰ', duration_ms: 42, f0_hz: 190, role: 'closure', syl_id: 's4' },
+        { ipa: 'tʰ', duration_ms: 66, f0_hz: 190, role: 'aspiration', syl_id: 's4' },
+        { ipa: 'eɪ', duration_ms: 150, f0_hz: 190, role: 'normal', syl_id: 's4' },
+        { ipa: 'tʰ', duration_ms: 42, f0_hz: 155, role: 'closure', syl_id: 's4' },
+        { ipa: 'tʰ', duration_ms: 66, f0_hz: 155, role: 'aspiration', syl_id: 's4' },
+        { ipa: 'oʊ', duration_ms: 140, f0_hz: 155, role: 'normal', syl_id: 's4' },
+      ],
+      f0_knots: [{ t: 0.05, hz: 180 }, { t: 1.0, hz: 165 }],
+    };
+
+    for (const rateScale of [1.0, 1 / 1.3]) {
+      const built = buildSpeechProsodyClipData(pred, 'JD2', rateScale, 165);
+      const ph = built.syllables.s1.segments[0].stop_timing!;
+      expect(ph.closure_ms).toBeGreaterThanOrEqual(20);
+      expect(ph.release_ms).toBeGreaterThanOrEqual(23);
+      expect(ph.aspiration_ms).toBeGreaterThanOrEqual(30);
+      expect(ph.vot_ms).toBe(ph.release_ms + ph.aspiration_ms);
+
+      const tch = built.syllables.s2.segments[0].stop_timing!;
+      expect(tch.closure_ms).toBeGreaterThanOrEqual(20);
+      expect(tch.release_ms).toBeGreaterThanOrEqual(36);
+      expect(tch.aspiration_ms).toBeGreaterThanOrEqual(35);
+      expect(tch.vot_ms).toBe(tch.release_ms + tch.aspiration_ms);
+
+      const tc = built.syllables.s3.segments[0].stop_timing!;
+      expect(tc.closure_ms).toBeGreaterThanOrEqual(20);
+      expect(tc.release_ms).toBeGreaterThanOrEqual(38);
+      expect(tc.aspiration_ms).toBe(0);
+
+      // Medial English onset tʰ in `potato` must use onset aspiration split (aspiration >= 40 ms at 1.0x), not coda split
+      const medialTh = built.syllables.s4.segments[2].stop_timing!;
+      expect(medialTh.release_ms).toBeGreaterThanOrEqual(23);
+      if (rateScale === 1.0) {
+        expect(medialTh.aspiration_ms).toBeGreaterThanOrEqual(45);
+      }
+    }
+  });
 });

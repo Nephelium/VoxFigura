@@ -88,11 +88,11 @@ describe('app update check flow', () => {
           schema: 'voxfigura/update-manifest',
           channels: {
             public: {
-              version: '1.2.0',
-              released_at: '2026-12-10',
-              title: 'VoxFigura 1.2.0',
+              version: '1.3.0',
+              released_at: '2026-12-26',
+              title: 'VoxFigura 1.3.0',
               notes: ['新增功能测试'],
-              download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-1.2.0.zip',
+              download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-1.3.0.zip',
             },
           },
         },
@@ -103,12 +103,12 @@ describe('app update check flow', () => {
     const found = await checkForAppUpdate({ silent: true });
     expect(found).toBe(true);
     expect(hasUpdate.value).toBe(true);
-    expect(latestRelease.value?.version).toBe('1.2.0');
+    expect(latestRelease.value?.version).toBe('1.3.0');
     expect(updateModalOpen.value).toBe(true);
     expect(updateError.value).toBe('');
 
     dismissCurrentUpdate();
-    expect(dismissedVersion.value).toBe('1.2.0');
+    expect(dismissedVersion.value).toBe('1.3.0');
     expect(updateModalOpen.value).toBe(false);
 
     // Silent check should not re-open dismissed version
@@ -261,10 +261,10 @@ describe('app update check flow', () => {
         return {
           ok: true,
           json: async () => ({
-            tag_name: 'v1.2.0',
-            name: 'VoxFigura v1.2.0',
+            tag_name: 'v1.3.0',
+            name: 'VoxFigura v1.3.0',
             body: '## 新特性\n- 支持自动分流\n\n![预览图](https://github.com/Nephelium/VoxFigura/raw/main/preview.png)',
-            html_url: 'https://github.com/Nephelium/VoxFigura/releases/tag/v1.2.0',
+            html_url: 'https://github.com/Nephelium/VoxFigura/releases/tag/v1.3.0',
           }),
         } as unknown as Response;
       }
@@ -275,7 +275,7 @@ describe('app update check flow', () => {
     const found = await checkForAppUpdate({ silent: true });
     expect(found).toBe(true);
     expect(resolvedUpdateSource.value).toBe('github');
-    expect(latestRelease.value?.version).toBe('1.2.0');
+    expect(latestRelease.value?.version).toBe('1.3.0');
     expect(latestRelease.value?.notes_markdown).toContain('## 新特性');
     expect(updateModalOpen.value).toBe(true);
   });
@@ -379,14 +379,14 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
       }),
     ).toBe('远端热修版说明');
 
-    // Newer remote version 1.2.0 always displays the new version's notes
+    // Newer remote version 1.2.1 always displays the new version's notes
     expect(
       resolveUpdateModalNotesMarkdown({
         hasUpdate: true,
-        latestRelease: { version: '1.2.0', notes_markdown: '新版本1.2.0说明' },
+        latestRelease: { version: '1.2.1', notes_markdown: '新版本1.2.1说明' },
         currentVersion: '1.1.0',
       }),
-    ).toBe('新版本1.2.0说明');
+    ).toBe('新版本1.2.1说明');
   });
 
   it('auto-opens web release notes modal exactly once on static web and never on desktop app', () => {
@@ -426,28 +426,29 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
   });
 
   it('strictly serializes web release notes ahead of onboarding tour with zero overlap window', () => {
-    // Verify v1.2.0 bundled release notes exist and render cleanly
-    const v120 = getBundledReleaseNotes('1.2.0');
-    expect(v120).not.toBeNull();
-    expect(v120!.releasedAt).toBe('2026-12-25');
-    expect(v120!.markdown).toContain('VoxFigura Core 2.3');
+    // Verify v1.2.1 bundled release notes exist and render cleanly
+    const v121 = getBundledReleaseNotes('1.2.1');
+    expect(v121).not.toBeNull();
+    expect(v121!.releasedAt).toBe('2026-12-26');
+    expect(v121!.markdown).toContain('VoxFigura Core 2.3');
+    expect(v121!.markdown).toContain('IPA2Tract-Lite v4.2');
 
     // Desktop never queues web release notes
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: false, version: '1.2.0' })).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: false, version: '1.2.1' })).toBe(false);
 
     // First static-web visit: pending=true blocks tour BEFORE release notes timer fires
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })).toBe(true);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.1' })).toBe(true);
     expect(webReleaseNotesModalOpen.value).toBe(false);
 
     // Release notes opens: modal=true continues blocking tour seamlessly
-    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.2.0' })).toBe(true);
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.2.1' })).toBe(true);
     expect(webReleaseNotesModalOpen.value).toBe(true);
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.1' })).toBe(false);
 
     // User closes release notes: both modal and pending are false -> tour may now start
     closeWebReleaseNotesModal();
     expect(webReleaseNotesModalOpen.value).toBe(false);
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.1' })).toBe(false);
 
     // Verify App.vue gates onboarding on hasBlockingModalForTour (including pending release notes)
     // and pauses any active tour immediately if a blocking modal opens.
@@ -468,7 +469,7 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
       () =>
         staticWebNoticeOpen.value
         || webReleaseNotesModalOpen.value
-        || isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })
+        || isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.1' })
         || updateModalOpen.value
         || announcementModalOpen.value,
     );
@@ -483,7 +484,7 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
         if (!booted || webNoticeOpen || updOpen || annOpen) return;
         autoReleaseNotesTimer = setTimeout(() => {
           if (staticWebNoticeOpen.value || updateModalOpen.value || announcementModalOpen.value) return;
-          if (maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.2.0' })) {
+          if (maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.2.1' })) {
             events.push('release-notes-opened');
           }
         }, 200);

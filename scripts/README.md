@@ -1,6 +1,6 @@
 # Build, Packaging & Tooling Scripts (`scripts/`)
 
-> Part of **VoxFigura v1.2.0 (Core 2.3 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+> Part of **VoxFigura v1.2.1 (Core 2.3 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
 
 Automation toolchain for frontend builds, trilingual i18n & publish-guard checks, browser WASM/ONNX asset packing, local Python engine startup, reference library preparation, and Windows single-file EXE packaging.
 

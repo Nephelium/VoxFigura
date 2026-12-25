@@ -93,10 +93,14 @@ export function syncSyllableAfterSegmentEdits(
             const borrowSmp = Math.min(availSmp, needSmp);
             seg.end_smp += borrowSmp;
             nextSeg.start_smp += borrowSmp;
+            const hasFollowingVowel = syllable.segments.slice(idx + 1).some((s) => {
+              const tr = phoneTraits(s.ipa);
+              return tr.vowel || tr.syllabic;
+            });
             seg.stop_timing = speechStopTiming(seg.ipa, samplesToMs(seg.end_smp - seg.start_smp), {
               unreleased: false,
               isInitial: seg.role === 'onset',
-              isCoda: seg.role === 'coda',
+              isCoda: seg.role === 'coda' && !hasFollowingVowel,
             });
           }
         }

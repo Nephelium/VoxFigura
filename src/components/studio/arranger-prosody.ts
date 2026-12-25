@@ -422,11 +422,11 @@ function singingPhoneBounds(ipa: string, role: SegmentAnchor['role']): [number, 
       // High-vowel medials (`i/y/u` in `jia/qia/xia/hua`) need >= 44 ms so the main vowel never swallows palatalization.
       return traits.vowel ? [44, 74] : [30, 68];
     }
-    if (traits.affricate) return traits.aspirated ? [82, 128] : [56, 92];
+    if (traits.affricate) return traits.aspirated ? [84, 128] : [60, 92];
     if (traits.stop) {
-      if (traits.aspirated) return [50, 96];
-      if (traits.voiced) return [30, 64];
-      return traits.base === 'ʔ' ? [22, 44] : [36, 56];
+      if (traits.aspirated) return [64, 98];
+      if (traits.voiced) return [36, 64];
+      return traits.base === 'ʔ' ? [22, 44] : [43, 60];
     }
     if (traits.fricative) {
       const isAlveoloPalatalFric = traits.base === 'ɕ';
@@ -671,8 +671,8 @@ export function resolveArrangerSegmentTiming(params: {
         ? (traits.base === 'ʔ'
           ? 16
           : traits.affricate
-            ? (traits.aspirated ? 70 : 54)
-            : (traits.aspirated ? 30 : 22))
+            ? (traits.aspirated ? 82 : 60)
+            : (traits.aspirated ? 64 : 43))
         : 18;
       const baseMin = stopTiming
         ? Math.min(pref, Math.max(rigidStopMin, stopSoftMin, Math.round(pref * 0.48)))
@@ -800,10 +800,12 @@ export function resolveArrangerSegmentTiming(params: {
         hasAlveoloPalatalFricPre && params.prevSpanMs >= 240
           ? 84
           : hasAspiratedAffricatePre && params.prevSpanMs >= 220
-            ? 70
-            : hasAspiratedOrAffricatePre
-              ? 56
-              : 50;
+            ? 82
+            : hasAspiratedAffricatePre
+              ? 76
+              : hasAspiratedOrAffricatePre
+                ? 64
+                : 50;
       const nonFloorPreReserve = preBeatOnsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
       const prevBudgetCap = Math.max(
         shortPreFloor,

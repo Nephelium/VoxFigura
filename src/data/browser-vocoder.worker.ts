@@ -369,7 +369,8 @@ async function inferVocoderSlice(
   }
 }
 
-const ANCHOR_SILENCE_TRIM_PAD_FRAMES = 10;
+const ANCHOR_SILENCE_TRIM_PAD_FRAMES = 3; // 60 ms safety margin around active audio when trimming dead silence
+const ANCHOR_MAX_TRAIL_SIL_FRAMES = 6; // 120 ms cap on anchor trailing silence so GroupNorm stats are not diluted
 
 async function inferVocoderSliceWithAnchor(
   resources: Awaited<ReturnType<typeof loadVocoderResources>>,
@@ -403,17 +404,32 @@ async function inferVocoderSliceWithAnchor(
   const anchor = buildBrowserTimbreAnchorM33(timbreAnchor);
   if (!anchor) return inferVocoderSlice(resources, m33Rows, f0, voiced, embedding);
 
+  let ancLastActive = -1;
+  for (let i = anchor.lengthFrames - 1; i >= 0; i--) {
+    const row = anchor.m33Rows[i];
+    if ((row[20] ?? 0) > 1.5 || anchor.voiced[i] > 0.05 || (row[30] ?? 0) > 0.05) {
+      ancLastActive = i;
+      break;
+    }
+  }
+  const ancLen = ancLastActive >= 0
+    ? Math.min(anchor.lengthFrames, ancLastActive + 1 + ANCHOR_MAX_TRAIL_SIL_FRAMES)
+    : anchor.lengthFrames;
+  const ancRows = ancLen < anchor.lengthFrames ? anchor.m33Rows.slice(0, ancLen) : anchor.m33Rows;
+  const ancF0 = ancLen < anchor.lengthFrames ? anchor.f0Hz.subarray(0, ancLen) : anchor.f0Hz;
+  const ancVoiced = ancLen < anchor.lengthFrames ? anchor.voiced.subarray(0, ancLen) : anchor.voiced;
+
   const actLen = tB - tA;
-  const catM33 = anchor.m33Rows.concat(m33Rows.slice(tA, tB));
-  const catF0 = new Float32Array(anchor.lengthFrames + actLen);
-  catF0.set(anchor.f0Hz, 0);
-  catF0.set(f0.subarray(tA, tB), anchor.lengthFrames);
-  const catVoiced = new Float32Array(anchor.lengthFrames + actLen);
-  catVoiced.set(anchor.voiced, 0);
-  catVoiced.set(voiced.subarray(tA, tB), anchor.lengthFrames);
+  const catM33 = ancRows.concat(m33Rows.slice(tA, tB));
+  const catF0 = new Float32Array(ancLen + actLen);
+  catF0.set(ancF0, 0);
+  catF0.set(f0.subarray(tA, tB), ancLen);
+  const catVoiced = new Float32Array(ancLen + actLen);
+  catVoiced.set(ancVoiced, 0);
+  catVoiced.set(voiced.subarray(tA, tB), ancLen);
 
   const renderedFull = await inferVocoderSlice(resources, catM33, catF0, catVoiced, embedding);
-  const actAudio = renderedFull.subarray(anchor.lengthFrames * HOP_24K);
+  const actAudio = renderedFull.subarray(ancLen * HOP_24K);
   if (tA === 0 && tB === count) {
     return new Float32Array(actAudio);
   }

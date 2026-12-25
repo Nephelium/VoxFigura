@@ -2,7 +2,7 @@
   "schema": "tt3_official_models_manifest_v1",
   "project": "VoxFigura · IPA · Glottis · Vocal Tract",
   "model_suite": "VoxFigura Core 2.3 (M33)",
-  "generated_at": "2026-12-25 21:14:41",
+  "generated_at": "2026-12-26 00:39:42",
   "models_count": 9,
   "core_family": {
     "Vox2Tract": "声道反演：16 kHz 语音 → 50 Hz 33 维 M33 声道与发声动力学轨迹及 65 截面截面积",
@@ -84,7 +84,7 @@
     },
     {
       "official_name": "IPA2Tract-Lite",
-      "zh_name": "33 维协同构音轨迹规划 · M33 v4 3阶qTA与最小截面积闭塞正式版",
+      "zh_name": "33 维协同构音轨迹规划 · M33 v4.2 3阶qTA与三相位塞擦正式版",
       "tagline": "32 维严式特征 IPA、252 音标构型库（含闭塞/送气构型）、108 维相位条件与 3 阶临界阻尼 qTA 基线 → 33 维连续协同发音动态轨迹",
       "family": "IPA2Tract",
       "tier": "Lite",
@@ -94,9 +94,10 @@
       "params": 11112097,
       "size_bytes": 22390448,
       "size_mb": 21.35,
-      "sha256": "f84ddb002503d1d65c77b8159afcf1106918ca812be0bc98d59c5a1cc33e4d38",
+      "sha256": "1186fb9dde411136db9c73a71a85a54729e60c4933f91468ade111dd2adbf496",
       "core22_origin": "Core2.2-T2_v22",
-      "core23_origin": "Core2.3-P2.3B-v4.1"
+      "core23_origin": "Core2.3-v4.2",
+      "version": "v4.2"
     },
     {
       "official_name": "Tract2Area-Proxy",

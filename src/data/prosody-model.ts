@@ -2,7 +2,14 @@ import { computed, ref } from 'vue';
 import { assertValidF0Hz, isValidF0Hz, msToSamples, samplesToMs, hzToSt, stToHz, type F0PinPoint, type Syllable } from '@vocalcut/core';
 import { analyzeJapaneseAccent, applyKoreanPhonologyHangul, normalizeKoreanWord, type JapaneseAccentMora } from '@vocalcut/g2p';
 import { buildSegmentsForSyllable, splitIpaToPhonemes } from '@/components/research/research-utils';
-import { isSegmentVoicedAt, mapPiecewiseTime, type PiecewiseTimePoint } from './speech-timing';
+import { phoneTraits } from './ipa-segments';
+import {
+  isSegmentVoicedAt,
+  mapPiecewiseTime,
+  releasedStopMinDurationMs,
+  speechStopTiming,
+  type PiecewiseTimePoint,
+} from './speech-timing';
 
 const settingKey = 'vocalcut.textProsodyEnabled';
 function readSetting(): boolean {
@@ -150,14 +157,29 @@ export type ProsodyPredictionPayload = Prediction;
 
 function scaledProsodyFrameMs(frame: Frame, rateScale: number): number {
   const safeScale = Number.isFinite(rateScale) && rateScale > 0 ? rateScale : 1;
-  const floorMs =
-    frame.role === 'closure'
-      ? 10
-      : frame.role === 'release' || frame.role === 'aspiration'
-        ? 1
-        : frame.role === 'silence'
-          ? 10
-          : 15;
+  const traits = frame.role === 'silence' ? undefined : phoneTraits(frame.ipa);
+  let floorMs: number;
+  if (frame.role === 'silence') {
+    floorMs = 10;
+  } else if (frame.role === 'closure') {
+    floorMs = traits?.unreleased || traits?.base === 'ʔ' ? 10 : 20;
+  } else if (frame.role === 'release') {
+    floorMs = traits?.unreleased ? 1 : traits?.affricate ? 38 : 23;
+  } else if (frame.role === 'aspiration') {
+    floorMs = traits?.affricate ? 75 : 55;
+  } else if (
+    traits?.stop &&
+    !traits.unreleased &&
+    traits.base !== 'ʔ' &&
+    frame.duration_ms >= 25
+  ) {
+    // Protect single-keyframe predicted stops/affricates (ja_moras / ipa_syllables) from dropping
+    // below 50 Hz frame-safe closure + release minimums at fast rates (e.g. 1.3x), without inflating
+    // tiny synthetic edge-case fixtures (< 25 ms).
+    floorMs = Math.min(frame.duration_ms, releasedStopMinDurationMs(frame.ipa));
+  } else {
+    floorMs = 15;
+  }
   return Math.max(floorMs, Math.round(frame.duration_ms * safeScale));
 }
 
@@ -213,10 +235,13 @@ export function buildSpeechProsodyClipData(
   const outside = pitch.find(p => !isValidF0Hz(p.f0_hz));
   if (outside) throw new Error(`模型基频 ${outside.f0_hz} Hz 无效（须大于 0 Hz）`);
   const syllables: Record<string, Syllable> = {};
+  let prevSylEndMs = -1;
   for (const modelSyl of data.syllables) {
     const frames = bySyllable.get(modelSyl.id);
     if (!frames?.length) continue;
     const first = frames[0], last = frames.at(-1)!;
+    const sylPrecededByGap = prevSylEndMs < 0 || first.startMs - prevSylEndMs > 1;
+    prevSylEndMs = last.endMs;
     const startSmp = msToSamples(first.startMs), endSmp = msToSamples(last.endMs);
     const ipa = frames.map(({ frame, release }) => release?.ipa.includes('ʰ') && !frame.ipa.includes('ʰ') ? `${frame.ipa}ʰ` : frame.ipa);
     const frameDurationsMs = frames.map(t => Math.max(1, t.endMs - t.startMs));
@@ -228,32 +253,44 @@ export function buildSpeechProsodyClipData(
       seg.start_smp = msToSamples(timing.startMs);
       seg.end_smp = msToSamples(timing.endMs);
       const segDurMs = timing.endMs - timing.startMs;
+      const hasFollowingVowel = segments.slice(i + 1).some((s) => {
+        const tr = phoneTraits(s.ipa);
+        return tr.vowel || tr.syllabic;
+      });
       if (timing.frame.role === 'closure' && timing.release) {
-        const relSpan = timing.releaseTotalMs ?? Math.max(1, segDurMs - timing.closureMs);
-        const releaseMs = timing.release.role === 'aspiration' ? 1 : relSpan;
-        seg.stop_timing = {
-          closure_ms: timing.closureMs,
-          release_ms: releaseMs,
-          aspiration_ms: Math.max(0, relSpan - releaseMs),
-          vot_ms: 0,
-          auto_generated: true,
-        };
+        const isFinalCoda = seg.role === 'coda' && !hasFollowingVowel;
+        const isInitial = i === 0 && sylPrecededByGap;
+        const traits = phoneTraits(seg.ipa);
+        seg.stop_timing = speechStopTiming(seg.ipa, segDurMs, {
+          unreleased: traits.unreleased,
+          isInitial,
+          isCoda: isFinalCoda,
+        });
         seg.elastic = false;
       } else if (seg.stop_timing && seg.stop_timing.closure_ms + seg.stop_timing.release_ms > segDurMs) {
         if (segDurMs < 11) {
           throw new Error(`模型音段 [${seg.ipa}] 低于塞音闭塞和释放下限`);
         }
-        // Preserve rigid floor (closure >= 10 ms, release >= 1 ms) when neural timing predicts a short normal-role stop
-        const closureMs = Math.max(10, Math.min(seg.stop_timing.closure_ms, Math.floor(segDurMs * 0.72)));
-        const releaseMs = Math.max(1, Math.min(seg.stop_timing.release_ms, Math.floor(segDurMs - closureMs)));
-        const aspMs = Math.max(0, Math.min(seg.stop_timing.aspiration_ms, Math.floor(segDurMs - closureMs - releaseMs)));
-        seg.stop_timing = {
-          ...seg.stop_timing,
-          closure_ms: closureMs,
-          release_ms: releaseMs,
-          aspiration_ms: aspMs,
-          vot_ms: Math.min(seg.stop_timing.vot_ms, releaseMs + aspMs),
-        };
+        const traits = phoneTraits(seg.ipa);
+        if (seg.stop_timing.auto_generated && !seg.stop_timing.locked) {
+          seg.stop_timing = speechStopTiming(seg.ipa, segDurMs, {
+            unreleased: traits.unreleased,
+            isInitial: i === 0 && sylPrecededByGap,
+            isCoda: seg.role === 'coda' && !hasFollowingVowel,
+          });
+        } else {
+          // Preserve rigid floor (closure >= 10 ms, release >= 1 ms) when neural timing predicts a short normal-role stop
+          const closureMs = Math.max(10, Math.min(seg.stop_timing.closure_ms, Math.floor(segDurMs * 0.72)));
+          const releaseMs = Math.max(1, Math.min(seg.stop_timing.release_ms, Math.floor(segDurMs - closureMs)));
+          const aspMs = Math.max(0, Math.min(seg.stop_timing.aspiration_ms, Math.floor(segDurMs - closureMs - releaseMs)));
+          seg.stop_timing = {
+            ...seg.stop_timing,
+            closure_ms: closureMs,
+            release_ms: releaseMs,
+            aspiration_ms: aspMs,
+            vot_ms: Math.min(seg.stop_timing.vot_ms, releaseMs + aspMs),
+          };
+        }
       }
     });
     const nucleus = Math.max(0, segments.findIndex(seg => seg.role === 'nucleus'));

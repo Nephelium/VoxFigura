@@ -355,8 +355,16 @@ function buildInitialClip(
       const durSmp = msToSamples(durMs);
       const segStartSmp = cursorSmp;
       const segEndSmp = segStartSmp + durSmp;
+      const hasFollowingVowel = phones.slice(j + 1).some((p) => {
+        const tr = phoneTraits(p);
+        return tr.vowel || tr.syllabic;
+      });
       const stopTiming = traits.stop
-        ? speechStopTiming(ipa, durMs, { unreleased: isUnreleasedCoda, isInitial: j === 0, isCoda: role === 'coda' })
+        ? speechStopTiming(ipa, durMs, {
+            unreleased: isUnreleasedCoda,
+            isInitial: j === 0,
+            isCoda: role === 'coda' && !hasFollowingVowel,
+          })
         : undefined;
 
       segments.push({

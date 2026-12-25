@@ -547,11 +547,12 @@ export function buildSegmentsForSyllable(
       options?.larynxHeightOverrideCm !== undefined ? options.larynxHeightOverrideCm : extras.larynx_height;
 
     const isUnreleased = sym.endsWith('̚') || traits[idx].unreleased;
+    const hasFollowingVowel = traits.slice(idx + 1).some((tr) => tr.vowel || tr.syllabic);
     const stopTiming = isStop
       ? speechStopTiming(sym, durMs, {
           unreleased: isUnreleased,
           isInitial: idx === 0,
-          isCoda: role === 'coda',
+          isCoda: role === 'coda' && !hasFollowingVowel,
         })
       : undefined;
 

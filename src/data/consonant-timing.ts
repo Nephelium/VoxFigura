@@ -238,7 +238,7 @@ export function computeAspirationGuardParams(ipa: string, rateScale = 1): Aspira
   let hardFloorMs: number;
 
   if (traits.affricate) {
-    baseTargetMs = isDouble ? 135 : 90;
+    baseTargetMs = isDouble ? 135 : 98;
     ratio = isDouble ? 0.55 : 0.45;
     hardFloorMs = isDouble ? 60 : 45;
   } else if (traits.fricative && !traits.stop) {
@@ -247,11 +247,11 @@ export function computeAspirationGuardParams(ipa: string, rateScale = 1): Aspira
     ratio = isDouble ? 0.55 : isSibilant ? 0.45 : 0.42;
     hardFloorMs = isDouble ? 85 : isSibilant ? 70 : 65;
   } else if (isMurmured) {
-    baseTargetMs = isDouble ? 120 : 80;
+    baseTargetMs = isDouble ? 120 : 84;
     ratio = isDouble ? 0.50 : 0.40;
     hardFloorMs = isDouble ? 60 : 45;
   } else {
-    baseTargetMs = isDouble ? 105 : 70;
+    baseTargetMs = isDouble ? 105 : 78;
     ratio = isDouble ? 0.48 : 0.35;
     hardFloorMs = isDouble ? 60 : 45;
   }
@@ -592,6 +592,43 @@ function distributeVocoidSoftMins(
 }
 
 /**
+ * Estimate how many phonological syllables an unspaced token spans so `equalMode === 'on'`
+ * (or any active equal-duration rule) never crushes multi-syllable unspaced IPA like
+ * `[pʰaɕi]` (2 vocalic nuclei) or `[pʰatʰakʰatɕʰi]` (4 nuclei) or dense 6+ phone clusters
+ * like `[stɹɛŋθs]` down to a single 250 ms syllable slot.
+ */
+function estimateEqualDurationSpanFactor(
+  syl: Pick<Clip['syllables'][string], 'segments'>,
+  isDirectIpa: boolean,
+): number {
+  let vocalicGroups = 0;
+  let inVocoid = false;
+  let nonRestPhones = 0;
+  for (const seg of syl.segments) {
+    if (seg.role === 'rest' || seg.ipa === 'sil') {
+      inVocoid = false;
+      continue;
+    }
+    nonRestPhones++;
+    const t = phoneTraits(seg.ipa);
+    const vocoid = (t.vowel && !t.nonSyllabic) || t.syllabic;
+    if (vocoid) {
+      if (!inVocoid) vocalicGroups++;
+      inVocoid = true;
+    } else {
+      inVocoid = false;
+    }
+  }
+  if (vocalicGroups >= 2) {
+    return vocalicGroups;
+  }
+  if (isDirectIpa && nonRestPhones >= 6) {
+    return Number(Math.max(1.5, nonRestPhones / 3.5).toFixed(2));
+  }
+  return 1;
+}
+
+/**
  * Apply speech-synthesis timing constraints — tone-class-aware equal syllable duration (scaled by speech rate),
  * built-in aspiration dual-constraint guard, and/or legacy aspirated & fricative consonant floor — to a clip while
  * preserving 48 kHz half-open `[start_smp, end_smp)` invariants, rigid stop floors,
@@ -781,11 +818,12 @@ export function applySpeechTimingPolicy(
       ? options.equalDuration.baseMs
       : EQUAL_SYLLABLE_BASE_MS_RANGE.default;
   const baseOpenEqualMs = Math.max(55, Math.round(baseEqualMs * safeRateScale));
+  // Auto equal duration applies ONLY to untrained monosyllabic lexicons (`untrained_lang`, e.g. Cantonese/Middle Chinese/dialects).
+  // Direct IPA input (`direct_ipa`) keeps natural / neural phone-summed durations by default and is NEVER locked to 250 ms.
   const equalActiveMask = plans.map(
     (plan) =>
       equalMode === 'on' ||
-      (equalMode === 'auto' &&
-        (plan.sourceKind === 'untrained_lang' || (plan.sourceKind === 'direct_ipa' && !plan.isNeuralSyl))),
+      (equalMode === 'auto' && plan.sourceKind === 'untrained_lang'),
   );
   const anyEqualActive = equalActiveMask.some(Boolean);
 
@@ -832,7 +870,8 @@ export function applySpeechTimingPolicy(
       });
       const phraseFinalFactor =
         equalMode === 'auto' && plans.length >= 2 && plan.isPhraseFinal && !plan.isCheckedSyl ? 1.15 : 1.0;
-      const openTargetMs = Math.round(baseOpenEqualMs * lengthFactor * stressFactor * phraseFinalFactor);
+      const multiSpanFactor = estimateEqualDurationSpanFactor(syl, plan.sourceKind === 'direct_ipa');
+      const openTargetMs = Math.round(baseOpenEqualMs * multiSpanFactor * lengthFactor * stressFactor * phraseFinalFactor);
       const openTargetSmp = Math.max(msToSamples(openTargetMs), legacyUniformMinNeedSmp);
 
       if (plan.isCheckedSyl && plan.onsetEndIdx > 0 && plan.onsetEndIdx < syl.segments.length) {
@@ -936,20 +975,21 @@ export function applySpeechTimingPolicy(
             }
           }
         }
-        // Protect released unaspirated onset stops (>= 37 ms) & affricates (>= 62 ms) so multi-phone
-        // syllables never compress their release below the 50 Hz M33 frame grid (20 ms/frame).
+        // Protect released onset stops & affricates (both unaspirated and aspirated) so equal-duration
+        // scaling never compresses closure/release below the 50 Hz M33 frame grid (20 ms/frame).
         const relMask = syl.segments.map((seg, j) => {
           if (j >= plan.onsetEndIdx || plan.manualStopMask[j] || plan.unreleasedMask[j]) return false;
           const t = phoneTraits(seg.ipa);
-          return t.stop && !t.aspirated;
+          return t.stop && t.base !== 'ʔ';
         });
         if (relMask.some(Boolean)) {
           const curSylMs = samplesToMs(widths.reduce((a, b) => a + b, 0));
-          const maxShareMs = Math.round(curSylMs * 0.35);
           const lockedMask = syl.segments.map((_, j) => plan.manualStopMask[j]);
           let relExcess = 0;
           for (let j = 0; j < widths.length; j++) {
             if (!relMask[j]) continue;
+            const t = phoneTraits(syl.segments[j].ipa);
+            const maxShareMs = Math.round(curSylMs * (t.aspirated ? 0.48 : 0.38));
             const reqSmp = Math.max(
               plan.baseFloorsSmp[j],
               msToSamples(Math.min(releasedStopMinDurationMs(syl.segments[j].ipa), maxShareMs)),
@@ -971,6 +1011,38 @@ export function applySpeechTimingPolicy(
       }
     } else {
       widths = scaleWidthsToTotal(plan.baseSegDursSmp, plan.baseFloorsSmp, baseTotalSmp, plan.nucIdx);
+      // When live rate scaling compresses a clip faster (durationFactor < 1), keep released onset stops &
+      // affricates above the 50 Hz frame-safe floor (borrowing from the vowel nucleus so syllable rhythm
+      // stays intact) without touching unscaled (durationFactor === 1) clips or imported TextGrids.
+      if (!options.isTextGridImported && safeFactor < 1 - 1e-4) {
+        const fastRelMask = syl.segments.map((seg, j) => {
+          if (j >= plan.onsetEndIdx || plan.manualStopMask[j] || plan.unreleasedMask[j]) return false;
+          const t = phoneTraits(seg.ipa);
+          return t.stop && t.base !== 'ʔ';
+        });
+        if (fastRelMask.some(Boolean)) {
+          const curSylMs = samplesToMs(widths.reduce((a, b) => a + b, 0));
+          const lockedMask = syl.segments.map((_, j) => plan.manualStopMask[j]);
+          let relExcess = 0;
+          for (let j = 0; j < widths.length; j++) {
+            if (!fastRelMask[j]) continue;
+            const t = phoneTraits(syl.segments[j].ipa);
+            const origMs = samplesToMs(plan.origSegDursSmp[j]);
+            const maxShareMs = Math.round(curSylMs * (t.aspirated ? 0.52 : 0.42));
+            const targetMinMs = Math.min(origMs, releasedStopMinDurationMs(syl.segments[j].ipa), maxShareMs);
+            const reqSmp = Math.max(plan.baseFloorsSmp[j], msToSamples(targetMinMs));
+            if (widths[j] < reqSmp) {
+              relExcess += reqSmp - widths[j];
+              widths[j] = reqSmp;
+              lockedMask[j] = true;
+            }
+          }
+          if (relExcess > 0) {
+            const softMins = distributeVocoidSoftMins(syl.segments, widths, plan.baseFloorsSmp, fastRelMask, fastVowelFloorSmp);
+            borrowProportionally(widths, softMins, lockedMask, relExcess);
+          }
+        }
+      }
     }
 
     // Legacy explicit consonant floor (used by StudioArrangerView, lisao-lab, and explicit min_ms/min_ratio callers)
@@ -983,8 +1055,13 @@ export function applySpeechTimingPolicy(
       const reqFloors = syl.segments.map((seg, j) => {
         if (!plan.matchedMask[j]) return plan.baseFloorsSmp[j];
         let targetMs = computeConsonantFloorTargetMs(floorCfg, targetSylMs, nonRestCount);
-        // Coda aspirated stops should not be stretched to onset ratio levels at the expense of preceding vowels.
-        if (seg.role === 'coda' && phoneTraits(seg.ipa).stop && phoneTraits(seg.ipa).aspirated) {
+        // Coda aspirated stops (only true post-vocalic codas with no following vowel) should not be
+        // stretched to onset ratio levels at the expense of preceding vowels.
+        const hasFollowingVowel = syl.segments.slice(j + 1).some((s) => {
+          const tr = phoneTraits(s.ipa);
+          return tr.vowel || tr.syllabic;
+        });
+        if (seg.role === 'coda' && !hasFollowingVowel && phoneTraits(seg.ipa).stop && phoneTraits(seg.ipa).aspirated) {
           targetMs = Math.min(targetMs, 120);
         }
         return Math.max(plan.baseFloorsSmp[j], msToSamples(targetMs));
@@ -1199,7 +1276,11 @@ export function applySpeechTimingPolicy(
       seg.end_smp = cursor + durSmp;
       if (seg.stop_timing) {
         const isInitial = j === 0 && (pIdx === 0 || plan.gapBeforeSmp > 0);
-        const isCoda = seg.role === 'coda';
+        const hasFollowingVowel = syl.segments.slice(j + 1).some((s) => {
+          const tr = phoneTraits(s.ipa);
+          return tr.vowel || tr.syllabic;
+        });
+        const isCoda = seg.role === 'coda' && !hasFollowingVowel;
         seg.stop_timing = rescaleOrRebuildStopTiming(seg, samplesToMs(durSmp), origDurMs, {
           unreleased: plan.unreleasedMask[j],
           isInitial,

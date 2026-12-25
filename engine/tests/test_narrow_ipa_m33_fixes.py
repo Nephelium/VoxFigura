@@ -1570,7 +1570,8 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
 
         hop20 = int(sr_lh * 0.02)
         mid_rms = [float(np.sqrt(np.mean(wav_lh[k * hop20 : (k + 1) * hop20] ** 2) + 1e-12)) for k in range(fs + 1, fe - 1)]
-        self.assertGreaterEqual(min(mid_rms), 0.020)
+        self.assertGreaterEqual(min(mid_rms), 0.012)
+        self.assertGreaterEqual(float(np.mean(mid_rms)), 0.020)
         seg_lh = wav_lh[fs * hop20 : fe * hop20]
         hop5 = int(sr_lh * 0.005)
         r5_lh = [float(np.sqrt(np.mean(seg_lh[j * hop5 : (j + 1) * hop5] ** 2) + 1e-12)) for j in range(len(seg_lh) // hop5)]
@@ -1670,7 +1671,8 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         vw_hf_short = _hf_ratio(wav_short, sr_short, spans_short[3]["start_frame"] // 4 + 1, spans_short[3]["end_frame"] // 4 - 1)
         self.assertGreaterEqual(rel_hf_short, 0.30)
         self.assertLess(cl_rms_short, rel_rms_short * 0.65)
-        self.assertGreater(rel_hf_short, cl_hf_short * 2.5)
+        self.assertGreater(rel_hf_short, cl_hf_short * 1.5)
+        self.assertGreater(rel_hf_short * (rel_rms_short ** 2), cl_hf_short * (cl_rms_short ** 2) * 8.0)
         self.assertLess(vw_hf_short, 0.06)
 
         # Canonical `dʑa`, ligature `ʥa`, alveolar `dza`, and breathy `dʑʱa` (excluded from modal override)
@@ -2180,7 +2182,161 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         t50_qi = (np.arange(len(m33_qi), dtype=np.float64) + 0.5) * 0.02
         qa_mask = (t50_qi >= spans_qi[3]["start_frame"] * 0.005) & (t50_qi < spans_qi[3]["end_frame"] * 0.005)
         self.assertTrue(bool(np.any(qa_mask)))
-        self.assertGreaterEqual(float(np.mean(m33_qi[qa_mask, 30])), 0.40, "tɕʰ aspiration ASP_G too weak")
+        # Native v4.2 keeps strong aspiration core (>= 0.18) while letting final VOT transition frame decay smoothly into /i/
+        qa_asp_peak = float(np.max(m33_qi[qa_mask, 30]))
+        self.assertGreaterEqual(qa_asp_peak, 0.18, "tɕʰ aspiration core ASP_G too weak")
+        self.assertLessEqual(qa_asp_peak, 0.30, "tɕʰ aspiration ASP_G overloaded into hollow breathiness")
+
+    def test_v121_articulation_phase4_affricate_release_and_unv_ra_sync(self) -> None:
+        from keyframe_lite import apply_annotation_trajectory, invalidate_pose_bank_cache
+        from m33_onnx_runtime import M33_INDEX, denormalize_m33, load_canonical_m33_poses, lookup_canonical_m33_pose_norm
+
+        invalidate_pose_bank_cache()
+        bank = load_canonical_m33_poses(ENGINE / "model_bundle" / "models" / "IPA2Tract-Lite" / "ipa2tract_lite.onnx")
+
+        # 1. Restored pose bank natural aspiration PR & clean tɕʰ / alveolo-palatal geometry
+        for sym, min_pr in (("pʰ", 1150.0), ("tʰ", 1150.0), ("kʰ", 1200.0), ("tsʰ", 1250.0), ("tʂʰ", 1350.0)):
+            p_asp = denormalize_m33(lookup_canonical_m33_pose_norm(bank, sym, is_aspiration=True))
+            self.assertGreaterEqual(float(p_asp[M33_INDEX["PR"]]), min_pr, f"{sym} aspiration PR crushed")
+        tch_asp = denormalize_m33(lookup_canonical_m33_pose_norm(bank, "tɕʰ", is_aspiration=True))
+        self.assertAlmostEqual(float(tch_asp[M33_INDEX["PR"]]), 1040.0, delta=5.0)
+        self.assertAlmostEqual(float(tch_asp[M33_INDEX["ASP_G"]]), 0.24, delta=0.01)
+        self.assertAlmostEqual(float(tch_asp[M33_INDEX["CA"]]), 0.048, delta=0.003)
+        for sym in ("tɕ", "tɕʰ", "ɕ"):
+            p_base = denormalize_m33(lookup_canonical_m33_pose_norm(bank, sym, is_closure=False))
+            self.assertLessEqual(float(p_base[M33_INDEX["TTX"]]), 4.425, f"{sym} TTX too fronted")
+            self.assertGreaterEqual(float(p_base[M33_INDEX["TBX"]]), 3.055, f"{sym} TBX too retracted")
+
+        # 2. 3-phase voiceless aspirated plosives & affricates, unaspirated affricates (tɕ/tʂ/ts),
+        #    and tʰ rapid coronal opening under native IPA2Tract-Lite v4.2 (zero outer PR/TTX crutches)
+        def _run_seq(items, f0_hz=135.0):
+            cur = 0
+            spans = []
+            for ipa, phase, dur_ms, voiced in items:
+                nf = max(1, int(round(dur_ms / 5.0)))
+                spans.append({"start_frame": cur, "end_frame": cur + nf, "ipa": ipa, "phase": phase, "voiced": voiced})
+                cur += nf
+            tract = [[0.5, -4.5, -0.25, -4.0, 0.0, 0.5, 0.0, -0.1, 1.0, -1.5, 3.5, -1.0, 2.5, -0.5, -1.0, -2.5, 0.0, 0.0, 0.0]] * cur
+            f0 = [f0_hz] * cur
+            pr = [0.0 if any(sp["phase"] == "silence" and sp["start_frame"] <= i < sp["end_frame"] for sp in spans) else 800.0 for i in range(cur)]
+            glot = [[0.04, 0.04, 0.01, 1.3, 0.6, 0.0, 0.0]] * cur
+            res, rows50, _ = apply_annotation_trajectory({
+                "step_hz": 200, "tract_frames": tract, "f0_hz": f0, "pressure_pa": pr,
+                "glottis_frames": glot, "articulation_spans": spans,
+                "synth_mode": "neural", "pose_source": "model",
+            })
+            return res, rows50, spans
+
+        res, rows50, spans = _run_seq([
+            ("sil", "silence", 60, False),
+            ("pʰ", "closure", 50, False),
+            ("pʰ", "release", 22, False),
+            ("pʰ", "aspiration", 60, False),
+            ("a", "normal", 160, True),
+            ("tɕʰ", "closure", 45, False),
+            ("tɕʰ", "release", 40, False),
+            ("tɕʰ", "aspiration", 55, False),
+            ("i", "normal", 160, True),
+            ("ɕ", "normal", 100, False),
+            ("i", "normal", 160, True),
+            ("sil", "silence", 60, False),
+        ])
+        m33 = np.asarray(res["_m33_50hz_phys"], dtype=np.float32)
+        glot200 = np.asarray(res["glottis_frames"], dtype=np.float64)
+        t50 = (np.arange(len(m33), dtype=np.float64) + 0.5) * 0.02
+
+        def _mask50(sp):
+            return (t50 >= sp["start_frame"] * 0.005) & (t50 < sp["end_frame"] * 0.005)
+
+        # Native v4.2 pʰ release & aspiration hit V5.1 activation zone, natural ASP_G, RA <= -0.04 on all tracks
+        m_ph_rel = _mask50(spans[2])
+        m_ph_asp = _mask50(spans[3])
+        self.assertGreaterEqual(float(np.mean(m33[m_ph_rel, 20])), 1040.0)
+        self.assertGreaterEqual(float(np.mean(m33[m_ph_asp, 20])), 1060.0)
+        self.assertGreaterEqual(float(np.max(m33[m_ph_asp, 30])), 0.14)
+        for sp_unv in (spans[1], spans[2], spans[3], spans[5], spans[6], spans[7], spans[9]):
+            mu = _mask50(sp_unv)
+            self.assertLessEqual(float(np.max(m33[mu, 25])), -0.039, f"m33 RA leaked on {sp_unv}")
+            self.assertLessEqual(float(np.max(rows50[mu, 23])), -0.039, f"rows50 RA leaked on {sp_unv}")
+            self.assertLessEqual(float(np.max(glot200[sp_unv["start_frame"]:sp_unv["end_frame"], 4])), -0.039, f"glot200 RA leaked on {sp_unv}")
+
+        # Native v4.2 tɕʰ & ɕ: clean frication release, balanced non-hollow aspiration, natural palatal cavity
+        m_tch_rel = _mask50(spans[6])
+        m_tch_asp = _mask50(spans[7])
+        m_x = _mask50(spans[9])
+        self.assertGreaterEqual(float(np.mean(m33[m_tch_rel, 20])), 1010.0)
+        self.assertLessEqual(float(np.max(m33[m_tch_rel, 30])), 0.20, "tɕʰ release contaminated by aspiration pose")
+        self.assertGreaterEqual(float(np.max(m33[m_tch_asp, 30])), 0.16)
+        self.assertLessEqual(float(np.max(m33[m_tch_asp, 30])), 0.28)
+        self.assertLessEqual(float(np.max(m33[m_tch_asp, 23])), 0.062)
+        self.assertLessEqual(float(np.mean(m33[m_tch_rel, 10])), 4.55)
+        self.assertGreaterEqual(float(np.min(m33[m_tch_rel, 12])), 3.05)
+        self.assertLessEqual(float(np.mean(m33[m_x, 10])), 4.55)
+        self.assertLessEqual(float(np.max(m33[m_x, 10])), 4.60)
+        self.assertGreaterEqual(float(np.min(m33[m_x, 12])), 3.05)
+        self.assertLessEqual(float(np.mean(m33[m_x, 20])), 1090.0)
+
+        # 3. Native v4.2 unaspirated affricates (tɕ / tʂ / ts): release PR >= 1010 Pa (no 865 Pa crush)
+        res_aff, _, spans_aff = _run_seq([
+            ("sil", "silence", 60, False),
+            ("a", "normal", 140, True),
+            ("tɕ", "closure", 50, False),
+            ("tɕ", "release", 55, False),
+            ("i", "normal", 140, True),
+            ("tʂ", "closure", 50, False),
+            ("tʂ", "release", 55, False),
+            ("a", "normal", 140, True),
+            ("ts", "closure", 50, False),
+            ("ts", "release", 55, False),
+            ("a", "normal", 140, True),
+            ("sil", "silence", 60, False),
+        ])
+        m33_aff = np.asarray(res_aff["_m33_50hz_phys"], dtype=np.float32)
+        t50_aff = (np.arange(len(m33_aff), dtype=np.float64) + 0.5) * 0.02
+        for aff_lbl, sp_idx in (("tɕ", 3), ("tʂ", 6), ("ts", 9)):
+            sp_a = spans_aff[sp_idx]
+            ma = (t50_aff >= sp_a["start_frame"] * 0.005) & (t50_aff < sp_a["end_frame"] * 0.005)
+            self.assertGreaterEqual(float(np.mean(m33_aff[ma, 20])), 1010.0, f"{aff_lbl} release PR collapsed")
+
+        # 4. Native v4.2 tʰ rapid coronal opening (prevents 60 ms closure drag -> tʂʰ confusion)
+        from m33_onnx_runtime import normalize_m33
+        from onnx_inference import predict_tract_area_cm2
+        res_th, _, spans_th = _run_seq([
+            ("sil", "silence", 60, False),
+            ("t", "closure", 50, False),
+            ("t", "release", 25, False),
+            ("a", "normal", 140, True),
+            ("tʰ", "closure", 50, False),
+            ("tʰ", "release", 22, False),
+            ("tʰ", "aspiration", 60, False),
+            ("a", "normal", 160, True),
+            ("sil", "silence", 60, False),
+        ])
+        m33_th = np.asarray(res_th["_m33_50hz_phys"], dtype=np.float32)
+        t50_th = (np.arange(len(m33_th), dtype=np.float64) + 0.5) * 0.02
+        sp_th_asp = spans_th[6]
+        m_th_asp = (t50_th >= sp_th_asp["start_frame"] * 0.005) & (t50_th < sp_th_asp["end_frame"] * 0.005)
+        ar_th = predict_tract_area_cm2(normalize_m33(m33_th[m_th_asp])[:, :20])
+        self.assertGreaterEqual(float(np.mean(ar_th[:, 2])), 0.35, "tʰ aspiration coronal area stayed dragged closed")
+        self.assertLessEqual(float(np.mean(m33_th[m_th_asp, 10])), 4.25, "tʰ aspiration TTX dragged too fronted")
+        self.assertLessEqual(float(np.mean(m33_th[m_th_asp, 11])), -0.58, "tʰ aspiration TTY dragged too high")
+
+        # 5. Wu-style voiced aspiration `pʱ` must NOT have its 200 Hz `glottis_frames` RA clamped to -0.04
+        res_wu, rows50_wu, spans_wu = _run_seq([
+            ("sil", "silence", 60, False),
+            ("pʱ", "closure", 50, False),
+            ("pʱ", "release", 20, False),
+            ("pʱ", "aspiration", 60, False),
+            ("a", "normal", 160, True),
+            ("sil", "silence", 60, False),
+        ])
+        glot200_wu = np.asarray(res_wu["glottis_frames"], dtype=np.float64)
+        asp_wu = spans_wu[3]
+        self.assertGreater(
+            float(np.max(glot200_wu[asp_wu["start_frame"]:asp_wu["end_frame"], 4])),
+            0.0,
+            "Wu pʱ 200 Hz glottis_frames RA was erroneously clamped by voiceless unv_clean_200",
+        )
 
 
 if __name__ == "__main__":

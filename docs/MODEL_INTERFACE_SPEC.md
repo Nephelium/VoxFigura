@@ -1,6 +1,6 @@
 # VoxFigura 模型接入与接口规范（MODEL_INTERFACE_SPEC）
 
-> 版本 2.2 · 更新于 2026-12-07（v1.0.1 · Core 1.0.0 M33 · V5-Hybrid-TD-FIR 24 kHz）
+> 版本 2.3 · 更新于 2026-12-26（v1.2.1 · Core 2.3 M33 · V5.1-Hybrid-TD-FIR 24 kHz）
 > 适用范围：`packages/model-adapters/`、`engine/`、公共代理 `server/proxy.mjs`、开源版入口 `server/index.mjs`、便携入口 `server/portable.mjs`、公网托管 AI 入口 `server/hosted-ai.mjs` 与 VoxFigura Core 本地推理
 
 ## 0. 全局单位、时间网格、物理边界与安全契约
@@ -62,7 +62,7 @@
 ## 2. 声道反演、引导对齐与转写
 
 ### 2.1 来源与零 PyTorch 懒加载隔离
-- Core 1.0.0 M33 内置 `engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx`（M33 Student XL 33 维声道声门反演）与独立 252 音标集严式抗室内噪声对齐权重 `engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx`（`v3_robust`，105.72 h 严式 IPA 精训 + 50/50 非对称长静音彩色室内混响噪声增广，伴生词表 `vox2align_m33_vocab.json`，推理侧由 `engine/onnx_guided_alignment.py` 执行中/英/日/韩 4 语种同位音类 LogSumExp 发射与纯帧后验单调 Viterbi 解码），两者均为纯 ONNX Runtime 推理。 [入包锁文件](../scripts/portable/inputs.lock.json)
+- Core 2.3 M33 内置 `engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx`（`v23` M33 Student XL 33 维声道声门反演）与独立 252 音标集严式歌唱与抗室内噪声对齐权重 `engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx`（`v2.3` / `v3_robust`，伴生词表 `vox2align_m33_vocab.json`，推理侧由 `engine/onnx_guided_alignment.py` 执行中/英/日/韩 4 语种同位音类 LogSumExp 发射与纯帧后验单调 Viterbi 解码），两者均为纯 ONNX Runtime 推理。 [入包锁文件](../scripts/portable/inputs.lock.json)
 - 声学前端：`engine/onnx_frontends.py` 提供纯 NumPy/SciPy 的 50 Hz log-Mel 特征计算（`165` 维声学特征 + `4` 维音高特征，逐句归一化与发声态线索）+ `SwiftF0` ONNX（`46.875..2093.75 Hz`）+ `WideF0` 外延。超过 `9.6 s` 的音频经 `plan_silence_chunks` 按静音分块，推理后拼接结果。
 - **懒加载与热插拔隔离**：全部 9 个活跃模型槽位由 `engine/model_registry_runtime.py`（`LocalModelManager`）统一按需创建和释放 `onnxruntime.InferenceSession`；首次调用 `/vtl/*`（未触发神经模块）不加载 ONNX 会话；`engine/m33_onnx_runtime.py` 复用 `LOCAL_MODEL_MANAGER` 会话池。卸载中的模型被调用时返回 `503` `{ "ok": false, "error": { "code": "model_unloaded", "model": "...", "hint": "..." } }`。
 
@@ -85,11 +85,11 @@
 
 ---
 
-## 3. `Tract2Vox-Lite`（V5-Hybrid-TD-FIR 24 kHz）与 `Vox2Spk-Lite`
+## 3. `Tract2Vox-Lite`（V5.1-Hybrid-TD-FIR 24 kHz）与 `Vox2Spk-Lite`
 
 ### 3.1 模型组件与精确张量形状
-- **`Vox2Spk-Lite`**（`Vox2Spk-v3.1`，`models/Vox2Spk-Lite/vox2spk_lite.onnx`）：跨发声态解耦声纹编码器，80 维 CMN log-mel → `e_spk: (B, 512)` L2 归一化音色向量；默认讲解声纹位于 `engine/model_bundle/speakers/jingjing-lecture.spk.json`。
-- **`Tract2Vox-Lite`**（**V5-Hybrid-TD-FIR 24 kHz**，`models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json`）：
+- **`Vox2Spk-Lite`**（`Vox2Spk-v3.4`，`models/Vox2Spk-Lite/vox2spk_lite.onnx`）：跨发声态与抗信道退化解耦声纹编码器，80 维 CMN log-mel → `e_spk: (B, 512)` L2 归一化音色向量；默认讲解声纹位于 `engine/model_bundle/speakers/jingjing-lecture.spk.json`。
+- **`Tract2Vox-Lite`**（**V5.1-Hybrid-TD-FIR 24 kHz**，`models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json`）：
   - **已废弃删除 V6 HiFiGAN**，严禁回退或引入 HiFiGAN 变体路径。
   - 输入：`m33_norm: (B, T, 33)`（20 维 R21 声道 + 13 维 G2019 声源）、`f0_hz: (B, T)`、`voiced: (B, T)`、`spk_emb: (B, 512)`、`exc_log_mag: (B, 513, stft_frames)`，配合 `GlottisNSF24kV5` 在前端生成 24 kHz 谐波激发信号，经过 Conformer-320 + FiLM 调制。
   - 合成核心：100 Hz 复数谐波 Vocos 枝 + 因果纯时域最小相位 FIR 噪源滤波器（`fir_len=384`），彻底消除 STFT 相位水声与静音停顿底噪。
@@ -108,7 +108,7 @@
 ## 4. `IPA2Tract-Lite` 与 `Tract2Area-Proxy`（协同构音轨迹规划，已就绪）
 
 ### 4.1 架构与物理护栏对齐
-- 模型权重（ONNX）：`models/IPA2Tract-Lite/ipa2tract_lite.onnx`（配套 `canonical_m33_poses_narrow.json` 与 `ref_dynamic_m33_bank.json`）与 `models/IPA2Tract-Lite/tract2area_proxy.onnx`。
+- 模型权重（ONNX）：`models/IPA2Tract-Lite/ipa2tract_lite.onnx`（`v4.2`，统一塞音与塞擦音三相位闭塞/除阻/送气契约，配套 `canonical_m33_poses_narrow.json` 与 `ref_dynamic_m33_bank.json`）与 `models/IPA2Tract-Lite/tract2area_proxy.onnx`。
 - **输入与输出张量（M33 v4 现行主契约）**：
   - `cond_108: (B, T, 108)` float32 @ 50 Hz（含 33 维掩码目标、33 维器官锁、对数 `f0_norm`、显式 5 维相位含 `is_sil`、4 维塞音/塞擦音子相位阻塞事件、32 维严式 IPA 构音特征等）。
   - `x_base_33: (B, T, 33)` float32（3 阶临界阻尼 qTA 异步基线）与 `pin_mask_33: (B, T, 33)` float32 → 输出 `m33_norm: (B, T, 33)`。
@@ -161,11 +161,11 @@
 
 ---
 
-## 6. Core 1.0.0 M33 冻结快照与端侧同步说明（2026-12-07 · v1.0.1）
+## 6. Core 2.3 M33 生产基线与端侧同步说明（2026-12-26 · v1.2.1）
 
-- **本地桌面与 Python 引擎**：使用 9 槽位 Core 1.0.0 M33 全量套件（`Vox2Tract-Lite` M33 Student XL、`Vox2Align-Lite v2` 252 严式对齐、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.1、`IPA2Tract-Lite` v4、`Text2Prosody-Lite` v3、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`），并搭载 v1.0.1 `330–600 Hz` 中高基频防沙哑守卫、`600–3200 Hz` 宽域高基频带限合成与 `< 80 Hz` 极低嘎裂音色保持路径。
-- **静态网页版（`__APP_STATIC_WEB__`）**：在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**同源 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型**，通过 `src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步运行中高基频防沙哑守卫及 V5-Hybrid-TD-FIR 24 kHz 宽域高低基频路径（由 `tests/browser-m33-dsp-parity.test.ts` 跨端对齐守卫），且具备纯浏览器 GIF/MP4 发音卡编码器（`src/components/phonetic-card/card/browser-card-encoder.ts`）。
-- **已验证合成基线保持**：`IPA2Tract-Lite` 32D 严式特征配套 `canonical_m33_poses_narrow.json`、`Text2Prosody-Lite` 无标调 `[IPA]` 韵律直通、`speechRegisterRatio` 在 `applyVoqsRegister` 之前执行一次性中位基频比例平移、`isAutomaticProsodyPin` 同时识别单句与多句前缀 `s<n>_prosody`，以及所有入口显式透传 `ipaPoseSource` 与 `voiceAutoGain`。
+- **本地桌面与 Python 引擎**：使用 9 槽位 Core 2.3 M33 全量套件（`Vox2Tract-Lite` v23 M33 Student XL、`Vox2Align-Lite v2` v2.3 252 严式歌唱与抗房噪对齐、`Tract2Vox-Lite` V5.1-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.4、`IPA2Tract-Lite` v4.2、`Text2Prosody-Lite` v3.1、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`，共 `81.46 M` / `161.58 MiB`），配套统一三相位塞音/塞擦音时序（`speechStopTiming`、`isCoda: !hasFollowingVowel`）、`330–600 Hz` 中高基频防沙哑守卫、`600–3200 Hz` 宽域高基频带限合成、`< 80 Hz` 极低嘎裂音色保持路径及三轨清辅音 `RA <= -0.04` 同步（豁免吴语 `pʱ/b̥ʱ` 浊送气段）。
+- **静态网页版（`__APP_STATIC_WEB__`）**：在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**同源 9 槽位 Core 2.3 M33 24 kHz ONNX 模型**，通过 `src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步运行中高基频防沙哑守卫、动态音色锚点裁剪（`ANCHOR_SILENCE_TRIM_PAD_FRAMES = 3`、`ANCHOR_MAX_TRAIL_SIL_FRAMES = 6`）及 V5.1-Hybrid-TD-FIR 24 kHz 宽域高低基频路径（由 `tests/browser-m33-dsp-parity.test.ts` 跨端对齐守卫），且具备纯浏览器 GIF/MP4 发音卡编码器（`src/components/phonetic-card/card/browser-card-encoder.ts`）。
+- **已验证合成基线保持**：`IPA2Tract-Lite v4.2` 32D 严式特征配套 `canonical_m33_poses_narrow.json`、`Text2Prosody-Lite v3.1` 无标调 `[IPA]` 韵律直通与自动等时长不锁定直接 `[IPA]`、`speechRegisterRatio` 在 `applyVoqsRegister` 之前执行一次性中位基频比例平移、`isAutomaticProsodyPin` 同时识别单句与多句前缀 `s<n>_prosody`，以及所有入口显式透传 `ipaPoseSource` 与 `voiceAutoGain`。
 
 ---
 

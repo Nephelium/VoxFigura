@@ -17,7 +17,8 @@ import {
   validateEqualSyllableBaseMs,
 } from '@/data/consonant-timing';
 import { buildSpeechProsodyClipData, type ProsodyPredictionPayload } from '@/data/prosody-model';
-import { speechRateToDurationScale } from '@/data/speech-timing';
+import { speechRateToDurationScale, speechStopTiming } from '@/data/speech-timing';
+import { compileRuleSentenceSync } from '@/components/research/rule-sentence-compiler';
 import { compileArrangement } from '@/components/studio/arranger-compile';
 
 const SHORT_OBSTRUENT_PREDICTION: ProsodyPredictionPayload = {
@@ -439,5 +440,155 @@ describe('consonant floor & equal syllable duration timing controls', () => {
         expect(durMs, `non-fricative ${seg.ipa} must not be crushed to 15ms`).toBeGreaterThanOrEqual(50);
       }
     }
+  });
+
+  it('never locks unspaced continuous direct_ipa ([pʰaɕi], [pʰatʰakʰatɕʰi˥˥], [stɹɛŋθs]) to 250 ms under auto or on equalDuration', () => {
+    const emptyPersonal = {
+      zh: new Map(), en: new Map(), ja: new Map(), ko: new Map(), yue: new Map(), ltc: new Map(), ipa: new Map(),
+    };
+    const cases: Array<{ text: string; minNaturalMs: number; minEqualOnMs: number }> = [
+      { text: '[pʰaɕi]', minNaturalMs: 320, minEqualOnMs: 460 },
+      { text: '[pʰaɕi˥˥]', minNaturalMs: 320, minEqualOnMs: 460 },
+      { text: '[pʰatʰakʰatɕʰi˥˥]', minNaturalMs: 650, minEqualOnMs: 900 },
+      { text: '[stɹɛŋθs]', minNaturalMs: 520, minEqualOnMs: 450 },
+    ];
+    for (const item of cases) {
+      const compiled = compileRuleSentenceSync(item.text, {
+        activeZhStd: 'Standard Chinese (Beijing)',
+        personalByLang: emptyPersonal,
+        speaker: 'JD2',
+        rateScale: 1,
+        fRef: 165,
+        poseSetId: 'model',
+        clipId: 'ipa_unspaced',
+      })!;
+      const clip: Clip = {
+        id: 'ipa_unspaced',
+        kind: 'phrase',
+        voice_id: 'JD2',
+        start_smp: 0,
+        end_smp: compiled.totalSmp,
+        variants: ['synth'],
+        active_variant: 'synth',
+        syllable_order: compiled.syllableOrder,
+        syllables: compiled.syllables,
+      };
+      const autoRes = applySpeechTimingPolicy(
+        clip,
+        { phonation_anchors: {}, f0_pins: [] },
+        {
+          aspirationGuard: true,
+          equalDuration: { enabled: false, baseMs: 250, mode: 'auto' },
+          syllableSourceKinds: compiled.syllableSourceKinds,
+          neuralSyllableIds: [],
+          rateScale: 1,
+        },
+      );
+      const autoDurMs = samplesToMs(autoRes.clip.end_smp - autoRes.clip.start_smp);
+      expect(autoRes.effectiveEqualSyllableMs).toBeUndefined();
+      expect(autoDurMs, `${item.text} under auto must keep natural duration`).toBeGreaterThanOrEqual(item.minNaturalMs);
+
+      const onRes = applySpeechTimingPolicy(
+        clip,
+        { phonation_anchors: {}, f0_pins: [] },
+        {
+          aspirationGuard: true,
+          equalDuration: { enabled: true, baseMs: 250, mode: 'on' },
+          syllableSourceKinds: compiled.syllableSourceKinds,
+          neuralSyllableIds: [],
+          rateScale: 1,
+        },
+      );
+      const onDurMs = samplesToMs(onRes.clip.end_smp - onRes.clip.start_smp);
+      expect(onDurMs, `${item.text} under equal=on must scale by multi-syllable/cluster span`).toBeGreaterThanOrEqual(item.minEqualOnMs);
+    }
+
+    // Smooth speechStopTiming across 55..65 ms (zero cliff at 58 ms) and >= 20 ms closure on >= 64 ms aspirated stops
+    const st56 = speechStopTiming('pʰ', 56);
+    const st58 = speechStopTiming('pʰ', 58);
+    const st64 = speechStopTiming('pʰ', 64);
+    expect(Math.abs(st58.release_ms - st56.release_ms)).toBeLessThanOrEqual(4);
+    expect(st64.closure_ms).toBeGreaterThanOrEqual(20);
+    expect(st64.release_ms).toBeGreaterThanOrEqual(20);
+    expect(st64.aspiration_ms).toBeGreaterThanOrEqual(20);
+  });
+
+  it('treats prevocalic medial aspirated stops in [apʰa] and [pʰatʰakʰatɕʰi] as onset (isCoda=false), while keeping final [sɑːtʰ] as coda', () => {
+    const emptyPersonal = {
+      zh: new Map(), en: new Map(), ja: new Map(), ko: new Map(), yue: new Map(), ltc: new Map(), ipa: new Map(),
+    };
+    const compileAndPolicy = (text: string, rate = 1.0, equalMode: 'auto' | 'on' = 'auto') => {
+      const rateScale = speechRateToDurationScale(rate);
+      const compiled = compileRuleSentenceSync(text, {
+        activeZhStd: 'Standard Chinese (Beijing)',
+        personalByLang: emptyPersonal,
+        speaker: 'JD2',
+        rateScale,
+        fRef: 165,
+        poseSetId: 'model',
+        clipId: 'medial_coda_check',
+      })!;
+      const clip: Clip = {
+        id: 'medial_coda_check',
+        kind: 'phrase',
+        voice_id: 'JD2',
+        start_smp: 0,
+        end_smp: compiled.totalSmp,
+        variants: ['synth'],
+        active_variant: 'synth',
+        syllable_order: compiled.syllableOrder,
+        syllables: compiled.syllables,
+      };
+      const timed = applySpeechTimingPolicy(
+        clip,
+        { phonation_anchors: {}, f0_pins: [] },
+        {
+          aspirationGuard: true,
+          equalDuration: { enabled: equalMode === 'on', baseMs: 250, mode: equalMode },
+          syllableSourceKinds: compiled.syllableSourceKinds,
+          neuralSyllableIds: [],
+          rateScale,
+        },
+      );
+      return timed.clip.syllables[timed.clip.syllable_order[0]];
+    };
+
+    // 1. VCV [apʰa]: medial pʰ has a following vowel -> onset aspiration split (not coda 52% closure / 30 ms asp)
+    const apha = compileAndPolicy('[apʰa]', 1.0, 'auto');
+    const aphaPh = apha.segments[1];
+    expect(aphaPh.ipa).toBe('pʰ');
+    expect(aphaPh.stop_timing!.release_ms).toBeGreaterThanOrEqual(23);
+    expect(aphaPh.stop_timing!.aspiration_ms).toBeGreaterThanOrEqual(45);
+    expect(aphaPh.stop_timing!.aspiration_ms).toBeGreaterThan(aphaPh.stop_timing!.closure_ms);
+
+    // 2. Unspaced multi-syllable [pʰatʰakʰatɕʰi]: ALL medial tʰ / kʰ / tɕʰ keep onset aspiration both under auto and equal=on
+    for (const mode of ['auto', 'on'] as const) {
+      const multi = compileAndPolicy('[pʰatʰakʰatɕʰi]', 1.0, mode);
+      const aspSegs = multi.segments.filter((s) => ['pʰ', 'tʰ', 'kʰ', 'tɕʰ'].includes(s.ipa));
+      expect(aspSegs).toHaveLength(4);
+      for (const seg of aspSegs) {
+        const st = seg.stop_timing!;
+        expect(st.closure_ms, `${seg.ipa} (${mode}) closure`).toBeGreaterThanOrEqual(20);
+        expect(st.release_ms, `${seg.ipa} (${mode}) release`).toBeGreaterThanOrEqual(seg.ipa === 'tɕʰ' ? 36 : 23);
+        expect(st.aspiration_ms, `${seg.ipa} (${mode}) aspiration must stay >= 2 frames`).toBeGreaterThanOrEqual(seg.ipa === 'tɕʰ' ? 40 : 35);
+        expect(st.aspiration_ms, `${seg.ipa} (${mode}) onset split has aspiration > closure`).toBeGreaterThan(st.closure_ms);
+      }
+    }
+
+    // 3. True word-final coda [sɑːtʰ]: NO following vowel -> preserves coda split (longer closure, compact aspiration)
+    const sath = compileAndPolicy('[sɑːtʰ]', 1.0, 'auto');
+    const codaTh = sath.segments.at(-1)!;
+    const codaDurMs = samplesToMs(codaTh.end_smp - codaTh.start_smp);
+    const expectedCoda = speechStopTiming('tʰ', codaDurMs, { isCoda: true });
+    const counterOnset = speechStopTiming('tʰ', codaDurMs, { isCoda: false });
+    expect(codaTh.ipa).toBe('tʰ');
+    expect(codaTh.stop_timing!.closure_ms).toBe(expectedCoda.closure_ms);
+    expect(codaTh.stop_timing!.aspiration_ms).toBe(expectedCoda.aspiration_ms);
+    expect(codaTh.stop_timing!.closure_ms).toBeGreaterThan(counterOnset.closure_ms);
+    expect(codaTh.stop_timing!.aspiration_ms).toBeLessThan(counterOnset.aspiration_ms);
+    expect(codaTh.stop_timing!.release_ms).toBeGreaterThanOrEqual(23);
+    const longCoda = speechStopTiming('tʰ', 110, { isCoda: true });
+    expect(longCoda.closure_ms).toBeGreaterThanOrEqual(54);
+    expect(longCoda.closure_ms).toBeGreaterThan(longCoda.aspiration_ms);
   });
 });

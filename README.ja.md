@@ -12,13 +12,13 @@
 
 <a href="https://www.phonetictoolbox.com/voxfigura/"><img src="https://img.shields.io/badge/%E5%85%AC%E5%BC%8F%E3%82%B5%E3%82%A4%E3%83%88%E3%83%BB%E3%83%87%E3%83%A2_(%E4%B8%AD%E5%9B%BD%E3%83%9F%E3%83%A9%E3%83%BC)-d94326?style=for-the-badge&logo=googlechrome&logoColor=white" height="36" alt="公式サイト（中国ミラー）"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/app/"><img src="https://img.shields.io/badge/%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E7%89%88%E3%82%92%E8%B5%B7%E5%8B%95_(%E4%B8%AD%E5%9B%BD%E3%83%9F%E3%83%A9%E3%83%BC)-059669?style=for-the-badge&logo=vercel&logoColor=white" height="36" alt="オンライン版を起動（中国ミラー）"/></a>&nbsp;
-<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.2.0-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%96%E3%83%AB%E7%89%88_v1.2.0-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows ポータブルデスクトップ版 v1.2.0 ダウンロード"/></a>&nbsp;
-<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.0-offlineFull-release.apk"><img src="https://img.shields.io/badge/Android_%E3%82%AA%E3%83%95%E3%83%A9%E3%82%A4%E3%83%B3%E7%89%88_v1.2.0-0f766e?style=for-the-badge&logo=android&logoColor=white" height="36" alt="Android オフラインクライアント v1.2.0 ダウンロード"/></a>&nbsp;
+<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.2.1-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%96%E3%83%AB%E7%89%88_v1.2.1-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows ポータブルデスクトップ版 v1.2.1 ダウンロード"/></a>&nbsp;
+<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.1-offlineFull-release.apk"><img src="https://img.shields.io/badge/Android_%E3%82%AA%E3%83%95%E3%83%A9%E3%82%A4%E3%83%B3%E7%89%88_v1.2.1-0f766e?style=for-the-badge&logo=android&logoColor=white" height="36" alt="Android オフラインクライアント v1.2.1 ダウンロード"/></a>&nbsp;
 <a href="https://nephelium.github.io/VoxFigura/"><img src="https://img.shields.io/badge/GitHub_Pages_%E5%85%AC%E5%BC%8F%E3%83%9F%E3%83%A9%E3%83%BC-4f46e5?style=for-the-badge&logo=github&logoColor=white" height="36" alt="GitHub Pages 公式ミラー"/></a>
 
 <br/><br/>
 
-[![Version](https://img.shields.io/badge/version-v1.2.0-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
+[![Version](https://img.shields.io/badge/version-v1.2.1-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
 [![Languages](https://img.shields.io/badge/i18n-zh--CN%20%7C%20en%20%7C%20ja-0ea5e9.svg)](./docs/i18n-glossary.md)
 [![Project Home](https://img.shields.io/badge/Project%20Site-phonetictoolbox.com%2Fvoxfigura-d94326.svg)](https://www.phonetictoolbox.com/voxfigura/)
 [![Web App Mirror](https://img.shields.io/badge/Live%20Web%20App-CN%20Mirror-10b981.svg)](https://www.phonetictoolbox.com/voxfigura/app/)
@@ -26,8 +26,8 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0--or--later-10b981.svg)](./LICENSE)
 [![Frontend](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20TypeScript%20%2B%20Three.js-42b883.svg)](./package.json)
 [![Inference](https://img.shields.io/badge/Inference-Pure%20ONNX%20Runtime%20CPU%20%2B%20WASM-0284c7.svg)](#voxfigura-core-23-m33-オンデバイス-9-モデル純-onnx-構成)
-[![Desktop](https://img.shields.io/badge/Windows%20x64-Tauri%202%20Portable-1d4ed8.svg)](#方法-1windows-x64-単一ファイルポータブルデスクトップ版v120)
-[![Android](https://img.shields.io/badge/Android%208.0%2B-APK%20v1.2.0-0f766e.svg)](https://github.com/Nephelium/VoxFigura-Android/releases)
+[![Desktop](https://img.shields.io/badge/Windows%20x64-Tauri%202%20Portable-1d4ed8.svg)](#方法-1windows-x64-単一ファイルポータブルデスクトップ版v121)
+[![Android](https://img.shields.io/badge/Android%208.0%2B-APK%20v1.2.1-0f766e.svg)](https://github.com/Nephelium/VoxFigura-Android/releases)
 
 [公式サイト（中国ミラー）](https://www.phonetictoolbox.com/voxfigura/) · [オンライン版（中国ミラー）](https://www.phonetictoolbox.com/voxfigura/app/) · [謝辞・参考文献](https://www.phonetictoolbox.com/voxfigura/credits/) · [GitHub Pages 公式サイト](https://nephelium.github.io/VoxFigura/) · [GitHub Pages アプリ](https://nephelium.github.io/VoxFigura/app/) · [発音エクスプローラー](#発音エクスプローラー文献リーダーとインタラクティブガイド) · [9 つの主要モジュール](#9-つの主要モジュール詳細と画面プレビュー) · [M33 9 モデル構成](#voxfigura-core-23-m33-オンデバイス-9-モデル純-onnx-構成) · [構成とドキュメント索引](#システム構成とモジュール別ドキュメント索引) · [クイックスタート](#クイックスタートとマルチプラットフォーム導入)
 
@@ -37,7 +37,7 @@
 
 **VoxFigura** は、言語学・実験音声学の研究、発声・声楽教育、音声科学の普及制作のために設計された物理声道駆動型の統合ワークベンチです。これまで 3 次元調音シミュレーター（VocalTractLab 2.4）、Praat TextGrid によるラベリング、ニューラルボコーダー、方言フィールド調査の声調分析、数字譜によるボーカル編曲、ノンリニア動画編集へと分断されていた作業工程を単一のプロジェクト形式（`.vcproj`）に統合し、**48,000 Hz 整数サンプル**と半開区間 `[start_smp, end_smp)` に基づくドリフトのないタイムラインを実現します。
 
-**v1.2.0（Core 2.3 M33）** では、全 ONNX 入出力契約を保ったまま**独自学習 7 モデルのうち 6 モデルを一斉刷新**し、**M33 33 次元声道・声門力学空間**上で動作する**オンデバイス 9 スロット純 ONNX Runtime 構成（合計 81.46 M パラメータ・161.58 MiB：独自学習 7 モデル 78.85 M・151.44 MiB ＋ サードパーティ製 OSS 前処理 2 モデル `DPDFNet2` / `SwiftF0`）**へと進化しました。Core 2.3 は歌唱安定性・調音精度・発声分離・話者頑健性を大幅に底上げしています。**`Tract2Vox-Lite V5.1-Hybrid-TD-FIR`** は `ASP_G` の高調波クロストークを完全に除去し（`9.79 dB → 0.000 dB`）、歌唱時の 50 Hz 周期リップルを `2.55 dB` 低減（CPU `RTF 0.038`）。**`Vox2Tract-Lite v23`** は IPA-213 硬口蓋音精度（`14.3% → 50.0%`）、実話者 EMA（`0.385 → 0.416`）、10 話者 rtMRI（`0.386 → 0.411`）、ネイティブ喉頭高（`r = 0.980`）を改善しつつ、`>500 Hz` 歌唱時の声門破綻率を `13.0% → 0.42%` へ大幅抑制しました。**`IPA2Tract-Lite v4.1`** は `645 Hz` 通常発声の擬似息もれを解消し（`ASP_G 0.373 → 0.025`）、6 種無声破裂音のブラインド平均を `65.8% → 81.1%` へ向上。**`Vox2Align-Lite v2.3`** は GTSinger 歌唱境界 MAE を `416.3 → 18.6 ms`・歌詞フレーム精度を `27.7% → 85.7%`・日本語 `/g/` 異音検出を `61.3% → 91.9%` へ引き上げ、`-36 dB` 室内雑音誤検出ゼロと韓国語 `U+0348` ゼロを達成しました。**`Vox2Spk-Lite v3.4`**（11,317 話者精選コーパス）は 4 種劣化条件平均 EER を `13.23% → 5.62%` へ低減し、異話者コサインを `64%` 抑制。**`Text2Prosody-Lite v3.1`** は句読点なし自然ポーズ予測（中 `78.3%` / 日 `75.2%` / 英 `60.8%` / 韓 `43.4%`）と日本語長短母音対比（`+35.6%`）を強化しています。`600–3200 Hz` 広帯域高音合成、`< 80 Hz` きしみ声話者音色保持、Fitch-Giedd VTLN・3-DOF 声道変形、IPA 超分節・補助記号の全面対応、統一多形式音声デコード、歴史中国語 21 方式および『漢字音典』ゼロ同梱連携を備え、**v1.2.0 は Web（WASM + Web ONNX）・Windows 単一ファイルデスクトップ版・Android オフライン版の 3 環境で完全同源の体験**を提供します。
+**v1.2.1（Core 2.3 M33）** では、全 ONNX 入出力契約を保ったまま**独自学習 7 モデルのうち 6 モデルを一斉刷新**し、**M33 33 次元声道・声門力学空間**上で動作する**オンデバイス 9 スロット純 ONNX Runtime 構成（合計 81.46 M パラメータ・161.58 MiB：独自学習 7 モデル 78.85 M・151.44 MiB ＋ サードパーティ製 OSS 前処理 2 モデル `DPDFNet2` / `SwiftF0`）**へと進化しました。Core 2.3 は歌唱安定性・調音精度・発声分離・話者頑健性を大幅に底上げしています。**`Tract2Vox-Lite V5.1-Hybrid-TD-FIR`** は `ASP_G` の高調波クロストークを完全に除去し（`9.79 dB → 0.000 dB`）、歌唱時の 50 Hz 周期リップルを `2.55 dB` 低減（CPU `RTF 0.038`）。**`Vox2Tract-Lite v23`** は IPA-213 硬口蓋音精度（`14.3% → 50.0%`）、実話者 EMA（`0.385 → 0.416`）、10 話者 rtMRI（`0.386 → 0.411`）、ネイティブ喉頭高（`r = 0.980`）を改善しつつ、`>500 Hz` 歌唱時の声門破綻率を `13.0% → 0.42%` へ大幅抑制しました。**`IPA2Tract-Lite v4.2`** は `645 Hz` 通常発声の擬似息もれを解消し（`ASP_G 0.373 → 0.028`、`440–880 Hz` で `0.028–0.030`）、破裂音・破擦音の 3 位相学習／推論整合と標準構形バンクの声門下圧回復・統一 `speechStopTiming` により、66 文エンドツーエンド評価で中国語普通話 21 声母再現率 男性 `90.6%` / 女性 `91.1%`（無気破擦音 `tɕ/tʂ/ts 93.7%/90.0%`、6 有気声母 `87.0%/91.1%`）、英語 WER `6.9%`、日本語 CER `0.0%` を達成しました。**`Vox2Align-Lite v2.3`** は GTSinger 歌唱境界 MAE を `416.3 → 18.6 ms`・歌詞フレーム精度を `27.7% → 85.7%`・日本語 `/g/` 異音検出を `61.3% → 91.9%` へ引き上げ、`-36 dB` 室内雑音誤検出ゼロと韓国語 `U+0348` ゼロを達成しました。**`Vox2Spk-Lite v3.4`**（11,317 話者精選コーパス）は 4 種劣化条件平均 EER を `13.23% → 5.62%` へ低減し、異話者コサインを `64%` 抑制。**`Text2Prosody-Lite v3.1`** は句読点なし自然ポーズ予測（中 `78.3%` / 日 `75.2%` / 英 `60.8%` / 韓 `43.4%`）と日本語長短母音対比（`+35.6%`）を強化しています。スペースなし連続 IPA の持続時間固定解消、`600–3200 Hz` 広帯域高音合成、`< 80 Hz` きしみ声話者音色保持、Fitch-Giedd VTLN・3-DOF 声道変形、IPA 超分節・補助記号の全面対応、統一多形式音声デコード、歴史中国語 21 方式および『漢字音典』ゼロ同梱連携を備え、**v1.2.1 は Web（WASM + Web ONNX）・Windows 単一ファイルデスクトップ版・Android オフライン版の 3 環境で完全同源の体験**を提供します。
 
 ![VoxFigura ワークベンチ ホーム画面](./docs/media/screenshots/01-home.webp)
 
@@ -47,7 +47,7 @@
 
 従来の実験音声学や物理モデル歌唱合成では、Praat で TextGrid の区間分割とフォルマント計測を行い、別ソフトで調音パラメータを調整し、外部スクリプトでニューラル推論を走らせ、最後に動画編集ソフトで声道アニメーションと字幕を合成するといった煩雑な往復が必要でした。VoxFigura は統一物理制御空間と疎結合アーキテクチャによって全工程を一気通貫にします。
 
-| 観点 | 従来の分断ワークフロー | VoxFigura v1.2.0 統合ワークベンチ |
+| 観点 | 従来の分断ワークフロー | VoxFigura v1.2.1 統合ワークベンチ |
 | :--- | :--- | :--- |
 | **時間軸と物理単位** | ツールごとに浮動小数点ミリ秒で分割し、再サンプリング誤差が蓄積 | 全工程で `48,000 Hz` 整数サンプルと `[start_smp, end_smp)` を厳守。声門下圧は `Pa`（`0–1600 Pa`）に統一し、範囲外入力は暗黙クランプせず明示的に拒否 |
 | **制御空間と音源** | 機械的な物理合成か、16 kHz 狭帯域ボコーダーに限定 | **VTL 2.4（48 kHz 65 断面物理声道、Fitch-Giedd VTLN・3-DOF 声道変形対応）** と **Tract2Vox-Lite V5.1（24 kHz 広帯域 Route A+ 分離 Glottis-NSF + 512 次元話者埋め込み）** を瞬時に聴き比べ |
@@ -276,7 +276,7 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 ## VoxFigura Core 2.3 (M33) オンデバイス 9 モデル純 ONNX 構成
 
-全推論パイプラインは **純 ONNX Runtime ローカル CPU 実行**（PyTorch ランタイム依存ゼロ）に統一され、カード単位のホットプラグ着脱・フォルダ一括読込・外部 `.onnx` 差し替えに対応します。v1.2.0 の標準構成は **9 スロットの純 ONNX モデル**（合計 **81.46 M パラメータ・161.58 MiB**）で、**独自学習コアモデル 7 種**（**78.85 M パラメータ・151.44 MiB**、Core 2.3 で 6 モデルを刷新）と **サードパーティ製オープンソース前処理モデル 2 種**（雑音抑圧 `DPDFNet2`・基本周波数抽出 `SwiftF0`、当プロジェクトの独自学習ではありません）から成ります。
+全推論パイプラインは **純 ONNX Runtime ローカル CPU 実行**（PyTorch ランタイム依存ゼロ）に統一され、カード単位のホットプラグ着脱・フォルダ一括読込・外部 `.onnx` 差し替えに対応します。v1.2.1 の標準構成は **9 スロットの純 ONNX モデル**（合計 **81.46 M パラメータ・161.58 MiB**）で、**独自学習コアモデル 7 種**（**78.85 M パラメータ・151.44 MiB**、Core 2.3 で 6 モデルを刷新）と **サードパーティ製オープンソース前処理モデル 2 種**（雑音抑圧 `DPDFNet2`・基本周波数抽出 `SwiftF0`、当プロジェクトの独自学習ではありません）から成ります。
 
 > **サードパーティ製オープンソースモデルに関する注記**：下表の **`DPDFNet2`**（雑音抑圧前処理、[ceva-ip/DPDFNet](https://github.com/ceva-ip/DPDFNet)、Apache-2.0）および **`SwiftF0 0.3.0`**（基本周波数抽出前処理、[lars76/swift-f0](https://github.com/lars76/swift-f0)、MIT）は外部オープンソースモデルを統合したものであり、VoxFigura の独自学習モデルではありません。各ライセンス全文は [THIRD_PARTY.md](./THIRD_PARTY.md) をご覧ください。
 
@@ -286,7 +286,7 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 | `Vox2Align-Lite v2` | **Vox2Align-Lite v2.3 (252 IPA)** | 独自学習・10 層 Conformer 252 精密 IPA ルーター | 19.29 M | 37.07 MiB | 252 記号精密 IPA 発話・歌唱アライメント；TIMIT MAE `8.01 ms`・中国語 `8.83 ms`・GTSinger 歌唱境界 MAE `416.3 → 18.6 ms` / 歌詞フレーム精度 `27.7% → 85.7%`・VocalSet `440–880 Hz` `60%–69%`・日本語 `/g/` 異音 `61.3% → 91.9%`・`-36 dB` 室内雑音誤検出 `0.00%`・韓国語 `U+0348` ゼロ・3 秒 CPU `34.3 ms` |
 | `Tract2Vox-Lite` | **Tract2Vox-Lite V5.1-Hybrid-TD-FIR 24k** | 独自学習・Route A+ 分離 Vocos＋因果最小位相 FIR ボコーダー | 23.93 M | 45.84 MiB | 33 次元声道／声門軌跡＋512 次元話者埋め込み＋時間領域最小位相 FIR（`fir_len=384`）→ 24 kHz 広帯域音声；`ASP_G` 高調波クロストーク `9.79 dB → 0.000 dB`・歌唱 50 Hz 周期リップル `-2.55 dB`（`8.01 → 5.46 dB`）・5-Demo `PESQ 1.860` / `WavLM-L24 0.887`・3 秒 E2E CPU `113.0 ms`（`RTF 0.038`） |
 | `Vox2Spk-Lite` | **Vox2Spk-v3.4** | 独自学習・発声／チャネル不変 ECAPA-TDNN（11,317 話者） | 4.60 M | 8.79 MiB | 発声タイプ・残響／雑音／電話帯域・DPDFNet 前後で頑健な 512 次元話者ベクトル；`EER 2.40%`・4 種劣化平均 EER `13.23% → 5.62%`（残響 `-68%`）・異話者コサイン `0.180 → 0.064`（`-64%`）・きしみ声 `S020 0.560 → 0.846`・`DPDF EER 0.00%`・3 秒 CPU `2.8 ms` |
-| `IPA2Tract-Lite` | **IPA2Tract-Lite v4.1 (M33)** | 独自学習・108D 位相＋3 次 qTA＋Conformer | 11.11 M | 21.35 MiB | 32 次元精密 IPA 素性＋4 次元破裂音位相＋252 記号構形バンク＋12 種ふるえ音アンカー → 33 次元動的軌跡；`val MAE33 0.0628`・6 種無声破裂音ブラインド平均 `65.8% → 81.1%`（`#pʰa 18.8% → 72.6%`・`ada 99.4%`・`atɕʰi 83×`）・`645 Hz` 通常発声 `ASP_G 0.373 → 0.025`・鼻音後跳躍 `-27%`・3 秒 CPU `19.4 ms` |
+| `IPA2Tract-Lite` | **IPA2Tract-Lite v4.2 (M33)** | 独自学習・108D 3 位相＋3 次 qTA＋Conformer | 11.11 M | 21.35 MiB | 32 次元精密 IPA 素性＋統一 3 位相破裂・破擦イベント＋252 記号構形バンク＋12 種ふるえ音アンカー → 33 次元動的軌跡；`val MAE33 0.0621`・`645 Hz` 通常発声 `ASP_G 0.373 → 0.028`（`440–880 Hz` `0.028–0.030`・`RA 0.90`）・6 種無声破裂音 VCV ブラインド平均 `87.0%`・66 文 E2E 普通話 21 声母再現率 男性 `90.6%` / 女性 `91.1%`（`tɕ/tʂ/ts 93.7%/90.0%`・6 有気 `87.0%/91.1%`・英語 WER `6.9%`・日本語 CER `0.0%`）・鼻音後跳躍 `0.272`・3 秒 CPU `20.6 ms` |
 | `Text2Prosody-Lite` | **Text2Prosody-Lite v3.1** | 独自学習・8 言語スロット Conformer 韻律予測 | 6.37 M | 12.31 MiB | 中／英／日／韓／アラビア／ペルシア／精密 `[IPA]` の持続時間・相対半音 F0・自然ポーズ；句読点なしポーズ F1 中 `78.3%` / 英 `60.8%` / 日 `75.2%` / 韓 `43.4%`・日本語「ここ／こうこう」長短対比 `+7.9% → +35.6%`（`2.01×` 対実測 `1.99×`）・韓国語 AP F0 差 `0.447 st`・40 音素 CPU `4.3 ms` |
 | `Tract2Area-Proxy` | **Tract2Area-Proxy v2**（凍結維持） | 独自学習・百万構形 20D→6+50 管物理代理 | 1.51 M | 2.91 MiB | 20 次元声道から 6 領域最小断面積と 50 管断面積を高速推定する物理ガード；`6 領域 R² = 0.99805`・狭窄領域 `MAE 0.00975 cm²`（サブ平方ミリ精度） |
 | `DPDFNet` | **DPDFNet2 48 kHz HR**（外部 OSS） | サードパーティ製 OSS（[ceva-ip/DPDFNet](https://github.com/ceva-ip/DPDFNet)、Apache-2.0） | 2.58 M | 10.01 MiB | 48 kHz 広帯域雑音抑圧。高域摩擦音や破裂音の過渡成分を損なわず背景雑音を除去 |
@@ -321,9 +321,9 @@ VoxFigura は **3 つの機能群・9 つの公開ワークスペース**で構�
 
 ### Core 2.3 (M33) の客観評価向上と適用限界
 
-- **全経路ゲート合格（`G1–G10` 10/10 達成＋双方向破綻検査 34/34 合格）**：
-  - **歌唱・高音域の安定化**：`Vox2Tract-Lite v23` が `>500 Hz` 歌唱時の声門破綻率を `13.0% → 0.42%` へ抑制し、`IPA2Tract-Lite v4.1` が `645 Hz` 通常発声の擬似息もれを解消（`ASP_G 0.373 → 0.025`）。`Tract2Vox-Lite V5.1` は `ASP_G` 高調波クロストークを `9.79 → 0.000 dB` へ排除して歌唱 50 Hz リップルを `-2.55 dB` 低減し（`8.01 → 5.46 dB`）、`Vox2Align-Lite v2.3` は GTSinger 境界 MAE を `416.3 → 18.6 ms`・歌詞フレーム精度を `27.7% → 85.7%`・VocalSet `440–880 Hz` 母音精度を `60%–69%` へ引き上げました。
-  - **調音・話者・韻律の精度向上**：IPA-213 硬口蓋音精度が 3.5 倍へ向上し（`14.3% → 50.0%`、8 部位平均 `78.9%`）、USC-TIMIT EMA（`0.385 → 0.416`）・10 話者 rtMRI（`0.386 → 0.411`）・ネイティブ喉頭高（`r = 0.980`）・6 種無声破裂音ブラインド平均（`65.8% → 81.1%`、`#pʰa 72.6%`、`ada 99.4%`）が全面改善。`Vox2Align-Lite v2.3` は日本語 `/g/` 異音検出を `61.3% → 91.9%` へ高めて `-36 dB` 室内雑音誤検出ゼロと韓国語 `U+0348` ゼロを両立し、`Vox2Spk-Lite v3.4` は 4 種劣化平均 EER を `13.23% → 5.62%`（異話者コサイン `-64%`）、`Text2Prosody-Lite v3.1` は句読点なしポーズ F1（中 `78.3%` / 日 `75.2%` / 英 `60.8%` / 韓 `43.4%`）と日本語長短母音対比（`+35.6%`）を実現。3 秒音声の純 CPU 逆推定は `24.1 ms`、エンドツーエンド再合成は `113.0 ms`（`RTF 0.038`）です。
+- **全経路ゲート合格（`G1–G10` 10/10 達成＋双方向破綻検査 51/51 合格）**：
+  - **歌唱・高音域の安定化**：`Vox2Tract-Lite v23` が `>500 Hz` 歌唱時の声門破綻率を `13.0% → 0.42%` へ抑制し、`IPA2Tract-Lite v4.2` が `645 Hz` 通常発声の擬似息もれを解消（`ASP_G 0.373 → 0.028`、`440–880 Hz` `0.028–0.030`、`RA 0.90`）。`Tract2Vox-Lite V5.1` は `ASP_G` 高調波クロストークを `9.79 → 0.000 dB` へ排除して歌唱 50 Hz リップルを `-2.55 dB` 低減し（`8.01 → 5.46 dB`）、`Vox2Align-Lite v2.3` は GTSinger 境界 MAE を `416.3 → 18.6 ms`・歌詞フレーム精度を `27.7% → 85.7%`・VocalSet `440–880 Hz` 母音精度を `60%–69%` へ引き上げました。
+  - **調音・話者・韻律の精度向上**：IPA-213 硬口蓋音精度が 3.5 倍へ向上し（`14.3% → 50.0%`、8 部位平均 `78.9%`）、USC-TIMIT EMA（`0.385 → 0.416`）・10 話者 rtMRI（`0.386 → 0.411`）・ネイティブ喉頭高（`r = 0.980`）が全面改善。`IPA2Tract-Lite v4.2` と 3 位相破裂・破擦時間制御および回復済み構形バンクの組み合わせにより、66 文エンドツーエンド評価で普通話 21 声母再現率が男性 `90.6%` / 女性 `91.1%`（無気破擦音 `tɕ/tʂ/ts 93.7%/90.0%`、6 有気声母 `87.0%/91.1%`）、英語 WER `6.9%`、日本語 CER `0.0%` に到達（`51/51` 双方向声道幾何・音声破綻検査合格、クリッピングゼロ、無声子音有声漏れゼロ）。`Vox2Align-Lite v2.3` は日本語 `/g/` 異音検出を `61.3% → 91.9%` へ高めて `-36 dB` 室内雑音誤検出ゼロと韓国語 `U+0348` ゼロを両立し、`Vox2Spk-Lite v3.4` は 4 種劣化平均 EER を `13.23% → 5.62%`（異話者コサイン `-64%`）、`Text2Prosody-Lite v3.1` は句読点なしポーズ F1（中 `78.3%` / 日 `75.2%` / 英 `60.8%` / 韓 `43.4%`）と日本語長短母音対比（`+35.6%`）を実現。3 秒音声の純 CPU 逆推定は `24.1 ms`、エンドツーエンド再合成は `113.0 ms`（`RTF 0.038`）です。
 - **適用範囲と透明な限界**：合成・逆推定パイプラインは肺気流呼気音を対象としています（吸着音・入破音などの非肺気流音は記号・メタデータ層で互換対応）。円唇後舌母音文脈での有声軟口蓋破裂音（`[oɡo / uɡu]`）や単独硬口蓋破裂音 `[ca]` は歯茎／両唇破裂音より難易度が残ります。実話者 EGG VoQS のレベル正規化後スペクトル形状誤差は `11.86 → 11.56 dB` へ改善した一方、非正規化生 LSD（`18.68 dB`）は低音圧（`-38..-42 dBFS`）アーカイブ録音に対して `4–12 kHz` 気息帯域が復元されたことによる音圧差を反映しています。`600–3200 Hz` 広帯域高音および `< 80 Hz` きしみ声はプローブ包絡に基づく物理外挿であり、現時点の評価は客観的な音響・生理指標に基づくもので、大規模な外部主観 MOS 聴取評価は未実施です。
 
 ---
@@ -428,11 +428,11 @@ VoxFigura/
 
 ## クイックスタートとマルチプラットフォーム導入
 
-### 方法 1：Windows x64 単一ファイル・ポータブルデスクトップ版（v1.2.0）
+### 方法 1：Windows x64 単一ファイル・ポータブルデスクトップ版（v1.2.1）
 
 **Tauri 2（WebView2）＋組込み Python 3.11＋Node＋7zr LZMA2** で構成された単一実行ファイルです。`.exe` をダブルクリックするだけで独立デスクトップウィンドウが起動し（初回のみ `%LOCALAPPDATA%/VoxFigura/Portable` へ自動展開、バックエンド端末を非表示、三言語即時切替、テーマ配色に応じたタスクバーアイコン同期、ウィンドウ終了／異常終了時の Windows Job Object `KILL_ON_JOB_CLOSE` による子プロセス自動回収）、VTL 2.4、Core 2.3（M33）全 9 スロット ONNX モデル（`81.46 M / 161.58 MiB`）、実録音ライブラリ、FFmpeg 書き出し、ローカル『漢字音典』`APK / DB` 読み取り専用マウント、および UI からのワンクリック `SenseVoice-Small` オフライン文字起こし導入に対応します。
 
-- **直接ダウンロード（v1.2.0）**：[公式高速ミラー](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.2.0-win-x64-cpu-api-local.exe) · [GitHub Releases](https://github.com/Nephelium/VoxFigura/releases)
+- **直接ダウンロード（v1.2.1）**：[公式高速ミラー](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.2.1-win-x64-cpu-api-local.exe) · [GitHub Releases](https://github.com/Nephelium/VoxFigura/releases)
 - **整合性検証**：GitHub Releases の配布バイナリに `.exe.sha256` ファイルを同梱しています。
 
 ソースから単一ファイル版をビルドする場合（Rust / MSVC ツールチェーンと `scripts/portable/inputs.lock.json` 固定入力が必要）：
@@ -441,11 +441,11 @@ VoxFigura/
 npm run portable:public
 ```
 
-### 方法 2：Android オフラインクライアント（v1.2.0）
+### 方法 2：Android オフラインクライアント（v1.2.1）
 
-モバイル・タブレット向けネイティブ版（Android 8.0+、ARM64 / x86_64）で、**v1.2.0（Core 2.3 M33）** と機能同期しています。フルオフライン版は全 9 個の Core 2.3 モデル（`81.46 M / 161.58 MiB`）、IPA 超分節・補助記号および多形式音声デコード、歴史中国語 21 体系、Kotlin Float64 による 200 Hz 視覚声道リターゲット、多声部合唱ポスター、Android ネイティブ MediaCodec（H.264 ハードウェア支援＋AAC-LC）による Fast-Start 1080p MP4・動的発音カード・M4A 書き出し、永続辞書バックアップ、組込み FTS5 SQLite、ネイティブ C++ VTL 2.4 幾何エンジン、縦横／タブレット対応、長時間書き出し時のスリープ防止、内蔵自動アップデートを備えています。
+モバイル・タブレット向けネイティブ版（Android 8.0+、ARM64 / x86_64）で、**v1.2.1（Core 2.3 M33）** と機能同期しています。フルオフライン版は全 9 個の Core 2.3 モデル（`81.46 M / 161.58 MiB`）、IPA 超分節・補助記号および多形式音声デコード、歴史中国語 21 体系、Kotlin Float64 による 200 Hz 視覚声道リターゲット、多声部合唱ポスター、Android ネイティブ MediaCodec（H.264 ハードウェア支援＋AAC-LC）による Fast-Start 1080p MP4・動的発音カード・M4A 書き出し、永続辞書バックアップ、組込み FTS5 SQLite、ネイティブ C++ VTL 2.4 幾何エンジン、縦横／タブレット対応、長時間書き出し時のスリープ防止、内蔵自動アップデートを備えています。
 
-- **直接ダウンロード（v1.2.0）**：[フルオフライン APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.0-offlineFull-release.apk) · [軽量オンデマンド版 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.0-lite-release.apk) · [Nephelium/VoxFigura-Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases)
+- **直接ダウンロード（v1.2.1）**：[フルオフライン APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.1-offlineFull-release.apk) · [軽量オンデマンド版 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.1-lite-release.apk) · [Nephelium/VoxFigura-Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases)
 
 ### 方法 3：ソースからのローカルフルスタック開発起動
 
@@ -516,8 +516,8 @@ npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
 | :--- | :--- | :--- | :--- |
 | **公式サイト・中国オンラインミラー** | **標準静的 Web 版**（ブラウザ Pyodide VTL 2.4 WASM + 9 スロット Core 2.3 M33 24 kHz Web ONNX）＋レート制限付きホスト AI＋三言語サイト＆謝辞ページ | 発音エクスプローラー（PDF / Word / Excel / Wiktionary）、『漢字音典』地点別取得＆2.1 万字上古音規則生成器、24 kHz ストリーミング合成（`600–3200 Hz`・`< 80 Hz` 拡張）、33D 逆推定、IPA 表、コンティニュアム、数字譜編曲、ブラウザ単体 PNG / GIF / MP4 カード＆動画書き出し | [公式サイト](https://www.phonetictoolbox.com/voxfigura/) · [オンライン版 (CN)](https://www.phonetictoolbox.com/voxfigura/app/) · [謝辞・参考文献](https://www.phonetictoolbox.com/voxfigura/credits/) |
 | **GitHub Pages グローバルミラー** | **同源の標準静的 Web 版**（`.github/workflows/pages.yml` が `check:i18n` 検証後に `website/`＋`npm run build` を `VITE_BASE_URL=/VoxFigura/app/` へ自動配信） | 中国ミラーと同一機能かつ三言語静的ルート（`/en/`・`/ja/`・`/credits/`）同期；初回訪問時にマルチスレッド WASM と IndexedDB キャッシュを自動有効化 | [GitHub Pages 公式サイト](https://nephelium.github.io/VoxFigura/) · [GitHub Pages アプリ](https://nephelium.github.io/VoxFigura/app/) · [謝辞・参考文献](https://nephelium.github.io/VoxFigura/credits/) |
-| **Windows 単一ファイルデスクトップ版 (v1.2.0)** | **完全オンデバイスエンジン**（Tauri 2 WebView2 + Job Object + Node + Python 3.11 + **Core 2.3 M33 24 kHz 9 モデル ONNX** + FFmpeg） | 100% フル機能：24 kHz V5.1-Hybrid-TD-FIR 合成、252 記号精密＆歌唱アライメント、14D VoQS ミキサー、ローカル『漢字音典』`APK / DB` マウント、オンデマンド `SenseVoice-Small` 文字起こし、1080p MP4 / GIF / FLAC 書き出し | [EXE をダウンロード](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.2.0-win-x64-cpu-api-local.exe) · `npm run portable:public` |
-| **Android オフラインクライアント (v1.2.0)** | **モバイルネイティブオフライン版**（Android 8.0+・ARM64 / x86_64・全 9 Core 2.3 モデル＋MediaCodec H.264/AAC MP4＋FTS5 SQLite＋ネイティブ C++ VTL 2.4） | Core 2.3 全モデルオフライン推論＆200 Hz 視覚声道リターゲット、IPA 超分節・歴史中国語 21 体系、永続辞書バックアップ、ハードウェア 1080p MP4/M4A 書き出し＆自動更新 | [フルオフライン APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.0-offlineFull-release.apk) · [Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases) |
+| **Windows 単一ファイルデスクトップ版 (v1.2.1)** | **完全オンデバイスエンジン**（Tauri 2 WebView2 + Job Object + Node + Python 3.11 + **Core 2.3 M33 24 kHz 9 モデル ONNX** + FFmpeg） | 100% フル機能：24 kHz V5.1-Hybrid-TD-FIR 合成、252 記号精密＆歌唱アライメント、14D VoQS ミキサー、ローカル『漢字音典』`APK / DB` マウント、オンデマンド `SenseVoice-Small` 文字起こし、1080p MP4 / GIF / FLAC 書き出し | [EXE をダウンロード](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.2.1-win-x64-cpu-api-local.exe) · `npm run portable:public` |
+| **Android オフラインクライアント (v1.2.1)** | **モバイルネイティブオフライン版**（Android 8.0+・ARM64 / x86_64・全 9 Core 2.3 モデル＋MediaCodec H.264/AAC MP4＋FTS5 SQLite＋ネイティブ C++ VTL 2.4） | Core 2.3 全モデルオフライン推論＆200 Hz 視覚声道リターゲット、IPA 超分節・歴史中国語 21 体系、永続辞書バックアップ、ハードウェア 1080p MP4/M4A 書き出し＆自動更新 | [フルオフライン APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.2.1-offlineFull-release.apk) · [Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases) |
 | **Linux / 自前ホストソース運用** | Vue 3 フロントエンド＋Node プロキシ＋Python ONNX エンジン | 大学音声学研究室ワークステーションや授業用サーバでの集中運用に最適 | [server/README.md](./server/README.md) · [engine/README.md](./engine/README.md) |
 
 ---
@@ -546,7 +546,7 @@ npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
   author  = {Jing, Liwen},
   title   = {VoxFigura: A Physical Vocal-Tract-Driven Workbench for Experimental Phonetics, Articulation Inversion, and Vocal Synthesis},
   year    = {2026},
-  version = {1.2.0},
+  version = {1.2.1},
   url     = {https://github.com/Nephelium/VoxFigura},
   license = {GPL-3.0-or-later}
 }

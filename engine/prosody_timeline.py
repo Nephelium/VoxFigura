@@ -25,6 +25,44 @@ def _is_vowel_or_syllabic(ph: str) -> bool:
     return any(ch in _VOWEL_CHARS for ch in nfd) or ("\u0329" in nfd) or ("\u030d" in nfd)
 
 
+_AFFRICATE_BASES = frozenset({
+    "ts", "dz", "tʂ", "dʐ", "tɕ", "dʑ", "tʃ", "dʒ", "ʈʂ", "ɖʐ",
+    "pf", "bv", "kx", "ɡɣ", "cç", "ɟʝ", "tɬ", "dɮ", "tθ", "dð", "qχ",
+})
+
+
+def _strip_prosody_diacritics(ph: str) -> str:
+    if not ph:
+        return ""
+    s = ph.replace("\u0361", "").replace("\u035c", "")
+    out: List[str] = []
+    for ch in s:
+        if unicodedata.category(ch) == "Mn":
+            continue
+        if ch in "ʰʱʲʷꟹᵝˠˤːˑ̥̬̩̯̍̃̚˞ˈˌʼⁿˡ":
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _is_affricate_phone(ph: str) -> bool:
+    if not ph:
+        return False
+    if "\u0361" in ph or "\u035c" in ph:
+        return True
+    return _strip_prosody_diacritics(ph) in _AFFRICATE_BASES
+
+
+def _is_aspirated_phone(ph: str) -> bool:
+    return bool(ph) and ("ʰ" in ph or "ʱ" in ph)
+
+
+def _is_unreleased_stop_phone(ph: str) -> bool:
+    if not ph:
+        return False
+    return ("\u031a" in ph) or _strip_prosody_diacritics(ph) == "ʔ"
+
+
 _NON_TRILL_MODIFIERS = ("\u0306", "\u031e")  # extra-short tap (r̆/ʀ̆) or lowered approximant (r̞)
 
 
@@ -389,7 +427,7 @@ def prosody_inference_steps(
     max_tone_id: int = 15,
 ):
     """Yield one ONNX request, then produce the desktop timing and F0 contract."""
-    from kf_ipa_synth.phonetics import ipa_to_phon_features, ipa_to_phon_features_32, is_ipa_voiced
+    from kf_ipa_synth.phonetics import ipa_to_phon_features, ipa_to_phon_features_32, is_ipa_stop, is_ipa_voiced
     from kf_ipa_synth.text2ipa import convert_text_to_timeline
 
     t0 = time.perf_counter()
@@ -848,12 +886,47 @@ def prosody_inference_steps(
         is_v = bool(ipa_voiced and (pred_voi[li] >= 0.40 or lp["is_vowel"]))
         mid_hz = float(hz3[1])
         m_idxs = lp["member_idxs"]
+        inv_spd = 1.0 / max(0.5, float(speed_scale))
         if len(m_idxs) == 2:
             k0, k1 = dict(kfs_rule[m_idxs[0]]), dict(kfs_rule[m_idxs[1]])
             r_sum = max(1.0, float(k0.get("duration_ms", 50)) + float(k1.get("duration_ms", 50)))
-            ratio0 = float(np.clip(float(k0.get("duration_ms", 50)) / r_sum, 0.35, 0.68))
-            d0 = max(25.0, round(total_d * ratio0, 1))
-            d1 = max(20.0, round(total_d - d0, 1))
+            role0 = str(k0.get("role", ""))
+            role1 = str(k1.get("role", ""))
+            if role0 == "closure" and role1 in ("release", "aspiration"):
+                is_aff = _is_affricate_phone(lp["ipa"])
+                is_asp = (role1 == "aspiration") or _is_aspirated_phone(lp["ipa"])
+                if is_asp and is_aff:
+                    # Aspirated affricates (tɕʰ/tsʰ/tʂʰ/tʃʰ): reserve >= 80 ms post-closure (at 1.0x)
+                    # so frontend splits into >= 36 ms sibilant release + >= 44 ms aspiration.
+                    min_d0 = max(24.0, round(30.0 * inv_spd, 1))
+                    min_d1 = max(72.0, round(82.0 * inv_spd, 1))
+                    ratio0 = float(np.clip(float(k0.get("duration_ms", 50)) / r_sum, 0.28, 0.42))
+                    d0 = max(min_d0, round(total_d * ratio0, 1))
+                    d1 = max(min_d1, round(total_d - d0, 1))
+                elif is_asp:
+                    # Aspirated plosives (pʰ/tʰ/kʰ): reserve >= 65 ms post-closure (at 1.0x) so
+                    # frontend splits into >= 23 ms burst release + >= 42 ms aspiration (no 1-frame collapse).
+                    min_d0 = max(22.0, round(28.0 * inv_spd, 1))
+                    min_d1 = max(58.0, round(66.0 * inv_spd, 1))
+                    ratio0 = float(np.clip(float(k0.get("duration_ms", 50)) / r_sum, 0.30, 0.44))
+                    d0 = max(min_d0, round(total_d * ratio0, 1))
+                    d1 = max(min_d1, round(total_d - d0, 1))
+                elif is_aff:
+                    # Unaspirated affricates (tɕ/ts/tʂ/dʒ): fix historical 68%/32% closure/release
+                    # inversion so sibilant frication release gets >= 38-42 ms (>= 2 frames @ 50 Hz).
+                    min_d1 = max(38.0, round(42.0 * inv_spd, 1))
+                    ratio0 = float(np.clip(float(k0.get("duration_ms", 40)) / r_sum, 0.36, 0.44))
+                    d1 = max(min_d1, round(total_d * (1.0 - ratio0), 1))
+                    d0 = max(22.0, round(max(total_d - d1, total_d * ratio0), 1))
+                else:
+                    # Unaspirated plosives (p/t/k/b/d/ɡ): >= 22 ms closure + >= 23 ms burst release.
+                    ratio0 = float(np.clip(float(k0.get("duration_ms", 50)) / r_sum, 0.45, 0.62))
+                    d1 = max(23.0, round(total_d * (1.0 - ratio0), 1))
+                    d0 = max(22.0, round(total_d - d1, 1))
+            else:
+                ratio0 = float(np.clip(float(k0.get("duration_ms", 50)) / r_sum, 0.35, 0.68))
+                d0 = max(25.0, round(total_d * ratio0, 1))
+                d1 = max(20.0, round(total_d - d0, 1))
             k0["duration_ms"], k1["duration_ms"] = int(round(d0)), int(round(d1))
             if lp["is_vowel"]:
                 k0["f0_hz"], k1["f0_hz"] = round(float(hz3[0]), 1), round(float(hz3[2]), 1)
@@ -863,6 +936,15 @@ def prosody_inference_steps(
             actual_d = (k0["duration_ms"] + k1["duration_ms"]) / 1000.0
         else:
             k0 = dict(kfs_rule[m_idxs[0]])
+            if str(k0.get("role", "")) == "normal" and is_ipa_stop(lp["ipa"]) and not _is_unreleased_stop_phone(lp["ipa"]):
+                is_aff = _is_affricate_phone(lp["ipa"])
+                is_asp = _is_aspirated_phone(lp["ipa"])
+                stop_floor = (
+                    (96.0 if is_aff else 76.0)
+                    if is_asp
+                    else (62.0 if is_aff else 44.0)
+                ) * min(1.0, inv_spd)
+                total_d = max(total_d, stop_floor)
             k0["duration_ms"] = int(round(total_d))
             k0["f0_hz"] = round(mid_hz, 1)
             kfs_neural.append(k0)

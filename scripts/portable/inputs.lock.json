@@ -92,7 +92,7 @@
     },
     "engine/model_bundle/models/IPA2Tract-Lite/ipa2tract_lite.onnx": {
       "bytes": 22390448,
-      "sha256": "f84ddb002503d1d65c77b8159afcf1106918ca812be0bc98d59c5a1cc33e4d38"
+      "sha256": "1186fb9dde411136db9c73a71a85a54729e60c4933f91468ade111dd2adbf496"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/tract2area_proxy.onnx": {
       "bytes": 3055171,
@@ -121,8 +121,8 @@
   },
   "model_assets": {
     "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": {
-      "bytes": 226078,
-      "sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a"
+      "bytes": 108451,
+      "sha256": "f355c5135719d9fee4b2f87d452b5170aad7da8ed92a224312a1d17e1d0a0569"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json": {
       "bytes": 2358629,

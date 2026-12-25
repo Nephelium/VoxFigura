@@ -347,12 +347,16 @@ function rescaleStopTiming(
     };
   }
   const minReleased =
-    !unreleased && timing.release_ms >= 20 && totalMs >= RELEASED_PLOSIVE_MIN_DUR_MS
+    !unreleased && totalMs >= RELEASED_PLOSIVE_MIN_DUR_MS
       ? RELEASED_PLOSIVE_MIN_RELEASE_MS
       : 1;
+  const minClosure =
+    !unreleased && totalMs >= RELEASED_PLOSIVE_MIN_DUR_MS
+      ? RELEASED_STOP_MIN_CLOSURE_MS
+      : 10;
   const scaledRel = Math.round(timing.release_ms * factor);
-  const releaseMs = Math.max(1, Math.min(50, totalMs - 10, Math.max(minReleased, scaledRel)));
-  const maxAsp = Math.max(0, totalMs - 10 - releaseMs);
+  const releaseMs = Math.max(1, Math.min(50, totalMs - minClosure, Math.max(minReleased, scaledRel)));
+  const maxAsp = Math.max(0, totalMs - minClosure - releaseMs);
   const aspirationMs = Math.max(0, Math.min(maxAsp, Math.round(timing.aspiration_ms * factor)));
   const closureMs = Math.max(10, totalMs - releaseMs - aspirationMs);
   const votMs =
@@ -635,18 +639,26 @@ export function connectedRuleDurationScale(
   return effectiveStress * compression;
 }
 
+/** Minimum closure duration (ms) for released stops/affricates on the 50 Hz M33 grid (1 full 20 ms frame). */
+export const RELEASED_STOP_MIN_CLOSURE_MS = 20;
 /** Minimum release duration (ms) for released plosives (strictly > 20 ms = 1 full 50 Hz M33 frame). */
 export const RELEASED_PLOSIVE_MIN_RELEASE_MS = 23;
 /** Minimum release duration (ms) for released unaspirated affricates (>= 2 full 50 Hz M33 frames). */
 export const RELEASED_AFFRICATE_MIN_RELEASE_MS = 40;
-/** Minimum total segment duration (ms) so a released plosive fits >= 14 ms closure + >= 23 ms release. */
-export const RELEASED_PLOSIVE_MIN_DUR_MS = 37;
+/** Minimum release duration (ms) for released aspirated affricates (frication burst before aspiration). */
+export const RELEASED_ASP_AFFRICATE_MIN_RELEASE_MS = 36;
+/** Minimum total segment duration (ms) so a released plosive fits >= 20 ms closure + >= 23 ms release. */
+export const RELEASED_PLOSIVE_MIN_DUR_MS = 43;
 /** Minimum total segment duration (ms) so a released unaspirated affricate fits >= 22 ms closure + >= 40 ms release. */
 export const RELEASED_AFFRICATE_MIN_DUR_MS = 62;
+/** Minimum total segment duration (ms) so a released aspirated plosive fits >= 20 ms closure + >= 23 ms release + >= 32 ms aspiration. */
+export const RELEASED_ASP_PLOSIVE_MIN_DUR_MS = 75;
+/** Minimum total segment duration (ms) so a released aspirated affricate fits >= 20 ms closure + >= 36 ms release + >= 39 ms aspiration. */
+export const RELEASED_ASP_AFFRICATE_MIN_DUR_MS = 95;
 
 /**
- * Minimum safe total duration (ms) for a stop or affricate segment so its release phase
- * never falls below the 50 Hz M33 frame grid (20 ms/frame). Unreleased stop codas (`p̚/t̚/k̚/ʔ`)
+ * Minimum safe total duration (ms) for a stop or affricate segment so neither closure nor
+ * release falls below the 50 Hz M33 frame grid (20 ms/frame). Unreleased stop codas (`p̚/t̚/k̚/ʔ`)
  * keep the rigid 11 ms floor (`10 ms closure + 1 ms placeholder`).
  */
 export function releasedStopMinDurationMs(
@@ -656,7 +668,9 @@ export function releasedStopMinDurationMs(
   const traits = phoneTraits(ipa);
   if (!traits.stop) return 15;
   if (options?.unreleased || traits.unreleased) return 11;
-  if (traits.aspirated) return 48;
+  if (traits.aspirated) {
+    return traits.affricate ? RELEASED_ASP_AFFRICATE_MIN_DUR_MS : RELEASED_ASP_PLOSIVE_MIN_DUR_MS;
+  }
   return traits.affricate ? RELEASED_AFFRICATE_MIN_DUR_MS : RELEASED_PLOSIVE_MIN_DUR_MS;
 }
 
@@ -712,23 +726,29 @@ export function speechStopTiming(
         auto_generated: true,
       };
     }
-    // Onset/medial aspirated stop: guarantee >= 23 ms release (> 1 full 50 Hz frame) when total allows,
-    // while prioritizing VOT >= 35 ms and significantly longer aspiration on strong `ʰʰ`.
-    const minClo =
-      options?.isInitial === false
-        ? Math.min(15, Math.max(10, availableMs - 38))
+    // Onset/medial aspirated stop: smoothly protect >= 20 ms closure (1 full 50 Hz frame),
+    // >= 23 ms plosive / >= 36 ms affricate burst release, and clear aspiration VOT with zero cliff at 58 ms.
+    const minClo = availableMs >= 64
+      ? RELEASED_STOP_MIN_CLOSURE_MS
+      : availableMs >= 40
+        ? Math.max(10, Math.round(10 + ((availableMs - 40) / 24) * (RELEASED_STOP_MIN_CLOSURE_MS - 10)))
         : 10;
-    const aspFrac = affricate ? (isDouble ? 0.56 : 0.43) : (isDouble ? 0.70 : 0.56);
-    const relFrac = affricate ? (isDouble ? 0.26 : 0.38) : (isDouble ? 0.15 : 0.20);
+    const aspFrac = affricate ? (isDouble ? 0.54 : 0.42) : (isDouble ? 0.66 : 0.52);
+    const relFrac = affricate ? (isDouble ? 0.26 : 0.36) : (isDouble ? 0.15 : 0.22);
     const maxPost = Math.max(1, availableMs - minClo);
     const minVotTarget = Math.min(maxPost, 35);
-    const minAspRelease = availableMs >= 58
-      ? (affricate ? Math.min(36, maxPost) : Math.min(RELEASED_PLOSIVE_MIN_RELEASE_MS, maxPost))
-      : 1;
+    const fullMinRel = affricate ? RELEASED_ASP_AFFRICATE_MIN_RELEASE_MS : RELEASED_PLOSIVE_MIN_RELEASE_MS;
+    const minAspReserve = availableMs >= 64
+      ? (affricate ? 26 : 22)
+      : Math.max(0, Math.round(maxPost * 0.50));
+    const maxRelForAsp = Math.max(1, maxPost - minAspReserve);
+    const minAspRelease = availableMs >= 40
+      ? Math.min(fullMinRel, maxRelForAsp)
+      : Math.min(Math.max(1, Math.round(maxPost * 0.40)), maxPost);
 
     const releaseMs = Math.max(
       1,
-      Math.min(50, maxPost, Math.max(minAspRelease, Math.round(availableMs * relFrac))),
+      Math.min(50, maxPost, Math.max(minAspRelease, Math.min(maxRelForAsp, Math.round(availableMs * relFrac)))),
     );
     const rawAsp = Math.round(availableMs * aspFrac);
     const minAspForVot = Math.max(0, minVotTarget - releaseMs);
@@ -736,7 +756,7 @@ export function speechStopTiming(
       minAspForVot,
       Math.min(1000, maxPost - releaseMs, Math.max(rawAsp, minAspForVot)),
     );
-    const clampedAsp = Math.max(0, Math.min(1000, availableMs - 10 - releaseMs, aspirationMs));
+    const clampedAsp = Math.max(0, Math.min(1000, availableMs - minClo - releaseMs, aspirationMs));
     const closureMs = Math.max(10, availableMs - releaseMs - clampedAsp);
     return {
       closure_ms: closureMs,
@@ -748,15 +768,20 @@ export function speechStopTiming(
       auto_generated: true,
     };
   }
-  // Guarantee >= 1 full 50 Hz frame (20 ms) for released plosives and >= 2 full 50 Hz frames (40 ms)
-  // for released unaspirated affricates whenever `availableMs` allows, while strictly honoring
-  // `closure_ms >= 10` and schema `release_ms <= 50`.
+  // Guarantee >= 20 ms closure + >= 23 ms release for released plosives and >= 20 ms closure +
+  // >= 40 ms release for released unaspirated affricates whenever `availableMs` allows, while
+  // strictly honoring `closure_ms >= 10` and schema `release_ms <= 50`.
+  const targetMinClo = availableMs >= (affricate ? 60 : RELEASED_PLOSIVE_MIN_DUR_MS)
+    ? RELEASED_STOP_MIN_CLOSURE_MS
+    : availableMs >= 32
+      ? Math.max(10, Math.round(availableMs * 0.42))
+      : 10;
   const minReleaseMs = affricate ? RELEASED_AFFRICATE_MIN_RELEASE_MS : RELEASED_PLOSIVE_MIN_RELEASE_MS;
   const maxReleaseMs = affricate ? 48 : 28;
-  const preferredReleaseMs = Math.round(availableMs * (affricate ? 0.62 : 0.42));
+  const preferredReleaseMs = Math.round(availableMs * (affricate ? 0.58 : 0.42));
   const releaseMs = Math.max(
     1,
-    Math.min(maxReleaseMs, availableMs - 10, Math.max(minReleaseMs, preferredReleaseMs)),
+    Math.min(maxReleaseMs, availableMs - targetMinClo, Math.max(minReleaseMs, preferredReleaseMs)),
   );
   const closureMs = availableMs - releaseMs;
   return {

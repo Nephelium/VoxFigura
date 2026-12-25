@@ -2,7 +2,7 @@
   "IPA2Tract-Lite": {
     "extension": "onnx",
     "bytes": 22390448,
-    "sha256": "f84ddb002503d1d65c77b8159afcf1106918ca812be0bc98d59c5a1cc33e4d38"
+    "sha256": "1186fb9dde411136db9c73a71a85a54729e60c4933f91468ade111dd2adbf496"
   },
   "Text2Prosody-Lite": {
     "extension": "onnx",
@@ -41,8 +41,8 @@
   },
   "canonical-m33-poses-narrow": {
     "extension": "json",
-    "bytes": 226078,
-    "sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a"
+    "bytes": 108451,
+    "sha256": "f355c5135719d9fee4b2f87d452b5170aad7da8ed92a224312a1d17e1d0a0569"
   },
   "ref-dynamic-m33-bank": {
     "extension": "vfpack",
@@ -61,8 +61,8 @@
   },
   "default-ipa-poses": {
     "extension": "vfpack",
-    "bytes": 28770,
-    "sha256": "6b52c47a27aa868d4ce334468c3643a82a6157dc92713f782da1253f953056ad"
+    "bytes": 28762,
+    "sha256": "975960a4b776449b4184a2e6828852cf5c50f7d53603df23429be74368a8c22d"
   },
   "phonetic-lexicon-mandarin": {
     "extension": "vfpack",

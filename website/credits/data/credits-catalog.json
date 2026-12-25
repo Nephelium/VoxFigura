@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "updated": "2026-12-25",
+  "version": "1.2.1",
+  "updated": "2026-12-26",
   "ui": {
     "zh-CN": {
       "pageTitle": "致谢与引用 · VoxFigura — 学术文献与开源项目名录",
@@ -738,9 +738,9 @@
         "academic"
       ],
       "role": {
-        "zh-CN": "定量目标逼近模型（qTA）的经典论文。VoxFigura 的基频轨道核心与 IPA2Tract-Lite v4 的三阶临界阻尼协同轨迹均直接建立在 qTA 动力学之上，并扩展至声乐编曲与多语种连调。",
-        "en": "Seminal paper formulating the Quantitative Target Approximation (qTA) model. VoxFigura’s 3rd-order critically damped F0 trajectory engine and IPA2Tract-Lite v4 coarticulation dynamics build directly on qTA.",
-        "ja": "定量的目標近似モデル（qTA）の代表論文です。VoxFigura の基本周波数（F0）軌道カーネルおよび IPA2Tract-Lite v4 の3次臨界減衰調音結合軌道は、この qTA 力学に直接基づいています。"
+        "zh-CN": "定量目标逼近模型（qTA）的经典论文。VoxFigura 的基频轨道核心与 IPA2Tract-Lite v4.2 的三阶临界阻尼协同轨迹均直接建立在 qTA 动力学之上，并扩展至声乐编曲与多语种连调。",
+        "en": "Seminal paper formulating the Quantitative Target Approximation (qTA) model. VoxFigura’s 3rd-order critically damped F0 trajectory engine and IPA2Tract-Lite v4.2 coarticulation dynamics build directly on qTA.",
+        "ja": "定量的目標近似モデル（qTA）の代表論文です。VoxFigura の基本周波数（F0）軌道カーネルおよび IPA2Tract-Lite v4.2 の3次臨界減衰調音結合軌道は、この qTA 力学に直接基づいています。"
       },
       "citation": "PROM-ON S, XU Y, THIPAKORN B. Modeling tone and intonation in Mandarin and English as a process of target approximation[J]. The Journal of the Acoustical Society of America, 2009, 125(1): 405–424. DOI: 10.1121/1.3037222.",
       "bibtexKey": "promon2009qta",

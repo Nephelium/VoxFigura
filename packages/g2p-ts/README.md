@@ -1,6 +1,6 @@
 # `@vocalcut/g2p` — Multilingual Text-to-IPA & Numbered-Score Parser
 
-> Part of **VoxFigura v1.2.0 (Core 2.3 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
+> Part of **VoxFigura v1.2.1 (Core 2.3 M33)** · Root README: [English](../../README.md) | [简体中文](../../README.zh-CN.md) | [日本語](../../README.ja.md)
 
 Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialect & historical Chinese romanization, Tokyo Japanese pitch-accent planner, and Jianpu score parser for **VoxFigura**. Runs identically in browser ES modules (respecting Vite's `BASE_URL` for subpath deployments) and Node.js / Vitest tests (with automatic filesystem fallback).
 

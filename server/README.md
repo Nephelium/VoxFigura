@@ -1,6 +1,6 @@
 # VoxFigura Node.js Proxy & Hosted AI Relay (`server/`)
 
-> Part of **VoxFigura v1.2.0 (Core 2.3 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+> Part of **VoxFigura v1.2.1 (Core 2.3 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
 
 Lightweight zero-external-dependency HTTP/1.1 proxy, static server (for portable desktop builds), FFmpeg media transcoding worker, and hosted AI relay built on native Node.js 22+ APIs.
 
