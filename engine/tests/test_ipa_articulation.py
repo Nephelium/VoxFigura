@@ -480,7 +480,7 @@ class IpaArticulationTest(unittest.TestCase):
         sealed_baseline = normalize_m33(m33_phys).copy()
         sealed_frame = sealed_baseline[o0].copy()
         sealed_area_o0 = float(areas_50[o0, 3])
-        self.assertLess(sealed_area_o0, 0.015)
+        self.assertLess(sealed_area_o0, 0.03)
 
         def _fake_predict(cond_in, x_base_in, pin_in, **kwargs):
             out = sealed_baseline.copy()

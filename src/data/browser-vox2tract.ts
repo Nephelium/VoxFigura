@@ -13,9 +13,82 @@ import {
 
 const HOP = ANALYSIS_HOP_SAMPLES;
 const TRACT_CHUNK_FRAMES = 200;
-const TRACT_OVERLAP = 20;
+const TRACT_CTX_FRAMES = 24;
+const TRACT_FADE_FRAMES = 16;
+const TRACT_MIN_TAIL_FRAMES = 64;
 const ALIGN_CHUNK_FRAMES = 480;
-const ALIGN_OVERLAP = 25;
+const ALIGN_CTX_FRAMES = 32;
+const ALIGN_FADE_FRAMES = 20;
+const ALIGN_MIN_TAIL_FRAMES = 96;
+const ALIGN_SIL_SEARCH_BACK = 60;
+const ALIGN_SIL_SEARCH_FWD = 40;
+const ACOUSTIC_WIDTH = 165;
+const ACOUSTIC_ENERGY_COL = 160;
+
+interface ChunkSpan {
+  start: number;
+  end: number;
+}
+
+function buildSymmetricChunkSpans(
+  frames: number,
+  chunkFrames: number,
+  minTailFrames: number,
+  acoustic165?: Float32Array,
+  searchBack = 0,
+  searchFwd = 0,
+): ChunkSpan[] {
+  if (frames <= 0) return [];
+  if (frames <= chunkFrames + minTailFrames) return [{ start: 0, end: frames }];
+
+  const spans: ChunkSpan[] = [];
+  let pos = 0;
+  while (pos < frames) {
+    if (frames - pos <= chunkFrames + minTailFrames) {
+      spans.push({ start: pos, end: frames });
+      break;
+    }
+    let split = pos + chunkFrames;
+    if (acoustic165 && (searchBack > 0 || searchFwd > 0)) {
+      const lo = Math.max(pos + minTailFrames, split - searchBack);
+      const hi = Math.min(frames - minTailFrames, split + searchFwd);
+      if (lo <= hi) {
+        let bestIdx = split;
+        let bestEnergy = Number.POSITIVE_INFINITY;
+        for (let t = lo; t <= hi; t++) {
+          let sum = 0;
+          let count = 0;
+          const s0 = Math.max(0, t - 2);
+          const s1 = Math.min(frames - 1, t + 2);
+          for (let k = s0; k <= s1; k++) {
+            sum += acoustic165[k * ACOUSTIC_WIDTH + ACOUSTIC_ENERGY_COL];
+            count++;
+          }
+          const avg = sum / count;
+          if (avg < bestEnergy) {
+            bestEnergy = avg;
+            bestIdx = t;
+          }
+        }
+        split = bestIdx;
+      }
+    }
+    spans.push({ start: pos, end: split });
+    pos = split;
+  }
+  return spans;
+}
+
+function chunkBlendWeight(t: number, k0: number, k1: number, fade: number, isFirst: boolean, isLast: boolean): number {
+  let w = 1;
+  if (!isFirst && t < k0 + fade) {
+    w *= 0.5 * (1 - Math.cos((Math.PI * (t - k0 + 0.5)) / fade));
+  }
+  if (!isLast && t >= k1 - fade) {
+    w *= 0.5 * (1 + Math.cos((Math.PI * (t - (k1 - fade) + 0.5)) / fade));
+  }
+  return w;
+}
 
 const ALIGN_LANG_ID: Readonly<Record<string, number>> = {
   auto: 0, auto_ipa: 0, ipa: 0, zh: 1, en: 2, ja: 3, ko: 4,
@@ -67,39 +140,107 @@ async function runVox2AlignM33(
   const outNames = ['phone_frame_logits', 'phone_ctc_logits', 'bnd_logits', 'speech_logit'] as const;
 
   let logits: JointTractLogits | undefined;
-  let pos = 0;
-  while (pos < frames) {
+  let frameWidth = 0;
+  let ctcWidth = 0;
+
+  if (frames <= ALIGN_CHUNK_FRAMES) {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     checkpoint();
-    const c0 = Math.max(0, pos - ALIGN_OVERLAP);
-    const c1 = Math.min(frames, pos + ALIGN_CHUNK_FRAMES);
+    const feeds = {
+      acoustic_165: new Tensor('float32', acoustic165.slice(0, frames * ACOUSTIC_WIDTH), [1, frames, ACOUSTIC_WIDTH]),
+      pitch_4: new Tensor('float32', pitch4.slice(0, frames * 4), [1, frames, 4]),
+      lang_id: new Tensor('int64', lid, [1]),
+    };
+    const res = await session.run(feeds, [...outNames])
+      .finally(() => Object.values(feeds).forEach((t) => t.dispose()));
+    try {
+      logits = {
+        frame: new Float32Array(res.phone_frame_logits.data as Float32Array),
+        ctc: new Float32Array(res.phone_ctc_logits.data as Float32Array),
+        boundary: new Float32Array(res.bnd_logits.data as Float32Array),
+        speech: new Float32Array(res.speech_logit.data as Float32Array),
+      };
+    } finally {
+      Object.values(res).forEach((t) => t.dispose());
+    }
+    return logits;
+  }
+
+  const spans = buildSymmetricChunkSpans(
+    frames,
+    ALIGN_CHUNK_FRAMES,
+    ALIGN_MIN_TAIL_FRAMES,
+    acoustic165,
+    ALIGN_SIL_SEARCH_BACK,
+    ALIGN_SIL_SEARCH_FWD,
+  );
+  const wSum = new Float32Array(frames);
+  const halfFade = Math.floor(ALIGN_FADE_FRAMES / 2);
+
+  for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    checkpoint();
+    const { start, end } = spans[sIdx];
+    const isFirst = sIdx === 0;
+    const isLast = sIdx === spans.length - 1;
+    const k0 = isFirst ? 0 : Math.max(0, start - halfFade);
+    const k1 = isLast ? frames : Math.min(frames, end + halfFade);
+    const c0 = Math.max(0, k0 - ALIGN_CTX_FRAMES);
+    const c1 = Math.min(frames, k1 + ALIGN_CTX_FRAMES);
     const cLen = c1 - c0;
     const feeds = {
-      acoustic_165: new Tensor('float32', acoustic165.slice(c0 * 165, c1 * 165), [1, cLen, 165]),
+      acoustic_165: new Tensor('float32', acoustic165.slice(c0 * ACOUSTIC_WIDTH, c1 * ACOUSTIC_WIDTH), [1, cLen, ACOUSTIC_WIDTH]),
       pitch_4: new Tensor('float32', pitch4.slice(c0 * 4, c1 * 4), [1, cLen, 4]),
       lang_id: new Tensor('int64', lid, [1]),
     };
     const res = await session.run(feeds, [...outNames])
       .finally(() => Object.values(feeds).forEach((t) => t.dispose()));
     try {
-      const frameWidth = res.phone_frame_logits.size / cLen;
-      const ctcWidth = res.phone_ctc_logits.size / cLen;
-      logits ??= {
-        frame: new Float32Array(frames * frameWidth),
-        ctc: new Float32Array(frames * ctcWidth),
-        boundary: new Float32Array(frames * 2),
-        speech: new Float32Array(frames),
-      };
-      const sOff = pos - c0;
-      const keepLen = c1 - pos;
-      logits.frame.set((res.phone_frame_logits.data as Float32Array).subarray(sOff * frameWidth, (sOff + keepLen) * frameWidth), pos * frameWidth);
-      logits.ctc.set((res.phone_ctc_logits.data as Float32Array).subarray(sOff * ctcWidth, (sOff + keepLen) * ctcWidth), pos * ctcWidth);
-      logits.boundary.set((res.bnd_logits.data as Float32Array).subarray(sOff * 2, (sOff + keepLen) * 2), pos * 2);
-      logits.speech.set((res.speech_logit.data as Float32Array).subarray(sOff, sOff + keepLen), pos);
+      const fData = res.phone_frame_logits.data as Float32Array;
+      const cData = res.phone_ctc_logits.data as Float32Array;
+      const bData = res.bnd_logits.data as Float32Array;
+      const sData = res.speech_logit.data as Float32Array;
+      if (!logits) {
+        frameWidth = res.phone_frame_logits.size / cLen;
+        ctcWidth = res.phone_ctc_logits.size / cLen;
+        logits = {
+          frame: new Float32Array(frames * frameWidth),
+          ctc: new Float32Array(frames * ctcWidth),
+          boundary: new Float32Array(frames * 2),
+          speech: new Float32Array(frames),
+        };
+      }
+      for (let t = k0; t < k1; t++) {
+        const w = chunkBlendWeight(t, k0, k1, ALIGN_FADE_FRAMES, isFirst, isLast);
+        const src = t - c0;
+        wSum[t] += w;
+        const dstF = t * frameWidth;
+        const srcF = src * frameWidth;
+        for (let d = 0; d < frameWidth; d++) logits.frame[dstF + d] += w * fData[srcF + d];
+        const dstC = t * ctcWidth;
+        const srcC = src * ctcWidth;
+        for (let d = 0; d < ctcWidth; d++) logits.ctc[dstC + d] += w * cData[srcC + d];
+        const dstB = t * 2;
+        const srcB = src * 2;
+        logits.boundary[dstB] += w * bData[srcB];
+        logits.boundary[dstB + 1] += w * bData[srcB + 1];
+        logits.speech[t] += w * sData[src];
+      }
     } finally {
       Object.values(res).forEach((t) => t.dispose());
     }
-    pos = c1;
+  }
+
+  for (let t = 0; t < frames; t++) {
+    const inv = 1 / Math.max(wSum[t], 1e-6);
+    if (Math.abs(inv - 1) <= 1e-6) continue;
+    const offF = t * frameWidth;
+    for (let d = 0; d < frameWidth; d++) logits!.frame[offF + d] *= inv;
+    const offC = t * ctcWidth;
+    for (let d = 0; d < ctcWidth; d++) logits!.ctc[offC + d] *= inv;
+    logits!.boundary[t * 2] *= inv;
+    logits!.boundary[t * 2 + 1] *= inv;
+    logits!.speech[t] *= inv;
   }
   return logits!;
 }
@@ -149,28 +290,60 @@ export async function analyzeTract50Hz(
   const session = await browserSession('Vox2Tract-Lite');
   const m33NormFull = new Float32Array(frames * M33_WIDTH);
 
-  let pos = 0;
-  while (pos < frames) {
+  if (frames <= TRACT_CHUNK_FRAMES) {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     checkpoint();
-    const c0 = Math.max(0, pos - TRACT_OVERLAP);
-    const c1 = Math.min(frames, pos + TRACT_CHUNK_FRAMES);
-    const cLen = c1 - c0;
     const feeds = {
-      acoustic_165: new Tensor('float32', tractAcoustic.slice(c0 * 165, c1 * 165), [1, cLen, 165]),
-      pitch_4: new Tensor('float32', pitch4.slice(c0 * 4, c1 * 4), [1, cLen, 4]),
+      acoustic_165: new Tensor('float32', tractAcoustic.slice(0, frames * ACOUSTIC_WIDTH), [1, frames, ACOUSTIC_WIDTH]),
+      pitch_4: new Tensor('float32', pitch4.slice(0, frames * 4), [1, frames, 4]),
     };
     const res = await session.run(feeds, ['m33_norm'])
       .finally(() => Object.values(feeds).forEach((t) => t.dispose()));
     try {
-      const m33Chunk = res.m33_norm.data as Float32Array;
-      const sOff = pos - c0;
-      const keepLen = c1 - pos;
-      m33NormFull.set(m33Chunk.subarray(sOff * M33_WIDTH, (sOff + keepLen) * M33_WIDTH), pos * M33_WIDTH);
+      m33NormFull.set((res.m33_norm.data as Float32Array).subarray(0, frames * M33_WIDTH), 0);
     } finally {
       Object.values(res).forEach((t) => t.dispose());
     }
-    pos = c1;
+  } else {
+    const spans = buildSymmetricChunkSpans(frames, TRACT_CHUNK_FRAMES, TRACT_MIN_TAIL_FRAMES);
+    const wSum = new Float32Array(frames);
+    const halfFade = Math.floor(TRACT_FADE_FRAMES / 2);
+    for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      checkpoint();
+      const { start, end } = spans[sIdx];
+      const isFirst = sIdx === 0;
+      const isLast = sIdx === spans.length - 1;
+      const k0 = isFirst ? 0 : Math.max(0, start - halfFade);
+      const k1 = isLast ? frames : Math.min(frames, end + halfFade);
+      const c0 = Math.max(0, k0 - TRACT_CTX_FRAMES);
+      const c1 = Math.min(frames, k1 + TRACT_CTX_FRAMES);
+      const cLen = c1 - c0;
+      const feeds = {
+        acoustic_165: new Tensor('float32', tractAcoustic.slice(c0 * ACOUSTIC_WIDTH, c1 * ACOUSTIC_WIDTH), [1, cLen, ACOUSTIC_WIDTH]),
+        pitch_4: new Tensor('float32', pitch4.slice(c0 * 4, c1 * 4), [1, cLen, 4]),
+      };
+      const res = await session.run(feeds, ['m33_norm'])
+        .finally(() => Object.values(feeds).forEach((t) => t.dispose()));
+      try {
+        const m33Chunk = res.m33_norm.data as Float32Array;
+        for (let t = k0; t < k1; t++) {
+          const w = chunkBlendWeight(t, k0, k1, TRACT_FADE_FRAMES, isFirst, isLast);
+          const src = (t - c0) * M33_WIDTH;
+          const dst = t * M33_WIDTH;
+          wSum[t] += w;
+          for (let d = 0; d < M33_WIDTH; d++) m33NormFull[dst + d] += w * m33Chunk[src + d];
+        }
+      } finally {
+        Object.values(res).forEach((t) => t.dispose());
+      }
+    }
+    for (let t = 0; t < frames; t++) {
+      const inv = 1 / Math.max(wSum[t], 1e-6);
+      if (Math.abs(inv - 1) <= 1e-6) continue;
+      const dst = t * M33_WIDTH;
+      for (let d = 0; d < M33_WIDTH; d++) m33NormFull[dst + d] *= inv;
+    }
   }
 
   const logits = guide && alignAcoustic

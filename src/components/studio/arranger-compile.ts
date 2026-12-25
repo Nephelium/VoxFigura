@@ -7,7 +7,7 @@ import {
 import { PORTAMENTO_RATE, arrangementPitchTargets, restrictArrangerPitchPins, withArrangerPitchPins } from './arranger-pitch';
 import { buildSegmentsForSyllable, splitIpaToPhonemes } from '@/components/research/research-utils';
 import { lookupUserLexiconReading, type UserLexiconEntry } from '@/data/user-lexicon';
-import { phoneTraits } from '@/data/ipa-segments';
+import { isSyllableFinalGlottalStop, phoneTraits } from '@/data/ipa-segments';
 import { voqsAnchorPatch, voqsProfile } from '@/data/voqs-library';
 import {
   ARRANGER_LARYNX_HEIGHT_RANGE,
@@ -198,7 +198,14 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       )
     : undefined;
   const phonesByRow = checkedCodaResolved ? checkedCodaResolved.phonesByRow : rawPhonesByRow;
-  const codaReleaseByRow = checkedCodaResolved ? checkedCodaResolved.codaReleaseByRow : undefined;
+  const codaReleaseByRow: Array<'released' | 'unreleased' | 'glottal' | undefined> = phonesByRow.map((phones, idx) => {
+    const resolved = checkedCodaResolved?.codaReleaseByRow[idx];
+    if (resolved) return resolved;
+    if (isSyllableFinalGlottalStop(phones)) return 'glottal';
+    const last = phones.at(-1);
+    if (last && phoneTraits(last).stop && phoneTraits(last).unreleased) return 'unreleased';
+    return undefined;
+  });
   const breakAfter = [...restBreakAfter];
   // Schedule short runs independently so the onset/coda budgets don't fill explicit rests.
   let runStart = 0;
@@ -400,12 +407,17 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     const floorActive = isConsonantFloorActive(options.consonantFloor);
     const splitIdx = scheduled.pre_beat_count;
     const isPreempted = splitIdx > 0;
-    const syncSegmentStopTiming = (phone: SegmentAnchor) => {
+    const rowCodaRelease = codaReleaseByRow[index];
+    const syncSegmentStopTiming = (phone: SegmentAnchor, segIdx?: number) => {
       if (breath) return;
       const traits = phoneTraits(phone.ipa);
       if (phone.stop_timing || traits.stop) {
         const durMs = samplesToMs(phone.end_smp - phone.start_smp);
-        const nextStop = speechStopTiming(phone.ipa, durMs);
+        const isLastSeg = segIdx !== undefined ? segIdx === segments.length - 1 : phone === segments.at(-1);
+        const unreleased =
+          traits.unreleased ||
+          (isLastSeg && (rowCodaRelease === 'glottal' || rowCodaRelease === 'unreleased'));
+        const nextStop = speechStopTiming(phone.ipa, durMs, unreleased ? { unreleased: true } : undefined);
         phone.stop_timing = nextStop && phone.end_smp - phone.start_smp >= msToSamples(nextStop.closure_ms + nextStop.release_ms)
           ? nextStop
           : undefined;

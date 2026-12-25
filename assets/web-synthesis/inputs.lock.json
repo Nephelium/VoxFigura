@@ -2,12 +2,12 @@
   "IPA2Tract-Lite": {
     "extension": "onnx",
     "bytes": 22390448,
-    "sha256": "f0f663ae9272b51cb12429336408b5e157a6565774448934469ddde81f5f6130"
+    "sha256": "f84ddb002503d1d65c77b8159afcf1106918ca812be0bc98d59c5a1cc33e4d38"
   },
   "Text2Prosody-Lite": {
     "extension": "onnx",
     "bytes": 12906548,
-    "sha256": "eb45ed4ffd2366718446eb12bde07dda3a5acf9bbbd50a7710ce8d282630ffe3"
+    "sha256": "cfb7381f0258dc66f11688952c669ee95234c85382179dae3aeac4a0c4d1e0f7"
   },
   "Tract2Area-Proxy": {
     "extension": "onnx",
@@ -16,23 +16,23 @@
   },
   "Tract2Vox-Lite": {
     "extension": "onnx",
-    "bytes": 45685092,
-    "sha256": "1e45414aaa0257c67750fb653ffc89959eb7fcb528d9430f73d9bc17713cb934"
+    "bytes": 48066304,
+    "sha256": "605958103bc297d227186b7c991da39eab34db6290877124d7b0e862ba7808e0"
   },
   "Vox2Spk-Lite": {
     "extension": "onnx",
     "bytes": 9215812,
-    "sha256": "7aa28c62287103813dff5245610e6fdf2138b1340552669bdbbf59386f5f88af"
+    "sha256": "f2954309e8bb88baf2735d581ab586b212e9f904beea5540c5a37bb5bbbe1d67"
   },
   "Vox2Tract-Lite": {
     "extension": "onnx",
     "bytes": 24297978,
-    "sha256": "95a40a809b9f7264ae5c2a370281798d270f669f7c13810846b4cbcd83dc6790"
+    "sha256": "7951fa45cd94446f6b9c07cc70832d1f717a180cbe0acc4a7621422f6ae8645e"
   },
   "Vox2Align-Lite": {
     "extension": "onnx",
-    "bytes": 38899614,
-    "sha256": "7bf1eafcb7c8d25610caf5bd3da51fe3103d4f50decb7531f25465305aa5c9b0"
+    "bytes": 38867033,
+    "sha256": "d5eddf30abbb7096e0bca26dfd1c321643f6ec8a28b85a9efc4646d168c59bd3"
   },
   "DPDFNet": {
     "extension": "onnx",
@@ -41,8 +41,8 @@
   },
   "canonical-m33-poses-narrow": {
     "extension": "json",
-    "bytes": 106561,
-    "sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec"
+    "bytes": 226078,
+    "sha256": "efdf59e95b7ed841ab62c68ecbc6d5bff3551c35142c7b0cc8fe7902f569e71a"
   },
   "ref-dynamic-m33-bank": {
     "extension": "vfpack",
@@ -51,18 +51,18 @@
   },
   "vox2align-m33-vocab": {
     "extension": "json",
-    "bytes": 219111,
-    "sha256": "c93a78c26f0af5aeca2593b6514b3663d9070e3e423e992fb53601bd55962ddd"
+    "bytes": 219096,
+    "sha256": "1be4895eca7dc5b0523a4bdcd62475a3f8b9c776dfc7b581a5ffbd878d403975"
   },
   "tract2vox-m33-nsf-params": {
     "extension": "json",
-    "bytes": 549,
-    "sha256": "d7daadfbb0e932833bba64d74d00f49fb44e72fc22a47c71a5b87dffa0ccfc99"
+    "bytes": 719,
+    "sha256": "af4af73d3aa1a40043c7f0ceb3fb65e7ceae8ebb9fd8b90535c1788b53f369bc"
   },
   "default-ipa-poses": {
     "extension": "vfpack",
-    "bytes": 29634,
-    "sha256": "dbe12a416fc14eb5788aefbc6a9fcf4a7c93655efbca1196f88389af00ec70b4"
+    "bytes": 28770,
+    "sha256": "6b52c47a27aa868d4ce334468c3643a82a6157dc92713f782da1253f953056ad"
   },
   "phonetic-lexicon-mandarin": {
     "extension": "vfpack",
@@ -77,12 +77,12 @@
   "synthesis-preview-embedding": {
     "extension": "f32",
     "bytes": 2048,
-    "sha256": "dd8f6a8340649a50c5d941e7f8d9d860c74ef8e557f67b005154ed1d122b0b19"
+    "sha256": "6c4733c041e0eb66bed54f69da081eb9a1f617c02050a9ee18bcc36c2845ab81"
   },
   "synthesis-female-embedding": {
     "extension": "f32",
     "bytes": 2048,
-    "sha256": "752668f1288745244f6628fa11f76e422e0d2c21a6fff483235d256fc32a6829"
+    "sha256": "aa41661d09b6ca1cc9835c3067ae64007e46f954071cd2cd68f951e59c101bb9"
   },
   "ipa-recorded-poses": {
     "extension": "json",

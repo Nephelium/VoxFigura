@@ -515,6 +515,248 @@ class IpaDiacriticRulesM33Test(unittest.TestCase):
             m_s69_off = np.asarray(kl.apply_annotation_trajectory(p_s69)[0]["_m33_50hz_phys"], dtype=np.float32)
         self.assertEqual(float(np.max(np.abs(m_s69_on - m_s69_off))), 0.0)
 
+    def test_optb_vowel_atr_rtr_manifold_source_clamps_and_isolation(self) -> None:
+        # 1. OptB vowel tract + restrained modal source (PR/XB/XT/CA/LAG only; dims 25..32 strictly untouched)
+        for v in ("e", "o", "u"):
+            p0, sp0 = _build_m33_payload([("sil", "silence", 60, False), (v, "normal", 260, True), ("sil", "silence", 60, False)], f0_hz=125.0)
+            pa, _ = _build_m33_payload([("sil", "silence", 60, False), (v + "\u0318", "normal", 260, True), ("sil", "silence", 60, False)], f0_hz=125.0)
+            pr, _ = _build_m33_payload([("sil", "silence", 60, False), (v + "\u0319", "normal", 260, True), ("sil", "silence", 60, False)], f0_hz=125.0)
+            m0 = np.asarray(kl.apply_annotation_trajectory(p0)[0]["_m33_50hz_phys"], dtype=np.float32)
+            ma = np.asarray(kl.apply_annotation_trajectory(pa)[0]["_m33_50hz_phys"], dtype=np.float32)
+            mr = np.asarray(kl.apply_annotation_trajectory(pr)[0]["_m33_50hz_phys"], dtype=np.float32)
+            s0, s1 = _span_slice_50(sp0[1])
+            mid = (s0 + s1) // 2
+
+            # Manifold HY/TRX/LH direction + back-rounded u/o RTR no longer collapsed
+            self.assertLess(float(ma[mid, M33_INDEX["HY"]]), float(m0[mid, M33_INDEX["HY"]]) - 0.20, v)
+            self.assertGreater(float(mr[mid, M33_INDEX["HY"]]), float(m0[mid, M33_INDEX["HY"]]) + 0.15, v)
+            self.assertGreater(float(ma[mid, M33_INDEX["TRX"]]), float(m0[mid, M33_INDEX["TRX"]]) + 0.30, v)
+            self.assertLess(float(mr[mid, M33_INDEX["TRX"]]), float(m0[mid, M33_INDEX["TRX"]]) - 0.25, v)
+            self.assertLess(float(ma[mid, M33_INDEX["LH"]]), float(m0[mid, M33_INDEX["LH"]]) - 0.18, v)
+            self.assertGreater(float(mr[mid, M33_INDEX["LH"]]), float(m0[mid, M33_INDEX["LH"]]) + 0.10, v)
+
+            # Restrained modal source coupling on interior steady frame; dims 25..32 strictly bit-identical
+            self.assertLess(float(ma[mid, M33_INDEX["PR"]]), float(m0[mid, M33_INDEX["PR"]]) - 15.0, v)
+            self.assertGreater(float(mr[mid, M33_INDEX["PR"]]), float(m0[mid, M33_INDEX["PR"]]) + 30.0, v)
+            self.assertLessEqual(float(ma[mid, M33_INDEX["LAG"]]), float(m0[mid, M33_INDEX["LAG"]]) - 0.02, v)
+            self.assertEqual(float(np.max(np.abs(ma[s0:s1, 25:33] - m0[s0:s1, 25:33]))), 0.0, v)
+            self.assertEqual(float(np.max(np.abs(mr[s0:s1, 25:33] - m0[s0:s1, 25:33]))), 0.0, v)
+
+            # All frames maintain >= min(0.20, base_minA)
+            a0 = predict_tract_area_cm2(normalize_m33(m0[s0:s1])[:, :20])
+            for tag, mm in (("ATR", ma), ("RTR", mr)):
+                am = predict_tract_area_cm2(normalize_m33(mm[s0:s1])[:, :20])
+                fl = np.minimum(0.20, np.min(a0[:, :5], axis=-1))
+                self.assertTrue(bool(np.all(np.min(am[:, :5], axis=-1) >= fl - 0.01)), f"{v} {tag} area pinched")
+
+        # 2. Female [u̘] state-safe modal clamps protect LAG >= min(base, 1.12) & XB/XT <= max(base, 0.054)
+        pu0, spu = _build_m33_payload([("sil", "silence", 60, False), ("u", "normal", 260, True), ("sil", "silence", 60, False)], f0_hz=220.0)
+        pua, _ = _build_m33_payload([("sil", "silence", 60, False), ("u\u0318", "normal", 260, True), ("sil", "silence", 60, False)], f0_hz=220.0)
+        mu0 = np.asarray(kl.apply_annotation_trajectory(pu0)[0]["_m33_50hz_phys"], dtype=np.float32)
+        mua = np.asarray(kl.apply_annotation_trajectory(pua)[0]["_m33_50hz_phys"], dtype=np.float32)
+        us0, us1 = _span_slice_50(spu[1])
+        self.assertTrue(bool(np.all(mua[us0:us1, 24] >= np.minimum(mu0[us0:us1, 24], 1.12) - 1e-4)))
+        self.assertTrue(bool(np.all(mua[us0:us1, 21] <= np.maximum(mu0[us0:us1, 21], 0.054) + 1e-4)))
+        self.assertTrue(bool(np.all(mua[us0:us1, 22] <= np.maximum(mu0[us0:us1, 22], 0.054) + 1e-4)))
+
+        # 3. Explicit phonation ([e̘̤], [e̙̰]) & VoQS ({W}, {C}, {F}) strictly skip OptB source coupling
+        for base_p, tr_p in (("e\u0324", "e\u0318\u0324"), ("e\u0330", "e\u0319\u0330")):
+            p1, sp1 = _build_m33_payload([("sil", "silence", 60, False), (base_p, "normal", 240, True), ("sil", "silence", 60, False)], f0_hz=125.0)
+            p2, _ = _build_m33_payload([("sil", "silence", 60, False), (tr_p, "normal", 240, True), ("sil", "silence", 60, False)], f0_hz=125.0)
+            m1 = np.asarray(kl.apply_annotation_trajectory(p1)[0]["_m33_50hz_phys"], dtype=np.float32)
+            m2 = np.asarray(kl.apply_annotation_trajectory(p2)[0]["_m33_50hz_phys"], dtype=np.float32)
+            es0, es1 = _span_slice_50(sp1[1])
+            self.assertEqual(float(np.max(np.abs(m2[es0:es1, 20:33] - m1[es0:es1, 20:33]))), 0.0, tr_p)
+            self.assertGreater(abs(float(m2[(es0 + es1) // 2, M33_INDEX["TRX"]] - m1[(es0 + es1) // 2, M33_INDEX["TRX"]])), 0.25, tr_p)
+
+        whisper_s14 = [860.0, 0.145, 0.135, 0.120, 1.05, -0.15, 0.0, 0.0, -0.08, 0.0, 0.78, -0.12, 0.0, 0.05]
+        creaky_s14 = [780.0, 0.030, 0.028, 0.004, 1.58, 0.84, 10.0, 0.38, 0.24, 0.01, 0.00, -0.25, 10.5, -0.20]
+        for sym, s14_vec in (("e\u0318", whisper_s14), ("e\u0319", creaky_s14)):
+            pv, spv = _build_m33_payload(
+                [("sil", "silence", 60, False), (sym, "normal", 240, True), ("sil", "silence", 60, False)],
+                f0_hz=125.0,
+                voqs_spans=[(3, 15, s14_vec)],
+            )
+            mv = np.asarray(kl.apply_annotation_trajectory(pv)[0]["_m33_50hz_phys"], dtype=np.float32)
+            vs0, vs1 = _span_slice_50(spv[1])
+            self.assertLess(float(np.max(np.abs(mv[vs0:vs1, M33_INDEX["LH"]] - s14_vec[13]))), 1e-4, sym)
+            self.assertLess(float(np.max(np.abs(mv[vs0:vs1, M33_INDEX["RA"]] - s14_vec[5]))), 1e-4, sym)
+
+        # 4. High F0 source taper: 380 Hz cosine tail (~0.067x) & 700 Hz strictly 0.0 on all 13 source dims
+        for hf, expect_zero in ((380.0, False), (700.0, True)):
+            pb, spb = _build_m33_payload([("sil", "silence", 60, False), ("e", "normal", 240, True), ("sil", "silence", 60, False)], f0_hz=hf)
+            pa, _ = _build_m33_payload([("sil", "silence", 60, False), ("e\u0318", "normal", 240, True), ("sil", "silence", 60, False)], f0_hz=hf)
+            pr, _ = _build_m33_payload([("sil", "silence", 60, False), ("e\u0319", "normal", 240, True), ("sil", "silence", 60, False)], f0_hz=hf)
+            mb = np.asarray(kl.apply_annotation_trajectory(pb)[0]["_m33_50hz_phys"], dtype=np.float32)
+            ma = np.asarray(kl.apply_annotation_trajectory(pa)[0]["_m33_50hz_phys"], dtype=np.float32)
+            mr = np.asarray(kl.apply_annotation_trajectory(pr)[0]["_m33_50hz_phys"], dtype=np.float32)
+            hs0, hs1 = _span_slice_50(spb[1])
+            mid = (hs0 + hs1) // 2
+            if expect_zero:
+                self.assertEqual(float(np.max(np.abs(ma[hs0:hs1, 20:33] - mb[hs0:hs1, 20:33]))), 0.0)
+                self.assertEqual(float(np.max(np.abs(mr[hs0:hs1, 20:33] - mb[hs0:hs1, 20:33]))), 0.0)
+            else:
+                self.assertLess(abs(float(ma[mid, 20] - mb[mid, 20])), 4.0)
+                self.assertGreater(abs(float(ma[mid, 20] - mb[mid, 20])), 1.0)
+                self.assertEqual(float(np.max(np.abs(ma[hs0:hs1, 25:33] - mb[hs0:hs1, 25:33]))), 0.0)
+
+        # 5. Singing timbre_anchor monotonic LH: OptB gives ~ -0.100 < +0.140 < +0.340
+        anc = {"f0_quantiles_hz": [180.0, 220.0, 260.0], "pressure_quantiles_pa": [850.0, 880.0, 900.0], "frames_per_step": 15, "silence_frames": 15}
+        lhs = {}
+        for sym in ("e\u0318", "e", "e\u0319"):
+            ps, sps = _build_m33_payload([("sil", "silence", 60, False), (sym, "normal", 260, True), ("sil", "silence", 60, False)], f0_hz=220.0, timbre_anchor=anc)
+            ms = np.asarray(kl.apply_annotation_trajectory(ps)[0]["_m33_50hz_phys"], dtype=np.float32)
+            ss0, ss1 = _span_slice_50(sps[1])
+            lhs[sym] = float(np.median(ms[ss0 + 2 : ss1 - 2, M33_INDEX["LH"]]))
+        self.assertLess(lhs["e\u0318"], lhs["e"] - 0.18)
+        self.assertGreater(lhs["e\u0319"], lhs["e"] + 0.15)
+
+    def test_optb_consonants_unt_middle_chinese_cv_tail_and_1175hz_redline(self) -> None:
+        # 1. Oral stops/affricates (incl. unt `p̙ən`, `t̙s̙ʰen`, `d̙z̙a`, ATR `k̘e`) keep tight closure <= 0.015 cm²
+        #    and impart directional CV carryover tail ONLY on the first <= 3 vowel frames (steady interior 0.0 diff).
+        cases = [
+            ("p", "p\u0319", "ə", "n", "stop_vl", False),
+            ("tsʰ", "t\u0319s\u0319ʰ", "e", "n", "affric_vl_asp", False),
+            ("dz", "d\u0319z\u0319", "a", None, "affric_vd", False),
+            ("k", "k\u0318", "e", None, "stop_vl", True),
+            ("s", "s\u0319", "e", "n", "fric_vl", False),
+            ("l", "l\u0319", "e", "n", "sonorant", False),
+            ("m", "m\u0319", "u", "ŋ", "sonorant", False),
+            ("ʔ", "ʔ\u0319", "o", None, "glottal", False),
+        ]
+        for pc, mc, vw, coda, kind, is_atr in cases:
+            def _mk(c_sym: str):
+                items: list[tuple[str, str, int, bool]] = [("sil", "silence", 60, False)]
+                if kind == "stop_vl":
+                    items += [(c_sym, "closure", 60, False), (c_sym, "release", 40, False)]
+                    v_idx = 3
+                elif kind == "affric_vl_asp":
+                    items += [(c_sym, "closure", 60, False), (c_sym, "release", 40, False), (c_sym, "aspiration", 40, False)]
+                    v_idx = 4
+                elif kind == "affric_vd":
+                    items += [(c_sym, "closure", 60, True), (c_sym, "release", 40, True)]
+                    v_idx = 3
+                elif kind == "glottal":
+                    items += [(c_sym, "closure", 60, False), (c_sym, "release", 20, False)]
+                    v_idx = 3
+                elif kind == "fric_vl":
+                    items += [(c_sym, "normal", 100, False)]
+                    v_idx = 2
+                else:
+                    items += [(c_sym, "normal", 100, True)]
+                    v_idx = 2
+                items.append((vw, "normal", 240, True))
+                if coda is not None:
+                    items.append((coda, "normal", 80, True))
+                items.append(("sil", "silence", 60, False))
+                return items, v_idx
+
+            items_b, v_idx = _mk(pc)
+            items_m, _ = _mk(mc)
+            pb, spb = _build_m33_payload(items_b, f0_hz=125.0)
+            pm, spm = _build_m33_payload(items_m, f0_hz=125.0)
+            mb = np.asarray(kl.apply_annotation_trajectory(pb)[0]["_m33_50hz_phys"], dtype=np.float32)
+            mm = np.asarray(kl.apply_annotation_trajectory(pm)[0]["_m33_50hz_phys"], dtype=np.float32)
+
+            if kind in ("stop_vl", "affric_vl_asp", "affric_vd"):
+                c0, c1 = _span_slice_50(spm[1])
+                cl_areas = predict_tract_area_cm2(normalize_m33(mm[c0:c1])[:, :20])
+                self.assertLessEqual(float(np.min(cl_areas[:, :4])), 0.015, f"{mc} closure loosened")
+
+            if kind == "glottal":
+                # unt `ʔ̙o` contracts pharynx cleanly (z4_ratio < 0.95) instead of expanding
+                r0, r1 = _span_slice_50(spm[2])
+                ab = predict_tract_area_cm2(normalize_m33(mb[r0:r1])[:, :20])
+                am = predict_tract_area_cm2(normalize_m33(mm[r0:r1])[:, :20])
+                self.assertLess(float(np.median(am[:, 4])) / max(float(np.median(ab[:, 4])), 1e-3), 0.95)
+
+            vs0, vs1 = _span_slice_50(spm[v_idx])
+            # CV carryover tail shifts first vowel frame in expected TRX direction; steady interior (>= +3) stays 0.0
+            d_trx_tail = float(mm[vs0, M33_INDEX["TRX"]] - mb[vs0, M33_INDEX["TRX"]])
+            if is_atr:
+                self.assertGreater(d_trx_tail, 0.15, f"{mc}{vw} ATR CV tail missing")
+            else:
+                self.assertLess(d_trx_tail, -0.15, f"{mc}{vw} RTR CV tail missing")
+            self.assertEqual(float(np.max(np.abs(mm[vs0 + 3 : vs1] - mb[vs0 + 3 : vs1]))), 0.0, f"{mc}{vw} steady vowel leaked")
+
+            # Sonorants get restrained modal source coupling on consonant frames; obstruents keep source untouched
+            if kind == "sonorant":
+                cs0, cs1 = _span_slice_50(spm[1])
+                self.assertGreater(float(np.mean(mm[cs0:cs1, M33_INDEX["PR"]] - mb[cs0:cs1, M33_INDEX["PR"]])), 20.0, mc)
+                self.assertEqual(float(np.max(np.abs(mm[cs0:cs1, 25:33] - mb[cs0:cs1, 25:33]))), 0.0, mc)
+            elif kind in ("stop_vl", "affric_vl_asp", "fric_vl", "glottal"):
+                c_end = _span_slice_50(spm[v_idx - 1])[1]
+                c_start = _span_slice_50(spm[1])[0]
+                self.assertEqual(float(np.max(np.abs(mm[c_start:c_end, 20:33] - mb[c_start:c_end, 20:33]))), 0.0, mc)
+
+        # 2. C̙V̙ anti-double-stacking: `p̙a̙` vs `pa̙` must be bit-identical on the entire `[a̙]` vowel!
+        p_pa_r, sp_v = _build_m33_payload([
+            ("sil", "silence", 60, False),
+            ("p", "closure", 60, False), ("p", "release", 40, False),
+            ("a\u0319", "normal", 240, True), ("sil", "silence", 60, False),
+        ], f0_hz=125.0)
+        p_pr_ar, _ = _build_m33_payload([
+            ("sil", "silence", 60, False),
+            ("p\u0319", "closure", 60, False), ("p\u0319", "release", 40, False),
+            ("a\u0319", "normal", 240, True), ("sil", "silence", 60, False),
+        ], f0_hz=125.0)
+        m_pa_r = np.asarray(kl.apply_annotation_trajectory(p_pa_r)[0]["_m33_50hz_phys"], dtype=np.float32)
+        m_pr_ar = np.asarray(kl.apply_annotation_trajectory(p_pr_ar)[0]["_m33_50hz_phys"], dtype=np.float32)
+        avs0, avs1 = _span_slice_50(sp_v[3])
+        self.assertEqual(float(np.max(np.abs(m_pr_ar[avs0:avs1] - m_pa_r[avs0:avs1]))), 0.0)
+        self.assertLess(float(m_pr_ar[4, M33_INDEX["TRX"]]), float(m_pa_r[4, M33_INDEX["TRX"]]) - 0.20)
+
+        # 3. Non-whitelist ATR/RTR stacked symbols fall back cleanly without crashing
+        for fallback_sym in ("kʷ\u0319", "t\u0319ˤ", "m\u0319\u0325", "a˞\u0319"):
+            pf, _ = _build_m33_payload([
+                ("sil", "silence", 60, False), (fallback_sym, "normal", 160, True), ("sil", "silence", 60, False),
+            ], f0_hz=140.0)
+            mf = np.asarray(kl.apply_annotation_trajectory(pf)[0]["_m33_50hz_phys"], dtype=np.float32)
+            self.assertTrue(bool(np.all(np.isfinite(mf))), fallback_sym)
+
+        # 4. Sub-20ms unaspirated stop release (`cl=40ms + rel=10ms`) must NOT double-stack d_cl + d_rel on closure tail
+        for pc_s, mc_s, is_cor_or_dor in (("t", "t\u0319", True), ("k", "k\u0319", True), ("p", "p\u0319", False)):
+            p_sub_b, sp_sub = _build_m33_payload([
+                ("sil", "silence", 60, False),
+                (pc_s, "closure", 40, False), (pc_s, "release", 10, False),
+                ("a", "normal", 200, True), ("sil", "silence", 60, False),
+            ], f0_hz=125.0)
+            p_sub_m, _ = _build_m33_payload([
+                ("sil", "silence", 60, False),
+                (mc_s, "closure", 40, False), (mc_s, "release", 10, False),
+                ("a", "normal", 200, True), ("sil", "silence", 60, False),
+            ], f0_hz=125.0)
+            mb_s = np.asarray(kl.apply_annotation_trajectory(p_sub_b)[0]["_m33_50hz_phys"], dtype=np.float32)
+            mm_s = np.asarray(kl.apply_annotation_trajectory(p_sub_m)[0]["_m33_50hz_phys"], dtype=np.float32)
+            c0, c1 = _span_slice_50(sp_sub[1])
+            d_hy_cl = mm_s[c0:c1, M33_INDEX["HY"]] - mb_s[c0:c1, M33_INDEX["HY"]]
+            d_lh_cl = mm_s[c0:c1, M33_INDEX["LH"]] - mb_s[c0:c1, M33_INDEX["LH"]]
+            # Every closure frame (including trailing f4 where sub-20ms rel falls) has 1x d_cl (<= 0.36 HY, <= 0.19 LH)
+            self.assertLessEqual(float(np.max(np.abs(d_hy_cl))), 0.36, f"{mc_s} cl+sub20ms rel doubled HY: {d_hy_cl}")
+            self.assertLessEqual(float(np.max(np.abs(d_lh_cl))), 0.19, f"{mc_s} cl+sub20ms rel doubled LH: {d_lh_cl}")
+            if is_cor_or_dor:
+                # Coronal/dorsal closure stays strictly orthogonal (ZERO TCX leakage) and <= 0.015 cm²
+                d_tcx_cl = mm_s[c0:c1, M33_INDEX["TCX"]] - mb_s[c0:c1, M33_INDEX["TCX"]]
+                self.assertLess(float(np.max(np.abs(d_tcx_cl))), 1e-4, f"{mc_s} leaked TCX into closure: {d_tcx_cl}")
+                cl_a_sub = float(np.min(predict_tract_area_cm2(normalize_m33(mm_s[c0:c1])[:, :20])[:, :4]))
+                self.assertLessEqual(cl_a_sub, 0.015, f"{mc_s} sub-20ms closure loosened: {cl_a_sub:.4f}")
+
+        # 5. 1175 Hz redline: `[t̙s̙ʰe]` & `[d̙z̙ə]` keep closure < 0.02 cm² and zero source coupling (>= 390 Hz)
+        for c_sym, vw, vd, has_asp in (("t\u0319s\u0319ʰ", "e", False, True), ("d\u0319z\u0319", "ə", True, False)):
+            items_hi: list[tuple[str, str, int, bool]] = [
+                ("sil", "silence", 60, False),
+                (c_sym, "closure", 60, vd),
+                (c_sym, "release", 40, vd),
+            ]
+            if has_asp:
+                items_hi.append((c_sym, "aspiration", 40, False))
+            items_hi += [(vw, "normal", 260, True), ("sil", "silence", 60, False)]
+            p_hi, sp_hi = _build_m33_payload(items_hi, f0_hz=1174.66)
+            m_hi = np.asarray(kl.apply_annotation_trajectory(p_hi)[0]["_m33_50hz_phys"], dtype=np.float32)
+            c0, c1 = _span_slice_50(sp_hi[1])
+            cl_a = float(np.min(predict_tract_area_cm2(normalize_m33(m_hi[c0:c1])[:, :20])[:, :4]))
+            self.assertLess(cl_a, 0.02, f"1175 Hz {c_sym} closure area={cl_a:.4f}")
+
 
 if __name__ == "__main__":
     unittest.main()

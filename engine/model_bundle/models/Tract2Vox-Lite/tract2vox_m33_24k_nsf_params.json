@@ -2,7 +2,7 @@
   "v5_td_fir_hnm": true,
   "v3_phonation_nsf": true,
   "v3_clean_nsf": true,
-  "v3_version": "5.0_hybrid_td_fir_hnm",
+  "v3_version": "5.1_hybrid_td_fir_hnm_decoupled",
   "sr": 24000,
   "hop_ctrl": 480,
   "hop_stft": 240,
@@ -15,10 +15,15 @@
   "jit_dp": 0.036,
   "jit_rescue": 0.048,
   "jit_cap": 0.09,
-  "asp_tilt_in_harm": true,
+  "asp_tilt_in_harm": false,
+  "valley_guard_scale": 0.45,
+  "runtime_lh_vtln_scale": 0.25,
   "v6_m27_hifigan_td_fir": false,
-  "exc_mag_gate": 0.3317047953605652,
+  "decouple_asp_noise": true,
+  "upsample_mode": "linear_conv",
+  "f0_norm_max_hz": 1000.0,
+  "exc_mag_gate": 0.36280557513237,
   "arch": "ConformerHybridHNM24k",
-  "step": 3000,
-  "n_params": 22754871
+  "step": 10000,
+  "n_params": 23936183
 }

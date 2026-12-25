@@ -5,7 +5,7 @@
  *   04    Full-Bleed M33 Neural IPA Reader (10 synthesized long phrases)
  *   05    Deep-Indigo Real-Speech Theater (29 Vowels / Animated Continuum / 28 Specimens)
  *   06    Obsidian VoQS Darkroom (14 Spectrograms + Play-Gated Real-Param Glottis)
- *   07    Night-Indigo Core 2.2 M33 9-Model Blueprint
+ *   07    Night-Indigo Core 2.3 M33 9-Model Blueprint
  *   08    Vermilion Download Finale & Bone FAQ
  * ========================================================================== */
 (() => {
@@ -4605,11 +4605,11 @@
     const MODEL_META = {
       prosody:   { params: '6.37 M',  size: '12.31 MiB' },
       ipa2tract: { params: '11.11 M', size: '21.35 MiB' },
-      tract2vox: { params: '22.75 M', size: '43.57 MiB' },
+      tract2vox: { params: '23.93 M', size: '45.84 MiB' },
       area:      { params: '1.51 M',  size: '2.91 MiB' },
-      spk:       { params: '4.59 M',  size: '8.79 MiB' },
+      spk:       { params: '4.60 M',  size: '8.79 MiB' },
       vox2tract: { params: '12.04 M', size: '23.17 MiB' },
-      align:     { params: '19.29 M', size: '37.10 MiB' },
+      align:     { params: '19.29 M', size: '37.07 MiB' },
       dpdf:      { params: '2.58 M',  size: '10.01 MiB' },
       swiftf0:   { params: '0.03 M',  size: '0.13 MiB' },
     };

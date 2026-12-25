@@ -53,6 +53,12 @@ export interface M33V5NsfParams {
   jit_dp: number;
   jit_rescue: number;
   jit_cap: number;
+  /** Core 2.2 legacy harmonic tilt coupling (+0.085 * ASP_G). Set false in V5.1 Route A+ decoupled models. */
+  asp_tilt_in_harm?: boolean;
+  /** Multiplier for >360 Hz harmonic valley guard attenuation [0..2]; 0 disables guard, default 1.0 (Core 2.2). */
+  valley_guard_scale?: number;
+  /** Multiplier for runtime |LH| > 0.15 VTLN frequency warp [0..2]; 0 disables warp, default 1.0 (Core 2.2). */
+  runtime_lh_vtln_scale?: number;
 }
 
 export const DEFAULT_M33_V5_NSF_PARAMS: Readonly<M33V5NsfParams> = {
@@ -69,6 +75,9 @@ export const DEFAULT_M33_V5_NSF_PARAMS: Readonly<M33V5NsfParams> = {
   jit_dp: 0.036,
   jit_rescue: 0.048,
   jit_cap: 0.09,
+  asp_tilt_in_harm: true,
+  valley_guard_scale: 1.0,
+  runtime_lh_vtln_scale: 1.0,
 };
 
 export interface V5NoisePack {
@@ -437,6 +446,7 @@ export function synthesizeGlottisNsfV4_24k(
   let phaseAcc = 0.0;
   const invSr = 1.0 / sr;
   const twoPi = 2.0 * Math.PI;
+  const aspTiltCoef = params.asp_tilt_in_harm === false ? 0.0 : 0.085;
   for (let i = 0; i < L; i++) {
     const jClip = clamp(jitUp[i], -2.0, 2.0);
     const jitDepth = clamp(
@@ -451,7 +461,7 @@ export function synthesizeGlottisNsfV4_24k(
     const p1 = twoPi * (phaseAcc - Math.floor(phaseAcc));
     s1[i] = Math.sin(p1);
     c1[i] = Math.cos(p1);
-    tiltSlope[i] = clamp(0.042 + 0.080 * regUp[i] + 0.085 * aspUp[i] - 0.028 * skewUp[i], 0.015, 0.24);
+    tiltSlope[i] = clamp(0.042 + 0.080 * regUp[i] + aspTiltCoef * aspUp[i] - 0.028 * skewUp[i], 0.015, 0.24);
   }
 
   const nHarm = params.n_harmonics;
@@ -1039,12 +1049,15 @@ export function synthesizeTract2VoxV5Post(
   let lmV5 = outputs.log_mag;
   let nlmV5 = outputs.noise_log_mag;
 
-  // VTLN formant warping when |LH| > 0.15
+  // VTLN formant warping when |LH| > 0.15 (gated by runtime_lh_vtln_scale, default 1.0)
+  const lhVtlnScale = clamp(params.runtime_lh_vtln_scale ?? 1.0, 0.0, 2.0);
   let needVtln = false;
-  for (let t = 0; t < T; t++) {
-    if (Math.abs(m33Norm[t * M33_WIDTH + 19]) > 0.15) {
-      needVtln = true;
-      break;
+  if (lhVtlnScale > 1e-4) {
+    for (let t = 0; t < T; t++) {
+      if (Math.abs(m33Norm[t * M33_WIDTH + 19]) > 0.15) {
+        needVtln = true;
+        break;
+      }
     }
   }
   if (needVtln && T >= 1) {
@@ -1055,14 +1068,14 @@ export function synthesizeTract2VoxV5Post(
       const lh = m33Norm[tIdx * M33_WIDTH + 19];
       const mag = clamp((Math.abs(lh) - 0.15) / 0.85, 0, 1);
       const lhEff = (lh >= 0 ? 1 : -1) * mag;
-      alphaT[f] = Math.exp(0.22 * lhEff);
+      alphaT[f] = Math.exp(0.22 * lhVtlnScale * lhEff);
     }
     lmV5 = warpLogMagVtln2d(lmV5, F, alphaT, 22);
     nlmV5 = warpLogMagVtln2d(nlmV5, F, alphaT, 0);
   }
 
   if (f0Hz) {
-    lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F);
+    lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F, params);
   }
   nlmV5 = applyV5NoiseSpikeGuard24k(nlmV5, m33Norm, voiced, F);
 
@@ -1203,9 +1216,12 @@ export function applyMidHighF0HarmonicValleyGuard24k(
   f0Hz: ArrayLike<number>,
   voiced: ArrayLike<number>,
   frames: number,
+  params?: Readonly<Partial<M33V5NsfParams>>,
 ): Float32Array {
   const T = f0Hz.length;
-  if (frames <= 0 || T <= 0) return lmV5;
+  const valleyGuardScale = clamp(params?.valley_guard_scale ?? 1.0, 0.0, 2.0);
+  if (frames <= 0 || T <= 0 || valleyGuardScale <= 1e-4) return lmV5;
+  const aspTiltInHarm = params?.asp_tilt_in_harm !== false;
 
   let anyCandidate = false;
   for (let t = 0; t < T; t++) {
@@ -1238,7 +1254,8 @@ export function applyMidHighF0HarmonicValleyGuard24k(
     const uF0 = clamp((f0100[f] - MID_HIGH_VALLEY_GUARD_LO) / spanHz, 0, 1);
     const wF0 = 0.5 * (1.0 - Math.cos(Math.PI * uF0));
     const wV = clamp((v100[f] - 0.35) / 0.35, 0, 1);
-    const wClean = clamp((0.32 - asp100[f]) / 0.16, 0, 1) * clamp((0.25 - dp100[f]) / 0.15, 0, 1);
+    const wAsp = aspTiltInHarm ? clamp((0.32 - asp100[f]) / 0.16, 0, 1) : 1.0;
+    const wClean = wAsp * clamp((0.25 - dp100[f]) / 0.15, 0, 1);
     const wf = wF0 * wV * wClean;
     wFrame[f] = wf;
     if (wf > 1e-4) anyActive = true;
@@ -1253,6 +1270,7 @@ export function applyMidHighF0HarmonicValleyGuard24k(
 
   const out = new Float32Array(lmV5);
   const rad = MID_HIGH_VALLEY_GUARD_RAD;
+  const maxAtten = MID_HIGH_VALLEY_GUARD_MAX_ATTEN * valleyGuardScale;
   for (let f = 0; f < frames; f++) {
     const wf = wFrame[f];
     if (wf <= 1e-4) continue;
@@ -1270,7 +1288,7 @@ export function applyMidHighF0HarmonicValleyGuard24k(
       const drop = peak - excLogMag[idx];
       if (drop > 1.8) {
         const valleyW = clamp((drop - 1.8) / 2.2, 0, 1);
-        out[idx] = lmV5[idx] - MID_HIGH_VALLEY_GUARD_MAX_ATTEN * valleyW * fw * wf;
+        out[idx] = lmV5[idx] - maxAtten * valleyW * fw * wf;
       }
     }
   }
@@ -1281,23 +1299,28 @@ export function buildHighF0ModalProbeM33Norm(
   m33Norm: Float32Array,
   f0Hz: Float32Array,
   voiced: Float32Array,
+  params?: Readonly<Partial<M33V5NsfParams>>,
 ): Float32Array<ArrayBuffer> {
   const T = f0Hz.length;
   const phys = denormalizeM33Flat(m33Norm, T);
   const f0Fill = fillUnvoicedF0Smooth(f0Hz, voiced, F0_SYNTH_MAX);
+  const aspTiltInHarm = params?.asp_tilt_in_harm !== false;
   for (let t = 0; t < T; t++) {
     const u = clamp((f0Fill[t] - 540.0) / 160.0, 0, 1);
     const pW = 0.5 * (1.0 - Math.cos(Math.PI * u));
     const base = t * M33_WIDTH;
     const asp = phys[base + 30];
     const ca = phys[base + 23];
-    const expBreath = clamp((asp - 0.42) / 0.18, 0, 1) * clamp((ca - 0.045) / 0.025, 0, 1);
+    const caGate = clamp((ca - 0.045) / 0.025, 0, 1);
+    const expBreath = aspTiltInHarm ? clamp((asp - 0.42) / 0.18, 0, 1) * caGate : caGate;
     const pw = pW * clamp(voiced[t], 0, 1) * (1.0 - expBreath);
     if (pw <= 1e-4) continue;
     phys[base + 25] = (1 - pw) * phys[base + 25] + pw * Math.max(phys[base + 25], 0.90);
     phys[base + 23] = (1 - pw) * phys[base + 23] + pw * Math.min(phys[base + 23], 0.022);
     phys[base + 29] = (1 - pw) * phys[base + 29] + pw * Math.min(phys[base + 29], 0.08);
-    phys[base + 30] = (1 - pw) * phys[base + 30] + pw * Math.min(phys[base + 30], 0.032);
+    if (aspTiltInHarm) {
+      phys[base + 30] = (1 - pw) * phys[base + 30] + pw * Math.min(phys[base + 30], 0.032);
+    }
     phys[base + 26] = (1 - pw) * phys[base + 26] + pw * Math.min(phys[base + 26], 10.0);
     phys[base + 32] = (1 - pw) * phys[base + 32] + pw * Math.min(phys[base + 32], 4.0);
   }
@@ -1332,6 +1355,8 @@ export function synthesizeWidebandGlottisExcV5_24k(
 
   const caRange = M33_MAX[23] - M33_MIN[23];
   const aspRange = M33_MAX[30] - M33_MIN[30];
+  const aspTiltInHarm = params.asp_tilt_in_harm !== false;
+  const aspTiltCoef = aspTiltInHarm ? 0.085 : 0.0;
   for (let t = 0; t < T; t++) {
     const base = t * M33_WIDTH;
     const pr = clamp((m33Norm[base + 20] + 1) * 0.5, 0, 1);
@@ -1349,7 +1374,8 @@ export function synthesizeWidebandGlottisExcV5_24k(
     const raDrive = clamp((ra + 0.25) / 1.25, 0, 1);
     const caPhys = (m33Norm[base + 23] + 1) * 0.5 * caRange + M33_MIN[23];
     const aspPhys = asp * aspRange + M33_MIN[30];
-    const expBreath = clamp((aspPhys - 0.42) / 0.18, 0, 1) * clamp((caPhys - 0.045) / 0.025, 0, 1);
+    const caGate = clamp((caPhys - 0.045) / 0.025, 0, 1);
+    const expBreath = aspTiltInHarm ? clamp((aspPhys - 0.42) / 0.18, 0, 1) * caGate : caGate;
     const hiRaU = clamp((f0Filled[t] - HIGH_F0_XOVER_LO) / (HIGH_F0_XOVER_HI - HIGH_F0_XOVER_LO), 0, 1);
     const hiRaW = 0.5 * (1.0 - Math.cos(Math.PI * hiRaU)) * (1.0 - expBreath);
     const raDriveHi = (1.0 - hiRaW) * raDrive + hiRaW * Math.max(raDrive, 0.85);
@@ -1452,7 +1478,7 @@ export function synthesizeWidebandGlottisExcV5_24k(
     const p1 = twoPi * (phaseAcc - Math.floor(phaseAcc));
     s1[i] = Math.sin(p1);
     c1[i] = Math.cos(p1);
-    const tb = clamp(0.042 + 0.080 * regUp[i] + 0.085 * aspUp[i] - 0.028 * skewUp[i], 0.015, 0.24);
+    const tb = clamp(0.042 + 0.080 * regUp[i] + aspTiltCoef * aspUp[i] - 0.028 * skewUp[i], 0.015, 0.24);
     tiltBase[i] = tb;
     tiltHi[i] = tb + 0.15 * clamp((f - 780.0) / 1400.0, 0, 1);
   }
@@ -1847,12 +1873,15 @@ export function synthesizeTract2VoxV5WidePost(
     : outputs.log_mag;
   let nlmOut: Float32Array = outputs.noise_log_mag;
 
+  const lhVtlnScale = clamp(params.runtime_lh_vtln_scale ?? 1.0, 0.0, 2.0);
   let alphaT: Float64Array | null = null;
   let needVtln = false;
-  for (let t = 0; t < T; t++) {
-    if (Math.abs(m33Norm[t * M33_WIDTH + 19]) > 0.15) {
-      needVtln = true;
-      break;
+  if (lhVtlnScale > 1e-4) {
+    for (let t = 0; t < T; t++) {
+      if (Math.abs(m33Norm[t * M33_WIDTH + 19]) > 0.15) {
+        needVtln = true;
+        break;
+      }
     }
   }
   if (needVtln && T >= 1) {
@@ -1863,7 +1892,7 @@ export function synthesizeTract2VoxV5WidePost(
       const tIdx = clamp(Math.round((f * (T - 1)) / denom), 0, T - 1);
       const lh = m33Norm[tIdx * M33_WIDTH + 19];
       const mag = clamp((Math.abs(lh) - 0.15) / 0.85, 0, 1);
-      const a = Math.exp(0.22 * (lh >= 0 ? 1 : -1) * mag);
+      const a = Math.exp(0.22 * lhVtlnScale * (lh >= 0 ? 1 : -1) * mag);
       alphaT[f] = a;
       if (Math.abs(a - 1.0) > 1e-4) anyWarp = true;
     }
@@ -1875,7 +1904,7 @@ export function synthesizeTract2VoxV5WidePost(
     }
   }
 
-  lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F);
+  lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F, params);
 
   // Standard V5 harmonic waveform (used 100% <= 600 Hz and smoothly blended 600-690 Hz)
   const totalBins = V5_N_BINS * F;
@@ -2074,11 +2103,15 @@ export function synthesizeTract2VoxV5WidePost(
   const expBreath50 = new Float64Array(T);
   const caRange = M33_MAX[23] - M33_MIN[23];
   const aspRange = M33_MAX[30] - M33_MIN[30];
+  const aspTiltInHarm = params.asp_tilt_in_harm !== false;
   for (let t = 0; t < T; t++) {
     const base = t * M33_WIDTH;
     const aspPhys = (m33Norm[base + 30] + 1) * 0.5 * aspRange + M33_MIN[30];
     const caPhys = (m33Norm[base + 23] + 1) * 0.5 * caRange + M33_MIN[23];
-    expBreath50[t] = clamp((aspPhys - 0.42) / 0.18, 0, 1) * clamp((caPhys - 0.045) / 0.025, 0, 1);
+    const legacyExpBreath = clamp((aspPhys - 0.42) / 0.18, 0, 1) * clamp((caPhys - 0.045) / 0.025, 0, 1);
+    expBreath50[t] = aspTiltInHarm
+      ? legacyExpBreath
+      : Math.max(legacyExpBreath, clamp((aspPhys - 0.25) / 0.25, 0, 1));
   }
   const f0100 = interp1dAlignFalse(f0Fill, F);
   const expBreath100 = interp1dAlignFalse(expBreath50, F);

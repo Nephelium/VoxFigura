@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue';
 import { assertValidF0Hz, isValidF0Hz, msToSamples, samplesToMs, hzToSt, stToHz, type F0PinPoint, type Syllable } from '@vocalcut/core';
-import { analyzeJapaneseAccent, type JapaneseAccentMora } from '@vocalcut/g2p';
+import { analyzeJapaneseAccent, applyKoreanPhonologyHangul, normalizeKoreanWord, type JapaneseAccentMora } from '@vocalcut/g2p';
 import { buildSegmentsForSyllable, splitIpaToPhonemes } from '@/components/research/research-utils';
 import { isSegmentVoicedAt, mapPiecewiseTime, type PiecewiseTimePoint } from './speech-timing';
 
@@ -51,8 +51,77 @@ export interface IpaProsodySyllableInput {
   lang_hint?: 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa';
   pause_ms?: number;
   phrase_end?: boolean;
+  accent_phrase_end?: boolean;
   is_question?: boolean;
   explicit_tone?: boolean;
+}
+
+const KO_AP_HIGH_ONSET_JAMO = new Set(['ㄲ', 'ㄸ', 'ㅃ', 'ㅆ', 'ㅉ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅊ', 'ㅅ', 'ㅎ']);
+const KO_AP_HIGH_ONSET_IPA_RE = /^(?:p͈|t͈|k͈|s͈|ɕ͈|tɕ͈|pʰ|tʰ|kʰ|tɕʰ|s|ɕ|h|ç|ɦ)/u;
+
+function computeKoreanApToneSeq(hangulAp: string, count: number, firstPhone?: string): Array<'H' | 'L'> {
+  if (count <= 0) return [];
+  const norm = normalizeKoreanWord(hangulAp);
+  let initHigh = false;
+  if (norm) {
+    const syls = applyKoreanPhonologyHangul(norm);
+    initHigh = syls.length > 0 && KO_AP_HIGH_ONSET_JAMO.has(syls[0][0]);
+  } else if (firstPhone) {
+    initHigh = KO_AP_HIGH_ONSET_IPA_RE.test(firstPhone.trim());
+  }
+  const t0: 'H' | 'L' = initHigh ? 'H' : 'L';
+  if (count === 1) return [t0];
+  if (count === 2) return [t0, 'H'];
+  if (count === 3) return initHigh ? ['H', 'L', 'H'] : ['L', 'H', 'H'];
+  if (count === 4) return [t0, 'H', 'L', 'H'];
+  return [t0, 'H', ...new Array<'L'>(count - 3).fill('L'), 'H'];
+}
+
+function enrichKoreanApInIpaSyllables(
+  ipaSyllables: IpaProsodySyllableInput[],
+  meta: readonly { sourceWord?: string; syllableIndex?: number; syllableCount?: number; pause: number; phraseEnd: boolean; linkedToNext: boolean }[],
+): void {
+  const n = ipaSyllables.length;
+  if (n === 0 || meta.length !== n) return;
+  let i = 0;
+  while (i < n) {
+    if (ipaSyllables[i].lang_hint !== 'ko') {
+      i++;
+      continue;
+    }
+    // Group contiguous Korean syllables belonging to one pWord (AP).
+    let j = i;
+    while (j + 1 < n && ipaSyllables[j + 1].lang_hint === 'ko') {
+      const curM = meta[j];
+      const nxtM = meta[j + 1];
+      const curEndsWord =
+        Boolean(curM.sourceWord) &&
+        typeof curM.syllableIndex === 'number' &&
+        typeof curM.syllableCount === 'number' &&
+        curM.syllableIndex + 1 >= curM.syllableCount;
+      const nxtStartsNewWord =
+        Boolean(nxtM.sourceWord) &&
+        (nxtM.sourceWord !== curM.sourceWord || nxtM.syllableIndex === 0);
+      const hasBreak =
+        curM.phraseEnd ||
+        (!curM.linkedToNext && curM.pause > 0);
+      if (curEndsWord || nxtStartsNewWord || hasBreak) break;
+      j++;
+    }
+    ipaSyllables[j].accent_phrase_end = true;
+    const anyTonePresent = ipaSyllables.slice(i, j + 1).some((s) => Boolean(s.tone && s.tone.trim()));
+    if (!anyTonePresent) {
+      const hangulAp =
+        meta[i].sourceWord && normalizeKoreanWord(meta[i].sourceWord!)
+          ? meta[i].sourceWord!
+          : ipaSyllables.slice(i, j + 1).map((s) => s.text).join('');
+      const seq = computeKoreanApToneSeq(hangulAp, j - i + 1, ipaSyllables[i].phones[0]);
+      for (let k = i; k <= j; k++) {
+        ipaSyllables[k].tone = seq[k - i];
+      }
+    }
+    i = j + 1;
+  }
 }
 
 /**
@@ -316,6 +385,14 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     const kind = activeKind ?? 'text';
     const parts: string[] = [];
     const ipaSyllables: IpaProsodySyllableInput[] = [];
+    const ipaSyllableMeta: Array<{
+      sourceWord?: string;
+      syllableIndex?: number;
+      syllableCount?: number;
+      pause: number;
+      phraseEnd: boolean;
+      linkedToNext: boolean;
+    }> = [];
     let allTextRowsHavePhones = kind === 'text';
     let hasExplicitLangHint = false;
     let prevLang: 'zh' | 'en' | 'ja' | 'ko' | 'ipa' | undefined;
@@ -342,6 +419,14 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
             pause_ms: row.linkedToNext ? 0 : Math.max(0, row.pause),
             phrase_end: Boolean(row.phraseEnd || (!row.linkedToNext && row.pause >= 180)),
             ...(row.endsWithQuestion ? { is_question: true } : {}),
+          });
+          ipaSyllableMeta.push({
+            sourceWord: row.sourceWord,
+            syllableIndex: row.syllableIndex,
+            syllableCount: row.syllableCount,
+            pause: row.pause,
+            phraseEnd: Boolean(row.phraseEnd),
+            linkedToNext: Boolean(row.linkedToNext),
           });
         }
         // IPA syllable break `.` and space default to 0 ms continuous transition (`(.)` inserts 80 ms short pause);
@@ -379,6 +464,14 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
           ...(row.endsWithQuestion ? { is_question: true } : {}),
           ...(row.explicitTone ? { explicit_tone: true } : {}),
         });
+        ipaSyllableMeta.push({
+          sourceWord: row.sourceWord,
+          syllableIndex: row.syllableIndex,
+          syllableCount: row.syllableCount,
+          pause: effectivePause,
+          phraseEnd: effectivePhraseEnd,
+          linkedToNext: Boolean(row.linkedToNext),
+        });
       } else {
         allTextRowsHavePhones = false;
       }
@@ -415,6 +508,9 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
         parts.push(row.endsWithQuestion ? (useAsciiPunct ? '? ' : '？') : row.pause >= 300 ? (useAsciiPunct ? '. ' : '。') : (useAsciiPunct ? ', ' : '，'));
         prevLang = undefined;
       }
+    }
+    if (ipaSyllables.length > 0) {
+      enrichKoreanApInIpaSyllables(ipaSyllables, ipaSyllableMeta);
     }
     let text = parts.join('').replace(/\s+/gu, ' ').trim();
     if ((kind === 'ipa' || kind === 'ipa-timing') && text && !/[.,!?。！？]$/u.test(text)) {

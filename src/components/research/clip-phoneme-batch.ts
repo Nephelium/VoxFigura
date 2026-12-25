@@ -25,7 +25,7 @@ import {
   findSyllableNucleusIndex,
   replaceSegmentIpa,
 } from '@/components/research/research-utils';
-import { phoneTraits } from '@/data/ipa-segments';
+import { isSyllableFinalGlottalStop, phoneTraits } from '@/data/ipa-segments';
 import { speechPhoneDurations } from '@/data/speech-timing';
 import { t } from '@/i18n';
 
@@ -174,6 +174,10 @@ function validateBuiltStopFloors(
 }
 
 function applyCheckedCodaMeta(syl: Syllable, phones: readonly string[]): void {
+  if (isSyllableFinalGlottalStop(phones)) {
+    syl.coda_release = 'glottal';
+    return;
+  }
   const lastPhone = phones.at(-1);
   if (lastPhone) {
     const tr = phoneTraits(lastPhone);
@@ -185,6 +189,8 @@ function applyCheckedCodaMeta(syl: Syllable, phones: readonly string[]): void {
   }
   if (syl.checked) {
     syl.checked = false;
+    syl.coda_release = undefined;
+  } else if (syl.coda_release === 'glottal' || syl.coda_release === 'unreleased') {
     syl.coda_release = undefined;
   }
 }

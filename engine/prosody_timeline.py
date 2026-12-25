@@ -74,6 +74,35 @@ _CHAO_CHAR_TO_DIGIT = str.maketrans({
 })
 
 
+_KO_AP_HIGH_INITIAL_INDICES = frozenset({1, 4, 8, 9, 10, 13, 14, 15, 16, 17, 18})  # ㄲ ㄸ ㅃ ㅅ ㅆ ㅉ ㅊ ㅋ ㅌ ㅍ ㅎ
+_KO_AP_HIGH_IPA_RE = re.compile(r"^(?:p\u0348|t\u0348|k\u0348|s\u0348|ɕ\u0348|tɕ\u0348|pʰ|tʰ|kʰ|tɕʰ|s|ɕ|h|ç|ɦ)")
+
+
+def _is_ko_ap_high_onset(text: str, phones: List[str]) -> bool:
+    for ch in (text or "").strip():
+        code = ord(ch) - 0xAC00
+        if 0 <= code <= 11171:
+            return (code // 588) in _KO_AP_HIGH_INITIAL_INDICES
+    if phones:
+        return bool(_KO_AP_HIGH_IPA_RE.match((phones[0] or "").strip()))
+    return False
+
+
+def _assign_ko_ap_thlh_ids(n_syls: int, init_high: bool) -> List[int]:
+    if n_syls <= 0:
+        return []
+    t0 = _TONE_GEN_H if init_high else _TONE_GEN_L
+    if n_syls == 1:
+        return [t0]
+    if n_syls == 2:
+        return [t0, _TONE_GEN_H]
+    if n_syls == 3:
+        return [_TONE_GEN_H, _TONE_GEN_L, _TONE_GEN_H] if init_high else [_TONE_GEN_L, _TONE_GEN_H, _TONE_GEN_H]
+    if n_syls == 4:
+        return [t0, _TONE_GEN_H, _TONE_GEN_L, _TONE_GEN_H]
+    return [t0, _TONE_GEN_H] + [_TONE_GEN_L] * (n_syls - 3) + [_TONE_GEN_H]
+
+
 def _map_ipa_tone_to_id(tone: str, lang_hint: str, max_tone_id: int) -> int:
     raw = (tone or "").strip().translate(_CHAO_CHAR_TO_DIGIT)
     low = raw.lower()
@@ -87,6 +116,15 @@ def _map_ipa_tone_to_id(tone: str, lang_hint: str, max_tone_id: int) -> int:
         if not raw:
             return _TONE_NONE
         return _map_ja_tone_to_id(tone) if max_tone_id >= _TONE_JA_FALL else _TONE_NONE
+    if lang_hint in ("ko", "ipa", "ar", "fa"):
+        if raw in ("H", "h", "高", "↗") or low == "high":
+            return _TONE_GEN_H if _TONE_GEN_H <= max_tone_id else _TONE_NONE
+        if raw in ("M", "m", "中") or low == "mid":
+            return _TONE_GEN_M if _TONE_GEN_M <= max_tone_id else _TONE_NONE
+        if raw in ("L", "l", "低", "↘") or low == "low":
+            return _TONE_GEN_L if _TONE_GEN_L <= max_tone_id else _TONE_NONE
+        if lang_hint == "ko":
+            return _TONE_NONE
     digits = "".join(ch for ch in raw if ch in "012345")
     if not digits:
         return _TONE_NONE
@@ -196,6 +234,143 @@ def _extract_punct_by_syllable(text: str, n_syls: int) -> Tuple[List[int], int]:
     if n_syls > 0 and punct_by_syl[-1] == _PUNCT_NONE:
         punct_by_syl[-1] = utt_punct
     return punct_by_syl, utt_punct
+
+
+def _get_zh_word_lexicon() -> Tuple[Optional[Dict[str, Any]], int]:
+    try:
+        from kf_ipa_synth import text2ipa
+        lex = getattr(text2ipa, "_ZH_LEXICON", None)
+        max_len = int(getattr(text2ipa, "_ZH_MAX_WORD_LEN", 6) or 6)
+        if lex is None:
+            mfa_p = getattr(text2ipa, "_MANDARIN_CHINA_DICT", None)
+            if mfa_p is not None and mfa_p.is_file():
+                loaded = text2ipa._load_zh_lexicon()
+                if isinstance(loaded, tuple) and len(loaded) >= 2:
+                    lex, max_len = loaded[0], int(loaded[1])
+                else:
+                    lex = loaded
+        if isinstance(lex, dict) and lex:
+            return lex, max(2, max_len)
+    except Exception:
+        pass
+    return None, 0
+
+
+def _assign_word_group(
+    group_sids: List[int],
+    syl_word_pos: Dict[int, Tuple[float, float]],
+) -> None:
+    w = len(group_sids)
+    if w <= 0:
+        return
+    lw = float(np.clip(np.log(float(min(8, max(1, w)))) / np.log(8.0), 0.0, 1.0))
+    for k, sid in enumerate(group_sids):
+        sw = float(k) / float(w - 1) if w > 1 else 0.5
+        syl_word_pos[sid] = (sw, lw)
+
+
+def _compute_zh_en_word_pos(
+    syl_ids_sorted: List[int],
+    syl_to_lps: Dict[int, List[int]],
+    logical_phones: List[Dict[str, Any]],
+    text: str,
+    punct_by_syl: List[int],
+    syl_word_pos: Dict[int, Tuple[float, float]],
+) -> None:
+    """Populate real `(sw_pos, log_w)` strictly for ZH and EN syllables (matching v4 training contract)."""
+    n_s = len(syl_ids_sorted)
+    if n_s == 0:
+        return
+    en_words = [
+        re.sub(r"[^a-z]", "", tok.lower())
+        for tok in re.findall(r"[A-Za-z]+(?:'[A-Za-z]+)?", text or "")
+    ]
+    en_words = [w for w in en_words if w]
+    en_w_idx = 0
+    zh_lex: Optional[Dict[str, Any]] = None
+    zh_max_len = 0
+    zh_lex_checked = False
+
+    i = 0
+    while i < n_s:
+        sid0 = syl_ids_sorted[i]
+        lid0 = int(logical_phones[syl_to_lps[sid0][0]]["lang_id"])
+        if lid0 not in (_LANG_ZH, _LANG_EN):
+            i += 1
+            continue
+        # Collect contiguous same-lang run broken at punctuation
+        j = i
+        while j < n_s:
+            sj = syl_ids_sorted[j]
+            if int(logical_phones[syl_to_lps[sj][0]]["lang_id"]) != lid0:
+                break
+            has_p = sj < len(punct_by_syl) and punct_by_syl[sj] != _PUNCT_NONE
+            j += 1
+            if has_p:
+                break
+        run_sids = syl_ids_sorted[i:j]
+
+        if lid0 == _LANG_EN:
+            k = 0
+            m = len(run_sids)
+            while k < m:
+                st = re.sub(r"[^a-z]", "", str(logical_phones[syl_to_lps[run_sids[k]][0]].get("syl_text", "")).lower())
+                matched_group = False
+                if st and en_w_idx < len(en_words):
+                    # Try aligning with current or next English word token from `text`
+                    for probe in range(en_w_idx, min(len(en_words), en_w_idx + 3)):
+                        target = en_words[probe]
+                        if target == st:
+                            en_w_idx = probe + 1
+                            n_vow = sum(1 for li in syl_to_lps[run_sids[k]] if logical_phones[li]["is_vowel"])
+                            lw = float(np.clip(np.log(float(min(6, max(1, n_vow)))) / np.log(8.0), 0.0, 1.0))
+                            syl_word_pos[run_sids[k]] = (0.5, lw)
+                            k += 1
+                            matched_group = True
+                            break
+                        if target.startswith(st):
+                            acc = st
+                            end_k = k + 1
+                            while end_k < m and len(acc) < len(target):
+                                nxt_st = re.sub(
+                                    r"[^a-z]", "", str(logical_phones[syl_to_lps[run_sids[end_k]][0]].get("syl_text", "")).lower()
+                                )
+                                if not nxt_st or not target.startswith(acc + nxt_st):
+                                    break
+                                acc += nxt_st
+                                end_k += 1
+                            if acc == target:
+                                _assign_word_group(run_sids[k:end_k], syl_word_pos)
+                                en_w_idx = probe + 1
+                                k = end_k
+                                matched_group = True
+                                break
+                if not matched_group:
+                    _assign_word_group([run_sids[k]], syl_word_pos)
+                    k += 1
+        else:
+            # _LANG_ZH: greedy longest-word match over Mandarin lexicon (falling back to 2-char prosodic feet)
+            if not zh_lex_checked:
+                zh_lex, zh_max_len = _get_zh_word_lexicon()
+                zh_lex_checked = True
+            chars = [str(logical_phones[syl_to_lps[s][0]].get("syl_text", "")).strip() for s in run_sids]
+            k = 0
+            m = len(run_sids)
+            while k < m:
+                best_len = 1
+                if zh_lex and len(chars[k]) == 1 and "\u4e00" <= chars[k] <= "\u9fff":
+                    max_try = min(zh_max_len, m - k)
+                    for ln in range(max_try, 1, -1):
+                        cand = "".join(chars[k : k + ln])
+                        if len(cand) == ln and cand in zh_lex:
+                            best_len = ln
+                            break
+                elif not zh_lex:
+                    rem = m - k
+                    best_len = 3 if rem == 3 else (2 if rem >= 2 else 1)
+                _assign_word_group(run_sids[k : k + best_len], syl_word_pos)
+                k += best_len
+        i = j
 
 
 def prosody_inference_steps(
@@ -343,6 +518,29 @@ def prosody_inference_steps(
                 "explicit_tone": bool(item.get("explicit_tone", False)),
                 "has_break": punct_by_syl[idx] != _PUNCT_NONE,
             })
+
+        # Auto-assign Seoul Korean AP `THLH` (`_TONE_GEN_H=13 / _TONE_GEN_L=15`) when caller sends KO syllables without tones
+        if max_tone_id >= _TONE_GEN_L:
+            ko_i = 0
+            while ko_i < n_syls:
+                if resolved_items[ko_i]["hint_lid"] != _LANG_KO:
+                    ko_i += 1
+                    continue
+                ko_j = ko_i
+                while (
+                    ko_j + 1 < n_syls
+                    and resolved_items[ko_j + 1]["hint_lid"] == _LANG_KO
+                    and (ko_j not in accent_breaks)
+                    and not resolved_items[ko_j]["has_break"]
+                ):
+                    ko_j += 1
+                if all(resolved_items[k]["tid"] == _TONE_NONE for k in range(ko_i, ko_j + 1)):
+                    init_hi = _is_ko_ap_high_onset(resolved_items[ko_i]["text"], resolved_items[ko_i]["phones"])
+                    seq = _assign_ko_ap_thlh_ids(ko_j - ko_i + 1, init_hi)
+                    for k, tv in enumerate(seq):
+                        resolved_items[ko_i + k]["tid"] = tv
+                accent_breaks.add(ko_j)
+                ko_i = ko_j + 1
 
         # Apply standard Mandarin sandhi across adjacent ZH syllables in mixed/structured runs
         if tone_sandhi:
@@ -557,6 +755,18 @@ def prosody_inference_steps(
         for k, sid in enumerate(grp):
             syl_phrase_pos[sid] = float(k) / float(denom) if len(grp) > 1 else 1.0
 
+    # Compute real word-internal `(sw_pos, log_w)` strictly for ZH and EN (matching prosody_dataset_v4_32d.pt),
+    # while keeping JA/KO/AR/FA/IPA on the Core 2.2 training distribution (`r_s % 2`, `log(2)/log(8)`).
+    syl_word_pos: Dict[int, Tuple[float, float]] = {}
+    _compute_zh_en_word_pos(
+        syl_ids_sorted,
+        syl_to_lps,
+        logical_phones,
+        text,
+        punct_by_syl,
+        syl_word_pos,
+    )
+
     phon_feat = np.zeros((1, n_phones, phon_feat_dim), dtype=np.float32)
     pos_struct = np.zeros((1, n_phones, 10), dtype=np.float32)
     lang_arr = np.zeros((1, n_phones), dtype=np.int64)
@@ -571,8 +781,11 @@ def prosody_inference_steps(
         p_pos = float(s_lps.index(li)) / float(max(1, len(s_lps) - 1)) if len(s_lps) > 1 else 0.5
         r_s = syl_rank[sid]
         u_pos = float(r_s) / float(max(1, n_s - 1)) if n_s > 1 else 0.5
-        sw_pos = float(r_s % 2) if n_s > 1 else 0.5
-        log_w = float(np.clip(np.log(2.0) / np.log(8.0), 0.0, 1.0)) if n_s > 1 else 0.0
+        if sid in syl_word_pos:
+            sw_pos, log_w = syl_word_pos[sid]
+        else:
+            sw_pos = float(r_s % 2) if n_s > 1 else 0.5
+            log_w = float(np.clip(np.log(2.0) / np.log(8.0), 0.0, 1.0)) if n_s > 1 else 0.0
         p_code = punct_by_syl[sid] if sid < len(punct_by_syl) else _PUNCT_NONE
         is_syl_end = li == s_lps[-1]
         brk_minor = 1.0 if (is_syl_end and p_code >= _PUNCT_COMMA) else 0.0

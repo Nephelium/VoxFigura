@@ -1,6 +1,6 @@
 # Build, Packaging & Tooling Scripts (`scripts/`)
 
-> Part of **VoxFigura v1.1.10 (Core 2.2 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
+> Part of **VoxFigura v1.2.0 (Core 2.3 M33)** · Root README: [English](../README.md) | [简体中文](../README.zh-CN.md) | [日本語](../README.ja.md)
 
 Automation toolchain for frontend builds, trilingual i18n & publish-guard checks, browser WASM/ONNX asset packing, local Python engine startup, reference library preparation, and Windows single-file EXE packaging.
 
@@ -49,6 +49,6 @@ npm run build                  # Static public web build + hash checks -> dist-p
 npm run build:engine           # Local-engine frontend build -> dist-public-engine/
 npm run check:i18n             # Verify trilingual i18n, vocal-tract mirror & README parity
 npm run check:publish-guard    # Verify publish allowlists & leak protection
-npm run engine                 # Boot local Python VTL + Core 2.2 M33 engine (port 8765)
+npm run engine                 # Boot local Python VTL + Core 2.3 M33 engine (port 8765)
 npm run portable:public        # Build Windows single-file EXE (open-source edition)
 ```

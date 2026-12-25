@@ -402,7 +402,49 @@ const V1_1_10_RELEASE_NOTES_MARKDOWN = `**\`1.1.10\` 集中回应社区群友最
 
 项目官网在 [https://www.phonetictoolbox.com/voxfigura/](https://www.phonetictoolbox.com/voxfigura/)，在线工作台在 [https://www.phonetictoolbox.com/voxfigura/app/](https://www.phonetictoolbox.com/voxfigura/app/)，源码仓库在 [https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)。如果大家继续测试冷门超音段组合或严式附加符号时抓出新问题，欢迎随时提 Issue 或来 QQ 交流群（\`698116028\`）反馈。`;
 
+const V1_2_0_RELEASE_NOTES_MARKDOWN = `**\`1.2.0\` 将桌面端、Windows 便携版、在线网页端与 Android 端的底层 9 槽模型全面升级至 VoxFigura Core 2.3**（共 \`81.46 M\` 参数、\`161.58 MiB\`，保持原 ONNX 契约与纯 CPU 实时运行），集中修补了 Core 2.2 在盲测与日常使用中的主要短板。
+
+---
+
+## Core 2.3 六项微调模型解决了哪些旧版问题
+
+- **\`Vox2Tract-Lite v23\`**：修复硬腭音偏前误判（同口径硬腭准确率 \`14.3%\` 升至 \`50.0%\`，八大部位总准 \`73.8%\` 升至 \`78.9%\`）；外部生理仪盲测提升（EMA \`0.385\` 升至 \`0.416\`，10 人 rtMRI 轮廓 \`0.386\` 升至 \`0.411\`）；\`500 Hz\` 以上歌唱声门异常由 \`13.0%\` 压至 \`0.42%\`，独立喉高相关达 \`0.980\`。
+- **\`Tract2Vox-Lite V5.1\`**：双路解耦架构消除气声滑杆对谐波音色的串扰（\`9.79 dB\` 降至 \`0.000 dB\`）；更换上采样结构大幅压低歌唱与长句 \`50 Hz\` 周期伪影（歌唱降 \`2.55 dB\`）；修复闭塞保护误切送气与喉高双重拉伸，3 秒纯 CPU 约 \`113 ms\`（RTF \`0.038\`）。
+- **\`IPA2Tract-Lite v4.1\`**：根治 \`330 Hz\` 以上高音歌唱误吐气声（\`645 Hz\` 模态 \`ASP_G\` \`0.373\` 降至 \`0.025\`）；净化全部塞音构型并校准送气气压差，全链清塞音盲测 \`65.8%\` 升至 \`81.1%\`，词首清送气 \`#pʰa\` \`18.8%\` 升至 \`72.6%\`，\`ada\` 达 \`99.4%\`，\`atɕʰi\` 提升 \`83\` 倍，鼻音后跃变降 \`27%\`。
+- **\`Vox2Align-Lite v2.3\`**：打通歌唱与高音对齐，未见歌手边界 MAE 由 \`416.3 ms\` 降至 \`18.6 ms\`，歌词帧准 \`27.7%\` 升至 \`85.7%\`，\`440–880 Hz\` 高音元音升至 \`60%–69%\`；日语词中 \`/g/\` 异音检出 \`61.3%\` 升至 \`91.9%\`，轻度房噪误报归零，韩语严格零 \`U+0348\` 紧音符。
+- **\`Vox2Spk-Lite v3.4\`**：11,317 人清洗库抗干扰训练，信道退化均值 EER 由 \`13.23%\` 降至 \`5.62%\`（混响降 \`68%\`），异说话人误相似度降 \`64%\`，嘎裂态 \`S020\` 本音保持 \`0.560\` 升至 \`0.846\`；预置声纹同步重提。
+- **\`Text2Prosody-Lite v3.1\`**：堵住训练端标点泄漏，无标点停顿边界 F1 全线恢复（汉 \`78.3%\`、英 \`60.8%\`、日 \`75.2%\`、韩 \`43.4%\`）；修复日语长短元音倒挂（\`ここ / こうこう\` 相对增幅由 \`+7.9%\` 恢复至 \`+35.6%\`），接入韩语音调短语特征。
+
+注：\`Tract2Area-Proxy v2\` 与第三方开源前置 \`DPDFNet2\`、\`SwiftF0\` 已稳定，冻结沿用。
+
+---
+
+## 同步合入的运行时、网页与合成改进
+
+- 桌面端与网页端统一长音频对称重叠滑窗，消除分段接缝跳变；修补网页端 \`550 Hz\` 宽域高基频漏检与韩语松紧塞音对齐回退。
+- 修复静态网页版 Pyodide 合成缺失 \`audio_io\` 报错、多轨编曲中途中断、首次打开更新弹窗与引导遮挡及桌面探活误报。
+- 增强浊送气声母（\`bʱ / dʱ / ɡʱ / dʑʱ\`）分段气声延续与基频微降、完善舌根前后移（ATR/RTR）分层规则，编曲台补齐高元音介音（\`>= 44 ms\`）与 \`ɕ\` 擦音（\`>= 100 ms\`）时长保护及音素倒放元数据刷新。
+- Windows 便携版与 Android 客户端本次由 \`v1.1.9\` 直接升至 \`v1.2.0\`，同时包含 \`v1.1.10\` 的 IPA 超音段符号全链路生效与全站多格式音频统一解码。
+
+---
+
+## 已知边界
+
+\`135 Hz\` 低音男声圆唇浊软腭塞音（\`oɡo / uɡu\`）识别仍偏保守；个别强开口元音偶有极短单周期轻触顶（\`<= 0.12%\`）；\`600 Hz\` 以上超高音继续沿用经新版母体增强的 \`240 Hz\` 反卷积宽域通道。
+
+项目官网：[https://www.phonetictoolbox.com/voxfigura/](https://www.phonetictoolbox.com/voxfigura/) · 在线工作台：[https://www.phonetictoolbox.com/voxfigura/app/](https://www.phonetictoolbox.com/voxfigura/app/) · 源码仓库：[https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)`;
+
 export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, BundledReleaseNotes>> = {
+  '1.2.0': {
+    version: '1.2.0',
+    releasedAt: '2026-12-25',
+    get title() {
+      return releaseProse('release.v1_2_0.title', 'VoxFigura v1.2.0 更新说明');
+    },
+    get markdown() {
+      return releaseProse('release.v1_2_0.markdown', V1_2_0_RELEASE_NOTES_MARKDOWN);
+    },
+  },
   '1.1.10': {
     version: '1.1.10',
     releasedAt: '2026-12-24',

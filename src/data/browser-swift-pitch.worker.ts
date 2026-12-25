@@ -99,6 +99,93 @@ async function nativePitch(samples: Float32Array, minHz: number, maxHz: number):
   return hz;
 }
 
+function dftMagnitude(windowed: Float64Array, freqHz: number): number {
+  const omega = (2 * Math.PI * freqHz) / SAMPLE_RATE_HZ;
+  let re = 0;
+  let im = 0;
+  for (let n = 0; n < windowed.length; n++) {
+    const angle = omega * n;
+    const x = windowed[n];
+    re += x * Math.cos(angle);
+    im -= x * Math.sin(angle);
+  }
+  return Math.hypot(re, im);
+}
+
+function normAutocorrLag(centered: Float64Array, lag: number): number {
+  if (lag <= 0 || lag >= centered.length - 4) return 0;
+  let num = 0;
+  let e1 = 0;
+  let e2 = 0;
+  const n = centered.length - lag;
+  for (let i = 0; i < n; i++) {
+    const a = centered[i];
+    const b = centered[i + lag];
+    num += a * b;
+    e1 += a * a;
+    e2 += b * b;
+  }
+  const denom = Math.sqrt(e1 * e2);
+  return denom > 1e-12 ? num / denom : 0;
+}
+
+// Guard against SwiftF0 2x..6x harmonic octave-doubling above 600 Hz (e.g. 550 Hz -> 1102 Hz),
+// which otherwise overflows the [40, 600] Hz log_f0 normalization in browser-analysis-frontends.
+function correctHighOctaveDoubling(samples: Float32Array, hz: Float64Array, minHz: number): void {
+  const halfWin = 512;
+  for (let i = 0; i < hz.length; i++) {
+    const f = hz[i];
+    if (!Number.isFinite(f) || f <= 600) continue;
+    const center = i * MODEL_HOP_SAMPLES + (MODEL_HOP_SAMPLES >> 1);
+    const lo = Math.max(0, center - halfWin);
+    const hi = Math.min(samples.length, center + halfWin);
+    const len = hi - lo;
+    if (len < 512) continue;
+
+    let mean = 0;
+    for (let n = 0; n < len; n++) mean += samples[lo + n];
+    mean /= len;
+
+    const centered = new Float64Array(len);
+    const windowed = new Float64Array(len);
+    let energy = 0;
+    const invDenom = 1 / (len - 1);
+    for (let n = 0; n < len; n++) {
+      const v = samples[lo + n] - mean;
+      centered[n] = v;
+      energy += v * v;
+      windowed[n] = v * 0.5 * (1 - Math.cos(2 * Math.PI * n * invDenom));
+    }
+    if (energy < 1e-7) continue;
+
+    const carrierMag = dftMagnitude(windowed, f);
+    if (carrierMag <= 1e-8) continue;
+    const carrierLag = Math.round(SAMPLE_RATE_HZ / f);
+    const carrierAc = normAutocorrLag(centered, carrierLag);
+
+    for (let order = 6; order >= 2; order--) {
+      const fSub = f / order;
+      if (fSub < minHz) continue;
+      const subMag = Math.max(
+        dftMagnitude(windowed, fSub * 0.99),
+        dftMagnitude(windowed, fSub),
+        dftMagnitude(windowed, fSub * 1.01),
+      );
+      if (subMag < 0.14 * carrierMag) continue;
+      const lag = Math.round(SAMPLE_RATE_HZ / fSub);
+      const subAc = Math.max(
+        normAutocorrLag(centered, lag - 1),
+        normAutocorrLag(centered, lag),
+        normAutocorrLag(centered, lag + 1),
+      );
+      if (subAc >= 0.62 && subAc >= carrierAc - 0.12) {
+        hz[i] = fSub;
+        break;
+      }
+    }
+  }
+}
+
 function frameRms(samples: Float32Array, frame: number): number {
   const center = frame * MODEL_HOP_SAMPLES;
   const lo = Math.max(0, center - 160);
@@ -193,6 +280,7 @@ async function extractPitch(pcm: Int16Array, options?: SwiftPitchOptions): Promi
   }
   const samples = Float32Array.from(pcm, (sample) => sample / 32768);
   const hz = await nativePitch(samples, minHz, maxHz);
+  correctHighOctaveDoubling(samples, hz, minHz);
   const voiced = Array.from(hz.keys()).filter((i) => Number.isFinite(hz[i]));
   const gated = voiced.length ? gateByEnergy(samples, hz, voiced) : voiced;
   const outputFrames = Math.floor(samples.length / OUTPUT_HOP_SAMPLES);

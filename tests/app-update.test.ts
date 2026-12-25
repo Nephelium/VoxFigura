@@ -426,22 +426,28 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
   });
 
   it('strictly serializes web release notes ahead of onboarding tour with zero overlap window', () => {
+    // Verify v1.2.0 bundled release notes exist and render cleanly
+    const v120 = getBundledReleaseNotes('1.2.0');
+    expect(v120).not.toBeNull();
+    expect(v120!.releasedAt).toBe('2026-12-25');
+    expect(v120!.markdown).toContain('VoxFigura Core 2.3');
+
     // Desktop never queues web release notes
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: false, version: '1.1.10' })).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: false, version: '1.2.0' })).toBe(false);
 
     // First static-web visit: pending=true blocks tour BEFORE release notes timer fires
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })).toBe(true);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })).toBe(true);
     expect(webReleaseNotesModalOpen.value).toBe(false);
 
     // Release notes opens: modal=true continues blocking tour seamlessly
-    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.10' })).toBe(true);
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.2.0' })).toBe(true);
     expect(webReleaseNotesModalOpen.value).toBe(true);
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })).toBe(false);
 
     // User closes release notes: both modal and pending are false -> tour may now start
     closeWebReleaseNotesModal();
     expect(webReleaseNotesModalOpen.value).toBe(false);
-    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })).toBe(false);
+    expect(isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })).toBe(false);
 
     // Verify App.vue gates onboarding on hasBlockingModalForTour (including pending release notes)
     // and pauses any active tour immediately if a blocking modal opens.
@@ -462,7 +468,7 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
       () =>
         staticWebNoticeOpen.value
         || webReleaseNotesModalOpen.value
-        || isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.1.10' })
+        || isWebReleaseNotesAutoPending({ isStaticWeb: true, version: '1.2.0' })
         || updateModalOpen.value
         || announcementModalOpen.value,
     );
@@ -477,7 +483,7 @@ describe('bundled v1.1.0 release notes & web one-time modal', () => {
         if (!booted || webNoticeOpen || updOpen || annOpen) return;
         autoReleaseNotesTimer = setTimeout(() => {
           if (staticWebNoticeOpen.value || updateModalOpen.value || announcementModalOpen.value) return;
-          if (maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.10' })) {
+          if (maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.2.0' })) {
             events.push('release-notes-opened');
           }
         }, 200);

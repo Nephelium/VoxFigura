@@ -541,6 +541,8 @@ export function buildAnnotationSynthesis(
     pressure_locks: [] as boolean[],
     phonation_locks: [] as boolean[],
     articulation_source: useReference ? ('reference' as const) : ('annotation' as const),
+    is_singing: isSingingClip,
+    pitch_authored: authoredPitch,
     shimmer: project.perturbation?.shimmer ?? 0,
     flutter: project.perturbation?.flutter ?? 0,
     seed: project.perturbation?.seed,
@@ -925,8 +927,22 @@ export function buildAnnotationSynthesis(
         const isLastNonRestSeg =
           segIdx === syllable.segments.length - 1 ||
           syllable.segments.slice(segIdx + 1).every((s) => s.role === 'rest');
+        const hasPriorVocalicNucleus = syllable.segments.slice(0, segIdx).some((s) => {
+          if (s.role === 'rest' || s.ipa === 'sil') return false;
+          const st = phoneTraits(s.ipa);
+          return (st.vowel && !st.nonSyllabic) || st.syllabic;
+        });
+        const nextNonRestSeg = syllable.segments.slice(segIdx + 1).find((s) => s.role !== 'rest' && s.ipa !== 'sil');
+        const nextIsConsonant = Boolean(nextNonRestSeg && !phoneTraits(nextNonRestSeg.ipa).vowel);
+        const implicitUnreleasedGlottalCoda =
+          syllable.coda_release !== 'released' &&
+          traits.base === 'ʔ' &&
+          !traits.vowel &&
+          hasPriorVocalicNucleus &&
+          (isLastNonRestSeg || phone.role === 'coda' || nextIsConsonant);
         const effectiveUnreleased =
           traits.unreleased ||
+          implicitUnreleasedGlottalCoda ||
           (isLastNonRestSeg && (syllable.coda_release === 'glottal' || syllable.coda_release === 'unreleased'));
         const closureEnd = effectiveUnreleased ? phone.end_smp : stop.releaseStart;
         const prevoice = controlledVoicing.get(phone.id)?.start;

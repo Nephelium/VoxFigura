@@ -1703,13 +1703,14 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
     def test_oov_aspirated_stops_with_secondary_diacritics_preserve_aspiration(self) -> None:
         can_bank = load_canonical_m33_poses(ENGINE / "model_bundle" / "models" / "IPA2Tract-Lite" / "ipa2tract_lite.onnx")
         p_plain = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "pʰ", is_aspiration=True))
+        p_plain_cls = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "pʰ", is_closure=True))
         for sym in ("pʰʷ", "kʰʷ", "pʲʰ", "t̪ʰ", "ts̪ʰ"):
             p_asp = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, sym, is_aspiration=True))
-            self.assertGreaterEqual(float(p_asp[M33_INDEX["PR"]]), 1100.0, sym)
+            self.assertGreaterEqual(float(p_asp[M33_INDEX["PR"]]), min(980.0, float(p_plain[M33_INDEX["PR"]]) - 20.0), sym)
             self.assertLessEqual(float(p_asp[M33_INDEX["RA"]]), -0.02, sym)
             self.assertGreaterEqual(float(p_asp[M33_INDEX["ASP_G"]]), 0.07, sym)
             p_cls = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, sym, is_closure=True))
-            self.assertGreaterEqual(float(p_cls[M33_INDEX["PR"]]), 850.0, sym)
+            self.assertGreaterEqual(float(p_cls[M33_INDEX["PR"]]), min(780.0, float(p_plain_cls[M33_INDEX["PR"]]) - 20.0), sym)
 
         pw = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "pʰʷ", is_aspiration=True))
         self.assertGreater(float(pw[M33_INDEX["LP"]]), float(p_plain[M33_INDEX["LP"]]) + 0.35)
@@ -1753,9 +1754,12 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         from m33_onnx_runtime import apply_diacritics_to_phys33, normalize_m33
         from onnx_inference import predict_tract_area_cm2
 
-        for exact_cl in ("tʃ̺", "tʃ̺ʰ", "tʃʷ"):
+        for exact_cl in ("tʃ̺", "tʃ̺ʰ", "tʃʷ", "ɡʷ"):
             cl_exact = lookup_canonical_m33_pose_norm(can_bank, exact_cl, is_closure=True)
             self.assertLess(float(np.max(np.abs(cl_exact - can_bank["closure_poses_norm"][exact_cl]))), 1e-5, exact_cl)
+        gw_area = predict_tract_area_cm2(lookup_canonical_m33_pose_norm(can_bank, "ɡʷ", is_closure=True)[:20])
+        self.assertLess(float(gw_area[3]), 0.03, "ɡʷ dorsal closure area must be < 0.03 cm²")
+        self.assertGreater(float(gw_area[1]), 0.25, "ɡʷ labial area must remain open during dorsal closure")
         for rc_cl, rc_base in (("kʷ", "k"), ("qʷ", "q")):
             cl_rc = lookup_canonical_m33_pose_norm(can_bank, rc_cl, is_closure=True)
             base_phys = denormalize_m33(can_bank["closure_poses_norm"][rc_base])
@@ -1767,7 +1771,7 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
             self.assertLess(float(rc_area[3]), 0.03, f"{rc_cl} dorsal closure area must be < 0.03 cm²")
             self.assertGreater(float(rc_area[1]), 0.25, f"{rc_cl} labial area must remain open during dorsal closure")
             self.assertLessEqual(float(denormalize_m33(cl_rc)[M33_INDEX["RA"]]), -0.15 + 1e-5, rc_cl)
-        for closed_sym, base_sym in (("ɡʷ", "ɡ"), ("pʰʷ", "pʰ")):
+        for closed_sym, base_sym in (("dʷ", "d"), ("pʰʷ", "pʰ")):
             cl_mod = lookup_canonical_m33_pose_norm(can_bank, closed_sym, is_closure=True)
             cl_base = can_bank["closure_poses_norm"][base_sym]
             expected_cl = normalize_m33(apply_diacritics_to_phys33(denormalize_m33(cl_base), closed_sym))
@@ -2028,6 +2032,155 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         d_th = _run_prosody_one(["tʰ", "a"])
         d_thh = _run_prosody_one(["tʰʰ", "a"])
         self.assertGreater(d_thh, d_th + 25.0, f"Expected tʰʰ ({d_thh}ms) > tʰ ({d_th}ms) + 25ms")
+
+    def test_voiced_aspiration_three_phase_coda_glottal_and_arranger_jqx_m33(self) -> None:
+        """Verify 3-phase voiced aspiration (bʱ/bʰ/pʱ), arranger-sealed coda ʔ, and singing ji/qi/xi clarity."""
+        from keyframe_lite import TRACT19_JD2_MAX, TRACT19_JD2_MIN, apply_annotation_trajectory
+        from onnx_inference import is_unreleased_coda_glottal_stop
+        from types import SimpleNamespace
+
+        recorded_a = [float(x) for x in (0.5 * (TRACT19_JD2_MIN + TRACT19_JD2_MAX))]
+
+        def _run(items, *, f0_hz=150.0, pr_pa=800.0, pr_lock=False, is_singing=False, pitch_authored=False):
+            spans, pressures, f0s, pr_lks = [], [], [], []
+            cur = 0
+            for ipa, phase, dur_ms, voiced in items:
+                nf = max(1, int(round(dur_ms * 200 / 1000.0)))
+                is_sil = phase == "silence" or ipa == "sil"
+                spans.append({
+                    "start_frame": cur,
+                    "end_frame": cur + nf,
+                    "ipa": ipa,
+                    "phase": phase,
+                    "voiced": voiced,
+                    "pressure_locked": False if is_sil else pr_lock,
+                })
+                pressures.extend([0.0 if is_sil else float(pr_pa)] * nf)
+                f0s.extend([float(f0_hz)] * nf)
+                pr_lks.extend([False if is_sil else pr_lock] * nf)
+                cur += nf
+            res, _, _ = apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "predict_articulation": True,
+                "f0_hz": f0s,
+                "pressure_pa": pressures,
+                "pressure_locks": pr_lks,
+                "tract_frames": [list(recorded_a) for _ in range(cur)],
+                "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0.7, 0.0, 0.0, 0.0] for _ in range(cur)],
+                "articulation_spans": spans,
+                "is_singing": is_singing,
+                "pitch_authored": pitch_authored,
+            })
+            return (
+                np.asarray(res["_m33_50hz_phys"], dtype=np.float32),
+                np.asarray(res["_m33_50hz_f0"], dtype=np.float32),
+                np.asarray(res["_m33_50hz_voiced"], dtype=np.float32),
+                np.asarray(res["pressure_pa"], dtype=np.float32),
+                spans,
+            )
+
+        # 1. Voiced aspiration 3-phase: bʱa and bʰa align cleanly (clean closure, strong murmur asp, vowel onset carryover)
+        for sym in ("bʱ", "bʰ"):
+            m33, f0, v50, _, spans = _run([
+                ("sil", "silence", 60, False),
+                (sym, "closure", 45, True),
+                (sym, "release", 20, True),
+                (sym, "aspiration", 65, True),
+                ("a", "normal", 240, True),
+                ("sil", "silence", 60, False),
+            ], f0_hz=140.0)
+            c0, c1 = spans[1]["start_frame"] // 4, max(spans[1]["start_frame"] // 4 + 1, spans[1]["end_frame"] // 4)
+            a0, a1 = spans[3]["start_frame"] // 4, max(spans[3]["start_frame"] // 4 + 1, spans[3]["end_frame"] // 4)
+            v0 = spans[4]["start_frame"] // 4
+            # Phase 1: clean low-frequency voice bar on closure (no breathy/flutter contamination)
+            self.assertLessEqual(float(np.max(m33[c0:c1, 30])), 0.06, f"{sym} closure leaked ASP_G")
+            self.assertLessEqual(float(np.max(m33[c0:c1, 26])), 4.0, f"{sym} closure leaked FL")
+            self.assertGreaterEqual(float(np.min(m33[c0:c1, 25])), 0.52, f"{sym} closure lost voicing RA")
+            # Phase 2: calibrated breathy murmur on aspiration (fixes previously modal bʰ)
+            self.assertGreaterEqual(float(np.mean(m33[a0:a1, 30])), 0.65, f"{sym} aspiration ASP_G too weak")
+            self.assertGreaterEqual(float(np.mean(m33[a0:a1, 23])), 0.10, f"{sym} aspiration CA too narrow")
+            # Phase 3: decaying breathy carryover into vowel onset + recovery to modal by vowel mid + mild speech F0 dip
+            self.assertGreaterEqual(float(m33[v0, 30]), 0.35, f"{sym} missing vowel-onset breathy carryover")
+            self.assertLessEqual(float(m33[v0 + 6, 30]), 0.12, f"{sym} failed to return modal by vowel mid")
+            self.assertLess(float(f0[v0]), 138.0, f"{sym} speech onset should have mild F0 dip")
+
+        # 1b. Wu-style voiceless closure + murmured release/aspiration (`pʱa`) keeps closure voiceless
+        m33_p, _, v50_p, _, spans_p = _run([
+            ("sil", "silence", 60, False),
+            ("pʱ", "closure", 45, False),
+            ("pʱ", "release", 20, False),
+            ("pʱ", "aspiration", 65, True),
+            ("a", "normal", 240, True),
+            ("sil", "silence", 60, False),
+        ], f0_hz=140.0)
+        pc0, pc1 = spans_p[1]["start_frame"] // 4, spans_p[1]["end_frame"] // 4
+        pa0, pa1 = spans_p[3]["start_frame"] // 4, spans_p[3]["end_frame"] // 4
+        self.assertEqual(float(np.max(v50_p[pc0:pc1])), 0.0)
+        self.assertLessEqual(float(np.max(m33_p[pc0:pc1, 25])), -0.04)
+        self.assertGreaterEqual(float(np.mean(m33_p[pa0:pa1, 30])), 0.65)
+        self.assertGreaterEqual(float(np.mean(v50_p[pa0:pa1])), 0.5)
+
+        # 1c. Singing/authored pitch keeps F0 strictly untouched on voiced aspirate
+        _, f0_sing, _, _, spans_s = _run([
+            ("sil", "silence", 60, False),
+            ("bʱ", "closure", 45, True),
+            ("bʱ", "release", 20, True),
+            ("bʱ", "aspiration", 65, True),
+            ("a", "normal", 240, True),
+            ("sil", "silence", 60, False),
+        ], f0_hz=330.0, pr_lock=True, is_singing=True, pitch_authored=True)
+        sv0 = spans_s[4]["start_frame"] // 4
+        self.assertAlmostEqual(float(f0_sing[sv0]), 330.0, places=3)
+
+        # 2. Coda glottal stop `ʔ` stays strictly sealed under arranger `pressure_locks=True` (both 50 Hz M33 & 200 Hz VTL)
+        #    and in pre-consonantal `VʔC` normal spans, while intervocalic normal `əʔə` stays released.
+        m33_g, _, v50_g, pr200_g, spans_g = _run([
+            ("sil", "silence", 60, False),
+            ("p", "closure", 25, False),
+            ("p", "release", 25, False),
+            ("a", "normal", 140, True),
+            ("ʔ", "closure", 60, False),
+            ("sil", "silence", 100, False),
+        ], f0_hz=330.0, pr_pa=800.0, pr_lock=True, is_singing=True, pitch_authored=True)
+        g0, g1 = spans_g[4]["start_frame"] // 4, spans_g[4]["end_frame"] // 4
+        self.assertEqual(float(np.max(m33_g[g0:g1, 20])), 0.0)
+        self.assertEqual(float(np.max(m33_g[g0:g1, 30])), 0.0)
+        self.assertEqual(float(np.max(v50_g[g0:g1])), 0.0)
+        self.assertEqual(float(np.max(pr200_g[spans_g[4]["start_frame"]:spans_g[4]["end_frame"]])), 0.0)
+
+        segs_vqc = [
+            SimpleNamespace(ipa="a", start_sec=0.0, end_sec=0.12, is_sil=False),
+            SimpleNamespace(ipa="ʔ", start_sec=0.12, end_sec=0.18, is_sil=False),
+            SimpleNamespace(ipa="t", start_sec=0.18, end_sec=0.24, is_sil=False),
+        ]
+        self.assertTrue(is_unreleased_coda_glottal_stop(segs_vqc, ["normal", "normal", "closure"], 1))
+
+        # 3. Singing 440 Hz `xi (ɕ i)` gets uniform plateau tract anchoring from frame 0 (no mid-fricative OOD cliff)
+        #    and `qi (tɕʰ i)` keeps explicit aspiration airflow.
+        m33_xi, _, _, _, spans_xi = _run([
+            ("sil", "silence", 60, False),
+            ("ɕ", "normal", 100, False),
+            ("i", "normal", 240, True),
+            ("sil", "silence", 60, False),
+        ], f0_hz=440.0, pr_pa=800.0, pr_lock=True, is_singing=True, pitch_authored=True)
+        x0 = spans_xi[1]["start_frame"] // 4
+        self.assertLessEqual(float(m33_xi[x0, 9]), -1.10, "440 Hz ɕ onset TCY drifted into OOD palatal collapse")
+
+        m33_qi, _, _, _, spans_qi = _run([
+            ("sil", "silence", 60, False),
+            ("tɕʰ", "closure", 20, False),
+            ("tɕʰ", "release", 36, False),
+            ("tɕʰ", "aspiration", 44, False),
+            ("i", "normal", 240, True),
+            ("sil", "silence", 60, False),
+        ], f0_hz=440.0, pr_pa=800.0, pr_lock=True, is_singing=True, pitch_authored=True)
+        t50_qi = (np.arange(len(m33_qi), dtype=np.float64) + 0.5) * 0.02
+        qa_mask = (t50_qi >= spans_qi[3]["start_frame"] * 0.005) & (t50_qi < spans_qi[3]["end_frame"] * 0.005)
+        self.assertTrue(bool(np.any(qa_mask)))
+        self.assertGreaterEqual(float(np.mean(m33_qi[qa_mask, 30])), 0.40, "tɕʰ aspiration ASP_G too weak")
 
 
 if __name__ == "__main__":

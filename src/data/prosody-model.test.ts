@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeJapaneseAccent } from '@vocalcut/g2p';
+import { msToSamples } from '@vocalcut/core';
+import { buildAnnotationSynthesis } from '@/components/research/annotation-audio';
 import { buildSegmentsForSyllable } from '@/components/research/research-utils';
+import { compileArrangement } from '@/components/studio/arranger-compile';
+import { createInitialProject, defaultTractParams, tractRecordToArray19 } from '@/stores/workbench';
 import {
   alignPredictedPhonesToRow,
   bpmToProsodySpeedScale,
@@ -482,5 +486,128 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
     expect(mapped.length).toBeGreaterThanOrEqual(4);
     expect(mapped[0].t_smp).toBe(0);
     expect(mapped[mapped.length - 1].t_smp).toBe(48000);
+  });
+
+  it('protects alveolo-palatal ji/qi/xi/jia singing onset bounds and keeps coda glottal stops unreleased in arranger', () => {
+    const jiTiming = resolveArrangerSegmentTiming({
+      poses: buildSegmentsForSyllable('s_ji', ['tɕ', 'i'], 0, 24000, 'JD2'),
+      spanMs: 420,
+      bpm: 120,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'tɕi',
+    });
+    expect(jiTiming.segments[0].preferred_ms).toBeGreaterThanOrEqual(56);
+    expect(jiTiming.segments[0].stop_timing?.release_ms).toBeGreaterThanOrEqual(38);
+
+    const qiTiming = resolveArrangerSegmentTiming({
+      poses: buildSegmentsForSyllable('s_qi', ['tɕʰ', 'i'], 0, 24000, 'JD2'),
+      spanMs: 420,
+      bpm: 120,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'tɕʰi',
+    });
+    expect(qiTiming.segments[0].preferred_ms).toBeGreaterThanOrEqual(82);
+
+    const xiTiming = resolveArrangerSegmentTiming({
+      poses: buildSegmentsForSyllable('s_xi', ['ɕ', 'i'], 0, 24000, 'JD2'),
+      spanMs: 420,
+      bpm: 120,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'ɕi',
+    });
+    expect(xiTiming.segments[0].preferred_ms).toBeGreaterThanOrEqual(96);
+
+    const jiaTiming = resolveArrangerSegmentTiming({
+      poses: buildSegmentsForSyllable('s_jia', ['tɕ', 'i', 'a'], 0, 24000, 'JD2'),
+      spanMs: 420,
+      bpm: 120,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'tɕia',
+    });
+    expect(jiaTiming.segments[1].preferred_ms).toBeGreaterThanOrEqual(44);
+
+    // Default arranger compilation (without checkedCodaPolicy) must still keep coda `ʔ` unreleased (`closure` only)
+    // while allowing onset hard-attack `ʔ` to release normally.
+    const spb = Math.round((48000 * 60) / 100);
+    const leadSmp = msToSamples(100);
+    const roll = {
+      ok: true,
+      issueMsg: '',
+      notes: [
+        { rowIdx: 0, hz: 261.63, startSmp: leadSmp, endSmp: leadSmp + spb, dynamic: 0, pressurePa: 800 },
+        { rowIdx: 1, hz: 293.66, startSmp: leadSmp + spb, endSmp: leadSmp + 2 * spb, dynamic: 0, pressurePa: 800 },
+      ],
+      endSmp: leadSmp + 2 * spb,
+      voice: {
+        rows: [
+          { char: '格', ipa: 'k ə ʔ', phraseEnd: false },
+          { char: '阿', ipa: 'ʔ a', phraseEnd: true },
+        ],
+        lyricsText: '格阿',
+        fullScoreStr: '《1》 《2》',
+      },
+    };
+    const project = createInitialProject();
+    const voiceId = project.voice_order[0];
+    const compiled = compileArrangement(roll, {
+      clipId: 'c_glot',
+      speakerId: voiceId,
+      speaker: 'JD2',
+      bpm: 100,
+      tonic: 'C3',
+      referenceHz: 261.63,
+      leadEnabled: true,
+      leadMs: 60,
+      biasMs: 0,
+      dampingRate: 18,
+      vibrato: false,
+    });
+    expect(compiled.clip).toBeDefined();
+    if (compiled.clip) {
+      const clip = compiled.clip;
+      const syl1 = clip.syllables[clip.syllable_order[0]];
+      const syl2 = clip.syllables[clip.syllable_order[1]];
+      expect(syl1.coda_release).toBe('glottal');
+      expect(syl1.segments.at(-1)?.stop_timing?.release_ms).toBe(1);
+      expect(syl2.coda_release).toBeUndefined();
+
+      project.clips[clip.id] = clip;
+      const params19 = tractRecordToArray19(defaultTractParams());
+      const synth = buildAnnotationSynthesis(
+        project,
+        clip,
+        Object.values(clip.annotation_controls?.phonation_anchors ?? {}),
+        clip.start_smp,
+        clip.end_smp,
+        {
+          f0Hz: 261.63,
+          tract: params19,
+          releaseTract: params19,
+          lipWidth: 1,
+          larynxHeight: 0,
+        },
+        undefined,
+        'model',
+        undefined,
+        'neural',
+      );
+      expect(synth.ok).toBe(true);
+      if (synth.ok) {
+        const spans = 'articulation_spans' in synth.value ? (synth.value.articulation_spans ?? []) : [];
+        const codaGlotSpans = spans.filter((sp) => sp.ipa === 'ʔ' && sp.start_sample < syl2.start_smp);
+        expect(codaGlotSpans.length).toBeGreaterThan(0);
+        expect(codaGlotSpans.every((sp) => sp.phase === 'closure')).toBe(true);
+        const onsetGlotSpans = spans.filter((sp) => sp.ipa === 'ʔ' && sp.start_sample >= syl2.start_smp - 4800);
+        expect(onsetGlotSpans.some((sp) => sp.phase === 'release')).toBe(true);
+      }
+    }
   });
 });

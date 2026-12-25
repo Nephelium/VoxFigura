@@ -524,6 +524,54 @@ export function koreanWordToNarrowIpaSyllables(
   return { syllables, variants: [syllables] };
 }
 
+/**
+ * Seoul Korean Accentual Phrase (AP) high-onset initials (Jun 1993/2000 `THLH`):
+ * fortis (`ㄲ/ㄸ/ㅃ/ㅆ/ㅉ`), aspirated (`ㅋ/ㅌ/ㅍ/ㅊ`), and fricatives (`ㅅ/ㅎ`) trigger `+H` AP-initial tone.
+ */
+const KO_AP_HIGH_ONSET_JAMO = new Set(['ㄲ', 'ㄸ', 'ㅃ', 'ㅆ', 'ㅉ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅊ', 'ㅅ', 'ㅎ']);
+const KO_AP_HIGH_ONSET_IPA_RE = /^(?:p͈|t͈|k͈|s͈|ɕ͈|tɕ͈|pʰ|tʰ|kʰ|tɕʰ|s|ɕ|h|ç|ɦ)/u;
+
+/** Determine whether a Korean phonological word (AP) begins with a `+H` triggering laryngeal onset. */
+export function isKoreanApHighOnset(
+  rawWord: string,
+  options?: { dictionary?: KoreanLexicon; firstSylIpa?: string },
+): boolean {
+  const word = normalizeKoreanWord(rawWord);
+  if (word) {
+    const dictReadings = options?.dictionary?.get(word);
+    if (dictReadings?.length) {
+      const firstSyl = dictReadings[0].trim().split(/\s+/u)[0] ?? '';
+      if (firstSyl && KO_AP_HIGH_ONSET_IPA_RE.test(firstSyl)) return true;
+    }
+    const syls = applyKoreanPhonologyHangul(word);
+    if (syls.length > 0 && KO_AP_HIGH_ONSET_JAMO.has(syls[0][0])) return true;
+    return false;
+  }
+  const ipa = (options?.firstSylIpa ?? '').trim();
+  return Boolean(ipa && KO_AP_HIGH_ONSET_IPA_RE.test(ipa));
+}
+
+/**
+ * Compute Jun (1993/2000) Seoul Korean AP `THLH` tone sequence (`'H' | 'L'`) per syllable,
+ * aligned 1:1 with `train_text2prosody_core22.py` (`TONE_UNIV_H=13 / TONE_UNIV_L=15`).
+ */
+export function computeKoreanApTones(
+  rawWord: string,
+  syllableCount?: number,
+  options?: { dictionary?: KoreanLexicon; firstSylIpa?: string },
+): Array<'H' | 'L'> {
+  const norm = normalizeKoreanWord(rawWord);
+  const n = Math.max(0, syllableCount ?? [...norm].length);
+  if (n === 0) return [];
+  const initHigh = isKoreanApHighOnset(rawWord, options);
+  const firstTone: 'H' | 'L' = initHigh ? 'H' : 'L';
+  if (n === 1) return [firstTone];
+  if (n === 2) return [firstTone, 'H'];
+  if (n === 3) return initHigh ? ['H', 'L', 'H'] : ['L', 'H', 'H'];
+  if (n === 4) return [firstTone, 'H', 'L', 'H'];
+  return [firstTone, 'H', ...new Array<'L'>(n - 3).fill('L'), 'H'];
+}
+
 /** Convert a Hangul word into per-syllable `ReadingRow[]` tagged with `language: 'ko'` & `prosodyLangHint: 'ko'`. */
 export function reviewKoreanWord(
   rawWord: string,

@@ -175,8 +175,16 @@ def is_unreleased_coda_glottal_stop(
                 if str(validate_ipa_diacritics(nxt_ipa).get("base", "")) == "ʔ":
                     return False
         return True
-    # `role == "normal"` (e.g. TextGrid without stop subphases): only pre-pause/utterance-final coda `ʔ`
-    return nxt_idx >= len(segments) or bool(getattr(segments[nxt_idx], "is_sil", False))
+    # `role == "normal"` (e.g. TextGrid or multi-syllable token without stop subphases):
+    # treat pre-pause, utterance-final, and pre-consonantal post-vocalic `ʔ` (`Vʔ#`, `VʔC`) as unreleased coda,
+    # while keeping intervocalic `normal` `VʔV` released.
+    if nxt_idx >= len(segments) or bool(getattr(segments[nxt_idx], "is_sil", False)):
+        return True
+    nxt_ipa = str(getattr(segments[nxt_idx], "ipa", "") or "")
+    nxt_val = validate_ipa_diacritics(nxt_ipa)
+    from kf_ipa_synth.phonetics import _classify_ipa_for_diacritics
+    nxt_info = _classify_ipa_for_diacritics(str(nxt_val.get("base", "")))
+    return str(nxt_info.get("kind", "")) != "vowel"
 
 
 def apply_unreleased_zero_pressure_200hz(

@@ -746,9 +746,15 @@ def _norm_autocorr_lags(block: np.ndarray, max_lag: int = 802) -> np.ndarray:
     return corr / np.maximum(denom, 1e-12)
 
 
-def _veto_ambiguous_high(wave: np.ndarray, hz: np.ndarray, voiced: np.ndarray) -> np.ndarray:
+def _veto_ambiguous_high(
+    wave: np.ndarray,
+    hz: np.ndarray,
+    voiced: np.ndarray,
+    *,
+    min_hz: float = 600.0,
+) -> np.ndarray:
     ambiguous = np.zeros_like(voiced, dtype=bool)
-    for frame in np.flatnonzero(voiced & (hz > 600.0)):
+    for frame in np.flatnonzero(voiced & (hz > float(min_hz))):
         centre = frame * HOP_16K + HOP_16K // 2
         x = wave[max(0, centre - 1280) : centre + 1280].astype(np.float64)
         if len(x) < 640:
@@ -768,10 +774,82 @@ def _veto_ambiguous_high(wave: np.ndarray, hz: np.ndarray, voiced: np.ndarray) -
         strong = power[peaks] >= power[peaks[carrier]].max() * 0.126
         for order in range(2, 9):
             lower = f / order
+            if lower < 45.0:
+                continue
             if np.any(strong & (np.abs(freqs - lower) < max(6.0, 0.02 * lower))):
                 ambiguous[frame] = True
                 break
     return ambiguous
+
+
+def _resolve_ambiguous_high(
+    wave: np.ndarray,
+    hz: np.ndarray,
+    voiced: np.ndarray,
+    *,
+    min_hz: float = 600.0,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Detect harmonic octave-doubling above `min_hz` and snap to the true subharmonic when periodic.
+
+    Returns `(veto_mask, corrected_hz)` where `corrected_hz[t] > 0` holds the verified fundamental
+    (keeping the frame voiced instead of dropping it to 0) and `veto_mask[t]` marks only genuinely
+    aperiodic/unresolvable high-F0 hallucinations to be cleared.
+    """
+    veto = np.zeros_like(voiced, dtype=bool)
+    corrected = np.zeros(len(hz), dtype=np.float32)
+    for frame in np.flatnonzero(voiced & (hz > float(min_hz))):
+        centre = frame * HOP_16K + HOP_16K // 2
+        x = wave[max(0, centre - 1280) : centre + 1280].astype(np.float64)
+        if len(x) < 640:
+            veto[frame] = True
+            continue
+        power = np.abs(np.fft.rfft((x - x.mean()) * np.hanning(len(x)), 8192))
+        peaks = find_peaks(power)[0]
+        if not len(peaks):
+            veto[frame] = True
+            continue
+        freqs = peaks * (SR_16K / 8192.0)
+        f = float(hz[frame])
+        carrier = np.abs(freqs - f) <= max(12.0, 0.025 * f)
+        if not carrier.any():
+            veto[frame] = True
+            continue
+        strong = power[peaks] >= power[peaks[carrier]].max() * 0.126
+
+        # Find all strong subharmonic orders; check largest order first so e.g. 4x doubling snaps to F0, not 2*F0.
+        matched_sub_freqs: List[float] = []
+        for order in range(8, 1, -1):
+            lower = f / order
+            if lower < 46.875:
+                continue
+            hit = strong & (np.abs(freqs - lower) < max(6.0, 0.025 * lower))
+            if np.any(hit):
+                hit_idx = np.flatnonzero(hit)
+                best_k = hit_idx[int(np.argmax(power[peaks[hit_idx]]))]
+                matched_sub_freqs.append(float(freqs[best_k]))
+
+        if not matched_sub_freqs:
+            continue
+
+        # Verify periodicity of the candidate subharmonic on a local 80 ms block before snapping.
+        blk = wave[max(0, centre - 640) : min(len(wave), centre + 640)].astype(np.float64)
+        max_lag = min(380, max(40, len(blk) - 4))
+        ac = _norm_autocorr_lags(blk, max_lag=max_lag) if len(blk) >= 320 else np.zeros(0, dtype=np.float64)
+        snapped = 0.0
+        for f_sub in matched_sub_freqs:
+            lag = int(round(SR_16K / f_sub))
+            if 10 <= lag < len(ac) - 1:
+                lo_l = max(10, lag - 2)
+                hi_l = min(len(ac) - 1, lag + 2)
+                best_ac = float(np.max(ac[lo_l : hi_l + 1]))
+                if best_ac >= 0.55:
+                    snapped = f_sub
+                    break
+        if snapped > 0.0:
+            corrected[frame] = np.float32(snapped)
+        else:
+            veto[frame] = True
+    return veto, corrected
 
 
 def extract_m33_wide_f0_np(wav_16k: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
@@ -789,34 +867,37 @@ def extract_m33_wide_f0_np(wav_16k: np.ndarray) -> Tuple[np.ndarray, np.ndarray]
     v_sw = np.asarray(v_sw, dtype=bool)[:n_frames]
 
     f0_pulse = np.where(v_sw, hz_sw, 0.0).astype(np.float32)
-    amb_hi = _veto_ambiguous_high(wav, f0_pulse, v_sw)
-    if amb_hi.any():
-        f0_pulse[amb_hi] = 0.0
-        v_sw = v_sw & (~amb_hi)
+    amb_veto, corrected_hi = _resolve_ambiguous_high(wav, f0_pulse, v_sw)
+    fixed_hi = corrected_hi > 0.0
+    if fixed_hi.any():
+        f0_pulse[fixed_hi] = corrected_hi[fixed_hi]
+    if amb_veto.any():
+        f0_pulse[amb_veto] = 0.0
+        v_sw = v_sw & (~amb_veto)
 
-    # Rescue >600 Hz soprano F0
+    # Rescue >450 Hz mid-high & soprano F0 when SwiftF0 drops out
     hi_proposals = np.zeros(n_frames, dtype=np.float32)
-    for t in np.flatnonzero((~v_sw) & (~amb_hi)):
+    for t in np.flatnonzero((~v_sw) & (~amb_veto)):
         centre = t * HOP_16K + HOP_16K // 2
         blk = wav[max(0, centre - 640) : min(len(wav), centre + 640)].astype(np.float64)
         if len(blk) < 640 or float(np.mean(blk * blk)) < 1e-7:
             continue
-        ac_hi = _norm_autocorr_lags(blk, max_lag=40)
+        ac_hi = _norm_autocorr_lags(blk, max_lag=44)
         p_hi = find_peaks(ac_hi)[0]
-        p_hi = p_hi[(p_hi >= 13) & (p_hi <= 27) & (ac_hi[p_hi] >= 0.86)]
+        p_hi = p_hi[(p_hi >= 13) & (p_hi <= 36) & (ac_hi[p_hi] >= 0.86)]
         if len(p_hi):
             best_lag = int(p_hi[np.argmax(ac_hi[p_hi])])
             f_cand = SR_16K / float(best_lag)
-            if 600.0 < f_cand <= F0_WIDE_MAX:
+            if 450.0 < f_cand <= F0_WIDE_MAX:
                 res_hi = _lp_residual(blk, order=18)
-                ac_res_hi = _norm_autocorr_lags(res_hi, max_lag=40)
+                ac_res_hi = _norm_autocorr_lags(res_hi, max_lag=44)
                 if float(ac_res_hi[best_lag]) < 0.42:
                     continue
                 tmp_hz = np.zeros(n_frames, dtype=np.float32)
                 tmp_v = np.zeros(n_frames, dtype=bool)
                 tmp_hz[t] = f_cand
                 tmp_v[t] = True
-                if not _veto_ambiguous_high(wav, tmp_hz, tmp_v)[t]:
+                if not _veto_ambiguous_high(wav, tmp_hz, tmp_v, min_hz=420.0)[t]:
                     hi_proposals[t] = float(f_cand)
     if n_frames >= 3 and np.any(hi_proposals > 0):
         win3_h = np.lib.stride_tricks.sliding_window_view(hi_proposals, 3)
@@ -1622,6 +1703,62 @@ def is_vox2align_m33_session(sess: Any) -> bool:
     return "acoustic_165" in names and "pitch_4" in names and "lang_id" in names
 
 
+def _build_symmetric_chunk_spans(
+    n_frames: int,
+    chunk_frames: int,
+    min_tail_frames: int,
+    *,
+    energy_1d: Optional[np.ndarray] = None,
+    search_back: int = 0,
+    search_fwd: int = 0,
+) -> List[Tuple[int, int]]:
+    """Partition `[0, n_frames)` into spans with short-tail merge and optional low-energy split search."""
+    if n_frames <= 0:
+        return []
+    if n_frames <= chunk_frames + min_tail_frames:
+        return [(0, n_frames)]
+
+    spans: List[Tuple[int, int]] = []
+    pos = 0
+    while pos < n_frames:
+        if n_frames - pos <= chunk_frames + min_tail_frames:
+            spans.append((pos, n_frames))
+            break
+        split = pos + chunk_frames
+        if energy_1d is not None and (search_back > 0 or search_fwd > 0):
+            lo = max(pos + min_tail_frames, split - search_back)
+            hi = min(n_frames - min_tail_frames, split + search_fwd)
+            if lo <= hi:
+                best_idx = split
+                best_e = float("inf")
+                for t in range(lo, hi + 1):
+                    s0 = max(0, t - 2)
+                    s1 = min(n_frames, t + 3)
+                    avg_e = float(np.mean(energy_1d[s0:s1]))
+                    if avg_e < best_e:
+                        best_e = avg_e
+                        best_idx = t
+                split = best_idx
+        spans.append((pos, split))
+        pos = split
+    return spans
+
+
+def _chunk_blend_weights(k0: int, k1: int, fade: int, is_first: bool, is_last: bool) -> np.ndarray:
+    """Raised-cosine partition-of-unity crossfade weights matching `browser-vox2tract.ts` 1:1."""
+    length = k1 - k0
+    w = np.ones(length, dtype=np.float32)
+    if (not is_first) and fade > 0:
+        n_l = min(fade, length)
+        ramp_l = 0.5 * (1.0 - np.cos(math.pi * (np.arange(n_l, dtype=np.float64) + 0.5) / float(fade)))
+        w[:n_l] *= ramp_l.astype(np.float32)
+    if (not is_last) and fade > 0:
+        n_r = min(fade, length)
+        ramp_r = 0.5 * (1.0 + np.cos(math.pi * (np.arange(n_r, dtype=np.float64) + 0.5) / float(fade)))
+        w[length - n_r :] *= ramp_r.astype(np.float32)
+    return w
+
+
 def run_vox2tract_m33_session(
     sess: Any,
     wav_16k: np.ndarray,
@@ -1656,16 +1793,28 @@ def run_vox2tract_m33_session(
     if n_frames <= chunk_frames:
         ctrl_out = sess.run(["m33_norm"], {"acoustic_165": ac_full, "pitch_4": pc_full})[0][0]
     else:
-        chunks = []
-        overlap = 20
-        pos = 0
-        while pos < n_frames:
-            c0 = max(0, pos - overlap)
-            c1 = min(n_frames, pos + chunk_frames)
+        ctx = 24
+        fade = min(16, max(4, chunk_frames // 4))
+        min_tail = min(64, max(16, chunk_frames // 2))
+        spans = _build_symmetric_chunk_spans(n_frames, chunk_frames, min_tail)
+        acc: Optional[np.ndarray] = None
+        w_sum = np.zeros(n_frames, dtype=np.float32)
+        half_fade = fade // 2
+        for s_idx, (s_start, s_end) in enumerate(spans):
+            is_first = s_idx == 0
+            is_last = s_idx == len(spans) - 1
+            k0 = 0 if is_first else max(0, s_start - half_fade)
+            k1 = n_frames if is_last else min(n_frames, s_end + half_fade)
+            c0 = max(0, k0 - ctx)
+            c1 = min(n_frames, k1 + ctx)
             out_c = sess.run(["m33_norm"], {"acoustic_165": ac_full[:, c0:c1, :], "pitch_4": pc_full[:, c0:c1, :]})[0][0]
-            chunks.append(out_c[pos - c0 :])
-            pos = c1
-        ctrl_out = np.concatenate(chunks, axis=0)[:n_frames]
+            sub = out_c[k0 - c0 : k1 - c0]
+            if acc is None:
+                acc = np.zeros((n_frames,) + sub.shape[1:], dtype=np.float32)
+            w = _chunk_blend_weights(k0, k1, fade, is_first, is_last)
+            acc[k0:k1] += sub * w[:, None]
+            w_sum[k0:k1] += w
+        ctrl_out = acc / np.maximum(w_sum[:, None], np.float32(1e-6))
 
     m33_norm = np.clip(ctrl_out.astype(np.float32), -1.0, 1.0)
     m33_phys = denormalize_m33(m33_norm)
@@ -1846,7 +1995,9 @@ def synthesize_glottis_nsf_v4_24k_np(
     w_imp = np.exp(-np.float32(w_imp_decay) * (ks - 1.0))
     w_imp = (w_imp / w_imp.sum()).astype(np.float32)
 
-    tilt_slope = np.clip(0.042 + 0.080 * reg_up + 0.085 * asp_up - 0.028 * skew_up, 0.015, 0.24)
+    asp_tilt_in_harm = bool(cfg.get("asp_tilt_in_harm", True))
+    asp_tilt_term = (np.float32(0.085) * asp_up) if asp_tilt_in_harm else np.float32(0.0)
+    tilt_slope = np.clip(0.042 + 0.080 * reg_up + asp_tilt_term - 0.028 * skew_up, 0.015, 0.24)
     creak_amt = np.clip(
         dp_up * np.float32(1.15)
         + (np.clip(np.float32(78.0) - f0_jit, 0.0, 58.0) / np.float32(58.0)) * np.float32(0.85)
@@ -1983,9 +2134,12 @@ def _synthesize_wideband_glottis_exc_v5_24k_np(
     asp_phys = (m[:, M33_INDEX["ASP_G"]] + np.float32(1.0)) * np.float32(0.5) * np.float32(
         M33_MAX[M33_INDEX["ASP_G"]] - M33_MIN[M33_INDEX["ASP_G"]]
     ) + np.float32(M33_MIN[M33_INDEX["ASP_G"]])
-    explicit_breath_50 = np.clip((asp_phys - np.float32(0.42)) / np.float32(0.18), 0.0, 1.0) * np.clip(
-        (ca_phys - np.float32(0.045)) / np.float32(0.025), 0.0, 1.0
-    )
+    asp_tilt_in_harm = bool(cfg.get("asp_tilt_in_harm", True))
+    ca_breath_50 = np.clip((ca_phys - np.float32(0.045)) / np.float32(0.025), 0.0, 1.0)
+    if asp_tilt_in_harm:
+        explicit_breath_50 = np.clip((asp_phys - np.float32(0.42)) / np.float32(0.18), 0.0, 1.0) * ca_breath_50
+    else:
+        explicit_breath_50 = ca_breath_50
 
     f0_filled = _fill_unvoiced_f0_smooth_np(f0, v, f0_max=F0_SYNTH_MAX)
     hi_ra_w = np.clip((f0_filled - np.float32(HIGH_F0_XOVER_LO)) / np.float32(HIGH_F0_XOVER_HI - HIGH_F0_XOVER_LO), 0.0, 1.0)
@@ -2059,7 +2213,8 @@ def _synthesize_wideband_glottis_exc_v5_24k_np(
     w_imp = np.exp(-np.float32(w_imp_decay) * (ks - 1.0))
     w_imp = (w_imp / w_imp.sum()).astype(np.float32)
 
-    tilt_base = np.clip(0.042 + 0.080 * reg_up + 0.085 * asp_up - 0.028 * skew_up, 0.015, 0.24)
+    asp_tilt_term = (np.float32(0.085) * asp_up) if asp_tilt_in_harm else np.float32(0.0)
+    tilt_base = np.clip(0.042 + 0.080 * reg_up + asp_tilt_term - 0.028 * skew_up, 0.015, 0.24)
     hi_reg_01 = np.clip((f0_jit - np.float32(780.0)) / np.float32(1400.0), 0.0, 1.0)
     tilt_hi = tilt_base + np.float32(0.15) * hi_reg_01
 
@@ -2427,6 +2582,7 @@ def _apply_mid_high_f0_harmonic_valley_guard_24k(
     m: np.ndarray,
     f0: np.ndarray,
     v: np.ndarray,
+    nsf_params: Optional[Dict[str, Any]] = None,
 ) -> np.ndarray:
     """Suppress V5 inter-harmonic valley leakage in mid-high F0 (> 360 Hz) clean modal singing.
 
@@ -2439,6 +2595,12 @@ def _apply_mid_high_f0_harmonic_valley_guard_24k(
     Leaves <= 360 Hz speech, voiceless consonants, breathy/whisper (ASP_G > 0.32), and creak
     (DP > 0.25) strictly bit-identical with zero extra ONNX inference.
     """
+    cfg = nsf_params or {}
+    valley_guard_scale = float(np.clip(float(cfg.get("valley_guard_scale", 1.0)), 0.0, 2.0))
+    if valley_guard_scale <= 1e-4:
+        return lm_v5
+    asp_tilt_in_harm = bool(cfg.get("asp_tilt_in_harm", True))
+
     n_bins, F_t = lm_v5.shape
     if F_t == 0 or not bool(np.any((v > np.float32(0.35)) & (f0 > np.float32(MID_HIGH_VALLEY_GUARD_LO)))):
         return lm_v5
@@ -2458,10 +2620,11 @@ def _apply_mid_high_f0_harmonic_valley_guard_24k(
     )
     w_f0 = np.float32(0.5) * (np.float32(1.0) - np.cos(np.float32(math.pi) * u_f0))
     w_v = np.clip((v_100 - np.float32(0.35)) / np.float32(0.35), 0.0, 1.0)
-    w_clean = (
-        np.clip((np.float32(0.32) - asp_100) / np.float32(0.16), 0.0, 1.0)
-        * np.clip((np.float32(0.25) - dp_100) / np.float32(0.15), 0.0, 1.0)
-    )
+    dp_clean = np.clip((np.float32(0.25) - dp_100) / np.float32(0.15), 0.0, 1.0)
+    if asp_tilt_in_harm:
+        w_clean = np.clip((np.float32(0.32) - asp_100) / np.float32(0.16), 0.0, 1.0) * dp_clean
+    else:
+        w_clean = dp_clean
     w_frame = (w_f0 * w_v * w_clean).astype(np.float32)
     if not bool(np.any(w_frame > np.float32(1e-4))):
         return lm_v5
@@ -2477,7 +2640,7 @@ def _apply_mid_high_f0_harmonic_valley_guard_24k(
     valley_w = np.clip((exc_drop - np.float32(1.8)) / np.float32(2.2), 0.0, 1.0)
     freqs = np.fft.rfftfreq(N_FFT_24K, 1.0 / float(SR_24K)).astype(np.float32)
     f_w = np.clip((freqs - np.float32(550.0)) / np.float32(450.0), 0.0, 1.0)[:, None]
-    atten = (np.float32(MID_HIGH_VALLEY_GUARD_MAX_ATTEN) * valley_w * f_w * w_frame[None, :]).astype(np.float32)
+    atten = (np.float32(MID_HIGH_VALLEY_GUARD_MAX_ATTEN * valley_guard_scale) * valley_w * f_w * w_frame[None, :]).astype(np.float32)
     return (lm_v5 - atten).astype(np.float32)
 
 
@@ -2622,20 +2785,21 @@ def synthesize_tract2vox_m33_24k_session(
             # Physical VTLN formant envelope scaling driven by independent larynx height LH (index 19, [-1, +1] cm).
             # Deadzone |LH| <= 0.15 cm keeps modal and all non-larynx presets bit-identical while making raised/lowered
             # larynx shift all formants cleanly up/down without altering F0 or harmonic phase coherence.
+            lh_vtln_scale = float(np.clip(float(nsf_params.get("runtime_lh_vtln_scale", 1.0)), 0.0, 2.0))
             lh_50 = m[:, M33_INDEX["LH"]]
-            if bool(np.any(np.abs(lh_50) > np.float32(0.15))):
+            if lh_vtln_scale > 1e-4 and bool(np.any(np.abs(lh_50) > np.float32(0.15))):
                 F_t = lm_v5.shape[1]
                 t_idx = np.clip(np.round(np.linspace(0, T - 1, F_t)).astype(np.int64), 0, T - 1)
                 lh_100 = lh_50[t_idx]
                 lh_eff = np.sign(lh_100) * np.clip((np.abs(lh_100) - np.float32(0.15)) / np.float32(0.85), 0.0, 1.0)
-                alpha_t = np.exp(np.float32(0.22) * lh_eff).astype(np.float32)
+                alpha_t = np.exp(np.float32(0.22 * lh_vtln_scale) * lh_eff).astype(np.float32)
                 if bool(np.any(np.abs(alpha_t - np.float32(1.0)) > np.float32(1e-4))):
                     env_v5 = _smooth_tract_env_2d(lm_v5, lifter=22, n_fft=N_FFT_24K)
                     fine_v5 = lm_v5 - env_v5
                     lm_v5 = fine_v5 + _warp_log_mag_vtln_2d(env_v5, alpha_t)
                     nlm_v5 = _warp_log_mag_vtln_2d(nlm_v5, alpha_t)
 
-            lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v)
+            lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v, nsf_params=nsf_params)
             nlm_v5 = _apply_v5_noise_spike_guard_24k(nlm_v5, m, v)
 
             mag = np.exp(lm_v5)
@@ -2687,20 +2851,22 @@ def synthesize_tract2vox_m33_24k_session(
                     sess, nsf_params, m, f0, v, spk_vec, lm_v5, seed=seed
                 )
 
+            asp_tilt_in_harm = bool(nsf_params.get("asp_tilt_in_harm", True))
+            lh_vtln_scale = float(np.clip(float(nsf_params.get("runtime_lh_vtln_scale", 1.0)), 0.0, 2.0))
             lh_50 = m[:, M33_INDEX["LH"]]
             alpha_lh_100: Optional[np.ndarray] = None
-            if bool(np.any(np.abs(lh_50) > np.float32(0.15))):
+            if lh_vtln_scale > 1e-4 and bool(np.any(np.abs(lh_50) > np.float32(0.15))):
                 F_t = lm_v5.shape[1]
                 t_idx = np.clip(np.round(np.linspace(0, T - 1, F_t)).astype(np.int64), 0, T - 1)
                 lh_100 = lh_50[t_idx]
                 lh_eff = np.sign(lh_100) * np.clip((np.abs(lh_100) - np.float32(0.15)) / np.float32(0.85), 0.0, 1.0)
-                alpha_lh_100 = np.exp(np.float32(0.22) * lh_eff).astype(np.float32)
+                alpha_lh_100 = np.exp(np.float32(0.22 * lh_vtln_scale) * lh_eff).astype(np.float32)
                 if bool(np.any(np.abs(alpha_lh_100 - np.float32(1.0)) > np.float32(1e-4))):
                     env_v5 = _smooth_tract_env_2d(lm_v5, lifter=22, n_fft=N_FFT_24K)
                     lm_v5 = (lm_v5 - env_v5) + _warp_log_mag_vtln_2d(env_v5, alpha_lh_100)
                     nlm_out = _warp_log_mag_vtln_2d(nlm_out, alpha_lh_100)
 
-            lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v)
+            lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v, nsf_params=nsf_params)
 
             mag_v5 = np.exp(lm_v5)
             rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
@@ -2716,15 +2882,21 @@ def synthesize_tract2vox_m33_24k_session(
             f0_fill = _fill_unvoiced_f0_smooth_np(f0, v, f0_max=F0_SYNTH_MAX)
             p_w = np.clip((f0_fill - np.float32(540.0)) / np.float32(160.0), 0.0, 1.0)
             p_w = (0.5 * (1.0 - np.cos(math.pi * p_w))).astype(np.float32)
-            p_explicit_breath = np.clip((m_probe_phys[:, M33_INDEX["ASP_G"]] - np.float32(0.42)) / np.float32(0.18), 0.0, 1.0) * np.clip(
-                (m_probe_phys[:, M33_INDEX["CA"]] - np.float32(0.045)) / np.float32(0.025), 0.0, 1.0
-            )
+            p_ca_breath = np.clip((m_probe_phys[:, M33_INDEX["CA"]] - np.float32(0.045)) / np.float32(0.025), 0.0, 1.0)
+            if asp_tilt_in_harm:
+                p_explicit_breath = (
+                    np.clip((m_probe_phys[:, M33_INDEX["ASP_G"]] - np.float32(0.42)) / np.float32(0.18), 0.0, 1.0)
+                    * p_ca_breath
+                )
+            else:
+                p_explicit_breath = p_ca_breath
             pw = (p_w * np.clip(v, 0.0, 1.0) * (np.float32(1.0) - p_explicit_breath)).astype(np.float32)
             if bool(np.any(pw > np.float32(1e-4))):
                 m_probe_phys[:, M33_INDEX["RA"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["RA"]] + pw * np.maximum(m_probe_phys[:, M33_INDEX["RA"]], np.float32(0.90))
                 m_probe_phys[:, M33_INDEX["CA"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["CA"]] + pw * np.minimum(m_probe_phys[:, M33_INDEX["CA"]], np.float32(0.022))
                 m_probe_phys[:, M33_INDEX["REG"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["REG"]] + pw * np.minimum(m_probe_phys[:, M33_INDEX["REG"]], np.float32(0.08))
-                m_probe_phys[:, M33_INDEX["ASP_G"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["ASP_G"]] + pw * np.minimum(m_probe_phys[:, M33_INDEX["ASP_G"]], np.float32(0.032))
+                if asp_tilt_in_harm:
+                    m_probe_phys[:, M33_INDEX["ASP_G"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["ASP_G"]] + pw * np.minimum(m_probe_phys[:, M33_INDEX["ASP_G"]], np.float32(0.032))
                 m_probe_phys[:, M33_INDEX["FL"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["FL"]] + pw * np.minimum(m_probe_phys[:, M33_INDEX["FL"]], np.float32(10.0))
                 m_probe_phys[:, M33_INDEX["SHIM"]] = (1.0 - pw) * m_probe_phys[:, M33_INDEX["SHIM"]] + pw * np.minimum(m_probe_phys[:, M33_INDEX["SHIM"]], np.float32(4.0))
             m_probe = normalize_m33(m_probe_phys)
@@ -2856,9 +3028,16 @@ def synthesize_tract2vox_m33_24k_session(
             ca_phys_50 = (m[:, M33_INDEX["CA"]] + np.float32(1.0)) * np.float32(0.5) * np.float32(
                 M33_MAX[M33_INDEX["CA"]] - M33_MIN[M33_INDEX["CA"]]
             ) + np.float32(M33_MIN[M33_INDEX["CA"]])
-            explicit_breath_50_n = np.clip((asp_phys_50 - np.float32(0.42)) / np.float32(0.18), 0.0, 1.0) * np.clip(
+            legacy_breath_50_n = np.clip((asp_phys_50 - np.float32(0.42)) / np.float32(0.18), 0.0, 1.0) * np.clip(
                 (ca_phys_50 - np.float32(0.045)) / np.float32(0.025), 0.0, 1.0
             )
+            if asp_tilt_in_harm:
+                explicit_breath_50_n = legacy_breath_50_n
+            else:
+                explicit_breath_50_n = np.maximum(
+                    legacy_breath_50_n,
+                    np.clip((asp_phys_50 - np.float32(0.25)) / np.float32(0.25), 0.0, 1.0),
+                )
             explicit_breath_100 = _upsample_linear_align_false(explicit_breath_50_n, F_n)
             clean_gate_100 = (w_100 * v_100 * (np.float32(1.0) - explicit_breath_100)).astype(np.float32)
 
@@ -3089,18 +3268,42 @@ def run_vox2align_m33_session(
     if n_f <= chunk_frames:
         outs = sess.run(out_names, {"acoustic_165": ac_full, "pitch_4": pc_full, "lang_id": lid})
         return {k: v[0] for k, v in zip(out_names, outs)}
-    overlap = 25
-    parts: Dict[str, List[np.ndarray]] = {k: [] for k in out_names}
-    pos = 0
-    while pos < n_f:
-        c0 = max(0, pos - overlap)
-        c1 = min(n_f, pos + chunk_frames)
+    ctx = 32
+    fade = min(20, max(4, chunk_frames // 4))
+    min_tail = min(96, max(16, chunk_frames // 2))
+    energy_1d = ac_full[0, :, 160] if ac_full.shape[-1] > 160 else None
+    spans = _build_symmetric_chunk_spans(
+        n_f,
+        chunk_frames,
+        min_tail,
+        energy_1d=energy_1d,
+        search_back=min(60, chunk_frames // 4),
+        search_fwd=min(40, chunk_frames // 4),
+    )
+    acc: Dict[str, np.ndarray] = {}
+    w_sum = np.zeros(n_f, dtype=np.float32)
+    half_fade = fade // 2
+    for s_idx, (s_start, s_end) in enumerate(spans):
+        is_first = s_idx == 0
+        is_last = s_idx == len(spans) - 1
+        k0 = 0 if is_first else max(0, s_start - half_fade)
+        k1 = n_f if is_last else min(n_f, s_end + half_fade)
+        c0 = max(0, k0 - ctx)
+        c1 = min(n_f, k1 + ctx)
         outs_c = sess.run(out_names, {"acoustic_165": ac_full[:, c0:c1, :], "pitch_4": pc_full[:, c0:c1, :], "lang_id": lid})
-        s_off = pos - c0
+        w = _chunk_blend_weights(k0, k1, fade, is_first, is_last)
+        w_sum[k0:k1] += w
         for k, v in zip(out_names, outs_c):
-            parts[k].append(v[0, s_off:])
-        pos = c1
-    return {k: np.concatenate(parts[k], axis=0)[:n_f] for k in out_names}
+            sub = v[0, k0 - c0 : k1 - c0]
+            if k not in acc:
+                acc[k] = np.zeros((n_f,) + sub.shape[1:], dtype=np.float32)
+            w_view = w if sub.ndim == 1 else w.reshape((-1,) + (1,) * (sub.ndim - 1))
+            acc[k][k0:k1] += sub * w_view
+    inv_w = np.float32(1.0) / np.maximum(w_sum, np.float32(1e-6))
+    return {
+        k: (arr * (inv_w if arr.ndim == 1 else inv_w.reshape((-1,) + (1,) * (arr.ndim - 1)))).astype(np.float32)
+        for k, arr in acc.items()
+    }
 
 
 def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]:
@@ -3521,6 +3724,71 @@ _CALIBRATED_CREAKY_SOURCE13 = np.array(
     dtype=np.float32,
 )
 
+# Calibrated V5-Hybrid-TD-FIR voiced/murmured aspiration (bʱ/dʱ/ɡʱ/bʰ/dʰ/ɡʰ/dʑʱ & pʱ/b̥ʱ) 13D source vectors
+# [PR(Pa), XB, XT, CA, LAG, RA, FL(%), DP, SKEW, REG, ASP_G, ASP_TILT, SHIM(%)]:
+# aligned with VoiceMixer `breathy` manifold (avoiding legacy 27D FL=28 / SHIM=18 roughness).
+_CALIBRATED_VOICED_ASP_SOURCE13 = np.array(
+    [1040.0, 0.098, 0.082, 0.120, 1.32, 0.32, 6.5, 0.02, -0.18, 0.06, 0.78, 0.06, 1.2],
+    dtype=np.float32,
+)
+_CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13 = np.array(
+    [1050.0, 0.084, 0.070, 0.088, 1.22, 0.45, 6.0, 0.02, -0.10, 0.04, 0.56, 0.06, 1.0],
+    dtype=np.float32,
+)
+_CALIBRATED_VOICED_ASP_CARRYOVER_SOURCE13 = np.array(
+    [980.0, 0.086, 0.072, 0.102, 1.35, 0.42, 6.2, 0.02, -0.16, 0.05, 0.66, 0.05, 1.1],
+    dtype=np.float32,
+)
+
+
+def classify_voiced_aspiration(symbol: str) -> Optional[Dict[str, Any]]:
+    """Classify voiced/murmured aspiration consonants (`bʱ/dʱ/ɡʱ/dʑʱ/bʰ/dʰ/ɡʰ` and Wu-style `pʱ/b̥ʱ`).
+
+    Returns None for plain segments, plain voiceless aspirates (`pʰ/tʰ/kʰ`), and breathy vowels (`a̤`).
+    """
+    api = _get_phonetics_api()
+    s_raw = api["canonicalize_ipa_lookup"]((symbol or "").strip())
+    if not s_raw:
+        return None
+    s = _unicodedata.normalize("NFD", api["canonicalize_affricate_ipa"](s_raw))
+    if "ʱ" not in s and "ʰ" not in s:
+        return None
+    val = api["validate_ipa_diacritics"](s)
+    ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
+    base = str(val["base"])
+    base_info = api["_classify_ipa_for_diacritics"](base)
+
+    def _act(ch: str) -> bool:
+        return (ch in s) and (ch not in ignored)
+
+    has_murmur = _act("ʱ")
+    has_asp = _act("ʰ")
+    if not has_murmur and not has_asp:
+        return None
+    is_stop_or_aff = bool(base_info.get("is_plosive_or_affric"))
+    is_affricate = str(base_info.get("manner", "")) == "affricate"
+    base_voiced = bool(base_info.get("voiced"))
+    has_devoice = _act("\u0325") or _act("\u030a")
+    has_voice = _act("\u032c")
+    if has_murmur:
+        is_true_voiced = (base_voiced or has_voice) and (not has_devoice)
+        is_voiceless_murmur = not is_true_voiced
+    elif has_asp and is_stop_or_aff and (base_voiced or has_voice) and (not has_devoice):
+        is_true_voiced = True
+        is_voiceless_murmur = False
+    else:
+        return None
+    return {
+        "base": base,
+        "is_stop_or_aff": is_stop_or_aff,
+        "is_affricate": is_affricate,
+        "is_true_voiced": is_true_voiced,
+        "is_voiceless_murmur": is_voiceless_murmur,
+        "has_devoice": has_devoice,
+        "s_nfd": s,
+        "ignored": ignored,
+    }
+
 
 def _has_active_creaky_diacritic(ipa_sym: str) -> bool:
     api = _get_phonetics_api()
@@ -3628,20 +3896,32 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[29] = min(float(out[29]), 0.10)
         out[30] = min(float(out[30]), 0.04)
     if _active("\u0324") or _active("ʱ") or is_voiced_asp_stop:  # breathy (̤) / murmured aspiration (ʱ, bʰ/dʰ/ɡʰ)
-        is_rounded_breathy_vowel = (
-            _active("\u0324")
-            and str(base_info.get("kind")) == "vowel"
-            and str(val["base"]) in {"o", "u", "ɔ", "ʊ", "ø", "œ", "ɒ", "ɵ", "ʉ", "y", "ʏ", "ɶ"}
-        )
-        out[21] = max(float(out[21]), 0.075)
-        out[22] = max(float(out[22]), 0.054)
-        out[23] = max(float(out[23]), 0.095 if is_rounded_breathy_vowel else 0.075)
-        out[25] = min(float(out[25]), 0.36 if is_rounded_breathy_vowel else 0.42)
-        out[28] = min(float(out[28]), -0.04)
-        out[30] = max(float(out[30]), 0.68 if is_rounded_breathy_vowel else 0.52)
-        out[31] = 0.05 if is_rounded_breathy_vowel else 0.03
-        if is_rounded_breathy_vowel:
-            out[20] = max(float(out[20]), 1060.0)
+        if _active("ʱ") or is_voiced_asp_stop:
+            # Align murmured aspiration with V5 calibrated breathy manifold (avoiding legacy 27D FL=28 / SHIM=18 roughness)
+            va_src = (
+                _CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13
+                if (str(base_info.get("manner", "")) == "affricate" and not _active("\u0324"))
+                else _CALIBRATED_VOICED_ASP_SOURCE13
+            )
+            out[20:33] = va_src
+            out[20] = max(float(phys33_in[20]), float(va_src[0]))
+            if not (_active("ʼ") or _active("\u0319") or _active("ˤ") or _active("ˁ")):
+                out[19] = float(out[19]) - 0.12
+        else:
+            is_rounded_breathy_vowel = (
+                _active("\u0324")
+                and str(base_info.get("kind")) == "vowel"
+                and str(val["base"]) in {"o", "u", "ɔ", "ʊ", "ø", "œ", "ɒ", "ɵ", "ʉ", "y", "ʏ", "ɶ"}
+            )
+            out[21] = max(float(out[21]), 0.075)
+            out[22] = max(float(out[22]), 0.054)
+            out[23] = max(float(out[23]), 0.095 if is_rounded_breathy_vowel else 0.075)
+            out[25] = min(float(out[25]), 0.36 if is_rounded_breathy_vowel else 0.42)
+            out[28] = min(float(out[28]), -0.04)
+            out[30] = max(float(out[30]), 0.68 if is_rounded_breathy_vowel else 0.52)
+            out[31] = 0.05 if is_rounded_breathy_vowel else 0.03
+            if is_rounded_breathy_vowel:
+                out[20] = max(float(out[20]), 1060.0)
     if _active("ˀ") and not _active("\u0330") and not bool(base_info.get("is_glottal_stop")):  # pre/post-glottalized (ˀ)
         out[21] = min(float(out[21]), 0.015)
         out[22] = min(float(out[22]), 0.015)
@@ -3704,8 +3984,48 @@ def lookup_canonical_m33_pose_norm(
         return bank["sil_pose"].copy()
     s_nfc = _unicodedata.normalize("NFC", s_raw)
     s_clean = _clean_m33_lookup_key(s_raw)
+    va_info = classify_voiced_aspiration(s_clean)
     if is_closure:
         closures = bank.get("closure_poses_norm") or {}
+        if va_info is not None:
+            # 3-phase voiced aspiration: keep closure clean (true voiced bar for bʱ/dʱ/ɡʱ/bʰ/dʰ/ɡʰ,
+            # clean voiceless seal for Wu-style pʱ/b̥ʱ), NEVER leaking breathy murmur or FL=28 into closure!
+            va_base = str(va_info["base"])
+            base_cl_hit = closures.get(va_base)
+            if base_cl_hit is None:
+                base_cl_hit = closures.get(_M33_LOOKUP_ALIASES.get(va_base, ""))
+            if base_cl_hit is None:
+                for cand in (s_raw, s_nfc, s_clean, _M33_LOOKUP_ALIASES.get(s_clean, "")):
+                    if cand and cand in closures:
+                        base_cl_hit = closures[cand]
+                        break
+            if base_cl_hit is None:
+                base_cl_hit = (bank.get("poses_norm") or {}).get(va_base)
+            if base_cl_hit is not None:
+                cl_phys = denormalize_m33(base_cl_hit)
+                # Strip aspiration/murmur marks so secondary oral diacritics (e.g. bʲʱ, bʷʱ) still apply cleanly.
+                non_asp_sym = _unicodedata.normalize(
+                    "NFC",
+                    "".join(ch for ch in str(va_info["s_nfd"]) if ch not in ("ʱ", "ʰ", "\u0324")),
+                )
+                if non_asp_sym and non_asp_sym != va_base:
+                    cl_phys = apply_diacritics_to_phys33(cl_phys, non_asp_sym)
+                if bool(va_info["is_true_voiced"]):
+                    cl_phys[20] = float(np.clip(cl_phys[20], 700.0, 860.0))
+                    cl_phys[21] = min(float(cl_phys[21]), 0.048)
+                    cl_phys[22] = min(float(cl_phys[22]), 0.048)
+                    cl_phys[23] = min(float(cl_phys[23]), 0.022)
+                    cl_phys[25] = float(np.clip(cl_phys[25], 0.58, 0.78))
+                    cl_phys[26] = min(float(cl_phys[26]), 3.0)
+                    cl_phys[30] = min(float(cl_phys[30]), 0.04)
+                    cl_phys[32] = min(float(cl_phys[32]), 1.0)
+                    cl_phys[19] = float(cl_phys[19]) - 0.10
+                else:
+                    cl_phys[25] = min(float(cl_phys[25]), -0.10)
+                    cl_phys[26] = min(float(cl_phys[26]), 2.0)
+                    cl_phys[30] = min(float(cl_phys[30]), 0.03)
+                    cl_phys[32] = min(float(cl_phys[32]), 0.5)
+                return normalize_m33(np.clip(cl_phys, M33_MIN, M33_MAX).astype(np.float32))
         canonical_cl_key = _M33_LOOKUP_ALIASES.get(s_clean, s_clean)
         recompose_cl_sym = (
             canonical_cl_key
@@ -3730,7 +4050,14 @@ def lookup_canonical_m33_pose_norm(
         aspirations = bank.get("aspiration_poses_norm") or {}
         for cand in (s_raw, s_nfc, s_clean, _M33_LOOKUP_ALIASES.get(s_clean, "")):
             if cand and cand in aspirations:
-                return aspirations[cand].copy()
+                asp_hit = aspirations[cand].copy()
+                if va_info is not None:
+                    # Calibrate corpus-median modal bʰ/dʰ/ɡʰ aspiration poses onto V5 breathy-murmur manifold
+                    asp_phys = denormalize_m33(asp_hit)
+                    asp_phys[20:33] = _CALIBRATED_VOICED_ASP_SOURCE13
+                    asp_phys[19] = float(asp_phys[19]) - 0.12
+                    return normalize_m33(np.clip(asp_phys, M33_MIN, M33_MAX).astype(np.float32))
+                return asp_hit
     poses = bank["poses_norm"]
     canonical_key = _M33_LOOKUP_ALIASES.get(s_clean, s_clean)
     recompose_sym = (
@@ -3822,6 +4149,11 @@ def lookup_canonical_m33_pose_norm(
                 calibrated = True
             if calibrated:
                 return normalize_m33(phys33)
+        elif va_info is not None:
+            phys33 = denormalize_m33(direct_hit)
+            phys33[20:33] = _CALIBRATED_VOICED_ASP_SOURCE13
+            phys33[19] = float(phys33[19]) - 0.12
+            return normalize_m33(np.clip(phys33, M33_MIN, M33_MAX).astype(np.float32))
         return direct_hit
 
     # Fricativized vowels (tie-bar `i͡ʝ`/`i͡ʑ` or fricative superscript `iᶨ`/`iᶽ`/`yᶽ`/`uᵛ`/`iᶻ`):
@@ -3927,7 +4259,16 @@ def lookup_canonical_m33_pose_norm(
         if base != s_clean:
             phys33 = denormalize_m33(base_hit)
             phys33 = apply_diacritics_to_phys33(phys33, s_clean)
-            return normalize_m33(phys33)
+            if va_info is not None:
+                if is_aspiration:
+                    # Pure voiced-aspiration tail (including Wu-style pʱ/b̥ʱ) uses full breathy murmur source
+                    phys33[20:33] = _CALIBRATED_VOICED_ASP_SOURCE13
+                elif bool(va_info["is_affricate"]):
+                    phys33[20:33] = _CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13
+                else:
+                    phys33[20:33] = _CALIBRATED_VOICED_ASP_SOURCE13
+                phys33[19] = float(denormalize_m33(base_hit)[19]) - 0.12
+            return normalize_m33(np.clip(phys33, M33_MIN, M33_MAX).astype(np.float32))
         return base_hit.copy()
 
     # Compose multi-limb tie-bar articulations (e.g. k͡pʷ, ɡ͡b, ŋ͡m, t͡p):

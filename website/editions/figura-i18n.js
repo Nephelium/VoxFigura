@@ -11,7 +11,7 @@
   'use strict';
 
   const STORAGE_KEY = 'vc.locale.v1';
-  const LOCALE_VER = '20261224v1110';
+  const LOCALE_VER = '20261225v120';
   const SUPPORTED = ['zh-CN', 'en', 'ja'];
   const ENDONYMS = {
     'zh-CN': '简体中文',

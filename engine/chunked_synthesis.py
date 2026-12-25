@@ -995,7 +995,8 @@ def _prepare_m33_vocoder_inputs(
     return normalize_m33(m33_phys), f0_hz, voiced
 
 
-_ANCHOR_SILENCE_TRIM_PAD_FRAMES = 10  # 200 ms safety margin around active audio when trimming dead silence
+_ANCHOR_SILENCE_TRIM_PAD_FRAMES = 3  # 60 ms safety margin around active audio when trimming dead silence
+_ANCHOR_MAX_TRAIL_SIL_FRAMES = 6  # 120 ms cap on anchor trailing silence so GroupNorm stats are not diluted
 _M33_NORM_PR_SIL_THRESH = np.float32(2.0 * 1.5 / 1600.0 - 1.0)  # PR <= 1.5 Pa in [-1, 1]
 _M33_NORM_ASPG_SIL_THRESH = np.float32(2.0 * 0.05 - 1.0)       # ASP_G <= 0.05 in [-1, 1]
 
@@ -1033,6 +1034,19 @@ def _run_m33_vocoder_slice_with_anchor(
     t_b = min(n_sl, int(idx_act[-1]) + 1 + _ANCHOR_SILENCE_TRIM_PAD_FRAMES)
 
     anc_m33_n, anc_f0, anc_v = anchor_pack
+    anc_active = (
+        (anc_m33_n[:, 20] > _M33_NORM_PR_SIL_THRESH)
+        | (anc_v > np.float32(0.05))
+        | (anc_m33_n[:, 30] > _M33_NORM_ASPG_SIL_THRESH)
+    )
+    if bool(np.any(anc_active)):
+        anc_end = min(
+            int(anc_m33_n.shape[0]),
+            int(np.flatnonzero(anc_active)[-1]) + 1 + _ANCHOR_MAX_TRAIL_SIL_FRAMES,
+        )
+        anc_m33_n = anc_m33_n[:anc_end]
+        anc_f0 = anc_f0[:anc_end]
+        anc_v = anc_v[:anc_end]
     anc_len = int(anc_m33_n.shape[0])
     m_in = np.ascontiguousarray(np.concatenate((anc_m33_n, m33_sl[t_a:t_b]), axis=0), dtype=np.float32)
     f0_in = np.ascontiguousarray(np.concatenate((anc_f0, f0_sl[t_a:t_b]), axis=0), dtype=np.float32)

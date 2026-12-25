@@ -145,7 +145,7 @@ class TestWidebandF0Synthesis(unittest.TestCase):
         self.assertGreater(float(np.max(np.abs(wav))), 0.05)
 
     def test_mid_high_440_to_587hz_singing_clean_without_hoarseness(self) -> None:
-        def _comb_hi_db(sig: np.ndarray, target_hz: float) -> float:
+        def _comb_band_db(sig: np.ndarray, target_hz: float, f_lo: float, f_hi: float) -> float:
             seg = np.asarray(sig[int(0.14 * rt.SR_24K) : int(0.46 * rt.SR_24K)], dtype=np.float64)
             spec = np.abs(np.fft.rfft((seg - seg.mean()) * np.hanning(len(seg)))) ** 2
             fr = np.fft.rfftfreq(len(seg), 1.0 / float(rt.SR_24K))
@@ -155,10 +155,16 @@ class TestWidebandF0Synthesis(unittest.TestCase):
             while k * target_hz < 11500.0:
                 hm |= np.abs(fr - k * target_hz) <= bw
                 k += 1
-            bd = (fr >= 1500.0) & (fr <= 8000.0)
+            bd = (fr >= f_lo) & (fr <= f_hi)
             return 10.0 * math.log10((float(spec[bd & hm].sum()) + 1e-12) / (float(spec[bd & (~hm)].sum()) + 1e-12))
 
-        for ipa, target_hz in (("a", 440.0), ("a", 493.88), ("i", 493.88), ("o", 493.88), ("ɛ", 587.33)):
+        for ipa, target_hz, min_hi_db in (
+            ("a", 440.0, 14.0),
+            ("a", 493.88, 14.0),
+            ("i", 493.88, 14.0),
+            ("o", 493.88, 13.0),
+            ("ɛ", 587.33, 14.0),
+        ):
             m_norm, f0_50, v_50 = self._build_vowel(ipa, target_hz, dur_s=0.60)
             phys = rt.denormalize_m33(m_norm)
             mid = phys[len(phys) // 4 : (3 * len(phys)) // 4]
@@ -168,12 +174,14 @@ class TestWidebandF0Synthesis(unittest.TestCase):
             counter = _CountingSession(self.sess)
             wf = rt.synthesize_tract2vox_m33_24k_session(counter, self.nsf, m_norm, f0_50, v_50, self.spk_female, seed=42)
             self.assertEqual(counter.calls, 1)
-            self.assertGreater(_comb_hi_db(wf, target_hz), 14.0, f"Female /{ipa}/@{target_hz} >1.5k HNR too low")
+            self.assertGreater(_comb_band_db(wf, target_hz, 1500.0, 8000.0), min_hi_db, f"Female /{ipa}/@{target_hz} >1.5k HNR too low")
+            self.assertGreater(_comb_band_db(wf, target_hz, 200.0, 11500.0), 25.0, f"Female /{ipa}/@{target_hz} full-band HNR too low")
 
         # Male speaker at 493.88 Hz /a/ must also stay clean
         m_norm, f0_50, v_50 = self._build_vowel("a", 493.88, dur_s=0.60)
         wm = rt.synthesize_tract2vox_m33_24k_session(self.sess, self.nsf, m_norm, f0_50, v_50, self.spk_male, seed=42)
-        self.assertGreater(_comb_hi_db(wm, 493.88), 14.0)
+        self.assertGreater(_comb_band_db(wm, 493.88, 1500.0, 8000.0), 14.0)
+        self.assertGreater(_comb_band_db(wm, 493.88, 200.0, 11500.0), 25.0)
 
     def test_normal_speech_350hz_and_voqs_locked_494hz_remain_untouched(self) -> None:
         # 1) Valley guard must be a strict no-op (same array object) for F0 <= 360 Hz

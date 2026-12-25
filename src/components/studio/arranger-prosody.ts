@@ -397,7 +397,10 @@ function singingFallbackScale(ipa: string, role: SegmentAnchor['role']): number 
       if (traits.voiced) return 0.90;
       return traits.base === 'ʔ' ? 1.05 : 1.28;
     }
-    if (traits.fricative) return traits.voiced ? 0.56 : 0.54;
+    if (traits.fricative) {
+      const isSibilant = /^[szʃʒʂʐɕʑ]/u.test(traits.base[0] ?? '');
+      return traits.voiced ? 0.56 : (isSibilant ? 0.58 : 0.54);
+    }
     if (traits.nasal) return 0.42;
     return 0.52;
   }
@@ -415,14 +418,22 @@ function singingFallbackScale(ipa: string, role: SegmentAnchor['role']): number 
 function singingPhoneBounds(ipa: string, role: SegmentAnchor['role']): [number, number] {
   const traits = phoneTraits(ipa);
   if (role === 'onset') {
-    if (isOnsetGlideOrHighMedial(ipa, role, traits)) return [30, 68];
-    if (traits.affricate) return traits.aspirated ? [68, 122] : [44, 88];
+    if (isOnsetGlideOrHighMedial(ipa, role, traits)) {
+      // High-vowel medials (`i/y/u` in `jia/qia/xia/hua`) need >= 44 ms so the main vowel never swallows palatalization.
+      return traits.vowel ? [44, 74] : [30, 68];
+    }
+    if (traits.affricate) return traits.aspirated ? [82, 128] : [56, 92];
     if (traits.stop) {
       if (traits.aspirated) return [50, 96];
       if (traits.voiced) return [30, 64];
       return traits.base === 'ʔ' ? [22, 44] : [36, 56];
     }
-    if (traits.fricative) return traits.voiced ? [42, 92] : [48, 108];
+    if (traits.fricative) {
+      const isAlveoloPalatalFric = traits.base === 'ɕ';
+      const isSibilant = /^[szʃʒʂʐɕʑ]/u.test(traits.base[0] ?? '');
+      // `ɕ` (`xi/xu/xia`) needs >= 100 ms (5 frames @ 50 Hz) to sustain sibilant groove; <= 85 ms sounds affricated like `tɕ`.
+      return traits.voiced ? [42, 92] : (isAlveoloPalatalFric ? [96, 118] : isSibilant ? [62, 108] : [48, 108]);
+    }
     if (traits.nasal) return [38, 82];
     if (/^[ɾɽⱱ]/u.test(traits.base[0] ?? '')) return [22, 48];
     return [38, 85];
@@ -468,7 +479,9 @@ function compressSegmentsToBudget(
     seg.preferred_ms = nextPref;
     const traits = phoneTraits(seg.ipa);
     if (traits.stop || poses[idx]?.stop_timing) {
-      seg.stop_timing = speechStopTiming(seg.ipa, nextPref);
+      const isUnreleasedCoda =
+        traits.unreleased || (seg.role === 'coda' && traits.base === 'ʔ');
+      seg.stop_timing = speechStopTiming(seg.ipa, nextPref, isUnreleasedCoda ? { unreleased: true } : undefined);
       if (seg.min_ms !== undefined) {
         const rigidStop = Math.max(11, 10 + 1 + (seg.stop_timing.aspiration_ms > 0 ? 5 : 0));
         const explicitFloor = segFloorMs?.[idx] ?? 0;
@@ -563,7 +576,8 @@ export function resolveArrangerSegmentTiming(params: {
         preBeatPrefSum += pref;
         if (floor > 0) preBeatFloorSum += floor;
       }
-      const stopTiming = isStop ? speechStopTiming(phone.ipa, pref) : undefined;
+      const isUnreleasedCoda = traits.unreleased || (phone.role === 'coda' && traits.base === 'ʔ');
+      const stopTiming = isStop ? speechStopTiming(phone.ipa, pref, isUnreleasedCoda ? { unreleased: true } : undefined) : undefined;
       const minMs = stopTiming
         ? (floor > 0 ? Math.max(rigidStopMin, floor) : undefined)
         : (floor > 0 ? floor : Math.max(12, Math.min(20, pref)));
@@ -657,7 +671,7 @@ export function resolveArrangerSegmentTiming(params: {
         ? (traits.base === 'ʔ'
           ? 16
           : traits.affricate
-            ? (traits.aspirated ? 38 : 28)
+            ? (traits.aspirated ? 70 : 54)
             : (traits.aspirated ? 30 : 22))
         : 18;
       const baseMin = stopTiming
@@ -700,8 +714,9 @@ export function resolveArrangerSegmentTiming(params: {
           target = Math.max(floor, relaxed);
         }
       }
+      const isUnreleasedCoda = traits.unreleased || traits.base === 'ʔ';
       const stopTiming = traits.stop || phone.stop_timing
-        ? speechStopTiming(phone.ipa, target)
+        ? speechStopTiming(phone.ipa, target, isUnreleasedCoda ? { unreleased: true } : undefined)
         : undefined;
       const baseMin = stopTiming
         ? 10 + 1 + (stopTiming.aspiration_ms > 0 ? 5 : 0)
@@ -772,11 +787,23 @@ export function resolveArrangerSegmentTiming(params: {
       && Number.isFinite(params.prevSpanMs)
       && params.prevSpanMs < 300
     ) {
+      const hasAspiratedAffricatePre = preBeatOnsetIndices.some((idx) => {
+        const t = phoneTraits(segments[idx].ipa);
+        return t.aspirated && t.affricate;
+      });
       const hasAspiratedOrAffricatePre = preBeatOnsetIndices.some((idx) => {
         const t = phoneTraits(segments[idx].ipa);
         return t.aspirated || t.affricate;
       });
-      const shortPreFloor = hasAspiratedOrAffricatePre ? 56 : 50;
+      const hasAlveoloPalatalFricPre = preBeatOnsetIndices.some((idx) => phoneTraits(segments[idx].ipa).base === 'ɕ');
+      const shortPreFloor =
+        hasAlveoloPalatalFricPre && params.prevSpanMs >= 240
+          ? 84
+          : hasAspiratedAffricatePre && params.prevSpanMs >= 220
+            ? 70
+            : hasAspiratedOrAffricatePre
+              ? 56
+              : 50;
       const nonFloorPreReserve = preBeatOnsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
       const prevBudgetCap = Math.max(
         shortPreFloor,

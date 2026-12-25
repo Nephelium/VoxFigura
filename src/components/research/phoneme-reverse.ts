@@ -14,7 +14,7 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import { findSyllableNucleusIndex } from './research-utils';
-import { phoneTraits } from '@/data/ipa-segments';
+import { isSyllableFinalGlottalStop, phoneTraits } from '@/data/ipa-segments';
 
 export type ReverseClipPhonemesPlan =
   | {
@@ -159,9 +159,10 @@ function mirrorSyllableContents(
     }))
     .sort((a, b) => a.u0 - b.u0);
 
-  // 5. Update checked coda metadata based on the new last speech phone.
+  // 5. Update checked / glottal coda metadata based on the new last speech phone.
   const lastSpeech = speechPhones.at(-1);
   const lastTraits = lastSpeech ? phoneTraits(lastSpeech) : null;
+  const isGlottalCoda = isSyllableFinalGlottalStop(speechPhones);
   const isChecked = Boolean(lastTraits && lastTraits.stop && lastTraits.unreleased);
 
   return {
@@ -172,7 +173,7 @@ function mirrorSyllableContents(
     nucleus_index: nucleusIndex,
     tone_levels: mirrorToneLevels(origSyl.tone_levels),
     checked: isChecked,
-    coda_release: isChecked ? 'unreleased' : undefined,
+    coda_release: isGlottalCoda ? 'glottal' : isChecked ? 'unreleased' : undefined,
     segments: nextSegs,
     targets: nextTargets,
     overrides: {

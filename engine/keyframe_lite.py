@@ -133,14 +133,15 @@ def _smooth_velic_seal_weights(
 # On unmarked frames above 330 Hz (no VoQS / phonation lock / reference anchor):
 # - Source dims (20..32) smoothly anchor to the 200 Hz modal-F0 pass over 330..390 Hz.
 # - Supraglottal tract geometry (0..19, respecting explicit user tract/LH locks) smoothly anchors
-#   to the same 200 Hz reference pass over 390..560 Hz (bridging up to 240 ms into adjacent
-#   voiceless consonants so bidirectional Conformer context cannot soften closures/releases).
+#   to the same 200 Hz reference pass over 330..420 Hz (bridging up to 240 ms into adjacent
+#   voiceless consonants so bidirectional Conformer context cannot soften closures/releases,
+#   especially alveolo-palatal `tɕ/tɕʰ/ɕ` across the 390-440 Hz female singing tessitura).
 # <= 330 Hz speech and explicit VoQS / phonation locks stay on the bit-identical single-pass path.
 HIGH_F0_MODAL_START_HZ = 330.0
 HIGH_F0_MODAL_FULL_HZ = 390.0
 HIGH_F0_MODAL_CAP_HZ = 200.0
-HIGH_F0_TRACT_START_HZ = 390.0
-HIGH_F0_TRACT_FULL_HZ = 560.0
+HIGH_F0_TRACT_START_HZ = 330.0
+HIGH_F0_TRACT_FULL_HZ = 420.0
 HIGH_F0_TRACT_BRIDGE_MAX_FRAMES = 12
 
 # Jaw and tongue columns in the 17-dimensional tract used by both renderers.
@@ -204,8 +205,231 @@ _ENABLE_M33_VOWEL_DIACRITIC_DELTA = True
 
 _M33_VOWEL_QUAL_DIACRITICS = frozenset("\u031d\u031e\u031f\u0320\u0308\u033d\u0318\u0319\u0339\u031c")
 _M33_VOWEL_TONGUE_DIACRITICS = frozenset("\u031d\u031e\u031f\u0320\u0308\u033d")
+_M33_ATR_RTR_DIACRITICS = frozenset("\u0318\u0319")
+_M33_EXPLICIT_PHONATION_FOR_SRC_SKIP = frozenset("\u0324\u0330\u0325\u030a\u0348\u02c0")
+_M33_CONS_ATR_RTR_FORBIDDEN = frozenset("ˤˁʶ\u0334ⁿˡ")
 _M33_VOWEL_DELTA_ALLOWED_OTHER = frozenset("\u0303\u0330\u0324\u0325\u030a\u0306ːˑˈˌ˘")
 _M33_VOWEL_DELTA_FORBIDDEN = frozenset("˞ʴᵝʷᶣʲˠˤˁʶ\u0334ᵚᶤꟹᶨ")
+
+# Approved `OptB` ATR (U+0318) / RTR (U+0319) parameters (manifold vocal-tract refinement +
+# restrained modal glottal coupling + consonant & unt Middle Chinese layered delta + CV carryover).
+_OPTB_VOWEL_CFG: Dict[str, Dict[str, Any]] = {
+    "atr": {
+        "dHX": 0.13, "dHY": -0.40, "dTCX": 0.18, "dTCY": 0.15,
+        "dTRX_extra": 0.06, "dTRY_extra": 0.02, "dLH": -0.24,
+        "src": {20: -40.0, 21: 0.004, 22: 0.004, 24: -0.07},
+    },
+    "rtr": {
+        "dHX": -0.18, "dHY": 0.36, "dTCX": -0.22, "dTCY": -0.16,
+        "dTRX_extra": -0.10, "dTRY_extra": -0.02, "dLH": 0.20,
+        "headroom_trx_lo": -2.75, "headroom_trx_span": 1.15, "headroom_min": 0.42,
+        "src": {20: 75.0, 21: -0.002, 22: -0.002, 23: -0.005, 24: 0.03},
+    },
+}
+
+_OPTB_CONS_CFG: Dict[str, Dict[str, Any]] = {
+    "atr": {
+        "dHX": 0.13, "dHY": -0.36, "dTCX": 0.18, "dTCY": 0.14,
+        "dTRX_extra": 0.06, "dLH": -0.20,
+        "tail_w": (0.65, 0.35, 0.12),
+        "src": {20: -30.0, 21: 0.003, 22: 0.003, 24: -0.05},
+    },
+    "rtr": {
+        "dHX": -0.18, "dHY": 0.34, "dTCX": -0.26, "dTCY": -0.15,
+        "dTRX_extra": -0.12, "dLH": 0.18,
+        "tail_w": (0.72, 0.40, 0.14),
+        "src": {20: 60.0, 21: -0.0015, 22: -0.0015, 23: -0.004, 24: 0.025},
+    },
+}
+
+_OPTB_SRC_MODAL_CLAMPS: Dict[int, Tuple[float, float]] = {
+    20: (540.0, 1120.0),
+    21: (0.032, 0.054),
+    22: (0.032, 0.054),
+    23: (0.004, 0.030),
+    24: (1.12, 1.48),
+}
+
+
+def _optb_high_f0_taper(f0_arr: np.ndarray) -> np.ndarray:
+    """Raised-cosine high-F0 taper for OptB modal glottal coupling: 1.0 <= 330 Hz, 0.0 >= 390 Hz."""
+    u = np.clip((f0_arr - np.float32(330.0)) / np.float32(60.0), np.float32(0.0), np.float32(1.0))
+    return (np.float32(0.5) * (np.float32(1.0) + np.cos(np.float32(np.pi) * u))).astype(np.float32)
+
+
+def _compute_optb_vowel_atr_rtr_delta33(m_core: np.ndarray, is_atr: bool) -> np.ndarray:
+    """Compute OptB manifold-aligned 33D ATR/RTR delta on a vowel steady-state `m_core`."""
+    d33 = np.zeros(33, dtype=np.float32)
+    hx0 = float(m_core[0])
+    hy0 = float(m_core[1])
+    tcx0 = float(m_core[8])
+    tcy0 = float(m_core[9])
+    trx0 = float(m_core[17])
+    if is_atr:
+        c = _OPTB_VOWEL_CFG["atr"]
+        hx_room = float(np.clip((0.94 - hx0) / 0.24, 0.25, 1.0))
+        hy_room = float(np.clip((hy0 - (-5.85)) / 0.55, 0.55, 1.0))
+        tcx_room = float(np.clip((2.45 - tcx0) / 0.55, 0.0, 1.0))
+        tcy_room = float(np.clip((-0.80 - tcy0) / 0.65, 0.0, 1.0))
+        d_hx = c["dHX"] * hx_room
+        d_hy = c["dHY"] * hy_room
+        d_tcx = c["dTCX"] * tcx_room
+        d_tcy = c["dTCY"] * tcy_room
+        d_trx = -0.747 * d_hy + 0.226 * d_tcx + 0.738 * d_tcy + c["dTRX_extra"]
+        d_try = -0.072 * d_hy + 0.799 * d_tcx + c["dTRY_extra"]
+        d_tbx = 0.526 * d_tcx - 0.200 * d_tcy
+        d_tby = 0.328 * d_tcx + 0.639 * d_tcy
+        d_lh = c["dLH"]
+        src_map = c["src"]
+    else:
+        c = _OPTB_VOWEL_CFG["rtr"]
+        hr = float(np.clip((trx0 - c["headroom_trx_lo"]) / c["headroom_trx_span"], c["headroom_min"], 1.0))
+        tcy_hr = float(np.clip((tcy0 - (-2.35)) / 0.65, 0.30, 1.0))
+        hx_hr = float(np.clip((hx0 - 0.06) / 0.22, 0.25, 1.0))
+        hy_hr = float(np.clip((-3.80 - hy0) / 0.65, 0.35, 1.0))
+        d_hx = c["dHX"] * min(hr, hx_hr)
+        d_hy = c["dHY"] * min(0.65 + 0.35 * hr, hy_hr)
+        d_tcx = c["dTCX"] * hr
+        d_tcy = c["dTCY"] * min(hr, tcy_hr)
+        d_trx = -0.747 * d_hy + 0.226 * d_tcx + 0.738 * d_tcy + c["dTRX_extra"] * hr
+        d_try = -0.072 * d_hy + 0.799 * d_tcx + c["dTRY_extra"] * hr
+        d_tbx = 0.526 * d_tcx - 0.200 * d_tcy
+        d_tby = 0.328 * d_tcx + 0.639 * d_tcy
+        d_lh = c["dLH"] * (0.65 + 0.35 * hr)
+        src_map = c["src"]
+    d33[0], d33[1] = np.float32(d_hx), np.float32(d_hy)
+    d33[8], d33[9] = np.float32(d_tcx), np.float32(d_tcy)
+    d33[12], d33[13] = np.float32(d_tbx), np.float32(d_tby)
+    d33[17], d33[18], d33[19] = np.float32(d_trx), np.float32(d_try), np.float32(d_lh)
+    for dim_i, dv in src_map.items():
+        d33[int(dim_i)] = np.float32(dv)
+    return d33
+
+
+def _compute_optb_cons_atr_rtr_deltas(
+    ref_m33: np.ndarray,
+    base_c: str,
+    is_atr: bool,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Tuple[float, ...], bool]:
+    """Compute OptB layered consonant ATR/RTR deltas (closure, release/continuant, CV carryover tail)."""
+    from kf_ipa_synth.phonetics import _classify_ipa_for_diacritics
+
+    info = _classify_ipa_for_diacritics(base_c)
+    # Use verified keys `primary_place`, `is_obstruent`, `is_sonorant` from `_classify_ipa_for_diacritics`.
+    place = str(info.get("primary_place", ""))
+    is_obs = bool(info.get("is_obstruent", False))
+    is_son = bool(info.get("is_sonorant", False))
+    c = _OPTB_CONS_CFG["atr" if is_atr else "rtr"]
+    trx0 = float(ref_m33[17])
+    hr = 1.0 if is_atr else float(np.clip((trx0 - (-2.75)) / 1.15, 0.48, 1.0))
+    hy_lh_s = 1.0 if is_atr else (0.70 + 0.30 * hr)
+
+    is_labial = place in ("bilabial", "labiodental")
+    is_glottal = place == "glottal"
+    is_coronal = place in ("coronal", "retroflex", "alveolopalatal")
+    is_dorsal = place in ("velar", "uvular", "palatal")
+
+    # 1. Closure delta: orthogonal pharyngeal/larynx only for coronal/dorsal stops (preserves <= 0.015 cm² seal);
+    #    glottal keeps d_tcy=0 with restrained d_tcx so pharyngeal area z4 contracts cleanly under RTR.
+    d_cl = np.zeros(33, dtype=np.float32)
+    d_hx = c["dHX"] * hr
+    d_hy = c["dHY"] * hy_lh_s
+    if is_labial:
+        d_tcx_cl, d_tcy_cl = c["dTCX"] * hr, c["dTCY"] * hr
+        d_tbx_cl = 0.526 * d_tcx_cl - 0.200 * d_tcy_cl
+        d_tby_cl = 0.328 * d_tcx_cl + 0.639 * d_tcy_cl
+    elif is_glottal:
+        d_tcx_cl, d_tcy_cl = c["dTCX"] * hr * 0.55, 0.0
+        d_tbx_cl = d_tby_cl = 0.0
+    else:
+        d_tcx_cl = d_tcy_cl = d_tbx_cl = d_tby_cl = 0.0
+    d_trx_cl = -0.747 * d_hy + 0.226 * d_tcx_cl + 0.738 * d_tcy_cl + c["dTRX_extra"] * hr
+    d_try_cl = -0.072 * d_hy + 0.799 * d_tcx_cl
+    d_cl[0], d_cl[1] = np.float32(d_hx), np.float32(d_hy)
+    d_cl[8], d_cl[9] = np.float32(d_tcx_cl), np.float32(d_tcy_cl)
+    d_cl[12], d_cl[13] = np.float32(d_tbx_cl), np.float32(d_tby_cl)
+    d_cl[17], d_cl[18], d_cl[19] = np.float32(d_trx_cl), np.float32(d_try_cl), np.float32(c["dLH"] * hy_lh_s)
+
+    # 2. Release / aspiration / fricative / sonorant delta.
+    d_rel = np.zeros(33, dtype=np.float32)
+    if is_labial:
+        tcx_s, tcy_s, tb_s = 1.00, 0.90, 0.85
+    elif is_glottal:
+        tcx_s, tcy_s, tb_s = 0.55, 0.00, 0.00
+    elif is_coronal:
+        tcx_s, tcy_s, tb_s = (0.85, 0.65, 0.00) if is_obs else (0.95, 0.75, 0.30)
+    elif is_dorsal:
+        tcx_s, tcy_s, tb_s = 0.55, 0.00, 0.00
+    else:
+        tcx_s, tcy_s, tb_s = 0.70, 0.50, 0.00
+    d_tcx_r = c["dTCX"] * hr * tcx_s
+    d_tcy_r = c["dTCY"] * hr * tcy_s
+    d_tbx_r = (0.526 * d_tcx_r - 0.200 * d_tcy_r) * tb_s
+    d_tby_r = (0.328 * d_tcx_r + 0.639 * d_tcy_r) * tb_s
+    d_trx_r = -0.747 * d_hy + 0.226 * d_tcx_r + 0.738 * d_tcy_r + c["dTRX_extra"] * hr
+    d_try_r = -0.072 * d_hy + 0.799 * d_tcx_r
+    d_rel[0], d_rel[1] = np.float32(d_hx), np.float32(d_hy)
+    d_rel[8], d_rel[9] = np.float32(d_tcx_r), np.float32(d_tcy_r)
+    d_rel[12], d_rel[13] = np.float32(d_tbx_r), np.float32(d_tby_r)
+    d_rel[17], d_rel[18], d_rel[19] = np.float32(d_trx_r), np.float32(d_try_r), np.float32(c["dLH"] * hy_lh_s)
+    if is_son:
+        for dim_i, dv in c["src"].items():
+            d_rel[int(dim_i)] = np.float32(dv)
+
+    # 3. CV carryover tail delta into immediately following unmarked voiced vowel.
+    d_tail = np.zeros(33, dtype=np.float32)
+    d_tcx_t = c["dTCX"] * 0.85
+    d_tcy_t = c["dTCY"] * 0.75
+    d_tail[0], d_tail[1] = np.float32(c["dHX"] * 0.90), np.float32(c["dHY"] * 0.95)
+    d_tail[8], d_tail[9] = np.float32(d_tcx_t), np.float32(d_tcy_t)
+    d_tail[12] = np.float32(0.526 * d_tcx_t - 0.200 * d_tcy_t)
+    d_tail[13] = np.float32(0.328 * d_tcx_t + 0.639 * d_tcy_t)
+    d_tail[17] = np.float32(-0.747 * float(d_tail[1]) + 0.226 * d_tcx_t + 0.738 * d_tcy_t + c["dTRX_extra"] * 0.85)
+    d_tail[18] = np.float32(-0.072 * float(d_tail[1]) + 0.799 * d_tcx_t)
+    d_tail[19] = np.float32(c["dLH"] * 0.90)
+    for dim_i, dv in c["src"].items():
+        d_tail[int(dim_i)] = np.float32(dv * 0.75)
+
+    return d_cl, d_rel, d_tail, tuple(c["tail_w"]), is_son
+
+
+def _apply_optb_safe_source_delta(
+    seg_base: np.ndarray,
+    seg_out: np.ndarray,
+    delta_33: np.ndarray,
+    env: np.ndarray,
+    scale: float,
+    f0_seg: np.ndarray,
+    vo_seg: np.ndarray,
+    m33_min: np.ndarray,
+    m33_max: np.ndarray,
+    *,
+    allow_source: bool,
+    vo_locked_seg: Optional[np.ndarray] = None,
+    pr_locked_seg: Optional[np.ndarray] = None,
+) -> None:
+    """Apply OptB restrained modal glottal coupling (PR/XB/XT/CA/LAG only; never touches RA/DP/SKEW/REG/ASP_G)."""
+    if (not allow_source) or (not np.any(np.abs(delta_33[20:25]) > 1e-6)):
+        return
+    modal_ok = (vo_seg > 0.5) & (seg_base[:, 25] > 0.25) & (seg_base[:, 30] <= 0.20) & (seg_base[:, 27] <= 0.15)
+    if vo_locked_seg is not None:
+        modal_ok = modal_ok & (~vo_locked_seg)
+    if not np.any(modal_ok):
+        return
+    taper = _optb_high_f0_taper(f0_seg)
+    w_src = np.where(modal_ok, env * np.float32(scale) * taper, np.float32(0.0)).astype(np.float32)
+    for dim_i, (lo_c, hi_c) in _OPTB_SRC_MODAL_CLAMPS.items():
+        dv = float(delta_33[dim_i])
+        if abs(dv) <= 1e-9:
+            continue
+        w_dim = w_src
+        if dim_i == 20 and pr_locked_seg is not None and np.any(pr_locked_seg):
+            w_dim = np.where(pr_locked_seg, np.float32(0.0), w_src)
+        base_col = seg_base[:, dim_i]
+        lo_eff = np.minimum(base_col, np.float32(lo_c))
+        hi_eff = np.maximum(base_col, np.float32(hi_c))
+        cand = np.clip(base_col + w_dim * np.float32(dv), lo_eff, hi_eff)
+        seg_out[:, dim_i] = np.clip(cand, m33_min[dim_i], m33_max[dim_i]).astype(np.float32)
 
 
 def _m33_secondary_diacritic_dims(active_diacs: set[str], features: np.ndarray) -> Tuple[int, ...]:
@@ -283,6 +507,53 @@ def _resolve_phase3_vowel_diacritic_job(
         "model_sym": model_sym,
         "qual_sym": unicodedata.normalize("NFC", base + "".join(active_q)),
         "has_atr_rtr": ("\u0318" in active_q) or ("\u0319" in active_q),
+        "is_atr": ("\u0318" in active_q) and ("\u0319" not in active_q),
+        "has_expl_phon": any(ch in _M33_EXPLICIT_PHONATION_FOR_SRC_SKIP for ch in eff_nfd),
+        "orig_ipa": eff_ipa,
+    }
+
+
+def _resolve_phase3_cons_atr_rtr_job(
+    eff_ipa: str,
+    m33_bank: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """Whitelist gate for OptB single-pass state-conditioned consonant ATR/RTR (incl. unt Middle Chinese)."""
+    from kf_ipa_synth.phonetics import (
+        _classify_ipa_for_diacritics,
+        _decompose_precomposed_ipa,
+        canonicalize_affricate_ipa,
+        validate_ipa_diacritics,
+    )
+    from m33_onnx_runtime import is_exact_canonical_m33_symbol, needs_m33_recompose_pin
+
+    eff_nfd = _decompose_precomposed_ipa(canonicalize_affricate_ipa(eff_ipa))
+    if not any(ch in _M33_ATR_RTR_DIACRITICS for ch in eff_nfd):
+        return None
+    if any(ch in _M33_CONS_ATR_RTR_FORBIDDEN for ch in eff_nfd):
+        return None
+    val = validate_ipa_diacritics(eff_nfd)
+    base = str(val["base"])
+    info = _classify_ipa_for_diacritics(base)
+    if str(info.get("kind", "")) == "vowel":
+        return None
+    if str(info.get("primary_place", "")) == "pharyngeal":
+        return None
+    ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
+    active_tr = [ch for ch in val["diacritics"] if ch in _M33_ATR_RTR_DIACRITICS and ch not in ignored]  # type: ignore[union-attr]
+    if not active_tr:
+        return None
+    if is_exact_canonical_m33_symbol(m33_bank, eff_ipa) and (not needs_m33_recompose_pin(eff_ipa)):
+        return None
+    stripped_tr = unicodedata.normalize(
+        "NFC", "".join(ch for ch in eff_nfd if ch not in _M33_ATR_RTR_DIACRITICS),
+    )
+    if not (is_exact_canonical_m33_symbol(m33_bank, stripped_tr) and (not needs_m33_recompose_pin(stripped_tr))):
+        return None
+    return {
+        "base": base,
+        "model_sym": stripped_tr,
+        "is_atr": ("\u0318" in active_tr) and ("\u0319" not in active_tr),
+        "has_expl_phon": any(ch in _M33_EXPLICIT_PHONATION_FOR_SRC_SKIP for ch in eff_nfd),
         "orig_ipa": eff_ipa,
     }
 
@@ -551,10 +822,21 @@ def _bridge_high_f0_for_tract_guard(
             alpha = float(t - l_idx) / float(r_idx - l_idx)
             f0_tract[t] = np.float32((1.0 - alpha) * float(f0_voiced_val[l_idx]) + alpha * float(f0_voiced_val[r_idx]))
         elif has_l and dl <= max_bridge_frames:
-            decay = 0.5 * (1.0 + math.cos(math.pi * float(dl) / float(max_bridge_frames)))
+            plateau = min(8, max_bridge_frames)
+            if dl <= plateau:
+                decay = 1.0
+            else:
+                decay = 0.5 * (1.0 + math.cos(math.pi * float(dl - plateau) / float(max(1, max_bridge_frames - plateau))))
             f0_tract[t] = np.float32(float(f0_voiced_val[l_idx]) * decay)
         elif has_r and dr <= max_bridge_frames:
-            decay = 0.5 * (1.0 + math.cos(math.pi * float(dr) / float(max_bridge_frames)))
+            # Keep a flat plateau across leading voiceless onsets (up to 160 ms = 8 frames) so
+            # utterance-initial / post-pause fricatives & aspirates (`ɕ`, `tɕʰ`, `s`, `pʰ`) never
+            # experience an artificial mid-consonant OOD-to-anchored step jump at 390-440 Hz!
+            plateau = min(8, max_bridge_frames)
+            if dr <= plateau:
+                decay = 1.0
+            else:
+                decay = 0.5 * (1.0 + math.cos(math.pi * float(dr - plateau) / float(max(1, max_bridge_frames - plateau))))
             f0_tract[t] = np.float32(float(f0_voiced_val[r_idx]) * decay)
     return f0_tract
 
@@ -1110,7 +1392,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             is_sil=silent,
             is_closure=role in ("closure", "nasal_release", "lateral_release"),
             is_release=role in ("release", "aspiration", "nasal_release", "lateral_release"),
-            is_aspiration=(role == "aspiration") or (role == "release" and is_stop_or_aff and "ʰ" in canon_symbol),
+            is_aspiration=(role == "aspiration") or (role == "release" and is_stop_or_aff and ("ʰ" in canon_symbol or "ʱ" in canon_symbol)),
             is_voiced=not silent and bool(span.get("voiced", default_voiced)),
             phonation_pinned=voice_locked,
         )
@@ -1451,15 +1733,21 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     voqs_s14_mask: Optional[np.ndarray] = None
     phase3_lh_base_50 = np.zeros(len(sample), dtype=np.float32)
     phase3_lh_delta_50 = np.zeros(len(sample), dtype=np.float32)
+    voiced_asp_f0_st_50 = np.zeros(len(sample), dtype=np.float32)
+    singing_obstr_scale_mask_50: Optional[np.ndarray] = None
     if ipa_cond_dim in (104, 108):
         from chunked_synthesis import predict_ipa2tract_m33_chunked
         from kf_ipa_synth.phonetics import ipa_to_phon_features_32, parse_fricativized_vowel
         from m33_onnx_runtime import (
             M33_MAX,
             M33_MIN,
+            _CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13,
+            _CALIBRATED_VOICED_ASP_CARRYOVER_SOURCE13,
+            _CALIBRATED_VOICED_ASP_SOURCE13,
             _M33_COLLISION_FORCE_REF_DYN,
             _M33_FORCE_REF_USE_CANONICAL_POSE,
             _has_active_creaky_diacritic,
+            classify_voiced_aspiration,
             compute_m33_organ_mask_20,
             denormalize_m33,
             has_phonation_diacritics,
@@ -1561,6 +1849,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         deferred_src_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
         onset_nasal_pins: List[Tuple[int, int, Tuple[int, ...], int, np.ndarray, np.ndarray]] = []
         phase3_vowel_jobs: List[Dict[str, Any]] = []
+        phase3_cons_atr_rtr_jobs: List[Dict[str, Any]] = []
+        voiced_asp_jobs: List[Dict[str, Any]] = []
+        alveolopalatal_jobs: List[Dict[str, Any]] = []
+        singing_unv_unasp_rel_50 = np.zeros(n_50, dtype=bool)
+        singing_unv_quiet_obstr_50 = np.zeros(n_50, dtype=bool)
+        is_singing_req = bool(payload.get("is_singing", False))
+        group_frame_bounds: List[Tuple[int, int]] = []
         unv_dyn_pr_cap_50 = np.zeros(n_50, dtype=bool)
         fv_post_aspg_50 = np.zeros(n_50, dtype=np.float32)
 
@@ -1592,6 +1887,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 nearest = int(np.clip(np.floor(0.5 * (g_start_sec + g_end_sec) * 50.0), 0, n_50 - 1))
                 g_idxs = np.array([nearest], dtype=np.int64)
             g_s0, g_s1 = int(g_idxs[0]), int(g_idxs[-1]) + 1
+            group_frame_bounds.append((g_s0, g_s1))
             g_span = max(1, g_s1 - g_s0)
 
             rep_seg = group[0][0]
@@ -1603,33 +1899,54 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             pos4[g_s1 - 1, 3] = 1.0
 
             p3_group_info: Optional[Dict[str, Any]] = None
+            p3_cons_group_info: Optional[Dict[str, Any]] = None
+            p3_cons_cl_spans: List[Tuple[int, int]] = []
+            p3_cons_rel_spans: List[Tuple[int, int]] = []
+            va_group_info: Optional[Dict[str, Any]] = None
+            va_cl_spans: List[Tuple[int, int]] = []
+            va_rel_spans: List[Tuple[int, int]] = []
+            va_asp_spans: List[Tuple[int, int]] = []
+            ap_kind: Optional[str] = None
+            ap_rel_spans: List[Tuple[int, int]] = []
+            ap_asp_spans: List[Tuple[int, int]] = []
             p2_ra_oov_entries: List[Tuple[str, int, int, int, np.ndarray, np.ndarray, str]] = []
             if not rep_seg.is_sil:
                 pf32_sym = canonicalize_ipa_lookup(rep_seg.ipa)
+                va_group_info = classify_voiced_aspiration(pf32_sym)
+                pf32_canon_ap = canonicalize_affricate_ipa(pf32_sym)
+                if (
+                    str(payload.get("pose_source", "model")).strip().lower() != "custom"
+                    and pf32_canon_ap in ("tɕ", "tɕʰ", "ɕ")
+                ):
+                    ap_kind = pf32_canon_ap
                 # Align sinological alveolo-palatal stops/nasal with `_M33_LOOKUP_ALIASES`
                 # so IPA2Tract-Lite v4 never feeds near-`cʰ` features that collapse aspiration.
                 pf32_sym = {"ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ"}.get(pf32_sym, pf32_sym)
                 if (
                     _ENABLE_M33_VOWEL_DIACRITIC_DELTA
-                    and len(group) == 1
-                    and (not rep_seg.is_closure)
                     and str(payload.get("pose_source", "model")).strip().lower() != "custom"
                 ):
-                    cand_p3 = _resolve_phase3_vowel_diacritic_job(pf32_sym, m33_bank, parse_fricativized_vowel)
-                    if cand_p3 is not None:
-                        s_idx_g = sample[g_s0:g_s1]
-                        lk_blocked = (
-                            bool(np.any(locks[s_idx_g, :17] > 1e-3))
-                            or bool(np.any(custom_span_200[s_idx_g]))
-                            or bool(np.any(protected_weights[s_idx_g] > 1e-3))
-                            or bool(np.any(reference_covered_200[s_idx_g]))
-                            or bool(reference_inpaint and keep_ref_200 is not None and np.any(keep_ref_200[s_idx_g] >= 0.99))
-                            or bool(np.any(manual_root_50[g_s0:g_s1]))
-                            or bool(np.any(lh_active_50[g_s0:g_s1]))
-                        )
-                        if not lk_blocked:
-                            p3_group_info = cand_p3
-                            pf32_sym = cand_p3["model_sym"]
+                    s_idx_g = sample[g_s0:g_s1]
+                    lk_blocked = (
+                        bool(np.any(locks[s_idx_g, :17] > 1e-3))
+                        or bool(np.any(custom_span_200[s_idx_g]))
+                        or bool(np.any(protected_weights[s_idx_g] > 1e-3))
+                        or bool(np.any(reference_covered_200[s_idx_g]))
+                        or bool(reference_inpaint and keep_ref_200 is not None and np.any(keep_ref_200[s_idx_g] >= 0.99))
+                        or bool(np.any(manual_root_50[g_s0:g_s1]))
+                        or bool(np.any(lh_active_50[g_s0:g_s1]))
+                    )
+                    if not lk_blocked:
+                        if len(group) == 1 and (not rep_seg.is_closure):
+                            cand_p3 = _resolve_phase3_vowel_diacritic_job(pf32_sym, m33_bank, parse_fricativized_vowel)
+                            if cand_p3 is not None:
+                                p3_group_info = cand_p3
+                                pf32_sym = cand_p3["model_sym"]
+                        if p3_group_info is None and not any(r in ("nasal_release", "lateral_release") for _, r, _ in group):
+                            cand_c3 = _resolve_phase3_cons_atr_rtr_job(pf32_sym, m33_bank)
+                            if cand_c3 is not None:
+                                p3_cons_group_info = cand_c3
+                                pf32_sym = cand_c3["model_sym"]
                 pf32[g_s0:g_s1] = ipa_to_phon_features_32(pf32_sym)
             g_voiced = any(s.is_voiced for s, _, _ in group) and (not rep_seg.is_sil)
             seg_voiced_50[g_s0:g_s1] = 1.0 if g_voiced else 0.0
@@ -1647,7 +1964,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 eff_ipa = (
                     p3_group_info["model_sym"]
                     if (p3_group_info is not None and not seg.is_sil)
-                    else eff_ipa_orig
+                    else (
+                        p3_cons_group_info["model_sym"]
+                        if (p3_cons_group_info is not None and not seg.is_sil)
+                        else eff_ipa_orig
+                    )
                 )
                 idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
                 if idxs.size > 0:
@@ -1669,8 +1990,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         phase4[s0:s1, 1] = 1.0
                         if seg.is_aspiration:
                             phase4[s0:s1, 2] = 1.0
+                        use_rel_asp_pose = bool(seg.is_aspiration) and not (
+                            has_sep_rel_and_asp and va_group_info is not None and bool(va_group_info["is_affricate"])
+                        )
                         pose_n = lookup_canonical_m33_pose_norm(
-                            m33_bank, eff_ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
+                            m33_bank,
+                            eff_ipa,
+                            is_closure=False,
+                            is_aspiration=use_rel_asp_pose,
                         )
                     elif role == "aspiration":
                         phase4[s0:s1, 2] = 1.0
@@ -1696,8 +2023,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         phase4[rel_idx, 1] = 1.0
                         if seg.is_aspiration:
                             phase4[rel_idx, 2] = 1.0
+                        use_rel_asp_pose = bool(seg.is_aspiration) and not (
+                            has_sep_rel_and_asp and va_group_info is not None and bool(va_group_info["is_affricate"])
+                        )
                         pose_n = lookup_canonical_m33_pose_norm(
-                            m33_bank, eff_ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
+                            m33_bank,
+                            eff_ipa,
+                            is_closure=False,
+                            is_aspiration=use_rel_asp_pose,
                         )
                         if rel_idx >= last_cl_end:
                             raw_base_33[rel_idx] = pose_n
@@ -1730,6 +2063,47 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                             "right_is_sil": right_is_sil,
                             **p3_group_info,
                         })
+                    elif p3_cons_group_info is not None:
+                        if role == "closure":
+                            p3_cons_cl_spans.append((s0, s1))
+                        else:
+                            p3_cons_rel_spans.append((s0, s1))
+                    if va_group_info is not None:
+                        if role == "closure":
+                            va_cl_spans.append((s0, s1))
+                            if bool(va_group_info["is_voiceless_murmur"]):
+                                seg_voiced_50[s0:s1] = 0.0
+                                phase4[s0:s1, 3] = 0.0
+                        elif role == "aspiration":
+                            va_asp_spans.append((s0, s1))
+                            seg_voiced_50[s0:s1] = 1.0
+                            phase4[s0:s1, 3] = 1.0
+                        elif role in ("release", "normal"):
+                            va_rel_spans.append((s0, s1))
+                            if bool(va_group_info["is_true_voiced"]) or (not has_sep_rel_and_asp):
+                                seg_voiced_50[s0:s1] = 1.0
+                                phase4[s0:s1, 3] = 1.0
+                    if ap_kind is not None:
+                        if role == "aspiration":
+                            ap_asp_spans.append((s0, s1))
+                        elif role in ("release", "normal"):
+                            ap_rel_spans.append((s0, s1))
+                    if (
+                        is_singing_req
+                        and (not seg.is_voiced)
+                        and (not seg.is_sil)
+                        and role != "closure"
+                        and ("\u031a" not in eff_ipa_orig)
+                        and (
+                            role in ("release", "aspiration")
+                            or float(pf32[s0, 10]) >= 0.5
+                            or float(pf32[s0, 11]) >= 0.5
+                            or float(pf32[s0, 12]) >= 0.5
+                        )
+                    ):
+                        singing_unv_quiet_obstr_50[s0:s1] = True
+                        if role == "release" and (not seg.is_aspiration):
+                            singing_unv_unasp_rel_50[s0:s1] = True
                     eff_nfd = unicodedata.normalize("NFD", canonicalize_affricate_ipa(eff_ipa_orig))
                     eff_ignored = set(validate_ipa_diacritics(eff_nfd)["ignored_diacritics"])  # type: ignore[arg-type]
                     recompose_pin = (not seg.is_closure) and needs_m33_recompose_pin(eff_ipa)
@@ -2030,7 +2404,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
                         phon_pose_n = (
                             lookup_canonical_m33_pose_norm(m33_bank, eff_ipa_orig, is_closure=False)
-                            if (p3_group_info is not None and not has_phonation_diacritics(eff_ipa))
+                            if (
+                                (p3_group_info is not None or p3_cons_group_info is not None)
+                                and not has_phonation_diacritics(eff_ipa)
+                            )
                             else pose_n
                         )
                         src_pose = phon_pose_n[20:33].copy()
@@ -2089,6 +2466,30 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                     asp_mask[:, 0] = 0.65
                                     asp_mask[:, 10] = 0.45
                             deferred_src_pins.append((s0, s1, asp_src_13, asp_mask))
+
+            if p3_cons_group_info is not None and (p3_cons_cl_spans or p3_cons_rel_spans):
+                phase3_cons_atr_rtr_jobs.append({
+                    "group_idx": g_idx,
+                    "cl_spans": p3_cons_cl_spans,
+                    "rel_spans": p3_cons_rel_spans,
+                    **p3_cons_group_info,
+                })
+            if va_group_info is not None and (va_cl_spans or va_rel_spans or va_asp_spans):
+                voiced_asp_jobs.append({
+                    "group_idx": g_idx,
+                    "cl_spans": va_cl_spans,
+                    "rel_spans": va_rel_spans,
+                    "asp_spans": va_asp_spans,
+                    "has_sep_rel_and_asp": has_sep_rel_and_asp,
+                    **va_group_info,
+                })
+            if ap_kind is not None and (ap_rel_spans or ap_asp_spans):
+                alveolopalatal_jobs.append({
+                    "kind": ap_kind,
+                    "rel_spans": ap_rel_spans,
+                    "asp_spans": ap_asp_spans,
+                    "has_sep_rel_and_asp": has_sep_rel_and_asp,
+                })
 
             if p2_ra_oov_entries:
                 rel_items = [e for e in p2_ra_oov_entries if e[0] == "release"]
@@ -2186,8 +2587,44 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 x_base_33[s0:s1, 20:33] = (np.float32(1.0) - w_s) * x_base_33[s0:s1, 20:33] + w_s * src_13
                 pin_m33[s0:s1, 20:33] = np.maximum(pin_m33[s0:s1, 20:33], w_s)
 
-        # Pin user/VoQS phonation & pressure locks cleanly onto M33 native source dims (20..32)
-        pr_lk_50 = locks[sample, 18]
+        # Pin user/VoQS phonation & pressure locks cleanly onto M33 native source dims (20..32).
+        # In singing/arranger mode:
+        # 1) Unaspirated voiceless stop/affricate releases (`tɕ/ts/tʂ/p/t/k`) unlock `pr_lk_50` so
+        #    `IPA2Tract-Lite v4` keeps its native crisp burst/sibilant release trajectory (preventing
+        #    390-523 Hz `ji -> t/k` and `ju -> tʂ`), then scale gently by singing dynamic ratio.
+        # 2) Steady voiceless fricatives (`ɕ/s/ʂ`) and aspirated releases keep `>= 780 Pa` envelopes
+        #    intact, while gently lifting quiet dynamic markings (`p/pp < 780 Pa`) so frication never chokes.
+        pr_lk_50 = locks[sample, 18].copy()
+        singing_obstr_scale_mask_50 = np.zeros(n_50, dtype=bool)
+        singing_quiet_lift_mask_50 = np.zeros(n_50, dtype=bool)
+        if is_singing_req and np.any(singing_unv_unasp_rel_50):
+            singing_obstr_scale_mask_50 = (
+                singing_unv_unasp_rel_50
+                & (pr_lk_50 > 1e-3)
+                & (vo_lk_50 <= 1e-3)
+                & (~reference_covered_200[sample])
+            )
+            if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+                singing_obstr_scale_mask_50 &= ~voqs_s14_mask
+            if np.any(singing_obstr_scale_mask_50):
+                pr_lk_50[singing_obstr_scale_mask_50] = 0.0
+        if is_singing_req and np.any(singing_unv_quiet_obstr_50):
+            raw_pr_pa_check = raw[sample, 18] / 10.0
+            singing_quiet_lift_mask_50 = (
+                singing_unv_quiet_obstr_50
+                & (~singing_obstr_scale_mask_50)
+                & (pr_lk_50 > 1e-3)
+                & (raw_pr_pa_check > 30.0)
+                & (raw_pr_pa_check < 780.0)
+                & (vo_lk_50 <= 1e-3)
+                & (~reference_covered_200[sample])
+            )
+            if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+                singing_quiet_lift_mask_50 &= ~voqs_s14_mask
+            if np.any(singing_quiet_lift_mask_50):
+                lifted_pa = np.clip(780.0 - 0.18 * (780.0 - raw_pr_pa_check[singing_quiet_lift_mask_50]), 740.0, 780.0).astype(np.float32)
+                raw_m33_phys_50[singing_quiet_lift_mask_50, 20] = lifted_pa
+                raw_m33_norm_50[singing_quiet_lift_mask_50, 20] = normalize_m33(raw_m33_phys_50[singing_quiet_lift_mask_50])[:, 20]
         if voqs_s14_mask is not None and np.any(voqs_s14_mask):
             pr_lk_50 = np.maximum(pr_lk_50, voqs_s14_mask.astype(np.float64))
         if np.any(pr_lk_50 > 1e-3):
@@ -2285,8 +2722,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     (np.float32(1.0) - w_n) * output_33_norm[s0:s1, :20] + w_n * closed_20_n[None, :]
                 )
         m33_gen_phys = denormalize_m33(output_33_norm)
-        if _ENABLE_M33_VOWEL_DIACRITIC_DELTA and phase3_vowel_jobs:
+        if _ENABLE_M33_VOWEL_DIACRITIC_DELTA and (phase3_vowel_jobs or phase3_cons_atr_rtr_jobs):
+            from kf_ipa_synth.phonetics import _classify_ipa_for_diacritics, _decompose_precomposed_ipa
             from m33_onnx_runtime import apply_diacritics_to_phys33 as _p3_apply_diac
+
+            vo_locked_all_50 = vo_lk_50 > 1e-3
+            pr_locked_all_50 = pr_lk_50 > 1e-3
 
             for job in phase3_vowel_jobs:
                 js0, js1 = int(job["s0"]), int(job["s1"])
@@ -2307,38 +2748,49 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     )
                     m_core = (w_sin2[:, None] * seg_m33).sum(axis=0) / np.maximum(w_sin2.sum(), np.float32(1e-6))
 
-                m_mod = _p3_apply_diac(m_core, job["qual_sym"])
-                delta_20 = (m_mod[:20] - m_core[:20]).astype(np.float32).copy()
-
-                # P3+HX+TBY anatomical coupling + extreme high-front retraction palatal-dome clearance.
                 act_q_set = set(job["active_q"])
-                act_tongue = [ch for ch in job["active_q"] if ch in _M33_VOWEL_TONGUE_DIACRITICS]
-                if act_tongue:
-                    tongue_sym = unicodedata.normalize("NFC", job["base"] + "".join(act_tongue))
-                    m_tmod = m_mod if tongue_sym == job["qual_sym"] else _p3_apply_diac(m_core, tongue_sym)
-                    d_tcx = float(m_tmod[8] - m_core[8])
-                    d_tcy_base = float(m_tmod[9] - m_core[9])
-                    is_palate_dip = (
-                        ("\u031f" in act_q_set)
-                        and (not act_q_set.intersection({"\u031d", "\u031e", "\u033d"}))
-                        and (d_tcy_base < -1e-4)
-                    )
-                    d_tcy_no_dip = 0.0 if is_palate_dip else d_tcy_base
-                    d_tcy_clear = 0.0
-                    if "\u0320" in act_q_set:
-                        wx = float(np.clip((float(m_core[8]) - 2.25) / 0.15, 0.0, 1.0))
-                        wy = float(np.clip((float(m_core[9]) - (-0.85)) / 0.15, 0.0, 1.0))
-                        d_tcy_clear = -0.25 * wx * wy
-                        if abs(d_tcy_clear) > 1e-6:
-                            delta_20[9] += np.float32(d_tcy_clear)
-                    # Keep d_tcy_clear in TRX/TRY root coupling, but deduct it from HX (preserves female [i̠] F2 drop).
-                    d_tcy_root = d_tcy_no_dip + d_tcy_clear
-                    d_tcy_hx = d_tcy_no_dip
-                    delta_20[17] += np.float32(1.09 * d_tcy_root)
-                    delta_20[18] += np.float32(0.75 * d_tcx + 0.11 * d_tcy_root)
-                    if not job["has_atr_rtr"]:
-                        delta_20[0] += np.float32(0.36 * d_tcy_hx)
-                    delta_20[13] += np.float32(0.26 * d_tcx)
+                non_tr_q = [ch for ch in job["active_q"] if ch not in _M33_ATR_RTR_DIACRITICS]
+                delta_20 = np.zeros(20, dtype=np.float32)
+                delta_33_src: Optional[np.ndarray] = None
+
+                if non_tr_q:
+                    non_tr_sym = unicodedata.normalize("NFC", job["base"] + "".join(non_tr_q))
+                    m_mod = _p3_apply_diac(m_core, non_tr_sym)
+                    delta_20 = (m_mod[:20] - m_core[:20]).astype(np.float32).copy()
+
+                    # P3+HX+TBY anatomical coupling + extreme high-front retraction palatal-dome clearance.
+                    act_tongue = [ch for ch in non_tr_q if ch in _M33_VOWEL_TONGUE_DIACRITICS]
+                    if act_tongue:
+                        tongue_sym = unicodedata.normalize("NFC", job["base"] + "".join(act_tongue))
+                        m_tmod = m_mod if tongue_sym == non_tr_sym else _p3_apply_diac(m_core, tongue_sym)
+                        d_tcx = float(m_tmod[8] - m_core[8])
+                        d_tcy_base = float(m_tmod[9] - m_core[9])
+                        is_palate_dip = (
+                            ("\u031f" in act_q_set)
+                            and (not act_q_set.intersection({"\u031d", "\u031e", "\u033d"}))
+                            and (d_tcy_base < -1e-4)
+                        )
+                        d_tcy_no_dip = 0.0 if is_palate_dip else d_tcy_base
+                        d_tcy_clear = 0.0
+                        if "\u0320" in act_q_set:
+                            wx = float(np.clip((float(m_core[8]) - 2.15) / 0.15, 0.0, 1.0))
+                            wy = float(np.clip((float(m_core[9]) - (-0.85)) / 0.15, 0.0, 1.0))
+                            d_tcy_clear = -0.25 * wx * wy
+                            if abs(d_tcy_clear) > 1e-6:
+                                delta_20[9] += np.float32(d_tcy_clear)
+                        # Keep d_tcy_clear in TRX/TRY root coupling, but deduct it from HX (preserves female [i̠] F2 drop).
+                        d_tcy_root = d_tcy_no_dip + d_tcy_clear
+                        d_tcy_hx = d_tcy_no_dip
+                        delta_20[17] += np.float32(1.09 * d_tcy_root)
+                        delta_20[18] += np.float32(0.75 * d_tcx + 0.11 * d_tcy_root)
+                        if not job["has_atr_rtr"]:
+                            delta_20[0] += np.float32(0.36 * d_tcy_hx)
+                        delta_20[13] += np.float32(0.26 * d_tcx)
+
+                if job["has_atr_rtr"]:
+                    d33_optb = _compute_optb_vowel_atr_rtr_delta33(m_core, bool(job["is_atr"]))
+                    delta_20 = (delta_20 + d33_optb[:20]).astype(np.float32)
+                    delta_33_src = d33_optb
 
                 # Adaptive cosine trapezoid envelope: ramp = min(40 ms, 0.35 * dur), 1.0 on silence edges.
                 dur_ms = jspan * 20.0
@@ -2374,20 +2826,24 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         cand[..., 5] = np.maximum(cand[..., 5], ld_floor)
                     return np.clip(cand, M33_MIN[:20], M33_MAX[:20]).astype(np.float32)
 
-                # 3-point Tract2Area-Proxy bisection guard ([first_frame, m_core, last_frame]) >= 0.20 cm².
+                # Tract2Area-Proxy bisection guard >= 0.20 cm² (all frames batched for ATR/RTR; 3-point otherwise).
                 guard_scale = 1.0
                 if LOCAL_MODEL_MANAGER is None or LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
                     try:
-                        probe_base_33 = (
-                            np.stack([seg_m33[0], m_core, seg_m33[-1]], axis=0).astype(np.float32)
-                            if jspan >= 2
-                            else m_core[None, :].astype(np.float32)
-                        )
-                        probe_env = (
-                            np.array([[env[0]], [1.0], [env[-1]]], dtype=np.float32)
-                            if jspan >= 2
-                            else np.array([[env[0]]], dtype=np.float32)
-                        )
+                        if job["has_atr_rtr"]:
+                            probe_base_33 = seg_m33.astype(np.float32)
+                            probe_env = env[:, None]
+                        else:
+                            probe_base_33 = (
+                                np.stack([seg_m33[0], m_core, seg_m33[-1]], axis=0).astype(np.float32)
+                                if jspan >= 2
+                                else m_core[None, :].astype(np.float32)
+                            )
+                            probe_env = (
+                                np.array([[env[0]], [1.0], [env[-1]]], dtype=np.float32)
+                                if jspan >= 2
+                                else np.array([[env[0]]], dtype=np.float32)
+                            )
                         base_a6 = predict_area(normalize_m33(probe_base_33)[:, :20])
                         floor_probe = np.minimum(np.float32(0.20), np.min(base_a6[:, :5], axis=-1))
 
@@ -2409,15 +2865,427 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     except Exception:
                         pass
 
-                pre_lh_seg = seg_m33[:, 19].copy()
-                applied_20 = _apply_p3_delta_20(seg_m33[:, :20], env[:, None], guard_scale)
+                pre_seg_m33 = seg_m33.copy()
+                pre_lh_seg = pre_seg_m33[:, 19].copy()
+                applied_20 = _apply_p3_delta_20(pre_seg_m33[:, :20], env[:, None], guard_scale)
+                voqs_seg_mask = voqs_s14_mask[js0:js1] if voqs_s14_mask is not None else None
                 # Do not overwrite LH (19) on VoQS-locked frames.
-                if voqs_s14_mask is not None and np.any(voqs_s14_mask[js0:js1]):
-                    applied_20[voqs_s14_mask[js0:js1], 19] = pre_lh_seg[voqs_s14_mask[js0:js1]]
+                if voqs_seg_mask is not None and np.any(voqs_seg_mask):
+                    applied_20[voqs_seg_mask, 19] = pre_lh_seg[voqs_seg_mask]
                 m33_gen_phys[js0:js1, :20] = applied_20
+                if delta_33_src is not None:
+                    _apply_optb_safe_source_delta(
+                        pre_seg_m33,
+                        m33_gen_phys[js0:js1],
+                        delta_33_src,
+                        env,
+                        guard_scale,
+                        raw_f0_50[js0:js1],
+                        v_in_50[js0:js1],
+                        M33_MIN,
+                        M33_MAX,
+                        allow_source=(not bool(job["has_expl_phon"])),
+                        vo_locked_seg=vo_locked_all_50[js0:js1],
+                        pr_locked_seg=pr_locked_all_50[js0:js1],
+                    )
                 if job["has_atr_rtr"]:
+                    lh_d = (env * np.float32(guard_scale) * delta_20[19]).astype(np.float32)
+                    if voqs_seg_mask is not None and np.any(voqs_seg_mask):
+                        lh_d[voqs_seg_mask] = np.float32(0.0)
                     phase3_lh_base_50[js0:js1] = pre_lh_seg
-                    phase3_lh_delta_50[js0:js1] = applied_20[:, 19] - pre_lh_seg
+                    phase3_lh_delta_50[js0:js1] = lh_d
+
+            # OptB Consonant & unt Middle Chinese ATR/RTR layered delta + CV carryover tail.
+            for cjob in phase3_cons_atr_rtr_jobs:
+                cl_spans = cjob["cl_spans"]
+                rel_spans = cjob["rel_spans"]
+                ref_f = min(n_50 - 1, max(0, int(rel_spans[0][0] if rel_spans else cl_spans[0][0])))
+                d_cl, d_rel, d_tail, tail_w, is_son = _compute_optb_cons_atr_rtr_deltas(
+                    m33_gen_phys[ref_f], str(cjob["base"]), bool(cjob["is_atr"]),
+                )
+
+                # 1. Closure spans (orthogonal pharyngeal/larynx only for coronal/dorsal stops).
+                cl_end_max = max((cs1 for _, cs1 in cl_spans), default=0)
+                cons_end_max = cl_end_max
+                for cs0, cs1 in cl_spans:
+                    if cs1 <= cs0:
+                        continue
+                    pre_cl = m33_gen_phys[cs0:cs1].copy()
+                    pre_lh_cl = pre_cl[:, 19].copy()
+                    cand_cl20 = np.clip(pre_cl[:, :20] + d_cl[None, :20], M33_MIN[:20], M33_MAX[:20]).astype(np.float32)
+                    voqs_cl = voqs_s14_mask[cs0:cs1] if voqs_s14_mask is not None else None
+                    if voqs_cl is not None and np.any(voqs_cl):
+                        cand_cl20[voqs_cl, 19] = pre_lh_cl[voqs_cl]
+                    m33_gen_phys[cs0:cs1, :20] = cand_cl20
+                    lh_cl_d = np.full(cs1 - cs0, d_cl[19], dtype=np.float32)
+                    if voqs_cl is not None and np.any(voqs_cl):
+                        lh_cl_d[voqs_cl] = np.float32(0.0)
+                    phase3_lh_base_50[cs0:cs1] = pre_lh_cl
+                    phase3_lh_delta_50[cs0:cs1] = lh_cl_d
+
+                # 2. Release / aspiration / fricative / sonorant spans with dual pharynx/oral-slit area guard.
+                if rel_spans:
+                    rs0 = max(0, min(s0 for s0, _ in rel_spans))
+                    if cl_spans:
+                        # Sub-20ms releases mapped back onto the trailing closure frame must not double-stack over d_cl.
+                        rs0 = max(rs0, cl_end_max)
+                    rs1 = min(n_50, max(s1 for _, s1 in rel_spans))
+                    if rs1 > rs0:
+                        cons_end_max = max(cons_end_max, rs1)
+                        pre_rel = m33_gen_phys[rs0:rs1].copy()
+                        env_rel = np.ones(rs1 - rs0, dtype=np.float32)
+                        rel_scale = 1.0
+                        if LOCAL_MODEL_MANAGER is None or LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
+                            try:
+                                ba6_r = predict_area(normalize_m33(pre_rel)[:, :20])
+                                z4_fl = np.minimum(np.float32(0.20), ba6_r[:, 4])
+                                oral_b = np.min(ba6_r[:, :4], axis=-1)
+                                oral_fl = np.where(oral_b < np.float32(0.20), oral_b * np.float32(0.72), np.float32(0.16))
+
+                                def _rel_ok(scale: float) -> bool:
+                                    c33 = pre_rel.copy()
+                                    c33[:, :20] = np.clip(
+                                        pre_rel[:, :20] + np.float32(scale) * d_rel[None, :20],
+                                        M33_MIN[:20],
+                                        M33_MAX[:20],
+                                    )
+                                    ca = predict_area(normalize_m33(c33)[:, :20])
+                                    return bool(
+                                        np.all(ca[:, 4] >= z4_fl - np.float32(1e-4))
+                                        and np.all(np.min(ca[:, :4], axis=-1) >= oral_fl - np.float32(1e-4))
+                                    )
+
+                                if not _rel_ok(1.0):
+                                    lo_r, hi_r = 0.0, 1.0
+                                    for _ in range(7):
+                                        mid_r = 0.5 * (lo_r + hi_r)
+                                        if _rel_ok(mid_r):
+                                            lo_r = mid_r
+                                        else:
+                                            hi_r = mid_r
+                                    rel_scale = lo_r
+                            except Exception:
+                                pass
+
+                        pre_lh_rel = pre_rel[:, 19].copy()
+                        cand_rel20 = np.clip(
+                            pre_rel[:, :20] + np.float32(rel_scale) * d_rel[None, :20],
+                            M33_MIN[:20],
+                            M33_MAX[:20],
+                        ).astype(np.float32)
+                        voqs_rel = voqs_s14_mask[rs0:rs1] if voqs_s14_mask is not None else None
+                        if voqs_rel is not None and np.any(voqs_rel):
+                            cand_rel20[voqs_rel, 19] = pre_lh_rel[voqs_rel]
+                        m33_gen_phys[rs0:rs1, :20] = cand_rel20
+                        _apply_optb_safe_source_delta(
+                            pre_rel,
+                            m33_gen_phys[rs0:rs1],
+                            d_rel,
+                            env_rel,
+                            rel_scale,
+                            raw_f0_50[rs0:rs1],
+                            v_in_50[rs0:rs1],
+                            M33_MIN,
+                            M33_MAX,
+                            allow_source=(is_son and (not bool(cjob["has_expl_phon"]))),
+                            vo_locked_seg=vo_locked_all_50[rs0:rs1],
+                            pr_locked_seg=pr_locked_all_50[rs0:rs1],
+                        )
+                        lh_rel_d = np.full(rs1 - rs0, rel_scale * float(d_rel[19]), dtype=np.float32)
+                        if voqs_rel is not None and np.any(voqs_rel):
+                            lh_rel_d[voqs_rel] = np.float32(0.0)
+                        phase3_lh_base_50[rs0:rs1] = pre_lh_rel
+                        phase3_lh_delta_50[rs0:rs1] = lh_rel_d
+
+                # 3. CV carryover tail into immediately following unmarked voiced vowel (<= 3 frames & <= 45% dur).
+                nxt_g_idx = int(cjob["group_idx"]) + 1
+                if nxt_g_idx < len(phone_groups) and nxt_g_idx < len(group_frame_bounds):
+                    nxt_group = phone_groups[nxt_g_idx]
+                    nxt_seg = nxt_group[0][0]
+                    if (
+                        len(nxt_group) == 1
+                        and (not nxt_seg.is_sil)
+                        and (not nxt_seg.is_closure)
+                        and bool(nxt_seg.is_voiced)
+                    ):
+                        nxt_ipa_lk = canonicalize_ipa_lookup(nxt_seg.ipa)
+                        nxt_nfd = _decompose_precomposed_ipa(canonicalize_affricate_ipa(nxt_ipa_lk))
+                        if not any(ch in _M33_ATR_RTR_DIACRITICS for ch in nxt_nfd):
+                            nxt_val = validate_ipa_diacritics(nxt_nfd)
+                            nxt_info = _classify_ipa_for_diacritics(str(nxt_val["base"]))
+                            if str(nxt_info.get("kind", "")) == "vowel":
+                                v_g0, v_g1 = group_frame_bounds[nxt_g_idx]
+                                v_frames = max(1, v_g1 - v_g0)
+                                n_t = min(len(tail_w), max(1, int(v_frames * 0.45)))
+                                tv0 = max(0, v_g0, cons_end_max)
+                                tv1 = min(n_50, v_g1, tv0 + n_t)
+                                if tv1 > tv0:
+                                    s_idx_t = sample[tv0:tv1]
+                                    tail_blocked = (
+                                        bool(np.any(locks[s_idx_t, :17] > 1e-3))
+                                        or bool(np.any(custom_span_200[s_idx_t]))
+                                        or bool(np.any(protected_weights[s_idx_t] > 1e-3))
+                                        or bool(np.any(reference_covered_200[s_idx_t]))
+                                        or bool(
+                                            reference_inpaint
+                                            and keep_ref_200 is not None
+                                            and np.any(keep_ref_200[s_idx_t] >= 0.99)
+                                        )
+                                        or bool(np.any(manual_root_50[tv0:tv1]))
+                                        or bool(np.any(lh_active_50[tv0:tv1]))
+                                    )
+                                    if not tail_blocked:
+                                        pre_tail = m33_gen_phys[tv0:tv1].copy()
+                                        env_t = np.asarray(tail_w[: (tv1 - tv0)], dtype=np.float32)
+                                        t_scale = 1.0
+                                        if LOCAL_MODEL_MANAGER is None or LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
+                                            try:
+                                                ba6_t = predict_area(normalize_m33(pre_tail)[:, :20])
+                                                fl_t = np.minimum(np.float32(0.20), np.min(ba6_t[:, :5], axis=-1))
+
+                                                def _tail_ok(scale: float) -> bool:
+                                                    c33 = pre_tail.copy()
+                                                    c33[:, :20] = np.clip(
+                                                        pre_tail[:, :20]
+                                                        + (env_t[:, None] * np.float32(scale)) * d_tail[None, :20],
+                                                        M33_MIN[:20],
+                                                        M33_MAX[:20],
+                                                    )
+                                                    ca = predict_area(normalize_m33(c33)[:, :20])
+                                                    return bool(np.all(np.min(ca[:, :5], axis=-1) >= fl_t - np.float32(1e-4)))
+
+                                                if not _tail_ok(1.0):
+                                                    lo_t, hi_t = 0.0, 1.0
+                                                    for _ in range(7):
+                                                        mid_t = 0.5 * (lo_t + hi_t)
+                                                        if _tail_ok(mid_t):
+                                                            lo_t = mid_t
+                                                        else:
+                                                            hi_t = mid_t
+                                                    t_scale = lo_t
+                                            except Exception:
+                                                pass
+
+                                        pre_lh_t = pre_tail[:, 19].copy()
+                                        cand_t20 = np.clip(
+                                            pre_tail[:, :20]
+                                            + (env_t[:, None] * np.float32(t_scale)) * d_tail[None, :20],
+                                            M33_MIN[:20],
+                                            M33_MAX[:20],
+                                        ).astype(np.float32)
+                                        voqs_t = voqs_s14_mask[tv0:tv1] if voqs_s14_mask is not None else None
+                                        if voqs_t is not None and np.any(voqs_t):
+                                            cand_t20[voqs_t, 19] = pre_lh_t[voqs_t]
+                                        m33_gen_phys[tv0:tv1, :20] = cand_t20
+                                        nxt_has_expl_phon = any(
+                                            ch in _M33_EXPLICIT_PHONATION_FOR_SRC_SKIP for ch in nxt_nfd
+                                        )
+                                        _apply_optb_safe_source_delta(
+                                            pre_tail,
+                                            m33_gen_phys[tv0:tv1],
+                                            d_tail,
+                                            env_t,
+                                            t_scale,
+                                            raw_f0_50[tv0:tv1],
+                                            v_in_50[tv0:tv1],
+                                            M33_MIN,
+                                            M33_MAX,
+                                            allow_source=(not bool(cjob["has_expl_phon"])) and (not nxt_has_expl_phon),
+                                            vo_locked_seg=vo_locked_all_50[tv0:tv1],
+                                            pr_locked_seg=pr_locked_all_50[tv0:tv1],
+                                        )
+                                        lh_t_d = (env_t * np.float32(t_scale) * d_tail[19]).astype(np.float32)
+                                        if voqs_t is not None and np.any(voqs_t):
+                                            lh_t_d[voqs_t] = np.float32(0.0)
+                                        phase3_lh_base_50[tv0:tv1] = pre_lh_t
+                                        phase3_lh_delta_50[tv0:tv1] = lh_t_d
+        # 3-phase Voiced Aspiration refinement (closure -> murmured release/aspiration -> CV vowel-onset carryover):
+        # Keeps true voiced closures clean (bʱ/dʱ/ɡʱ/bʰ/dʰ/ɡʰ/dʑʱ), Wu-style closures voiceless (pʱ/b̥ʱ),
+        # delivers calibrated V5 breathy murmur on release/aspiration, and carries breathiness smoothly
+        # 40-60 ms into the following unmarked vowel/sonorant (with optional speech-only mild F0 onset dip).
+        if voiced_asp_jobs:
+            from kf_ipa_synth.phonetics import _classify_ipa_for_diacritics, _decompose_precomposed_ipa
+
+            va_vo_lk_50 = vo_lk_50 > 1e-3
+            va_pr_lk_50 = pr_lk_50 > 1e-3
+            va_ref_50 = reference_covered_200[sample] | anchor_50
+            va_allow_f0_dip = (not bool(payload.get("pitch_authored", False))) and (not bool(payload.get("is_singing", False)))
+            va_carry_sonorants = frozenset({"j", "w", "ɥ", "l", "ɭ", "ʎ", "ɹ", "ɻ", "r", "ʋ", "ɰ"})
+
+            for vajob in voiced_asp_jobs:
+                cl_spans = vajob["cl_spans"]
+                rel_spans = vajob["rel_spans"]
+                asp_spans = vajob["asp_spans"]
+                is_true_voiced = bool(vajob["is_true_voiced"])
+                is_affric_va = bool(vajob["is_affricate"])
+                has_sep_ra = bool(vajob["has_sep_rel_and_asp"])
+                cons_end_max = 0
+
+                # Phase 1: Clean closure bar (no premature breathy noise / flutter contamination)
+                for cs0, cs1 in cl_spans:
+                    if cs1 <= cs0:
+                        continue
+                    cons_end_max = max(cons_end_max, cs1)
+                    ok_cl = (~va_vo_lk_50[cs0:cs1]) & (~va_ref_50[cs0:cs1])
+                    if not np.any(ok_cl):
+                        continue
+                    sl = slice(cs0, cs1)
+                    if is_true_voiced:
+                        m33_gen_phys[sl, 21] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 21], np.float32(0.052)), m33_gen_phys[sl, 21])
+                        m33_gen_phys[sl, 22] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 22], np.float32(0.052)), m33_gen_phys[sl, 22])
+                        m33_gen_phys[sl, 23] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 23], np.float32(0.024)), m33_gen_phys[sl, 23])
+                        m33_gen_phys[sl, 25] = np.where(ok_cl, np.maximum(m33_gen_phys[sl, 25], np.float32(0.56)), m33_gen_phys[sl, 25])
+                        m33_gen_phys[sl, 26] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 26], np.float32(3.5)), m33_gen_phys[sl, 26])
+                        m33_gen_phys[sl, 30] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 30], np.float32(0.045)), m33_gen_phys[sl, 30])
+                        m33_gen_phys[sl, 32] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 32], np.float32(1.2)), m33_gen_phys[sl, 32])
+                    else:
+                        m33_gen_phys[sl, 25] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 25], np.float32(-0.08)), m33_gen_phys[sl, 25])
+                        m33_gen_phys[sl, 26] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 26], np.float32(2.5)), m33_gen_phys[sl, 26])
+                        m33_gen_phys[sl, 30] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 30], np.float32(0.04)), m33_gen_phys[sl, 30])
+                        m33_gen_phys[sl, 32] = np.where(ok_cl, np.minimum(m33_gen_phys[sl, 32], np.float32(0.8)), m33_gen_phys[sl, 32])
+
+                # Phase 2: Calibrated breathy murmur on release & aspiration
+                cl_end_max = max((cs1 for _, cs1 in cl_spans), default=0)
+                phase2_specs = []
+                for rs0, rs1 in rel_spans:
+                    rs0_eff = max(rs0, cl_end_max) if (cl_spans and rs1 > cl_end_max) else rs0
+                    if rs1 <= rs0_eff:
+                        continue
+                    cons_end_max = max(cons_end_max, rs1)
+                    if is_affric_va and has_sep_ra:
+                        phase2_specs.append((rs0_eff, rs1, _CALIBRATED_VOICED_ASP_AFFRIC_REL_SOURCE13, np.float32(0.82)))
+                    elif is_true_voiced or (not has_sep_ra):
+                        phase2_specs.append((rs0_eff, rs1, _CALIBRATED_VOICED_ASP_SOURCE13, np.float32(0.88)))
+                for as0, as1 in asp_spans:
+                    as0_eff = max(as0, cl_end_max) if (cl_spans and as1 > cl_end_max) else as0
+                    if as1 <= as0_eff:
+                        continue
+                    cons_end_max = max(cons_end_max, as1)
+                    phase2_specs.append((as0_eff, as1, _CALIBRATED_VOICED_ASP_SOURCE13, np.float32(0.90)))
+
+                for ps0, ps1, tgt13, blend_w in phase2_specs:
+                    ok_p = (~va_vo_lk_50[ps0:ps1]) & (~va_ref_50[ps0:ps1])
+                    if not np.any(ok_p):
+                        continue
+                    sl = slice(ps0, ps1)
+                    w_vec = np.where(ok_p, blend_w, np.float32(0.0))[:, None]
+                    m33_gen_phys[sl, 21:33] = (np.float32(1.0) - w_vec) * m33_gen_phys[sl, 21:33] + w_vec * tgt13[None, 1:]
+                    ok_pr = ok_p & (~va_pr_lk_50[sl])
+                    if np.any(ok_pr):
+                        pr_floor = np.float32(float(tgt13[0]))
+                        m33_gen_phys[sl, 20] = np.where(ok_pr, np.maximum(m33_gen_phys[sl, 20], pr_floor), m33_gen_phys[sl, 20])
+                    lh_ok = ok_p & (~lh_active_50[sl]) & (~voqs_s14_mask[sl] if voqs_s14_mask is not None else True)
+                    if np.any(lh_ok):
+                        pre_lh_p = m33_gen_phys[sl, 19].copy()
+                        d_lh_p = np.where(lh_ok, np.float32(-0.10), np.float32(0.0))
+                        m33_gen_phys[sl, 19] = np.clip(pre_lh_p + d_lh_p, M33_MIN[19], M33_MAX[19])
+                        has_prev_d = np.abs(phase3_lh_delta_50[sl]) > 1e-6
+                        phase3_lh_base_50[sl] = np.where(has_prev_d, phase3_lh_base_50[sl], pre_lh_p)
+                        phase3_lh_delta_50[sl] = phase3_lh_delta_50[sl] + d_lh_p
+
+                # Phase 3: Decaying breathy carryover (40-60 ms) into immediately following unmarked vowel/sonorant
+                nxt_g_idx = int(vajob["group_idx"]) + 1
+                if nxt_g_idx < len(phone_groups) and nxt_g_idx < len(group_frame_bounds):
+                    nxt_group = phone_groups[nxt_g_idx]
+                    nxt_seg = nxt_group[0][0]
+                    if (
+                        len(nxt_group) == 1
+                        and (not nxt_seg.is_sil)
+                        and (not nxt_seg.is_closure)
+                        and bool(nxt_seg.is_voiced)
+                    ):
+                        nxt_ipa_lk = canonicalize_ipa_lookup(nxt_seg.ipa)
+                        nxt_nfd = _decompose_precomposed_ipa(canonicalize_affricate_ipa(nxt_ipa_lk))
+                        if not any(ch in _M33_EXPLICIT_PHONATION_FOR_SRC_SKIP for ch in nxt_nfd):
+                            nxt_val = validate_ipa_diacritics(nxt_nfd)
+                            nxt_base = str(nxt_val["base"])
+                            nxt_info = _classify_ipa_for_diacritics(nxt_base)
+                            is_carry_target = (str(nxt_info.get("kind", "")) == "vowel") or (nxt_base in va_carry_sonorants)
+                            if is_carry_target:
+                                v_g0, v_g1 = group_frame_bounds[nxt_g_idx]
+                                v_frames = max(1, v_g1 - v_g0)
+                                n_t = min(3, max(1, int(round(v_frames * 0.45))))
+                                tv0 = max(0, v_g0, cons_end_max)
+                                tv1 = min(n_50, v_g1, tv0 + n_t)
+                                if tv1 > tv0:
+                                    sl_t = slice(tv0, tv1)
+                                    ok_t = (~va_vo_lk_50[sl_t]) & (~va_ref_50[sl_t])
+                                    if np.any(ok_t):
+                                        env_t = np.asarray((0.76, 0.44, 0.18)[: (tv1 - tv0)], dtype=np.float32)
+                                        w_t = np.where(ok_t, env_t, np.float32(0.0))
+                                        m33_gen_phys[sl_t, 21:33] = (
+                                            (np.float32(1.0) - w_t[:, None]) * m33_gen_phys[sl_t, 21:33]
+                                            + w_t[:, None] * _CALIBRATED_VOICED_ASP_CARRYOVER_SOURCE13[None, 1:]
+                                        )
+                                        ok_pr_t = ok_t & (~va_pr_lk_50[sl_t])
+                                        if np.any(ok_pr_t):
+                                            pr_tgt_t = (
+                                                (np.float32(1.0) - w_t) * m33_gen_phys[sl_t, 20]
+                                                + w_t * np.float32(_CALIBRATED_VOICED_ASP_CARRYOVER_SOURCE13[0])
+                                            )
+                                            m33_gen_phys[sl_t, 20] = np.where(
+                                                ok_pr_t,
+                                                np.maximum(m33_gen_phys[sl_t, 20], pr_tgt_t),
+                                                m33_gen_phys[sl_t, 20],
+                                            )
+                                        lh_ok_t = ok_t & (~lh_active_50[sl_t]) & (~voqs_s14_mask[sl_t] if voqs_s14_mask is not None else True)
+                                        if np.any(lh_ok_t):
+                                            pre_lh_t = m33_gen_phys[sl_t, 19].copy()
+                                            d_lh_t = np.where(lh_ok_t, np.float32(-0.08) * env_t, np.float32(0.0))
+                                            m33_gen_phys[sl_t, 19] = np.clip(pre_lh_t + d_lh_t, M33_MIN[19], M33_MAX[19])
+                                            has_prev_dt = np.abs(phase3_lh_delta_50[sl_t]) > 1e-6
+                                            phase3_lh_base_50[sl_t] = np.where(has_prev_dt, phase3_lh_base_50[sl_t], pre_lh_t)
+                                            phase3_lh_delta_50[sl_t] = phase3_lh_delta_50[sl_t] + d_lh_t
+                                        if va_allow_f0_dip:
+                                            dip_env = np.asarray((0.85, 0.45, 0.15)[: (tv1 - tv0)], dtype=np.float32)
+                                            dip_st = np.where(ok_t, np.float32(-0.95) * dip_env, np.float32(0.0))
+                                            voiced_asp_f0_st_50[sl_t] = np.minimum(voiced_asp_f0_st_50[sl_t], dip_st)
+
+        # Singing voiceless obstruent aerodynamics:
+        # 1) Scale unlocked unaspirated stop/affricate releases proportionally by dynamic ratio (keeping
+        #    quiet `p/pp` notes crisp without pushing over V5's ~900 Pa cliff).
+        # 2) Preserve quiet-note aerodynamic lift (`p/pp < 780 Pa`) on steady fricatives/aspirates.
+        if singing_obstr_scale_mask_50 is not None and np.any(singing_obstr_scale_mask_50):
+            s_mask = singing_obstr_scale_mask_50 & (~anchor_50)
+            if np.any(s_mask):
+                dyn_r = np.clip((raw[sample[s_mask], 18] / 10.0) / 800.0, 0.96, 1.12).astype(np.float32)
+                scaled_pr = m33_gen_phys[s_mask, 20] * dyn_r
+                m33_gen_phys[s_mask, 20] = np.clip(
+                    scaled_pr,
+                    M33_MIN[20],
+                    np.minimum(M33_MAX[20], np.maximum(m33_gen_phys[s_mask, 20], np.float32(890.0))),
+                )
+        if np.any(singing_quiet_lift_mask_50):
+            q_mask = singing_quiet_lift_mask_50 & (~anchor_50)
+            if np.any(q_mask):
+                m33_gen_phys[q_mask, 20] = np.maximum(m33_gen_phys[q_mask, 20], raw_m33_phys_50[q_mask, 20])
+                singing_obstr_scale_mask_50 = singing_obstr_scale_mask_50 | q_mask
+
+        # Keep `tɕʰ` aspiration tail clearly aspirated (distinguishing `qi` from unaspirated `ji`)
+        # without pushing PR past V5's female >900 Pa resonance cliff or altering `tɕ`/`ɕ` tract geometry.
+        if alveolopalatal_jobs:
+            ap_vo_lk_50 = vo_lk_50 > 1e-3
+            ap_ref_50 = reference_covered_200[sample] | anchor_50
+            for apj in alveolopalatal_jobs:
+                if str(apj["kind"]) != "tɕʰ":
+                    continue
+                for as0, as1 in apj["asp_spans"]:
+                    if as1 <= as0:
+                        continue
+                    sl = slice(as0, as1)
+                    ok_s = (~ap_vo_lk_50[sl]) & (~ap_ref_50[sl])
+                    if np.any(ok_s):
+                        m33_gen_phys[sl, 21] = np.where(ok_s, np.maximum(m33_gen_phys[sl, 21], np.float32(0.145)), m33_gen_phys[sl, 21])
+                        m33_gen_phys[sl, 22] = np.where(ok_s, np.maximum(m33_gen_phys[sl, 22], np.float32(0.140)), m33_gen_phys[sl, 22])
+                        m33_gen_phys[sl, 23] = np.where(ok_s, np.maximum(m33_gen_phys[sl, 23], np.float32(0.095)), m33_gen_phys[sl, 23])
+                        m33_gen_phys[sl, 30] = np.where(ok_s, np.maximum(m33_gen_phys[sl, 30], np.float32(0.46)), m33_gen_phys[sl, 30])
+                        m33_gen_phys[sl, 31] = np.where(ok_s, np.maximum(m33_gen_phys[sl, 31], np.float32(0.06)), m33_gen_phys[sl, 31])
+                        m33_gen_phys[sl, 20] = np.where(
+                            ok_s,
+                            np.clip(np.maximum(m33_gen_phys[sl, 20], np.float32(840.0)), M33_MIN[20], np.float32(885.0)),
+                            m33_gen_phys[sl, 20],
+                        )
+
         # Keep unpinned voiceless ref-dynamic stop/affricate releases & aspirations (e.g. cʰ, kxʰ, t̪ʰ, p͆f͆ʰ)
         # safely below the female >900 Pa V5 resonance cliff even when IPA2Tract-Lite predicts an overshoot residual.
         unv_pr_guard = unv_dyn_pr_cap_50 & (pr_lk_50 <= 1e-3) & (vo_lk_50 <= 1e-3) & (~anchor_50)
@@ -2494,7 +3362,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         else:
             break
 
-    rows_50 = _apply_locks(generated, raw[sample], locks[sample])
+    eff_locks_50 = locks[sample].copy()
+    if singing_obstr_scale_mask_50 is not None and np.any(singing_obstr_scale_mask_50):
+        eff_locks_50[singing_obstr_scale_mask_50, 18] = 0.0
+    rows_50 = _apply_locks(generated, raw[sample], eff_locks_50)
     rows_50[:, 17] = raw[sample, 17]
     zero_pr_50 = silence_mask_200[sample] | (raw[sample, 18] == 0)
     rows_50[zero_pr_50, 18] = 0.0
@@ -2659,10 +3530,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_50[unrel_50_sync, 23] = rows_200[sample[unrel_50_sync], 23]
 
     # Seal unreleased coda glottal stop `ʔ` on exact 50 Hz centers (aligned with IPA2Tract-Lite
-    # `frame_t50`): prevents open-tract voiceless glottal abduction (`XB/XT/CA` flaring wide with
-    # ~1000 Pa subglottal pressure) from synthesizing an audible `[h]` air-leak puff.
+    # `frame_t50`) and 200 Hz physical/animation track: prevents open-tract voiceless glottal abduction
+    # (`XB/XT/CA` flaring wide with ~800-1000 Pa subglottal pressure, including singing `pressure_locks`)
+    # from synthesizing an audible `[h]` air-leak puff or glottal release burst.
     frame_t50_post = centers / float(hz)
+    frame_t200_post = (np.arange(size, dtype=np.float64) + 0.5) / float(hz)
     coda_glot_50 = np.zeros(len(sample), dtype=bool)
+    coda_glot_200 = np.zeros(size, dtype=bool)
     for idx_s, seg in enumerate(segments):
         if not _is_unreleased_coda_glottal_stop(segments, roles, idx_s):
             continue
@@ -2672,22 +3546,39 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             if m33_unv_clean_50 is None or bool(m33_unv_clean_50[nearest]):
                 g_hit[nearest] = True
         coda_glot_50 |= g_hit
+        coda_glot_200 |= (frame_t200_post >= seg.start_sec) & (frame_t200_post < seg.end_sec)
+    # Note: intentionally override syllable-level `pressure_locks` (locks[:, 18]) on unreleased coda `ʔ`
+    # so arranger dynamic pressure envelopes never turn a glottal stop coda into an audible release burst.
     coda_glot_50 &= (
         (~zero_pr_50)
-        & (locks[sample, 18] <= 1e-3)
         & (locks[sample, 19:].max(axis=1) <= 1e-3)
         & (~reference_covered_200[sample])
     )
+    coda_glot_200 &= (
+        (~zero_pr_200)
+        & (locks[:, 19:].max(axis=1) <= 1e-3)
+        & (~reference_covered_200)
+    )
     if reference_inpaint and keep_ref_200 is not None:
         coda_glot_50 &= keep_ref_200[sample] <= 1e-3
+        coda_glot_200 &= keep_ref_200 <= 1e-3
     if voqs_s14_mask is not None and np.any(voqs_s14_mask):
         coda_glot_50 &= ~voqs_s14_mask
+        voqs_s14_200 = np.repeat(voqs_s14_mask, 4)[:size]
+        if len(voqs_s14_200) == size:
+            coda_glot_200 &= ~voqs_s14_200
     if np.any(coda_glot_50):
         rows_50[coda_glot_50, 18] = 0.0
         rows_50[coda_glot_50, 19] = np.minimum(rows_50[coda_glot_50, 19], 0.045)
         rows_50[coda_glot_50, 20] = np.minimum(rows_50[coda_glot_50, 20], 0.045)
         rows_50[coda_glot_50, 21] = np.minimum(rows_50[coda_glot_50, 21], 0.015)
         rows_50[coda_glot_50, 23] = np.minimum(rows_50[coda_glot_50, 23], -0.04)
+    if np.any(coda_glot_200):
+        rows_200[coda_glot_200, 18] = 0.0
+        rows_200[coda_glot_200, 19] = np.minimum(rows_200[coda_glot_200, 19], 0.045)
+        rows_200[coda_glot_200, 20] = np.minimum(rows_200[coda_glot_200, 20], 0.045)
+        rows_200[coda_glot_200, 21] = np.minimum(rows_200[coda_glot_200, 21], 0.015)
+        rows_200[coda_glot_200, 23] = np.minimum(rows_200[coda_glot_200, 23], -0.04)
 
     if req_flutter > 0.0:
         rows_200[~zero_pr_200, 25] = np.maximum(rows_200[~zero_pr_200, 25], raw[~zero_pr_200, 25])
@@ -2936,6 +3827,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             hy_w = np.where(~zero_pr_50, np.maximum(vo_lk, (np.abs(voqs_hy_delta_50) > 1e-4).astype(np.float32)), np.float32(0.0))
             m33_final[:, 1] = np.clip(m33_final[:, 1] + hy_w * voqs_hy_delta_50, M33_MIN[1], M33_MAX[1])
         pr_lk_final = locks[sample, 18].astype(np.float32)
+        if singing_obstr_scale_mask_50 is not None and np.any(singing_obstr_scale_mask_50):
+            pr_lk_final[singing_obstr_scale_mask_50] = np.float32(0.0)
         if voqs_s14_mask is not None and np.any(voqs_s14_mask):
             pr_lk_final = np.maximum(pr_lk_final, voqs_s14_mask.astype(np.float32))
         if np.any(pr_lk_final > 1e-3):
@@ -2999,6 +3892,18 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 voiced_50_final[bt_active],
                 np.maximum(voiced_50_final[bt_active] * np.float32(0.5), breathy_voicing_50[bt_active]),
             )
+        if np.any(np.abs(voiced_asp_f0_st_50) > 1e-4):
+            f0_dip_mask = (~zero_pr_50) & (voiced_50_final > 0.25) & (np.abs(voiced_asp_f0_st_50) > 1e-4)
+            if np.any(f0_dip_mask):
+                f0_50_final = np.where(
+                    f0_dip_mask,
+                    np.clip(
+                        f0_50_final * np.power(np.float32(2.0), voiced_asp_f0_st_50 / np.float32(12.0)),
+                        np.float32(20.0),
+                        np.float32(3200.0),
+                    ),
+                    f0_50_final,
+                ).astype(np.float32)
         if payload.get("synth_mode", "physical") == "neural":
             s14_creak_mask = voqs_s14_mask if voqs_s14_mask is not None else np.zeros(len(sample), dtype=bool)
             creak_mod_mask_50 = (~zero_pr_50) & (m33_final[:, 27] > 0.08) & (creak_diac_50 | s14_creak_mask)

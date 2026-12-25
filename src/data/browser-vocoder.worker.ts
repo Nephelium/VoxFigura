@@ -324,7 +324,7 @@ async function inferVocoderSlice(
       await session.run(baseFeeds, ['log_mag', 'delta_cos', 'delta_sin', 'free_cos', 'free_sin', 'noise_log_mag']),
     );
 
-    const probeM33Norm = buildHighF0ModalProbeM33Norm(m33Norm, f0, voiced);
+    const probeM33Norm = buildHighF0ModalProbeM33Norm(m33Norm, f0, voiced, params);
     const probeF0 = new Float32Array(count);
     probeF0.fill(HIGH_F0_PROBE_HZ);
     const excProbe = synthesizeGlottisNsfV4_24k(probeM33Norm, probeF0, voiced, noise, params);

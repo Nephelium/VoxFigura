@@ -1,6 +1,6 @@
 {
-  "version": "1.1.10",
-  "updated": "2026-12-24",
+  "version": "1.2.0",
+  "updated": "2026-12-25",
   "ui": {
     "zh-CN": {
       "pageTitle": "致谢与引用 · VoxFigura — 学术文献与开源项目名录",
@@ -83,7 +83,7 @@
       "btnOpenStudio": "打开在线工作台",
       "btnViewThirdParty": "第三方许可清单",
       "btnReportCorrection": "提交署名勘误",
-      "footerTagline": "Core 2.2 M33 · 声音的形状",
+      "footerTagline": "Core 2.3 M33 · 声音的形状",
       "footerHome": "VoxFigura 官网",
       "footerPtb": "PhoneticToolbox 主站",
       "footerApp": "在线工作台",
@@ -174,7 +174,7 @@
       "btnOpenStudio": "Open Web Studio",
       "btnViewThirdParty": "Third-Party Licenses",
       "btnReportCorrection": "Suggest a Correction",
-      "footerTagline": "Core 2.2 M33 · The Shape of Sound",
+      "footerTagline": "Core 2.3 M33 · The Shape of Sound",
       "footerHome": "VoxFigura Home",
       "footerPtb": "PhoneticToolbox",
       "footerApp": "Web Studio",
@@ -265,7 +265,7 @@
       "btnOpenStudio": "オンラインスタジオを開く",
       "btnViewThirdParty": "サードパーティライセンス一覧",
       "btnReportCorrection": "出典の訂正を報告",
-      "footerTagline": "Core 2.2 M33 · 声のかたち",
+      "footerTagline": "Core 2.3 M33 · 声のかたち",
       "footerHome": "VoxFigura 公式サイト",
       "footerPtb": "PhoneticToolbox 本サイト",
       "footerApp": "オンラインスタジオ",
@@ -289,7 +289,7 @@
       ],
       "closingWish": "愿声形常在，音韵不绝，愿研究能走出高墙，愿后来者，永远能站在更开阔的起点。",
       "signature": "井韶子 & VoxFigura / PhoneticToolbox",
-      "signatureMeta": "写于 VoxFigura Core 2.2 (M33) 开源发布之际",
+      "signatureMeta": "写于 VoxFigura Core 2.3 (M33) 开源发布之际",
       "complianceTitle": "编目体例",
       "complianceItems": [
         "全部条目均据仓库文档与依赖清单逐项核定，尽可能保留原始作者、年份、DOI 与上游链接。",
@@ -309,7 +309,7 @@
       ],
       "closingWish": "May the shape of sound endure and phonology live on; may scholarship step beyond high walls; and may those who follow always stand on a broader starting ground.",
       "signature": "Jing Shaozi & VoxFigura / PhoneticToolbox",
-      "signatureMeta": "Written for the VoxFigura Core 2.2 (M33) Open-Source Release",
+      "signatureMeta": "Written for the VoxFigura Core 2.3 (M33) Open-Source Release",
       "complianceTitle": "Editorial & Attribution Notes",
       "complianceItems": [
         "Each entry is checked against repository notices and dependency manifests, preserving original authors, years, DOIs, and upstream links wherever available.",
@@ -329,7 +329,7 @@
       ],
       "closingWish": "声のかたちが長く息づき、音韻の響きが絶えぬことを。研究が高い壁を越えて広がり、後に続く人々がいつもより開かれた出発点に立てることを願って。",
       "signature": "井韶子 & VoxFigura / PhoneticToolbox",
-      "signatureMeta": "VoxFigura Core 2.2 (M33) オープンソース公開に寄せて",
+      "signatureMeta": "VoxFigura Core 2.3 (M33) オープンソース公開に寄せて",
       "complianceTitle": "収録と出典記載の方針",
       "complianceItems": [
         "各項目はリポジトリの各種文書および依存マニフェストと照合し、原著者・刊行年・DOI・一次リンクを可能な限り明記しています。",
@@ -3422,9 +3422,9 @@
         "mit"
       ],
       "role": {
-        "zh-CN": "VoxFigura Core 2.2 全九模神经推理引擎的统一跨端底座：在 Windows 桌面端以纯 CPU 运行（v1.32.0），在纯网页静态版以 WASM（v1.22.0）在浏览器本地执行同源 24 kHz 模型链。",
-        "en": "Unified inference runtime powering all 9 VoxFigura Core 2.2 ONNX slots—running pure-CPU on desktop (v1.32.0) and WebAssembly in browsers (v1.22.0) with identical 24 kHz weights.",
-        "ja": "VoxFigura Core 2.2 の全9スロット ONNX 推論を支える統合ランタイムです。デスクトップ版では CPU（v1.32.0）、静的 Web 版では WASM（v1.22.0）で同一の 24 kHz 重みを実行します。"
+        "zh-CN": "VoxFigura Core 2.3 全九模神经推理引擎的统一跨端底座：在 Windows 桌面端以纯 CPU 运行（v1.32.0），在纯网页静态版以 WASM（v1.22.0）在浏览器本地执行同源 24 kHz 模型链。",
+        "en": "Unified inference runtime powering all 9 VoxFigura Core 2.3 ONNX slots—running pure-CPU on desktop (v1.32.0) and WebAssembly in browsers (v1.22.0) with identical 24 kHz weights.",
+        "ja": "VoxFigura Core 2.3 の全9スロット ONNX 推論を支える統合ランタイムです。デスクトップ版では CPU（v1.32.0）、静的 Web 版では WASM（v1.22.0）で同一の 24 kHz 重みを実行します。"
       },
       "citation": "MICROSOFT AND ONNX RUNTIME CONTRIBUTORS. ONNX Runtime 1.32.0 & ONNX Runtime Web 1.22.0[CP/OL]. 2025[2026-12-18]. https://github.com/microsoft/onnxruntime.",
       "bibtexKey": "microsoft2025onnxruntime",
@@ -3670,9 +3670,9 @@
         "bsd"
       ],
       "role": {
-        "zh-CN": "承担 VoxFigura Core 2.2 七大自研神经网络（M33）的研发训练与 ONNX FP16s 导出；成品桌面免安装包与网页端均零 PyTorch 运行依赖。",
-        "en": "Used to train and export all 7 self-trained VoxFigura Core 2.2 (M33) neural models to ONNX FP16s; zero PyTorch runtime is required in web or portable builds.",
-        "ja": "VoxFigura Core 2.2 の独自神経モデル7種の学習および ONNX FP16s エクスポートに用いました。Web 版・ポータブル版の実行環境は PyTorch に依存しません。"
+        "zh-CN": "承担 VoxFigura Core 2.3 七大自研神经网络（M33）的研发训练与 ONNX FP16s 导出；成品桌面免安装包与网页端均零 PyTorch 运行依赖。",
+        "en": "Used to train and export all 7 self-trained VoxFigura Core 2.3 (M33) neural models to ONNX FP16s; zero PyTorch runtime is required in web or portable builds.",
+        "ja": "VoxFigura Core 2.3 の独自神経モデル7種の学習および ONNX FP16s エクスポートに用いました。Web 版・ポータブル版の実行環境は PyTorch に依存しません。"
       },
       "citation": "PASZKE A, GROSS S, MASSA F, et al. PyTorch: An imperative style, high-performance deep learning library[C]//Advances in Neural Information Processing Systems 32 (NeurIPS). 2019.",
       "bibtexKey": "paszke2019pytorch",
